@@ -11,8 +11,8 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 
 ## Current Position
 
-**Milestone:** None open. Last: v1.6 Hardening & Release, completed 2026-10-21 (objectives 65-82; .aoforge/MILESTONES.md, milestones/v1.6-ROADMAP.md, milestones/v1.6-REQUIREMENTS.md). AOForge 3.1.0 released: tag `v3.1.0` (648fea48) on `main` f907f4fc, 2026-10-21, alias `aoforge--v3.1.0`, mirrored to AOCyber-OSS/aoforge-claude.
-**Branch:** `main`
+**Milestone:** v1.7 PR Review — started 2026-10-21; objective: not started (defining requirements); spec docs/PROPOSAL-pr-review.md. Previous: v1.6 Hardening & Release, completed 2026-10-21 (objectives 65-82; .aoforge/MILESTONES.md, milestones/v1.6-ROADMAP.md, milestones/v1.6-REQUIREMENTS.md). AOForge 3.1.0 released: tag `v3.1.0` (648fea48) on `main` f907f4fc, 2026-10-21, alias `aoforge--v3.1.0`, mirrored to AOCyber-OSS/aoforge-claude.
+**Branch:** `docs/pr-review-proposal`
 **Objective complete:** 0 — Refine (kind, work) defaults table from codebase evidence (verified 2026-05-04, 443/443 tests, all 10 SC met)
 **Objective complete:** 1 — GitHub coordination layer (verified 2026-05-04, 563/563 tests, all 6 TRDs done, SC-9 + SC-10 met)
 **Objective complete:** 2 — Cross-repo awareness layer (verified 2026-05-04, 731/731 tests with integration flags, all 10 SC met, 7 TRDs done)
@@ -70,8 +70,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 82 — 3.1.0 follow-ups (completed 2026-10-18, 11/11 TRDs)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
-**Status:** v1.6 milestone complete; no milestone open
-**Progress:** [██████████] 100%
+**Status:** Defining requirements (v1.7 PR Review)
+Last activity: 2026-10-21 — Milestone v1.7 started
+**Progress:** [░░░░░░░░░░] 0%
 
 ## Branch State (post-merge)
 

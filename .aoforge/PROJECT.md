@@ -15,9 +15,18 @@ AOForge is a meta-prompting, context engineering, and spec-driven development sy
 
 AI workflow orchestration for Claude Code sessions — skills, hooks, MCP integration, planning state, and program-aware coordination across the AO-Cyber-Systems org.
 
-## Current Milestone
+## Current Milestone: v1.7 PR Review
 
-None open. v1.6 Hardening & Release completed on 2026-10-21 (`.aoforge/MILESTONES.md`); the next milestone starts with `/aoforge:milestone new`.
+**Goal:** A PR in an AOForge-managed repo triggers a review on self-hosted Actions runners that finds the change's blast radius without a model, runs the affected tests, stands the app up in a sandbox, drives the affected UI, judges with local models, and posts one check run and one batched review whose every finding carries evidence.
+
+Spec: `docs/PROPOSAL-pr-review.md`. Prior research: `/Users/justin/dev/pr-review-research/reports/Local AI PR review tool.md`.
+
+**Target features:**
+- `aof-tools review` family (`plan`, `run`, `judge`, `report`, `run --local`) under `lib/review/`, runnable in CI with no Claude Code; `/aoforge:review` skill for local pre-push runs
+- Reusable `aoforge-review.yml` workflow on self-hosted runners (`aoforge-review`, `aoforge-win`, `aoforge-mac`) with a dynamic job matrix; check run plus batched PR review via a GitHub App token
+- Local-first model gateway (OpenAI-compatible endpoints on port 8091, role routing, constrained output, arg repair, loop guard, skip-not-pass when a host is down; Claude only by escalation policy)
+- Pack contract hooks `impact`, `standup`, `ui`; packs load from a checkout in CI; affected-test selection; plan-aware review against the linked TRD's must_haves
+- Sandboxed builds and app standup; web and mobile UI replay with evidence; desktop UI and harness hardening
 
 ## Requirements
 
@@ -29,7 +38,7 @@ The capability areas listed under `## Scope`: skills, subagents, hooks, `.aoforg
 
 ### Active
 
-None until the next milestone is defined.
+v1.7 PR Review: requirement IDs in `.aoforge/REQUIREMENTS.md` (defined during `milestone new`).
 
 ### Out of Scope
 
@@ -169,4 +178,4 @@ Estimation: EST-11, the prospective retest of EST-08's criterion, was not met (7
 DECISION-001 (edit-gate posture) was resolved in v1.5 (Objective 60, option-a, with a measured `warn` default). Objective 26 (GitHub issue auto-build monitor) was killed on 2026-10-01 (GMD-04).
 
 ---
-*Last updated: 2026-10-21 after the v1.6 milestone*
+*Last updated: 2026-10-21 at the start of the v1.7 PR Review milestone*
