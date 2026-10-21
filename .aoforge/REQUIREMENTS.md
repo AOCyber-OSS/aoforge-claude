@@ -72,7 +72,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 
 - [ ] **IMP-01**: A pack `impact` hook takes changed files and returns changed symbols, dependents, affected tests and affected routes/screens validated against the impact schema; core merges pack results with a tree-sitter name-match fallback.
 - [ ] **IMP-02**: The web and Flutter packs declare `verify`, so `stack verify --changed` runs real steps for both.
-- [ ] **IMP-03**: Affected tests run first, then the full suite (configurable); results are normalised to one format and flaky tests are labelled, never retried to green.
+- [ ] **IMP-03**: Affected tests run first, then the full suite (configurable), with PR code executing only inside the SBX-02 sandbox; results are normalised to one format and flaky tests are labelled, never retried to green.
 - [ ] **IMP-04**: `plan` starts UI and platform jobs only for targets the impact result reaches; a backend-only PR starts no UI job.
 - [ ] **IMP-05**: Replaying a set of historical commits, selected tests catch every failure the full suite catches.
 - [ ] **IMP-06**: The tree-sitter fallback loads on the Node versions and OSes of all three runner classes.
@@ -123,5 +123,67 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 
 | Requirement | Objective | Status |
 |-------------|-----------|--------|
-
-*(Filled by the roadmapper.)*
+| FND-01 | Objective 83 | Pending |
+| FND-02 | Objective 83 | Pending |
+| FND-03 | Objective 83 | Pending |
+| FND-04 | Objective 83 | Pending |
+| FND-05 | Objective 83 | Pending |
+| FND-06 | Objective 83 | Pending |
+| FND-07 | Objective 83 | Pending |
+| FND-08 | Objective 83 | Pending |
+| GW-01 | Objective 84 | Pending |
+| GW-02 | Objective 84 | Pending |
+| GW-03 | Objective 84 | Pending |
+| GW-04 | Objective 84 | Pending |
+| GW-05 | Objective 84 | Pending |
+| GW-06 | Objective 84 | Pending |
+| POST-01 | Objective 85 | Pending |
+| POST-02 | Objective 85 | Pending |
+| POST-03 | Objective 85 | Pending |
+| POST-04 | Objective 85 | Pending |
+| POST-05 | Objective 85 | Pending |
+| POST-06 | Objective 85 | Pending |
+| PIPE-01 | Objective 86 | Pending |
+| PIPE-02 | Objective 86 | Pending |
+| PIPE-03 | Objective 86 | Pending |
+| PIPE-04 | Objective 86 | Pending |
+| PIPE-05 | Objective 86 | Pending |
+| PIPE-06 | Objective 86 | Pending |
+| PIPE-07 | Objective 86 | Pending |
+| PIPE-08 | Objective 86 | Pending |
+| QUAL-01 | Objective 86 | Pending |
+| QUAL-02 | Objective 85 | Pending |
+| QUAL-03 | Objective 87 | Pending |
+| QUAL-04 | Objective 87 | Pending |
+| QUAL-05 | Objective 86 | Pending |
+| QUAL-06 | Objective 86 | Pending |
+| QUAL-07 | Objective 86 | Pending |
+| QUAL-08 | Objective 86 | Pending |
+| PLAN-01 | Objective 87 | Pending |
+| PLAN-02 | Objective 87 | Pending |
+| ESC-01 | Objective 87 | Pending |
+| ESC-02 | Objective 87 | Pending |
+| IMP-01 | Objective 89 | Pending |
+| IMP-02 | Objective 89 | Pending |
+| IMP-03 | Objective 89 | Pending |
+| IMP-04 | Objective 89 | Pending |
+| IMP-05 | Objective 89 | Pending |
+| IMP-06 | Objective 89 | Pending |
+| SBX-01 | Objective 88 | Pending |
+| SBX-02 | Objective 88 | Pending |
+| SBX-03 | Objective 88 | Pending |
+| SBX-04 | Objective 88 | Pending |
+| SBX-05 | Objective 88 | Pending |
+| SBX-06 | Objective 88 | Pending |
+| UI-01 | Objective 90 | Pending |
+| UI-02 | Objective 90 | Pending |
+| UI-03 | Objective 90 | Pending |
+| UI-04 | Objective 90 | Pending |
+| UI-05 | Objective 90 | Pending |
+| UI-06 | Objective 90 | Pending |
+| UI-07 | Objective 90 | Pending |
+| DESK-01 | Objective 91 | Pending |
+| DESK-02 | Objective 91 | Pending |
+| DESK-03 | Objective 91 | Pending |
+| DESK-04 | Objective 91 | Pending |
+| DESK-05 | Objective 91 | Pending |

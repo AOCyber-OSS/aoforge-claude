@@ -6,12 +6,12 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 
 **Building:** AOForge (formerly DevFlow Claude) — meta-prompting plugin for Claude Code, evolving into program-aware coordination layer for AO-Cyber-Systems org
 **Core Value:** AI workflow orchestration + cross-repo program awareness for AI-assisted development
-**Current focus:** v1.6 complete (2026-10-21); planning the next milestone (/aoforge:milestone new)
+**Current focus:** v1.7 PR Review roadmap awaiting approval; next /aoforge:plan-objective 83
 **Ecosystem:** AODex (Rails+Go API) + AOSentry (LLM Gateway) + Flutter (macOS Hub) + DevFlow (local platform CLI/daemon) + AOForge (this — Claude Code plugin, formerly DevFlow Claude)
 
 ## Current Position
 
-**Milestone:** v1.7 PR Review — started 2026-10-21; objective: not started (defining requirements); spec docs/PROPOSAL-pr-review.md. Previous: v1.6 Hardening & Release, completed 2026-10-21 (objectives 65-82; .aoforge/MILESTONES.md, milestones/v1.6-ROADMAP.md, milestones/v1.6-REQUIREMENTS.md). AOForge 3.1.0 released: tag `v3.1.0` (648fea48) on `main` f907f4fc, 2026-10-21, alias `aoforge--v3.1.0`, mirrored to AOCyber-OSS/aoforge-claude.
+**Milestone:** v1.7 PR Review — started 2026-10-21; objective: not started (roadmap drafted, objectives 83-91); spec docs/PROPOSAL-pr-review.md. Previous: v1.6 Hardening & Release, completed 2026-10-21 (objectives 65-82; .aoforge/MILESTONES.md, milestones/v1.6-ROADMAP.md, milestones/v1.6-REQUIREMENTS.md). AOForge 3.1.0 released: tag `v3.1.0` (648fea48) on `main` f907f4fc, 2026-10-21, alias `aoforge--v3.1.0`, mirrored to AOCyber-OSS/aoforge-claude.
 **Branch:** `docs/pr-review-proposal`
 **Objective complete:** 0 — Refine (kind, work) defaults table from codebase evidence (verified 2026-05-04, 443/443 tests, all 10 SC met)
 **Objective complete:** 1 — GitHub coordination layer (verified 2026-05-04, 563/563 tests, all 6 TRDs done, SC-9 + SC-10 met)
@@ -70,8 +70,8 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 82 — 3.1.0 follow-ups (completed 2026-10-18, 11/11 TRDs)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
-**Status:** Defining requirements (v1.7 PR Review)
-Last activity: 2026-10-21 — Milestone v1.7 started
+**Status:** Roadmap drafted (v1.7 PR Review): objectives 83-91, awaiting approval
+Last activity: 2026-10-21 — v1.7 roadmap created (objectives 83-91, 64/64 requirements mapped)
 **Progress:** [░░░░░░░░░░] 0%
 
 ## Branch State (post-merge)
