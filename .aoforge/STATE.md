@@ -154,6 +154,7 @@ None
 | 43 | Adopt finishes a migrated ignored tree at its commit; migration 0005 keeps ## sections (data-loss fix); reference names /aoforge:adopt; checker nits | 2026-10-17 | 81e89eb2 | Done | [43-adopt-routes-past-a-migrated-gitignored-](./quick/43-adopt-routes-past-a-migrated-gitignored-/) |
 | 44 | Objective 76 records agree with objective 81 (76 complete, MEF-06 partial), MEF-01..05 ticked, eval81 prereg tests symlink-safe | 2026-10-18 | ca1d0de0 | Done | [44-cleanups-stale-objective-76-wording-mef-](./quick/44-cleanups-stale-objective-76-wording-mef-/) |
 | 45 | PR review proposal (docs/PROPOSAL-pr-review.md): self-hosted Actions runners, local-first models, `aof-tools review` + pack impact/standup/ui hooks, six phases | 2026-10-21 | 25c5bb1d | Done | [45-write-pr-review-proposal-doc](./quick/45-write-pr-review-proposal-doc/) |
+| 46 | README drift: docs link, What's new heading, release badge link | 2026-12-02 | f0504220 | aoforge-claude | Atomic |
 
 ## Accumulated Context
 
