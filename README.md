@@ -8,7 +8,7 @@
 
 **Solves context rot — the quality degradation that happens as Claude fills its context window.**
 
-[![GitHub Package](https://img.shields.io/github/v/release/AOCyber-OSS/aoforge-claude?style=for-the-badge&logo=github&logoColor=white&color=24292e)](https://github.com/AOCyberAI/aoforge-claude/packages)
+[![GitHub Package](https://img.shields.io/github/v/release/AOCyber-OSS/aoforge-claude?style=for-the-badge&logo=github&logoColor=white&color=24292e)](https://github.com/AOCyber-OSS/aoforge-claude/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 
 <br>
@@ -38,7 +38,7 @@ AOForge is built and maintained by **AO Cyber Systems**.
 
 The complexity is in the system, not in your workflow. Behind the scenes: context engineering, XML prompt formatting, subagent orchestration, state management. What you see: a few commands that just work.
 
-### What's new in 1.28 / 1.29
+### Highlights
 
 - **Skill enforcement hooks** — `route-intent` injects skill suggestions on every prompt; `gate-commits` blocks raw `git commit` and forces atomic per-task commits via `aof-tools`; `gate-edits` **strict DENY by default** in ambient mode — allows edits only when a skill is active (`.aoforge/.skill-active` marker), user includes an override phrase, or `AOFORGE_SKIP_EDIT_GATE=1` env var is set. Hard gates with documented escape hatches (`AOFORGE_ALLOW_RAW_COMMIT=1`, `AOFORGE_SKIP_EDIT_GATE=1`).
 - **Backend-aware functional verification** — verifier Step 8 now selects between Playwright MCP (web) and Maestro MCP (Flutter) based on stack. Web path adds three reliability fixes (curl readiness probe, `browser_wait_for` landmark, seeded `storageState`). Flutter flows live as YAML at `.aoforge/objectives/<obj>/verification/`.
