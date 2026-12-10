@@ -215,7 +215,7 @@ client; `parseMerge`; `client.run('hook merged', ['--repo', R, '--pr', String(N)
 timeoutMs: 10000})`; collect lines; `emit()` one additionalContext. Missing/incompatible (`result.missing` or a
 handshake failure) → one stderr line, no stdout.
   </action>
-  <verify>TMPDIR=$SP/83-08/tmp HOME=$SP/83-08/home node --test plugins/aoforge/hooks/work-ledger-hook.test.js → RED per row before code, then merge rows pass (exit 0)</verify>
+  <verify>mkdir -p $SP/83-08/tmp $SP/83-08/home && TMPDIR=$SP/83-08/tmp HOME=$SP/83-08/home node --test plugins/aoforge/hooks/work-ledger-hook.test.js → RED per row before code, then merge rows pass (exit 0)</verify>
   <done>Merge rows pass; the hook exits 0 on every path; commits test/feat (83-08).</done>
 </task>
 
@@ -229,7 +229,7 @@ under **Observability (warn-only):** (hook-inventory.test.cjs pins the list to h
 PostToolUse(Bash); a successful `gh pr merge` or release-tag push calls `aoforge-ledger hook merged|tagged`; never
 blocks. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`." One line (context-budget caps CLAUDE.md).
   </action>
-  <verify>TMPDIR=$SP/83-08/tmp HOME=$SP/83-08/home node --test plugins/aoforge/hooks/work-ledger-hook.test.js plugins/aoforge/hooks/hook-coexistence.test.js plugins/aoforge/hooks/planning-writes.audit.test.js plugins/aoforge/aoforge/bin/lib/config.test.cjs plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs → RED per row before code, then exit 0</verify>
+  <verify>mkdir -p $SP/83-08/tmp $SP/83-08/home && TMPDIR=$SP/83-08/tmp HOME=$SP/83-08/home node --test plugins/aoforge/hooks/work-ledger-hook.test.js plugins/aoforge/hooks/hook-coexistence.test.js plugins/aoforge/hooks/planning-writes.audit.test.js plugins/aoforge/aoforge/bin/lib/config.test.cjs plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs → RED per row before code, then exit 0</verify>
   <done>All 25 rows pass; harness and config suites green; commits test/feat (83-08).</done>
   <recovery>If a config test pins templates/config.json keys against a documented list, add `work_ledger.release_tag_patterns` to that list in the same commit and name the file in the SUMMARY.</recovery>
 </task>

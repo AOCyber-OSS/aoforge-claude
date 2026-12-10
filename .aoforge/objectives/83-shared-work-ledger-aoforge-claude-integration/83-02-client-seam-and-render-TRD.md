@@ -18,6 +18,7 @@ must_haves:
     - "`aoforge-ledger version --json` runs once per session per binary build; the result is cached out of tree under ~/.claude/aoforge/state/work-ledger/"
     - "Core exit codes 0, 1, 3 and 4 pass through unchanged; any other exit, a timeout or unreadable JSON becomes exit 1 with a reason"
     - "Every spawn carries --session <name>, AOFORGE_HARNESS=claude, AOFORGE_SESSION_ID and AOFORGE_SESSION_NAME; the name is AOFORGE_SESSION_NAME or the first two hex characters of the session id"
+    - "The child env passes AOFORGE_LEDGER_TOKEN through unchanged and never carries GH_TOKEN or GITHUB_TOKEN (the child runs as AOFORGE_HARNESS=claude; core §6.3 D-WL-2); core's `human-token-in-session` refusal renders bot-token instructions"
     - "Refusals render the reason and the owner (already-owned, not-owner) and never just 'error'; an outage renders 'work ledger unavailable: <reason>', never an empty list"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-client.cjs
@@ -81,7 +82,7 @@ Cross-repo dependency: shippable against a real binary once core WL-04 (claim/up
 Objective-wide rules (every task):
 - Repo CLI `node plugins/aoforge/aoforge/bin/aof-tools.cjs`; commit only with
   `node plugins/aoforge/aoforge/bin/aof-tools.cjs commit "<type>(83-02): <desc>" --files <paths>`.
-- Tests: `TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test <files>` ($SP = your session scratchpad); never the real
+- Tests: `mkdir -p $SP/83-02/tmp $SP/83-02/home && TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test <files>` ($SP = your session scratchpad); never the real
   `~/.claude`, real GitHub or a real `aoforge-ledger`; responses come from 83-01 builders, never literal JSON.
 - TDD cadence (LOCKED): one Test-list row at a time, RED (record exit code) then GREEN; `test(83-02)` then
   `feat(83-02)` per task, `refactor(83-02)` only if needed. Never push, tag or open a PR. US English.
@@ -194,34 +195,46 @@ Discovery and identity (injected env/home, no spawn):
     waiting: [LG-230]}`; runner exit 4 → `{available: false, reason: 'offline'}`; timeout → reason `timed out after
     8 s`; no identity → reason `no session identity`; not configured → `{configured: false}`.
 15. `_setRunner(fn)` is used by `run`; `_setRunner(null)` restores the default; `_resetClient()` clears both.
+16. Token env (B9): `_setRunner(capture)`; `run('list', [], {env: {...fake.env(), AOFORGE_LEDGER_TOKEN:
+    'test-ledger-token', GH_TOKEN: 'gh-x', GITHUB_TOKEN: 'gh-y'}, home: fake.home})` → every captured spawn (`version`
+    and `list`) has `AOFORGE_LEDGER_TOKEN === 'test-ledger-token'` and `AOFORGE_HARNESS === 'claude'`, and neither
+    `GH_TOKEN` nor `GITHUB_TOKEN`; without AOFORGE_LEDGER_TOKEN in the input env the child has none (never derived from
+    `gh auth token`).
 
 Renderer (`work-ledger-render.test.cjs`, pure):
-16. `renderItemLine(item())` → `LG-212 [task in-ci] AOCyberAI/aodex — aodex#1626 paused UI (b7)`; stale →
+17. `renderItemLine(item())` → `LG-212 [task in-ci] AOCyberAI/aodex — aodex#1626 paused UI (b7)`; stale →
     `(b7, stale)`; no owner → `(unclaimed)`.
-17. `renderResult('claim', {code: 0, json: {item}})` → `claimed LG-212 (lease until 2026-12-11T17:00:00Z)`;
+18. `renderResult('claim', {code: 0, json: {item}})` → `claimed LG-212 (lease until 2026-12-11T17:00:00Z)`;
     update → `LG-212 → staging`; release → `released LG-212`, with `to` → `handed LG-212 to b7`; new → `created LG-…`.
-18. Refusals: already-owned → names owner `b7 (claude, mark)` and the `--takeover --reason` hint; not-owner → owner,
+19. Refusals: already-owned → names owner `b7 (claude, mark)` and the `--takeover --reason` hint; not-owner → owner,
     "this session is a5", "Nothing was written."; bad-transition → `cannot move LG-212 building → prod`;
     relay-refused → the `aof-tools ledger wait LG-212 --on mark --scope '<scope>'` alternative; contract-too-new →
     "upgrade aoforge-ledger (reads still work)"; unknown reason → `refused (<reason>): <message>`.
-19. Offline: spooled → `offline: update queued in the spool; aof-tools ledger flush sends it`; not spooled →
+20. Offline: spooled → `offline: update queued in the spool; aof-tools ledger flush sends it`; not spooled →
     `offline: claims need GitHub; nothing was written`.
-20. `renderList({items: []})` → `no items match.` (explicit); `renderBoard({markdown})` → markdown verbatim;
+21. `renderList({items: []})` → `no items match.` (explicit); `renderBoard({markdown})` → markdown verbatim;
     `renderShow` lists owner, state (+state_since), lease (+stale), batch, links, approvals with `verified` /
     `UNVERIFIED`.
-21. `renderUnavailable('offline')` → `work ledger unavailable: offline`.
-22. `renderSnapshotLines(snapshot, {max: 8})`: header + items + waits ≤ 8 lines, overflow line
+22. `renderUnavailable('offline')` → `work ledger unavailable: offline`.
+23. `renderSnapshotLines(snapshot, {max: 8})`: header + items + waits ≤ 8 lines, overflow line
     `… +N more: aof-tools ledger list --mine`; available+empty → one explicit line `no claims; nothing waiting on
     you`; unavailable → one line; not configured → `[]`.
-23. ESC bytes and newlines in titles/messages are replaced (`?` / space) in every renderer.
+24. ESC bytes and newlines in titles/messages are replaced (`?` / space) in every renderer.
+25. `renderRefusal(refusal('human-token-in-session', {login: 'mark_aocyber'}).json.refused)` → `refused
+    (human-token-in-session): this session's ledger token belongs to approver mark_aocyber. Sessions post as the GitHub
+    App aoforge-ledger: set AOFORGE_LEDGER_TOKEN to an installation token (or configure the App key), never a personal
+    gh token.` then `Nothing was written.`
+26. Composite refusal JSON with unknown keys (a nested object, an array): a known reason (`not-owner`) prints its usual
+    line and ignores them; an unknown reason prints `refused (<reason>): <message>`; output never contains `[object
+    Object]` and nothing throws.
 
 <tasks>
 
 <task type="auto" tdd="true">
-  <name>Task 1: work-ledger-client.cjs (rows 1-15)</name>
+  <name>Task 1: work-ledger-client.cjs (rows 1-16)</name>
   <files>plugins/aoforge/aoforge/bin/lib/work-ledger-client.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-client.test.cjs</files>
   <action>
-Rows 1-15 one at a time. Module uses node builtins plus `crypto`; no helpers.cjs (hooks load it).
+Rows 1-16 one at a time. Module uses node builtins plus `crypto`; no helpers.cjs (hooks load it).
 
 Approach for `run(verb, args, opts)`:
 1. `opts.env`/`opts.home` default to process.env/os.homedir() only here and in readSnapshot.
@@ -229,7 +242,9 @@ Approach for `run(verb, args, opts)`:
 3. `discoverBinary` → missing → `{code: 1, message: INSTALL_HINT, missing: true}`.
 4. `handshake({bin, env, home, sessionId})` → incompatible/unreadable → `{code: 1, message}`.
 5. argv = `[...verb.split(' '), ...args, '--json']`, plus `['--session', name]` when a name is known. Child env =
-   env + `AOFORGE_HARNESS: 'claude'`, `AOFORGE_SESSION_ID`, `AOFORGE_SESSION_NAME` (only set keys).
+   env + `AOFORGE_HARNESS: 'claude'`, `AOFORGE_SESSION_ID`, `AOFORGE_SESSION_NAME` (only set keys), minus `GH_TOKEN`
+   and `GITHUB_TOKEN`; `AOFORGE_LEDGER_TOKEN` passes through unchanged (row 16). The handshake's `version` spawn uses
+   the same child env.
 6. `runnerImpl(bin, argv, {env, timeout, maxBuffer: 64 MiB, encoding: 'utf8'})` → map: error ETIMEDOUT →
    `{code: 1, timed_out: true}`; ENOENT → missing; status in {0,1,3,4} → that; else code 1 `unexpected exit N`.
 7. Parse stdout JSON; empty stdout with code 0 → `json: {}`; unreadable → code 1. Return
@@ -242,23 +257,23 @@ Approach for `run(verb, args, opts)`:
 # CRITICAL: never throws; every branch returns.
 # PATTERN: gh-client runner seam; awareness-store state dir + atomic write.
   </action>
-  <verify>TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-client.test.cjs → RED per row before code, then exit 0 with rows 1-15 passing</verify>
-  <done>Rows 1-15 pass; exit codes pass through; handshake cached per session; identity and pointer behave as listed; commits test/feat (83-02).</done>
+  <verify>mkdir -p $SP/83-02/tmp $SP/83-02/home && TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-client.test.cjs → RED per row before code, then exit 0 with rows 1-16 passing</verify>
+  <done>Rows 1-16 pass; exit codes pass through; handshake cached per session; identity and pointer behave as listed; commits test/feat (83-02).</done>
   <recovery>If row 6's mtime change is too coarse on the file system, write the binary again with fs.utimesSync to a time 10 s later instead of touching it.</recovery>
 </task>
 
 <task type="auto" tdd="true">
-  <name>Task 2: work-ledger-render.cjs (rows 16-23)</name>
+  <name>Task 2: work-ledger-render.cjs (rows 17-26)</name>
   <files>plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs</files>
   <action>
-Rows 16-23 one at a time. Pure functions, no I/O, no clock (timestamps are printed as given). `renderResult(verb,
+Rows 17-26 one at a time. Pure functions, no I/O, no clock (timestamps are printed as given). `renderResult(verb,
 result)` dispatches on `result.code`: 0 → per-verb success line (list/show/board use their renderers), 3 →
 `renderRefusal(result.json.refused, {session})`, 4 → `renderOffline(result.json.offline, {verb})`, 1 →
 `error: <message>`. `renderOffline` decides spooled vs not from `offline.spooled`. Copy tui.cjs `_sanitize` (ESC →
 `?`, newlines → space) and apply it to every string taken from JSON. Never print a bare "error" for code 3.
   </action>
-  <verify>TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs → rows 16-23 pass (exit 0)</verify>
-  <done>Rows 16-23 pass; refusals name owner/reason; outage renders as unavailable; commits test/feat (83-02).</done>
+  <verify>mkdir -p $SP/83-02/tmp $SP/83-02/home && TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs → rows 17-26 pass (exit 0)</verify>
+  <done>Rows 17-26 pass; refusals name owner/reason; outage renders as unavailable; commits test/feat (83-02).</done>
 </task>
 
 </tasks>

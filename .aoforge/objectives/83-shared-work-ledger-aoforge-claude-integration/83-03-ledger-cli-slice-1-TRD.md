@@ -55,8 +55,8 @@ add the real-binary e2e for the claim race.
 Purpose: WLC-02 for the slice-1 verbs, WLC-01's rendering wired to a command, WLC-08's `import --harvest`
 passthrough. With this TRD, 83-04 and 83-11 (the slice-1 orchestration verbs, core WL-15 to WL-18, added to slice 1
 by the orchestration plan), slice 1 ("claims plus batch states replace the hand-kept board") can ship as soon as
-core's slice-1 binary exists. `wait`, `resolve`, `approve`, `heartbeat`, `flush` and `preflight` are 83-07 (later
-slices, LOCKED order); 83-11 extends the `claim` row below with `--operator` and `--touches`.
+core's slice-1 binary exists. `wait`, `resolve`, `approve`, `flush` and `preflight` are 83-07 (later
+slices, LOCKED order); 83-11 extends the `claim` row below with `--operator` and `--touches` and adds `heartbeat`.
 Output: the dispatcher case, `work-ledger-cli.cjs`, help/flag-spec/probe entries, CLI and e2e tests.
 </objective>
 
@@ -124,7 +124,8 @@ PROBES label = `command subcommand`, value = the shortest realistic argv without
 <anti_patterns>
 - `process.exit(code)` right after `stdout.write` (truncates piped output): set `process.exitCode` and return.
 - Passing an unlisted flag through to core "because core validates": the flag guard must reject it first.
-- Exposing later verbs here (wait/resolve/approve/heartbeat/flush/preflight: 83-07; orchestration verbs: 83-11, 83-12).
+- Exposing later verbs here (wait/resolve/approve/flush/preflight: 83-07; heartbeat and the orchestration verbs: 83-11,
+  83-12).
 - Using `error()` from helpers for exit 3/4 (it exits 1): render, set the code, return.
 </anti_patterns>
 
@@ -238,7 +239,7 @@ Rows 1-21 one at a time (row 17-18 need the help/flag-spec entries; add those wh
    plus `--session`, `--session-id` (values) and `--json` (bool). Comment: client flags, forwarded flags, core §5.2.
 5. PROBES: `'ledger new': ['ledger', 'new']`, `'ledger claim': ['ledger', 'claim', 'LG-1']`, … one per verb.
   </action>
-  <verify>TMPDIR=$SP/83-03/tmp HOME=$SP/83-03/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-cli.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs plugins/aoforge/aoforge/bin/lib/flag-guard-cli.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs → RED per row before code, then all exit 0</verify>
+  <verify>mkdir -p $SP/83-03/tmp $SP/83-03/home && TMPDIR=$SP/83-03/tmp HOME=$SP/83-03/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-cli.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs plugins/aoforge/aoforge/bin/lib/flag-guard-cli.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs → RED per row before code, then all exit 0</verify>
   <done>Rows 1-21 pass; help, flag-guard, flag-spec and dispatch-completeness suites green; commits test/feat (83-03).</done>
   <recovery>If the flag guard rejects a positional that starts with `--` (it should not exist here), check the verb's FLAG_SPEC entry rather than loosening the guard. Never add `anyFlags: true` to the ledger entry.</recovery>
 </task>

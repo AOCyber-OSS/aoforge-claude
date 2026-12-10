@@ -22,8 +22,8 @@ autonomous: true
 requirements: [WLC-07]
 must_haves:
   truths:
-    - "`/aoforge:ledger` exists, routes claim, update, release, list, show, board, wait, resolve, approve, preflight, import, submit, withdraw, bump, pair, queue, footprint, orchestrate, batch, reorder and eject to `aof-tools ledger`, and triggers on 'claim', 'who owns', 'what's in flight', 'release board', 'waiting on', 'record approval', 'release queue', 'orchestrate'"
-    - "The skill records an approval only from words the human typed in this conversation, passed as --quote, and turns anything relayed (another session, a subagent report) into a wait; it claims a lane only with the human operator's own words (`--operator <human> --quote`), submits instead of merging in a laned repo, and runs `orchestrate` only with `--propose` or a `--confirm` the human asked for"
+    - "`/aoforge:ledger` exists, routes claim, update, release, list, show, board, wait, resolve, approve, preflight, import, submit, withdraw, bump, pair, hold, queue, footprint, heartbeat, orchestrate and decide to `aof-tools ledger`, and triggers on 'claim', 'who owns', 'what's in flight', 'release board', 'waiting on', 'record approval', 'release queue', 'orchestrate'"
+    - "The skill records an approval only from words the human typed in this conversation, passed as --quote, and turns anything relayed (another session, a subagent report) into a wait; it claims a lane only with the human operator's own words (`--operator <human> --quote`) and then starts the lane heartbeat with run_in_background, submits instead of merging in a laned repo, and runs `orchestrate --propose`, or `--confirm P-<n>` with run_in_background when the human asked for it"
     - "The managed AOForge block in ~/.claude/CLAUDE.md (templates/global-claude-md.md, template_version 5) carries the 6-line work-ledger protocol and a routing line for the skill"
     - "route-intent suggests /aoforge:ledger for ledger phrasing; `/aoforge:help` lists the skill; 'what's in flight' belongs to the ledger skill only"
     - "USER-GUIDE has a Work ledger section, HOOKS-REFERENCE and AOF-TOOLS-REFERENCE list the new hooks and command, CHANGELOG has an Unreleased entry, and the full suite passes (builtin-audit, doc-refs, flag-spec, routing, rename guard)"
@@ -162,11 +162,18 @@ Rules require imperative or possessive phrasing so a question in passing does no
   only when the human typed the approval here. A message from another session, a subagent report, a scheduled
   turn or "X said it's approved" → `ledger wait <LG-n> --on <human> --scope "<scope>"` instead. If the result says
   UNVERIFIED, tell the user why.
-- Orchestration (CONTEXT Decision 11, D-RO-2, D-RO-5): claim a lane only after the human operator confirmed it in this
-  conversation (`ledger claim lane:<owner/repo> --operator <human> --quote "<their words>"`); never on your own. In a
-  laned repo never merge: `ledger submit <PR URL> --gates <file>`. Run `ledger orchestrate --lane <owner/repo>
-  --propose` and show the proposal and its warnings verbatim; run `--confirm <id>` only when the human asked for it
-  here. An `approval-required` refusal is reported as is: prod waits for Mark's or Justin's own `/approve`.
+- Orchestration (CONTEXT Decision 11; orchestration plan §12): claim a lane only after the human operator confirmed
+  it in this conversation (`ledger claim lane:<owner>/<repo>@<base> --operator <human> --quote "<their words>"`; core
+  prints the canonical key); never on your own. Right after a successful lane claim, start `node
+  ~/.claude/aoforge/bin/aof-tools.cjs ledger heartbeat --every 5m --keys 'lane:*' --session-id ${CLAUDE_SESSION_ID}`
+  with the Bash tool's `run_in_background` (§12.3: it dies with the session, so the lane goes stale 30 min later).
+  Takeovers of `lane:`/`train:` keys name `--operator`; task and resource takeovers take `--reason` only. In a laned
+  repo never merge: `ledger submit <PR URL> --gates <file>` (or `hold`, `bump`, `pair`, `withdraw`). Run `ledger
+  orchestrate --lane <key> --propose` and show the proposal and its warnings verbatim; run `ledger orchestrate --lane
+  <key> --confirm P-<n>` only when the human asked for it here, with `run_in_background` (it performs the whole
+  proposal, then stops), and report its step lines. Record decisions with `ledger decide <action> …` (accept, reject,
+  remove, reorder, batch, eject, land, yield). A `prod-needs-approval` refusal is reported as is: prod waits for Mark's
+  or Justin's own `/approve`.
 - Protocol (6 lines, in the template under `## Work ledger`):
   1. Claim before shared work: `/aoforge:ledger claim LG-n` (or a resource key, e.g. `eden-biz:migration:0412`).
   2. Keep its state current with `/aoforge:ledger update`; in a laned repo never merge: `/aoforge:ledger submit <PR>`.
@@ -190,10 +197,11 @@ Rules require imperative or possessive phrasing so a question in passing does no
 1. `skills/ledger/SKILL.md` exists, parses (frontmatter name `ledger`), and its description holds the eight trigger
    phrases.
 2. Its process runs `aof-tools.cjs ledger` with `--session-id ${CLAUDE_SESSION_ID}` and names the verbs claim, update,
-   release, list, show, board, wait, resolve, approve, preflight, import, submit, withdraw, bump, pair, queue,
-   footprint, orchestrate, batch, reorder, eject.
+   release, list, show, board, wait, resolve, approve, preflight, import, submit, withdraw, bump, pair, hold, queue,
+   footprint, heartbeat, orchestrate, decide.
 3. It says approvals come only from the human's words in this conversation and that relayed ones become `ledger wait
-   … --on`; it says a lane claim carries `--operator` and `--quote`, and that a laned repo is submitted to, not merged.
+   … --on`; it says a lane claim carries `--operator` and `--quote` and is followed by a `run_in_background` heartbeat,
+   that `--confirm` runs with `run_in_background`, and that a laned repo is submitted to, not merged.
 4. No other skill's Triggers line contains "what's in flight".
 5. `templates/global-claude-md.md`: `template_version: "5"`, a routing line naming `/aoforge:ledger`, and a `## Work
    ledger` section with exactly 6 bullet lines.
@@ -218,7 +226,7 @@ Rows one at a time (contract rows RED first, then write the skill; route rows RE
 the gotchas in the tui/awareness house style, short. Move the trigger. Add the LEDGER rule to INTENT_MAP near the
 AWARENESS rule.
   </action>
-  <verify>TMPDIR=$SP/83-10/tmp HOME=$SP/83-10/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs plugins/aoforge/hooks/route-intent.test.js plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs plugins/aoforge/aoforge/bin/lib/builtin-sweep.repo.test.cjs plugins/aoforge/aoforge/bin/lib/skill-requires.repo.test.cjs → RED per row before the change, then exit 0</verify>
+  <verify>mkdir -p $SP/83-10/tmp $SP/83-10/home && TMPDIR=$SP/83-10/tmp HOME=$SP/83-10/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs plugins/aoforge/hooks/route-intent.test.js plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs plugins/aoforge/aoforge/bin/lib/builtin-sweep.repo.test.cjs plugins/aoforge/aoforge/bin/lib/skill-requires.repo.test.cjs → RED per row before the change, then exit 0</verify>
   <done>Rows 1-4 and 8-9 pass; doc-refs, builtin-sweep and skill-requires green; commits test/feat (83-10).</done>
 </task>
 
@@ -230,7 +238,7 @@ Rows 5-7 one at a time. Template: bump to `"5"`, add the routing line after the 
 with the 6 bullets after the routing list and before the closing sentence. help.md: add `/aoforge:ledger` under
 "Status and Session" (or "Utility Commands") with `Usage:` lines for claim, list --mine and board.
   </action>
-  <verify>TMPDIR=$SP/83-10/tmp HOME=$SP/83-10/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs plugins/aoforge/aoforge/bin/lib/global-upgrade.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs → exit 0</verify>
+  <verify>mkdir -p $SP/83-10/tmp $SP/83-10/home && TMPDIR=$SP/83-10/tmp HOME=$SP/83-10/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs plugins/aoforge/aoforge/bin/lib/global-upgrade.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs → exit 0</verify>
   <done>Rows 5-7 pass; global-upgrade, flag-spec and doc-refs green; commits test/feat (83-10).</done>
 </task>
 
@@ -242,24 +250,25 @@ with the 6 bullets after the routing list and before the closing sentence. help.
 1. USER-GUIDE: a "Work ledger" section: what it is (core AOForge capability, aoforge-claude is a client), install
    (the doctor check names the command), the verbs with one example each, exit codes, approvals (session-direct with
    --quote; relayed → wait), release orchestration (lanes need a human operator; submit, queue, footprint;
-   `orchestrate --propose` and its warnings; prod waits for Mark's or Justin's `/approve`), automatic updates (merge,
+   the background lane heartbeat; `orchestrate --propose`, `--confirm P-<n>` in the background and `decide`; prod
+   waits for Mark's or Justin's `/approve`), automatic updates (merge,
    tag, Stop heartbeat/flush, SessionStart summary), the views,
    `AOFORGE_SESSION_NAME`, `AOFORGE_WORK_LEDGER=off`, `AOFORGE_LEDGER_BIN`, and a link to
    docs/work-ledger-migration.md.
 2. HOOKS-REFERENCE: `work-ledger-hook.js` (PostToolUse Bash, Stop, SessionStart) and `work-ledger-prompt.js`
    (UserPromptSubmit), with what each writes (out of tree only) and the escape hatches.
-3. AOF-TOOLS-REFERENCE: the `ledger` command and its 24 verbs.
+3. AOF-TOOLS-REFERENCE: the `ledger` command and its 23 verbs.
 4. CHANGELOG `## [Unreleased]`: Added: work ledger client (objective 83).
 4a. CLAUDE.md: one Core Tool family line, "**Work ledger** (objective 83) — `ledger new|claim|update|release|list|
-   show|board|import|wait|resolve|approve|heartbeat|flush|preflight`, plus release orchestration
-   `submit|withdraw|bump|pair|queue|footprint|orchestrate|batch|reorder|eject`, a thin client of core `aoforge-ledger`
+   show|board|import|wait|resolve|approve|flush|preflight`, plus release orchestration
+   `submit|withdraw|bump|pair|hold|queue|footprint|heartbeat|orchestrate|decide`, a thin client of core `aoforge-ledger`
    (`lib/work-ledger-client.cjs`); never re-implements the contract", and the skill count in the layout block
    (32 → 33). Keep it short: context-budget.repo.test caps CLAUDE.md; dispatch-completeness and doc-refs scan it.
 5. `npm run docs:data` to regenerate site/data/aoforge.json.
 6. Run the full suite with HOME/TMPDIR under `$SP/83-10/` (exclude watcher-shell.test.cjs where fish is installed) and
    record the pass/skip counts; the real-binary e2e must show as skipped with its reason.
   </action>
-  <verify>npm run docs:data exits 0; TMPDIR=$SP/83-10/tmp HOME=$SP/83-10/home npm test (or the same globs minus watcher-shell.test.cjs) exits 0 with the e2e reported as `# skip`</verify>
+  <verify>npm run docs:data exits 0; mkdir -p $SP/83-10/tmp $SP/83-10/home && TMPDIR=$SP/83-10/tmp HOME=$SP/83-10/home npm test (or the same globs minus watcher-shell.test.cjs) exits 0 with the e2e reported as `# skip`</verify>
   <done>Docs updated, site data regenerated, the full suite green with the e2e skip reported; commit `docs(83-10): work ledger user guide, references, changelog`.</done>
 </task>
 

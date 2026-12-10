@@ -14,7 +14,7 @@ must_haves:
     - "A test can install a fake `aoforge-ledger` executable in a temp dir and get canned JSON back per verb, in queue order, with the exit code it asked for (0, 1, 3, 4) and an optional delay"
     - "Every call the fake receives is logged with its argv and the three identity variables (AOFORGE_HARNESS, AOFORGE_SESSION_ID, AOFORGE_SESSION_NAME), so a test can prove what was and was not sent to core"
     - "An unmatched verb fails loudly (exit 1, stderr names the argv); the fake never opens a network connection"
-    - "Hand-built builders produce deterministic items, sessions, refusals (already-owned / not-owner with the owner), offline, error, version-ok, version-too-new and version-too-old responses; no randomness, no clock reads"
+    - "Hand-built builders produce deterministic items, sessions, refusals (already-owned / not-owner with the owner, human-token-in-session), offline, error, version-ok, version-too-new and version-too-old responses; no randomness, no clock reads"
     - "The sandbox env puts HOME and TMPDIR under the fixture root, so no test reads or writes the real ~/.claude; a without-binary env has no aoforge-ledger reachable anywhere"
     - "realBinaryEnv() says whether the real-binary e2e may run and, when it may not, gives the skip reason"
   artifacts:
@@ -66,7 +66,7 @@ Core plan (read §3.2, §3.4, §5.2, §6.2): /Users/markemerson/Source/.df-workt
 Objective-wide rules (every task):
 - Repo CLI is `node plugins/aoforge/aoforge/bin/aof-tools.cjs`; commit only with
   `node plugins/aoforge/aoforge/bin/aof-tools.cjs commit "<type>(83-01): <desc>" --files <paths>`.
-- Tests: `TMPDIR=$SP/83-01/tmp HOME=$SP/83-01/home node --test <files>`, `$SP` = your session scratchpad. Never the
+- Tests: `mkdir -p $SP/83-01/tmp $SP/83-01/home && TMPDIR=$SP/83-01/tmp HOME=$SP/83-01/home node --test <files>`, `$SP` = your session scratchpad. Never the
   real `~/.claude`, never real GitHub, never a real `aoforge-ledger`.
 - TDD cadence (playbook, LOCKED): work the Test list one row at a time: write that row's test, run it, record the
   failing exit code, write the least code that passes, re-run, then the next row. `test(83-01): …` then
@@ -128,6 +128,13 @@ The delay idiom gh-shim uses (synchronous, no timers): `Atomics.wait(new Int32Ar
   - refusal (exit 3) `{refused: {reason, message, item?, owner?: SessionRef, from?, to?, contract?: {repo, writer_max}}}`.
   - offline (exit 4) `{offline: {spooled: boolean, message}}`; error (exit 1) `{error: {message}}`.
   - version `{binary: "0.1.0", contract: {min: "1.0", max: "1.0"}}`.
+  - binary name: the client discovers and runs an executable named `aoforge-ledger` (core plan §5.1
+    `cmd/aoforge-ledger`, D-WL-1); the fake is installed under that name.
+  - resource keys: core prints them canonically; a lane key is `lane:<owner>/<repo>@<base>` (e.g.
+    `lane:AOCyberAI/eden-biz@main`, orchestration plan §12.1). Short forms typed by a user are forwarded as typed;
+    every builder that emits a lane key (83-11, 83-12) uses the canonical form.
+  - `human-token-in-session` refusal (exit 3, core §6.3 D-WL-2): `{refused: {reason, message, login}}`, raised when
+    the ledger token's login is an approver and the harness is not `human`.
 - The fake keys responses by verb: `argv[0]`, except `hook` where the key is `hook <argv[1]>` (`hook merged`,
   `hook tagged`). `version` defaults to `versionOk()` when the scenario does not name it, because every client call
   handshakes first.
@@ -161,7 +168,8 @@ Builders (pure):
 12. `session('7e')` → `{name: '7e', harness: 'claude', session_id: '7e…' (fixed UUID), host, human: 'mark'}`.
 13. `refusal('not-owner', {owner: session('b7'), item: 'LG-212'})` → `{code: 3, json: {refused: {reason, message,
     item, owner}}}`; every reason in `['already-owned', 'not-owner', 'bad-transition', 'relay-refused',
-    'contract-too-new']` builds.
+    'contract-too-new', 'human-token-in-session']` builds; `refusal('human-token-in-session', {login: 'mark_aocyber'})`
+    carries the login.
 14. `offline({spooled: true})` → code 4; `failure('boom')` → code 1 `{error: {message: 'boom'}}`.
 15. `versionTooNew()` → contract min/max major 2; `versionTooOld()` → max `0.9`.
 16. `realBinaryEnv({})` → `{run: false, reason}` containing `AOFORGE_LEDGER_BIN not set`; bin set to a missing path →
@@ -171,6 +179,8 @@ Builders (pure):
     `tool_input.command`, `tool_response: {stdout: '', stderr: '', interrupted: false}`, `session_id`, `cwd`;
     `stopPayload()`, `sessionStartPayload({source})`, `promptPayload({prompt, agent_id?})` carry their documented
     fields.
+18. CONTRACT_ASSUMPTIONS has an entry for the binary name (`aoforge-ledger`), one for canonical resource keys
+    (`lane:<owner>/<repo>@<base>`) and one for `human-token-in-session`, each with its `source`.
 
 <tasks>
 
@@ -197,16 +207,16 @@ Implement `installFakeLedger({dir, scenario} = {})` in `__fixtures__/work-ledger
 
 # CRITICAL: the fake holds no ownership state; it only replays the queue.
   </action>
-  <verify>TMPDIR=$SP/83-01/tmp HOME=$SP/83-01/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs → RED exit 1 per row before its code, exit 0 after; rows 1-10 pass</verify>
+  <verify>mkdir -p $SP/83-01/tmp $SP/83-01/home && TMPDIR=$SP/83-01/tmp HOME=$SP/83-01/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs → RED exit 1 per row before its code, exit 0 after; rows 1-10 pass</verify>
   <done>Rows 1-10 pass; the fake logs, queues, delays and fails loudly; commits `test(83-01): fake aoforge-ledger installer` and `feat(83-01): fake aoforge-ledger installer`.</done>
   <recovery>If the serialized main cannot see a helper, inline it inside fakeMain (Function#toString drops closures). If macOS kills the child slowly in row 7, keep timeout 200 ms and delay 1000 ms and assert only `error.code === 'ETIMEDOUT'`.</recovery>
 </task>
 
 <task type="auto" tdd="true">
-  <name>Task 2: Response, item and payload builders; realBinaryEnv; CONTRACT_ASSUMPTIONS (rows 11-17)</name>
+  <name>Task 2: Response, item and payload builders; realBinaryEnv; CONTRACT_ASSUMPTIONS (rows 11-18)</name>
   <files>plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs</files>
   <action>
-Rows 11-17, one at a time. Builders take one overrides object and return plain objects:
+Rows 11-18, one at a time. Builders take one overrides object and return plain objects:
 - `FIXED_NOW = '2026-12-10T17:00:00Z'`; `session(name, o)`: fixed UUIDs per name (`a5…`, `b7…`, `7e…`, `3f…`,
   `c1…`, first two hex = name), harness `claude`, host `mark-mbp`, human `mark`.
 - `item(o)` default: `{id: 'LG-212', type: 'task', title: 'aodex#1626 paused UI', repo: 'AOCyberAI/aodex',
@@ -221,8 +231,8 @@ Rows 11-17, one at a time. Builders take one overrides object and return plain o
 - Payload builders per row 17 (default `session_id` = session('a5').session_id, `cwd` given or process.cwd()).
 - `CONTRACT_ASSUMPTIONS`: one entry per assumed shape in the gotchas, each with `source` (core plan section).
   </action>
-  <verify>TMPDIR=$SP/83-01/tmp HOME=$SP/83-01/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs → all 17 rows pass (exit 0)</verify>
-  <done>All 17 rows pass; builders are deterministic; commits `test(83-01): …builders` and `feat(83-01): …builders`; SUMMARY lists CONTRACT_ASSUMPTIONS.</done>
+  <verify>mkdir -p $SP/83-01/tmp $SP/83-01/home && TMPDIR=$SP/83-01/tmp HOME=$SP/83-01/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs → all 18 rows pass (exit 0)</verify>
+  <done>All 18 rows pass; builders are deterministic; commits `test(83-01): …builders` and `feat(83-01): …builders`; SUMMARY lists CONTRACT_ASSUMPTIONS.</done>
 </task>
 
 </tasks>
@@ -232,7 +242,7 @@ Rows 11-17, one at a time. Builders take one overrides object and return plain o
 </validation_gates>
 
 <verification>
-- `node --test plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs` exits 0 with 17 passing rows.
+- `node --test plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs` exits 0 with 18 passing rows.
 - `grep -nE "Date\.now|Math\.random|randomUUID" plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs` prints nothing.
 - The full suite stays green.
 </verification>

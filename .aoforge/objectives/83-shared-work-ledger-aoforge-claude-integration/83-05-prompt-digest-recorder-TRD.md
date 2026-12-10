@@ -254,7 +254,7 @@ returns `{recorded: boolean, reason?}` and never throws; `findApproval({sessionI
 
 # CRITICAL: no prompt text, clause text or substring ever reaches disk, stdout or stderr.
   </action>
-  <verify>TMPDIR=$SP/83-05/tmp HOME=$SP/83-05/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-prompts.test.cjs → RED per row before code, then exit 0</verify>
+  <verify>mkdir -p $SP/83-05/tmp $SP/83-05/home && TMPDIR=$SP/83-05/tmp HOME=$SP/83-05/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-prompts.test.cjs → RED per row before code, then exit 0</verify>
   <done>Rows 1-10 pass including wrong-session isolation and both verdicts; commits test/feat (83-05).</done>
 </task>
 
@@ -273,7 +273,7 @@ hooks.json): "`work-ledger-prompt.js` — UserPromptSubmit; records digests (nev
 `~/.claude/aoforge/state/work-ledger/prompts/` for session-direct approvals; silent; only when `aoforge-ledger` is
 installed. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`." One line: context-budget.repo.test caps CLAUDE.md.
   </action>
-  <verify>TMPDIR=$SP/83-05/tmp HOME=$SP/83-05/home node --test plugins/aoforge/hooks/work-ledger-prompt.test.js plugins/aoforge/hooks/hook-coexistence.test.js plugins/aoforge/hooks/planning-writes.audit.test.js plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs → RED per row before code, then exit 0</verify>
+  <verify>mkdir -p $SP/83-05/tmp $SP/83-05/home && TMPDIR=$SP/83-05/tmp HOME=$SP/83-05/home node --test plugins/aoforge/hooks/work-ledger-prompt.test.js plugins/aoforge/hooks/hook-coexistence.test.js plugins/aoforge/hooks/planning-writes.audit.test.js plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs → RED per row before code, then exit 0</verify>
   <done>Rows 11-18 pass; coexistence and audit suites green with the new registration; commits test/feat (83-05).</done>
   <recovery>If the coexistence matrix flags the hook as slow, check that requires happen after the binary check and that no PATH scan repeats; do not raise the 5 s timeout.</recovery>
 </task>

@@ -15,12 +15,12 @@ autonomous: true
 requirements: [WLC-03, WLC-08]
 must_haves:
   truths:
-    - "`aof-tools doctor` reports a `work-ledger` result: binary present (and where), contract compatible, ledger repo reachable (read-only), spool backlog size"
+    - "`aof-tools doctor` reports a `work-ledger` result: binary present (and where), contract compatible, ledger repo reachable (read-only), spool backlog size, and the count of events core's reducer dropped (orchestration plan §12.8)"
     - "A missing binary on a machine that never used the ledger is ok ('not installed (optional)' with the install command); on a machine that did, it is a warning; an incompatible contract is an error with the upgrade message"
     - "An unreachable ledger repo is a warning naming the reason (offline, timeout, core's message); a spool backlog core does not report reads 'not reported', never 0"
-    - "The check is read-only (only `version` and one `list` call reach core) and report-only (no fix)"
+    - "The check is read-only (only `version`, one `list` and one `doctor` without `--fix` reach core) and report-only (no fix)"
     - "`~/.aoforge/` holding the core binary at bin/aoforge-ledger is no longer reported as unknown leftovers by check 17, and its fix never moves bin/"
-    - "docs/work-ledger-migration.md gives a5 the cut-over: bootstrap, harvest, review with owning sessions, dry-run then real import, freeze the hand-kept board; approvals are never migrated and relayed ones become waits on Mark"
+    - "docs/work-ledger-migration.md gives a5 the cut-over: bootstrap, harvest, review with owning sessions, dry-run then real import, freeze the hand-kept board; approvals are never migrated and relayed ones become waits on the approver they name"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/doctor-checks/18-work-ledger.cjs
       provides: "global doctor check for the work ledger"
@@ -45,7 +45,7 @@ must_haves:
 
 <objective>
 Add a global doctor check that says whether this machine can use the work ledger (binary, contract, reachability,
-spool backlog), teach check 17 that `~/.aoforge/bin/aoforge-ledger` is the core binary's home, and write a5's
+spool backlog, dropped events), teach check 17 that `~/.aoforge/bin/aoforge-ledger` is the core binary's home, and write a5's
 cut-over runbook.
 
 Purpose: WLC-03 (doctor) and WLC-08 (the runbook half; the `import` passthrough is 83-03). Both are slice 1.
@@ -101,8 +101,8 @@ at `~/.aoforge/bin/aoforge-ledger` (Decision 3), so every ledger user would see 
 
 <anti_patterns>
 - A `fix` that installs or upgrades the binary: report-only, `fix_command` names the command.
-- Calling `aoforge-ledger doctor` or `flush` from this check (core's doctor reconciles caches over the network;
-  flush writes). Only `version --json` and `list --type batch --json`.
+- Calling `aoforge-ledger doctor --fix` or `flush` from this check (both write). Only `version --json`, `list --type
+  batch --json` and `doctor --json` (report only, no `--fix`).
 - Rendering an unreported spool as `spool empty`.
 - Teaching check 17 to move or delete `bin/`.
 </anti_patterns>
@@ -122,11 +122,16 @@ at `~/.aoforge/bin/aoforge-ledger` (Decision 3), so every ledger user would see 
   Missing binary + no evidence → `ok` "work ledger not installed (optional)", `fix_command` = INSTALL_HINT's install
   command. Missing + evidence → `warn` naming the looked-in paths. AOFORGE_LEDGER_BIN set but missing → `error`.
 - Severity order when several findings apply: error > warn > ok; the one-line `finding` joins the parts with `; `,
-  and `details` carries `{binary, source, version, contract, reachable, spool}`.
+  and `details` carries `{binary, source, version, contract, reachable, spool, dropped_events}`.
 - Reachability: `run('list', ['--type', 'batch'], {timeoutMs: 10000})`: 0 → reachable; 4 → warn "ledger repo
   unreachable (offline)"; 3 contract-too-new → error with the message; 1 or timeout → warn with the reason.
 - Spool: `version.spool.pending` > 0 → warn "N ledger updates spooled since <oldest_at>", fix_command
   `aoforge-ledger flush`; 0 → "spool empty"; absent → "spool backlog not reported by aoforge-ledger <binary>".
+- Dropped events (orchestration plan §12.8: the reducer drops a non-owner's composition event that reached the issue
+  by another path and reports it in core's `doctor`): `run('doctor', [], {timeoutMs: 10000 or the env override})`.
+  Assumed reply `{doctor: {dropped_events: N, ...}}` (a CONTRACT_ASSUMPTION; core WL-11, slice 4). N > 0 → warn `N
+  ledger events dropped by the reducer (see aoforge-ledger doctor)`; 0 → `no dropped events`; key absent, exit 1 (a
+  core without `doctor`), exit 4 or a timeout → `dropped events not reported`, severity unaffected.
 - Check 17: treat a `bin` directory whose only entry is `aoforge-ledger` as core-owned: if it is the only thing in
   `~/.aoforge/` → `ok` "holds the AOForge core work-ledger binary (bin/aoforge-ledger)"; beside known files → the
   existing warn/fix for those files, with `bin` neither listed as unknown nor moved. A `bin/` with anything else
@@ -151,8 +156,8 @@ binary env, then `run(ctx)` with injected ctx.
    exit 1 → warn with core's message.
 7. `spool: {pending: 3, oldest_at}` → warn `3 ledger updates spooled since …`, fix_command `aoforge-ledger flush`;
    no `spool` key → finding contains `spool backlog not reported`, severity unaffected.
-8. Read-only: across rows 1-7 the fake log holds only `version` and `list --type batch` calls; the module exports no
-   `fix`; result `fixable` is false.
+8. Read-only: across rows 1-7 and 13 the fake log holds only `version`, `list --type batch` and `doctor` calls, and no
+   `doctor` call carries `--fix`; the module exports no `fix`; result `fixable` is false.
 9. Injection: process.env carries no ledger variables and the real HOME is never touched (the check reads only
    ctx.env / ctx.userHome; assert by running with a fake home containing the binary and a process.env without it).
 
@@ -162,13 +167,19 @@ binary env, then `run(ctx)` with injected ctx.
     `unknown`; after `--fix` the binary is still at `~/.aoforge/bin/aoforge-ledger` and the directory stays.
 12. `bin/aoforge-ledger` + `bin/other` → `bin` reported unknown as before.
 
+`18-work-ledger.test.cjs` addition:
+13. Dropped events: core `doctor` answers `{doctor: {dropped_events: 2}}` → warn `2 ledger events dropped by the
+    reducer (see aoforge-ledger doctor)`; `{dropped_events: 0}` → finding contains `no dropped events`; `doctor`
+    answered `failure('unknown command doctor')` (exit 1) → finding contains `dropped events not reported`, severity
+    from the other parts only.
+
 <tasks>
 
 <task type="auto" tdd="true">
-  <name>Task 1: doctor check 18-work-ledger and the check-17 carve-out (rows 1-12)</name>
+  <name>Task 1: doctor check 18-work-ledger and the check-17 carve-out (rows 1-13)</name>
   <files>plugins/aoforge/aoforge/bin/lib/doctor-checks/18-work-ledger.cjs, plugins/aoforge/aoforge/bin/lib/doctor-checks/18-work-ledger.test.cjs, plugins/aoforge/aoforge/bin/lib/doctor-checks/17-user-dot-dir.cjs, plugins/aoforge/aoforge/bin/lib/doctor-checks/17-user-dot-dir.test.cjs, plugins/aoforge/aoforge/bin/lib/doctor-checks/README.md</files>
   <action>
-Rows 1-12 one at a time.
+Rows 1-13 one at a time.
 
 `18-work-ledger.cjs` (`id: 'work-ledger'`, `title: 'Work ledger client'`, `scope: 'global'`), `run(ctx)`:
 1. `const opts = {env: ctx.env, home: ctx.userHome}`; `client.isConfigured`, `client.discoverBinary(opts)`.
@@ -176,7 +187,7 @@ Rows 1-12 one at a time.
 3. `client.handshake({bin, ...opts})` → incompatible → error.
 4. `client.run('list', ['--type', 'batch'], {...opts, timeoutMs: Number(ctx.env.AOFORGE_WORK_LEDGER_TIMEOUT_MS) ||
    10000})` → reachability.
-5. Spool from the handshake's version JSON.
+5. Spool from the handshake's version JSON; dropped events from `client.run('doctor', [], …)` (no `--fix`).
 6. Combine into one result; never throw (a thrown error inside becomes an error result naming it).
 
 `17-user-dot-dir.cjs`: add `CORE_OWNED = { bin: ['aoforge-ledger'] }` and classify a `bin` directory whose entries
@@ -185,8 +196,8 @@ and the "only core-owned" case is `ok`). Keep every existing branch and message 
 
 README: add the `18-work-ledger` row to the 10-19 range text and a note on 17's core-owned `bin/aoforge-ledger`.
   </action>
-  <verify>TMPDIR=$SP/83-04/tmp HOME=$SP/83-04/home node --test plugins/aoforge/aoforge/bin/lib/doctor-checks/18-work-ledger.test.cjs plugins/aoforge/aoforge/bin/lib/doctor-checks/17-user-dot-dir.test.cjs plugins/aoforge/aoforge/bin/lib/doctor-cli.test.cjs plugins/aoforge/aoforge/bin/lib/doctor.test.cjs → RED per row before code, then exit 0</verify>
-  <done>Rows 1-12 pass; existing doctor and check-17 tests green; commits test/feat (83-04).</done>
+  <verify>mkdir -p $SP/83-04/tmp $SP/83-04/home && TMPDIR=$SP/83-04/tmp HOME=$SP/83-04/home node --test plugins/aoforge/aoforge/bin/lib/doctor-checks/18-work-ledger.test.cjs plugins/aoforge/aoforge/bin/lib/doctor-checks/17-user-dot-dir.test.cjs plugins/aoforge/aoforge/bin/lib/doctor-cli.test.cjs plugins/aoforge/aoforge/bin/lib/doctor.test.cjs → RED per row before code, then exit 0</verify>
+  <done>Rows 1-13 pass; existing doctor and check-17 tests green; commits test/feat (83-04).</done>
   <recovery>If doctor.test.cjs pins the number of bundled checks, update that number with a comment naming TRD 83-04. If check 17's state shape is asserted by deepEqual in existing tests, add `core: []` to those expectations rather than changing behavior.</recovery>
 </task>
 
@@ -198,7 +209,9 @@ README: add the `18-work-ledger` row to the 10-19 range text and a note on 17's 
 Write the runbook from core plan §8.1, terse, US English, commands verbatim. Sections:
 1. **Before the day**: prerequisites (core binary installed on every session's machine; `aof-tools doctor` shows
    `work-ledger` ok; Mark has approved creating the ledger repo `AOCyberAI/aoforge-ledger`, core `aoforge-ledger
-   init`, the GitHub App bot installed, `approvers` = Mark and Justin (`justind_aocyber`), Q6 answered).
+   init`, the GitHub App `aoforge-ledger` installed on the ledger repos, `approvers` = the GitHub logins
+   `mark_aocyber` and `justind_aocyber`, and `ledger.json` `humans` mapping the handles `mark` and `justin` to those
+   logins (core plan §12.2 Q3; `--on` accepts a handle or a login), Q6 answered).
 2. **Harvest**: `aof-tools ledger import --harvest`, what the three sources are (claim-style comments on open
    issues/PRs in the four repos, the hand-kept board, each session's pickup notes listed by a5), the
    `confidence: high|low` + source URL per entry.
@@ -206,7 +219,8 @@ Write the runbook from core plan §8.1, terse, US English, commands verbatim. Se
    migration-number reservations become resource-claim entries (`eden-biz:migration:0412`).
 4. **Import**: `aof-tools ledger import --from items.yaml --dry-run`, read the plan, then without `--dry-run`.
 5. **Approvals are not migrated**: list every approval that existed only as relayed text; each becomes an open wait
-   on the approver it names, Mark or Justin (`aof-tools ledger wait LG-n --on <approver> --scope "<scope>"`), so that
+   on the approver it names, Mark or Justin (`aof-tools ledger wait LG-n --on mark --scope "<scope>"` or `--on
+   justin`; the CLI forwards the handle and core maps it through `humans`), so that
    approver re-confirms it once, directly. Note that
    `wait` arrives with TRD 83-07 and core WL-09: until then, keep that list in the review file and open the waits
    when the verb exists.

@@ -52,8 +52,8 @@ Show the work ledger where people already look: a Ledger panel in the TUI, a Wor
 and a "Waiting on you" lane in `check-todos`. Every view degrades honestly: unavailable says so with the reason, and
 an outage never renders as an empty list. Machines that never set up the ledger see no change.
 
-Purpose: WLC-06 (the in-CLI views; the SessionStart injection is 83-09). Slice 4 in core terms, ordered after slice 1
-here.
+Purpose: WLC-06 (the in-CLI views; the SessionStart injection is 83-09). Slice 5 in core terms (orchestration plan
+§12.6), ordered after slice 1 here.
 Output: changes to tui, awareness and check-todos modules, one new view test file, an env line in the existing
 spawned check-todos tests.
 </objective>
@@ -180,7 +180,7 @@ the input owns a `ledger` key. Keep every existing branch byte-identical when th
 `_loadData`, add `ledger: client.readSnapshot({timeoutMs: 8000})` only when `client.isConfigured()`; a throw becomes
 `{configured: true, available: false, reason}`.
   </action>
-  <verify>TMPDIR=$SP/83-06/tmp HOME=$SP/83-06/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-views.test.cjs plugins/aoforge/aoforge/bin/lib/tui.test.cjs → RED per row before code, then exit 0 (G1, G2, EX1 unchanged)</verify>
+  <verify>mkdir -p $SP/83-06/tmp $SP/83-06/home && TMPDIR=$SP/83-06/tmp HOME=$SP/83-06/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-views.test.cjs plugins/aoforge/aoforge/bin/lib/tui.test.cjs → RED per row before code, then exit 0 (G1, G2, EX1 unchanged)</verify>
   <done>TUI rows pass; goldens and EX1 untouched; commits test/feat (83-06).</done>
 </task>
 
@@ -194,7 +194,7 @@ Rows one at a time. awareness-cli: `renderMarkdown` section per the gotchas (una
 check-todos-cli: pass the loader when configured. In `check-todos-cli.test.cjs` add `AOFORGE_WORK_LEDGER: 'off'` to
 each spawned env (one line each, with a comment naming TRD 83-06) so those tests never reach a real binary.
   </action>
-  <verify>TMPDIR=$SP/83-06/tmp HOME=$SP/83-06/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-views.test.cjs plugins/aoforge/aoforge/bin/lib/awareness-cli.test.cjs plugins/aoforge/aoforge/bin/lib/check-todos.test.cjs plugins/aoforge/aoforge/bin/lib/check-todos-cli.test.cjs → RED per row before code, then exit 0</verify>
+  <verify>mkdir -p $SP/83-06/tmp $SP/83-06/home && TMPDIR=$SP/83-06/tmp HOME=$SP/83-06/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-views.test.cjs plugins/aoforge/aoforge/bin/lib/awareness-cli.test.cjs plugins/aoforge/aoforge/bin/lib/check-todos.test.cjs plugins/aoforge/aoforge/bin/lib/check-todos-cli.test.cjs → RED per row before code, then exit 0</verify>
   <done>Rows pass; existing awareness and check-todos suites (EX1 included) green; commits test/feat (83-06).</done>
 </task>
 

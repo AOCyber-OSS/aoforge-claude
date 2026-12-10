@@ -48,8 +48,8 @@ Extend `hooks/work-ledger-hook.js` with two events: Stop drains core's spool and
 throttled to once per 15 minutes; SessionStart tells the new session, in at most 8 lines, what it owns, what is stale
 and what waits on it. Both degrade honestly and never block.
 
-Purpose: WLC-04 (Stop flush/heartbeat) and WLC-06 (SessionStart injection). Core plan §10 slice 3 groups these with
-the merge/tag hooks of 83-08.
+Purpose: WLC-04 (Stop flush/heartbeat) and WLC-06 (SessionStart injection). Core slice 4 (orchestration plan §12.6:
+spool, hooks, heartbeat injection, doctor) groups these with the merge/tag hooks of 83-08.
 Output: the two branches, a lifecycle test file, Stop and SessionStart registrations, harness RUNS entries.
 </objective>
 
@@ -116,6 +116,9 @@ block; this hook never emits `decision`.
   `readSnapshot({timeoutMs: 4000, flags: {sessionId: payload.session_id}})` → `renderSnapshotLines(snapshot, {max: 8})`
   (header `Work ledger (session a5):`, item lines, overflow `… +N more: aof-tools ledger list --mine`) → one
   additionalContext. Unavailable → `work ledger unavailable: <reason>`.
+- The Stop heartbeat renews task leases (2 h). It is not the lane heartbeat: a lane claim (30 min) stays live through
+  the background `aof-tools ledger heartbeat --every 5m --keys 'lane:*'` the claiming session starts (83-11;
+  orchestration plan §12.3). This hook never starts or stops that process.
 - Timeouts: `Number(env.AOFORGE_WORK_LEDGER_TIMEOUT_MS)` when set (tests set ~300), else flush 20 s, heartbeat 10 s,
   SessionStart 4 s. The env value wins over the hook's default so tests stay fast.
 - Both events call `writeSessionPointer` when `CLAUDE_CODE_MESSAGING_SOCKET` is set (cheap, no binary needed beyond
@@ -171,7 +174,7 @@ Rows one at a time. Add the Stop branch to `main()` following the gate order in 
 and pure; stamp written with tmp + rename; the two runs through `client.run` with their timeouts; `systemMessage`
 only for problems.
   </action>
-  <verify>TMPDIR=$SP/83-09/tmp HOME=$SP/83-09/home node --test plugins/aoforge/hooks/work-ledger-hook.lifecycle.test.js plugins/aoforge/hooks/work-ledger-hook.test.js → RED per row before code, then exit 0</verify>
+  <verify>mkdir -p $SP/83-09/tmp $SP/83-09/home && TMPDIR=$SP/83-09/tmp HOME=$SP/83-09/home node --test plugins/aoforge/hooks/work-ledger-hook.lifecycle.test.js plugins/aoforge/hooks/work-ledger-hook.test.js → RED per row before code, then exit 0</verify>
   <done>Stop rows pass; 83-08 rows still pass; commits test/feat (83-09).</done>
 </task>
 
@@ -185,7 +188,7 @@ the SessionStart block, the two RUNS entries per harness, and the CLAUDE.md `###
 `work-ledger-hook.js` updated to "PostToolUse(Bash) + Stop + SessionStart; … Stop runs flush and heartbeat at most
 every 15 minutes; SessionStart injects at most 8 lines" (still one line).
   </action>
-  <verify>TMPDIR=$SP/83-09/tmp HOME=$SP/83-09/home node --test plugins/aoforge/hooks/work-ledger-hook.lifecycle.test.js plugins/aoforge/hooks/hook-coexistence.test.js plugins/aoforge/hooks/planning-writes.audit.test.js plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs → RED per row before code, then exit 0</verify>
+  <verify>mkdir -p $SP/83-09/tmp $SP/83-09/home && TMPDIR=$SP/83-09/tmp HOME=$SP/83-09/home node --test plugins/aoforge/hooks/work-ledger-hook.lifecycle.test.js plugins/aoforge/hooks/hook-coexistence.test.js plugins/aoforge/hooks/planning-writes.audit.test.js plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs → RED per row before code, then exit 0</verify>
   <done>All 17 rows pass; harness suites green; commits test/feat (83-09).</done>
   <recovery>If the coexistence harness measures SessionStart latency and fails with the 4 s bound, confirm the world has no binary (the branch must return before any spawn when not configured).</recovery>
 </task>
