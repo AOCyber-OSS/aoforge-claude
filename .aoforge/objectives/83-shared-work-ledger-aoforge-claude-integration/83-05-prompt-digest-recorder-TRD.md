@@ -52,10 +52,12 @@ must_haves:
 <objective>
 Find out which turns reach UserPromptSubmit without a human typing them, then record digests of human-typed prompts
 out of tree, so that `ledger approve --channel session-direct` (83-07) can attach supporting evidence. Prompt text is
-never stored. Under D-WL-2 (Mark, 2026-12-10), the evidence never makes an approval verified: only Mark's own
-`/approve` comment does, through the core reducer.
+never stored. Under D-WL-2 (Mark, 2026-12-10), the evidence never makes an approval verified: only an approver's
+own `/approve` comment does (Mark or Justin, the 12-10 approver list), through the core reducer. 83-12 reuses
+`findApproval` to attach the same evidence to a lane claim's operator confirmation.
 
-Purpose: WLC-05, slice 2. Core rule (plan §3.4): approvals are recorded at the channel that received them and never
+Purpose: WLC-05, slice 3 (waits and approvals; slice 2 before the orchestration plan renumbered the
+slices). Core rule (plan §3.4): approvals are recorded at the channel that received them and never
 inferred; a relayed approval becomes a wait. Claude Code's docs say UserPromptSubmit also fires for cross-session
 messages, background subagent reports and scheduled tasks, so the research decides only how the evidence is
 labeled (Decision 7, revised for D-WL-2).

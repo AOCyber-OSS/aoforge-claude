@@ -2,8 +2,8 @@
 objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "07"
 type: tdd
-wave: 5
-depends_on: ["83-03", "83-05"]
+wave: 6
+depends_on: ["83-03", "83-05", "83-12"]
 files_modified:
   - plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-cli.slice2.test.cjs
@@ -15,7 +15,7 @@ requirements: [WLC-02, WLC-05]
 must_haves:
   truths:
     - "`aof-tools ledger wait|resolve|heartbeat|flush` pass through to core with core's exit codes and rendered results"
-    - "The client never passes `--verified` (D-WL-2, Mark 2026-12-10: only Mark posting as himself is verified, set by the core reducer). `ledger approve --channel session-direct --quote \"<text>\"` records UNVERIFIED with `--evidence prompt-digest:<sha>@<at>` when a prompt in THIS session within 24 h contains the quote as whole sentence(s), else `prompt-digest:none`, then opens `wait --on mark --scope <scope>` asking Mark to `/approve` on the ledger issue and prints that link"
+    - "The client never passes `--verified` (D-WL-2, widened 2026-12-10: only an approver, Mark or Justin, posting as themselves is verified, set by the core reducer). `ledger approve --channel session-direct --quote \"<text>\"` records UNVERIFIED with `--evidence prompt-digest:<sha>@<at>` when a prompt in THIS session within 24 h contains the quote as whole sentence(s), else `prompt-digest:none`, then opens `wait --on <approver> --scope <scope>` (the `--approver` value) asking that approver to `/approve` on the ledger issue and prints that link"
     - "`ledger approve --channel relay` exits 3 (relay-refused) before reaching core and prints the `ledger wait … --on <approver>` alternative"
     - "`ledger preflight --repo R --pr N [--json]` returns the ledger items linked to that PR, their verified and unverified approvals for `merge R#N`, and the 48 h window of repo items that reached merged or later; an unreachable ledger is reported as unavailable, never as 'no approvals'"
     - "Every mutating verb's refusal from core (not-owner, already-owned) is rendered with the owner and nothing else is sent"
@@ -43,8 +43,9 @@ Add the remaining WLC-02 verbs: `wait`, `resolve`, `heartbeat` and `flush` as pa
 session-direct verification against the 83-05 digests (relay refused before core), and `preflight`, a read-only
 answer for a merge gate: the ledger items for a PR, their approvals and the recent same-repo merge window.
 
-Purpose: WLC-02 (later verbs) and WLC-05 (verification half). Slice 2 (waits and approvals) needs core WL-09; the
-heartbeat/flush passthroughs need core WL-05/WL-10.
+Purpose: WLC-02 (later verbs) and WLC-05 (verification half). Slice 3 (waits and approvals; slice 2 before the
+orchestration plan renumbered the slices) needs core WL-09; the heartbeat/flush passthroughs need core WL-05/WL-10.
+This TRD runs after 83-12 because both edit `work-ledger-cli.cjs`, help, flag-spec and PROBES.
 Output: verb additions in `work-ledger-cli.cjs`, help/flag-spec/probe entries, a new spawned test file.
 </objective>
 
@@ -57,6 +58,7 @@ Output: verb additions in `work-ledger-cli.cjs`, help/flag-spec/probe entries, a
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 4, 6, 7)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-03-SUMMARY.md (VERBS shape, cmdLedgerRoute)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-05-SUMMARY.md (findApproval API, verdict)
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-12-SUMMARY.md (VERBS after 83-11/83-12; the claim pre-step and buildOperatorEvidence, the same shape as the approve pre-step)
 @plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
 @plugins/aoforge/aoforge/bin/lib/work-ledger-cli.test.cjs (spawned-test helpers to reuse)
 Core plan §3.3 (wait), §3.4 (approval rules), §5.2 (wait/resolve/approve/heartbeat/flush flags), §7 (merge preflight).
@@ -84,7 +86,8 @@ place this client adds a flag core receives (`--evidence`, from the digest looku
 
 <anti_patterns>
 - Accepting `--verified` or `--evidence` from the user for session-direct (the client derives them).
-- Passing `--verified` on any channel. Only core's reducer sets verified, for Mark's own `/approve` comment (D-WL-2).
+- Passing `--verified` on any channel. Only core's reducer sets verified, for an approver's own `/approve` comment
+  (Mark or Justin; D-WL-2).
 - Sending `--channel relay` to core, or treating any unknown channel as relay (unknown → exit 1 usage).
 - Preflight computing subsystem overlap from file paths (the ledger has no paths; that is the caller's job) or
   treating a failed list as an empty window.
@@ -113,7 +116,8 @@ place this client adds a flag core receives (`--evidence`, from the digest looku
 - approve, session-direct: requires `--quote` (else exit 1 usage). `findApproval({sessionId, quote})`: matched →
   forward `--channel session-direct --evidence prompt-digest:<sha>@<at>`; not matched → forward
   `--channel session-direct --evidence prompt-digest:none`. Never `--verified` (D-WL-2). Then call core
-  `wait <LG-n> --on mark --scope <scope>`, and print `recorded UNVERIFIED (verified only by Mark's own /approve):
+  `wait <LG-n> --on <approver> --scope <scope>` (the `--approver` value), and print `recorded UNVERIFIED (verified
+  only by the approver's own /approve):
   <reason or evidence>` plus the wait id and the ledger issue link, after core's result (reasons from 83-05: no-session-id, no-recorded-prompt, not-whole-sentence,
   harness-cannot-distinguish). The quote text is never forwarded or stored.
 - approve, relay: exit 3, stdout `refused: relayed approvals are not recorded (relay-refused). Open a wait instead:
@@ -146,7 +150,8 @@ place this client adds a flag core receives (`--evidence`, from the digest looku
    `ledger approve LG-212 --approver mark --scope "merge AOCyberAI/aodex#1626" --channel session-direct --quote
    "yes, merge 1626" --session-id A5` → core approve argv contains `--evidence prompt-digest:<sha>@<at>`, never
    `--verified` and never the quote; then a core `wait LG-212 --on mark --scope "merge AOCyberAI/aodex#1626"` call;
-   stdout says UNVERIFIED and gives the wait id; exit 0.
+   stdout says UNVERIFIED and gives the wait id; exit 0. With `--approver justind_aocyber` the wait call is
+   `--on justind_aocyber`.
 5. approve session-direct, digest recorded only for B7 → forwarded without `--verified`, evidence
    `prompt-digest:none`, stdout ends `recorded UNVERIFIED: no-recorded-prompt`.
 6. approve with a partial-clause quote → unverified, reason `not-whole-sentence`.
@@ -167,7 +172,8 @@ place this client adds a flag core receives (`--evidence`, from the digest looku
 Units:
 15. `buildPreflight`: PR URL matching ignores case and a trailing slash; scope matching accepts both forms; an item in
     the window without `state_since` → window unavailable with the reason.
-16. help: `aof-tools ledger --help` lists all 14 verbs; flag-guard and flag-spec suites green with the new entries.
+16. help: `aof-tools ledger --help` lists every verb in VERBS (8 from 83-03, 6 from 83-11, 4 from 83-12 and these 6:
+    24); flag-guard and flag-spec suites green with the new entries.
 
 <tasks>
 
@@ -216,7 +222,7 @@ exitCode 0 when available.
 
 <success_criteria>
 - Success criterion 4 (revised for D-WL-2): the client never sets verified. A session-direct approval is recorded
-  unverified, with digest evidence and a wait on Mark. A relayed approval is refused and turned into a wait
+  unverified, with digest evidence and a wait on the approver (Mark or Justin). A relayed approval is refused and turned into a wait
   suggestion.
 - A merge gate can call `aof-tools ledger preflight --repo R --pr N --json` and tell "no approval" from "ledger down".
 </success_criteria>

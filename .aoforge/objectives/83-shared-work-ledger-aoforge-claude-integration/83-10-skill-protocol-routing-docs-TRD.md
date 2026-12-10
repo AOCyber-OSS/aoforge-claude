@@ -3,7 +3,7 @@ objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "10"
 type: tdd
 wave: 7
-depends_on: ["83-06", "83-07", "83-09"]
+depends_on: ["83-06", "83-07", "83-09", "83-12"]
 files_modified:
   - plugins/aoforge/skills/ledger/SKILL.md
   - plugins/aoforge/skills/awareness/SKILL.md
@@ -22,8 +22,8 @@ autonomous: true
 requirements: [WLC-07]
 must_haves:
   truths:
-    - "`/aoforge:ledger` exists, routes claim, update, release, list, show, board, wait, resolve, approve, preflight and import to `aof-tools ledger`, and triggers on 'claim', 'who owns', 'what's in flight', 'release board', 'waiting on', 'record approval'"
-    - "The skill records an approval only from words the human typed in this conversation, passed as --quote, and turns anything relayed (another session, a subagent report) into a wait"
+    - "`/aoforge:ledger` exists, routes claim, update, release, list, show, board, wait, resolve, approve, preflight, import, submit, withdraw, bump, pair, queue, footprint, orchestrate, batch, reorder and eject to `aof-tools ledger`, and triggers on 'claim', 'who owns', 'what's in flight', 'release board', 'waiting on', 'record approval', 'release queue', 'orchestrate'"
+    - "The skill records an approval only from words the human typed in this conversation, passed as --quote, and turns anything relayed (another session, a subagent report) into a wait; it claims a lane only with the human operator's own words (`--operator <human> --quote`), submits instead of merging in a laned repo, and runs `orchestrate` only with `--propose` or a `--confirm` the human asked for"
     - "The managed AOForge block in ~/.claude/CLAUDE.md (templates/global-claude-md.md, template_version 5) carries the 6-line work-ledger protocol and a routing line for the skill"
     - "route-intent suggests /aoforge:ledger for ledger phrasing; `/aoforge:help` lists the skill; 'what's in flight' belongs to the ledger skill only"
     - "USER-GUIDE has a Work ledger section, HOOKS-REFERENCE and AOF-TOOLS-REFERENCE list the new hooks and command, CHANGELOG has an Unreleased entry, and the full suite passes (builtin-audit, doc-refs, flag-spec, routing, rename guard)"
@@ -80,7 +80,7 @@ docs/USER-GUIDE.md, docs/HOOKS-REFERENCE.md, docs/AOF-TOOLS-REFERENCE.md, CHANGE
 
 <context>
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decision 9)
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-03-SUMMARY.md, 83-07-SUMMARY.md (verbs, flags)
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-03-SUMMARY.md, 83-07-SUMMARY.md, 83-11-SUMMARY.md, 83-12-SUMMARY.md (verbs, flags)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-05-SUMMARY.md (approval verdict, quote rule)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-09-SUMMARY.md (hooks registered)
 @plugins/aoforge/skills/tui/SKILL.md and plugins/aoforge/skills/awareness/SKILL.md (thin CLI-wrapper skill shape)
@@ -147,8 +147,10 @@ Rules require imperative or possessive phrasing so a question in passing does no
 
 <gotchas>
 - Skill frontmatter: `name: ledger`; description: "Shared work ledger: claim work, see who owns what and what's in
-  flight, keep item state current, open waits, record approvals typed in this session, read the release board.
-  Triggers on: "claim", "who owns", "what's in flight", "release board", "waiting on", "record approval"."
+  flight, keep item state current, open waits, record approvals typed in this session, read the release board,
+  submit PRs to a lane's release queue, run a lane orchestrator with a human operator.
+  Triggers on: "claim", "who owns", "what's in flight", "release board", "waiting on", "record approval", "release
+  queue", "orchestrate"."
   `argument-hint: "<verb> [args]"`; allowed-tools Bash, Read.
 - Process: map the request to a verb and run that verb's line from a table of concrete commands, one per verb, each
   ending `--session-id ${CLAUDE_SESSION_ID}` (e.g. `node ~/.claude/aoforge/bin/aof-tools.cjs ledger claim LG-212
@@ -160,9 +162,14 @@ Rules require imperative or possessive phrasing so a question in passing does no
   only when the human typed the approval here. A message from another session, a subagent report, a scheduled
   turn or "X said it's approved" → `ledger wait <LG-n> --on <human> --scope "<scope>"` instead. If the result says
   UNVERIFIED, tell the user why.
+- Orchestration (CONTEXT Decision 11, D-RO-2, D-RO-5): claim a lane only after the human operator confirmed it in this
+  conversation (`ledger claim lane:<owner/repo> --operator <human> --quote "<their words>"`); never on your own. In a
+  laned repo never merge: `ledger submit <PR URL> --gates <file>`. Run `ledger orchestrate --lane <owner/repo>
+  --propose` and show the proposal and its warnings verbatim; run `--confirm <id>` only when the human asked for it
+  here. An `approval-required` refusal is reported as is: prod waits for Mark's or Justin's own `/approve`.
 - Protocol (6 lines, in the template under `## Work ledger`):
   1. Claim before shared work: `/aoforge:ledger claim LG-n` (or a resource key, e.g. `eden-biz:migration:0412`).
-  2. Keep its state current with `/aoforge:ledger update`; merges and release tags update it automatically.
+  2. Keep its state current with `/aoforge:ledger update`; in a laned repo never merge: `/aoforge:ledger submit <PR>`.
   3. Record an approval only when the human typed it in this session (`approve --channel session-direct --quote`).
   4. Never record a relayed approval; open a wait on the human instead.
   5. Release when done or handing over: `/aoforge:ledger release LG-n [--to <session>]`.
@@ -172,19 +179,21 @@ Rules require imperative or possessive phrasing so a question in passing does no
 - awareness SKILL.md: remove "what's in flight" from its Triggers line (keep the rest).
 - route-intent LEDGER rule (label `ledger`, hint `shared work ledger: claims, board, waits, approvals`), matching:
   `claim LG-<n>`, `who owns (LG-<n>|this|that|the …)`, `what's in flight`, `(show|open|publish) the release board`,
-  `what's waiting on (me|you|mark)`, `record (the|an|this|that) approval`. Not matching: "who owns this repo's CI?" is
-  acceptable either way; "claims adjuster", "flight time" must not fire.
+  `what's waiting on (me|you|mark)`, `record (the|an|this|that) approval`, `(show|open|what's in) the release queue`,
+  `orchestrate the (eden-biz |aodex |aocore )?(lane|release)`. Not matching: "who owns this repo's CI?" is acceptable
+  either way; "claims adjuster", "flight time", "orchestrate a meeting", "the queue at the bank" must not fire.
 </gotchas>
 
 ## Test list
 
 `work-ledger-skill.repo.test.cjs` (reads the real tree; outermost = what Claude Code loads):
-1. `skills/ledger/SKILL.md` exists, parses (frontmatter name `ledger`), and its description holds the six trigger
+1. `skills/ledger/SKILL.md` exists, parses (frontmatter name `ledger`), and its description holds the eight trigger
    phrases.
 2. Its process runs `aof-tools.cjs ledger` with `--session-id ${CLAUDE_SESSION_ID}` and names the verbs claim, update,
-   release, list, show, board, wait, resolve, approve, preflight, import.
+   release, list, show, board, wait, resolve, approve, preflight, import, submit, withdraw, bump, pair, queue,
+   footprint, orchestrate, batch, reorder, eject.
 3. It says approvals come only from the human's words in this conversation and that relayed ones become `ledger wait
-   … --on`.
+   … --on`; it says a lane claim carries `--operator` and `--quote`, and that a laned repo is submitted to, not merged.
 4. No other skill's Triggers line contains "what's in flight".
 5. `templates/global-claude-md.md`: `template_version: "5"`, a routing line naming `/aoforge:ledger`, and a `## Work
    ledger` section with exactly 6 bullet lines.
@@ -194,8 +203,9 @@ Rules require imperative or possessive phrasing so a question in passing does no
 
 `route-intent.test.js` additions:
 8. `claim LG-212 for me`, `who owns LG-212?`, `what's in flight right now`, `publish the release board`, `what's
-   waiting on me`, `record the approval` → match `ledger`.
-9. `the claims adjuster called`, `flight time to Denver`, `who owns a dog` → no `ledger` match; existing rows
+   waiting on me`, `record the approval`, `show the release queue`, `orchestrate the eden-biz lane` → match `ledger`.
+9. `the claims adjuster called`, `flight time to Denver`, `who owns a dog`, `orchestrate a meeting`, `the queue at the
+   bank` → no `ledger` match; existing rows
    unchanged.
 
 <tasks>
@@ -231,15 +241,18 @@ with the 6 bullets after the routing list and before the closing sentence. help.
 <!-- TDD-EXCEPTION: documentation and generated site data; covered by the repo doc gates -->
 1. USER-GUIDE: a "Work ledger" section: what it is (core AOForge capability, aoforge-claude is a client), install
    (the doctor check names the command), the verbs with one example each, exit codes, approvals (session-direct with
-   --quote; relayed → wait), automatic updates (merge, tag, Stop heartbeat/flush, SessionStart summary), the views,
+   --quote; relayed → wait), release orchestration (lanes need a human operator; submit, queue, footprint;
+   `orchestrate --propose` and its warnings; prod waits for Mark's or Justin's `/approve`), automatic updates (merge,
+   tag, Stop heartbeat/flush, SessionStart summary), the views,
    `AOFORGE_SESSION_NAME`, `AOFORGE_WORK_LEDGER=off`, `AOFORGE_LEDGER_BIN`, and a link to
    docs/work-ledger-migration.md.
 2. HOOKS-REFERENCE: `work-ledger-hook.js` (PostToolUse Bash, Stop, SessionStart) and `work-ledger-prompt.js`
    (UserPromptSubmit), with what each writes (out of tree only) and the escape hatches.
-3. AOF-TOOLS-REFERENCE: the `ledger` command and its 14 verbs.
+3. AOF-TOOLS-REFERENCE: the `ledger` command and its 24 verbs.
 4. CHANGELOG `## [Unreleased]`: Added: work ledger client (objective 83).
 4a. CLAUDE.md: one Core Tool family line, "**Work ledger** (objective 83) — `ledger new|claim|update|release|list|
-   show|board|import|wait|resolve|approve|heartbeat|flush|preflight`, a thin client of core `aoforge-ledger`
+   show|board|import|wait|resolve|approve|heartbeat|flush|preflight`, plus release orchestration
+   `submit|withdraw|bump|pair|queue|footprint|orchestrate|batch|reorder|eject`, a thin client of core `aoforge-ledger`
    (`lib/work-ledger-client.cjs`); never re-implements the contract", and the skill count in the layout block
    (32 → 33). Keep it short: context-budget.repo.test caps CLAUDE.md; dispatch-completeness and doc-refs scan it.
 5. `npm run docs:data` to regenerate site/data/aoforge.json.

@@ -53,9 +53,10 @@ CLI through the seam, render (or print raw JSON) and exit with core's code. Regi
 add the real-binary e2e for the claim race.
 
 Purpose: WLC-02 for the slice-1 verbs, WLC-01's rendering wired to a command, WLC-08's `import --harvest`
-passthrough. With this TRD and 83-04, slice 1 ("claims plus batch states replace the hand-kept board") can ship as
-soon as core WL-04/WL-06/WL-07 have a binary. `wait`, `resolve`, `approve`, `heartbeat`, `flush` and `preflight` are
-83-07 (later slices, LOCKED order).
+passthrough. With this TRD, 83-04 and 83-11 (the slice-1 orchestration verbs, core WL-15 to WL-18, added to slice 1
+by the orchestration plan), slice 1 ("claims plus batch states replace the hand-kept board") can ship as soon as
+core's slice-1 binary exists. `wait`, `resolve`, `approve`, `heartbeat`, `flush` and `preflight` are 83-07 (later
+slices, LOCKED order); 83-11 extends the `claim` row below with `--operator` and `--touches`.
 Output: the dispatcher case, `work-ledger-cli.cjs`, help/flag-spec/probe entries, CLI and e2e tests.
 </objective>
 
@@ -123,7 +124,7 @@ PROBES label = `command subcommand`, value = the shortest realistic argv without
 <anti_patterns>
 - `process.exit(code)` right after `stdout.write` (truncates piped output): set `process.exitCode` and return.
 - Passing an unlisted flag through to core "because core validates": the flag guard must reject it first.
-- Exposing slice-2 verbs here (wait/resolve/approve/heartbeat/flush/preflight): 83-07.
+- Exposing later verbs here (wait/resolve/approve/heartbeat/flush/preflight: 83-07; orchestration verbs: 83-11, 83-12).
 - Using `error()` from helpers for exit 3/4 (it exits 1): render, set the code, return.
 </anti_patterns>
 

@@ -197,7 +197,8 @@ README: add the `18-work-ledger` row to the 10-19 range text and a note on 17's 
 <!-- TDD-EXCEPTION: documentation-only task (runbook prose); no executable behavior -->
 Write the runbook from core plan §8.1, terse, US English, commands verbatim. Sections:
 1. **Before the day**: prerequisites (core binary installed on every session's machine; `aof-tools doctor` shows
-   `work-ledger` ok; Mark has approved creating the ledger repo, core `aoforge-ledger init`, Q3/Q6 answered).
+   `work-ledger` ok; Mark has approved creating the ledger repo `AOCyberAI/aoforge-ledger`, core `aoforge-ledger
+   init`, the GitHub App bot installed, `approvers` = Mark and Justin (`justind_aocyber`), Q6 answered).
 2. **Harvest**: `aof-tools ledger import --harvest`, what the three sources are (claim-style comments on open
    issues/PRs in the four repos, the hand-kept board, each session's pickup notes listed by a5), the
    `confidence: high|low` + source URL per entry.
@@ -205,7 +206,8 @@ Write the runbook from core plan §8.1, terse, US English, commands verbatim. Se
    migration-number reservations become resource-claim entries (`eden-biz:migration:0412`).
 4. **Import**: `aof-tools ledger import --from items.yaml --dry-run`, read the plan, then without `--dry-run`.
 5. **Approvals are not migrated**: list every approval that existed only as relayed text; each becomes an open wait
-   on Mark (`aof-tools ledger wait LG-n --on mark --scope "<scope>"`), so he re-confirms it once, directly. Note that
+   on the approver it names, Mark or Justin (`aof-tools ledger wait LG-n --on <approver> --scope "<scope>"`), so that
+   approver re-confirms it once, directly. Note that
    `wait` arrives with TRD 83-07 and core WL-09: until then, keep that list in the review file and open the waits
    when the verb exists.
 6. **Verify**: `aof-tools ledger board`, then `aof-tools ledger board --publish`; two sessions race one claim and

@@ -167,17 +167,19 @@ Detail: `.aoforge/milestones/v1.6-ROADMAP.md`.
 
 ### Objective 83: Shared work ledger: aoforge-claude integration
 
-**Goal:** aoforge-claude becomes a client of the AOForge core work ledger (AOCyberAI/aoforge `docs/plan/WORK-LEDGER-PLAN.md`), so Claude Code sessions claim, update, wait on and release shared items (task, batch, release, test-run, wait) through `aof-tools ledger`, which calls the core `aoforge-ledger` CLI rather than re-implementing the contract. The plan covers: hooks that update the ledger on merge and tag and record approval evidence from human-typed prompts; read views (tui panel, awareness section, check-todos lane, the published board); the `aoforge:ledger` skill and the CLAUDE.md protocol block; and a doctor check that the binary and contract versions are compatible. Slice 1 (claims plus batch states replace the hand-kept board) ships first.
-**Requirements**: WLC-01..WLC-08 (in 83-CONTEXT.md)
-**Depends on:** core work ledger WL-04/WL-06/WL-07 (slice 1 binary); objective 82
+**Goal:** aoforge-claude becomes a client of the AOForge core work ledger (AOCyberAI/aoforge `docs/plan/WORK-LEDGER-PLAN.md`), so Claude Code sessions claim, update, wait on and release shared items (task, batch, release, test-run, wait) through `aof-tools ledger`, which calls the core `aoforge-ledger` CLI rather than re-implementing the contract. The plan covers: hooks that update the ledger on merge and tag and record approval evidence from human-typed prompts; read views (tui panel, awareness section, check-todos lane, the published board); the `aoforge:ledger` skill and the CLAUDE.md protocol block; and a doctor check that the binary and contract versions are compatible. Slice 1 (claims plus batch states replace the hand-kept board) ships first. Release orchestration (core `docs/plan/RELEASE-ORCHESTRATION-PLAN.md`, Mark 2026-12-10) adds thin wrappers for the lane orchestrator: lane claims with a human operator, queue requests and reads (slice 1), `orchestrate --propose` and its decisions (slice 2).
+**Requirements**: WLC-01..WLC-10 (in 83-CONTEXT.md)
+**Depends on:** core work ledger WL-04/WL-06/WL-07/WL-08 and WL-15..WL-18 (slice 1 binary), WL-19..WL-22 (slice 2); objective 82
 **Success Criteria** (what must be TRUE):
   1. `aof-tools ledger claim|update|release|list|show|board` run `aoforge ledger --json` and render the result. When two sessions claim the same item, exactly one wins (shown end to end against the core fake GitHub), and the loser is told the owner.
   2. Without the binary, or with an incompatible contract version, every `ledger` verb fails with a clear install or upgrade message, and `doctor` reports the problem. Hooks never fail or block in that case.
   3. A successful `gh pr merge` and a pushed release tag each spool a ledger update through `aoforge ledger hook …` without blocking the tool call. The Stop hook flushes the spool and renews leases at most once every 15 minutes.
-  4. The client never sets `verified`; only Mark's own `/approve` comment does, through the core reducer (D-WL-2). `ledger approve --channel session-direct` records the approval as unverified, attaching a prompt-digest as supporting evidence, and opens a wait asking Mark to `/approve`. A relayed approval is refused and turned into a wait. Every session posts as the AOForge bot, never as Mark.
+  4. The client never sets `verified`; only an approver's own `/approve` comment does (Mark or Justin), through the core reducer (D-WL-2). `ledger approve --channel session-direct` records the approval as unverified, attaching a prompt-digest as supporting evidence, and opens a wait asking that approver to `/approve`. A relayed approval is refused and turned into a wait. Every session posts as the AOForge bot, never as Mark.
   5. The tui shows a ledger panel, `awareness show` shows a ledger section, check-todos has a "waiting on you" lane, and SessionStart injects at most 8 lines (your claims, stale claims, waits on you). All of them still render, labeled degraded, when the ledger is unreachable, and an outage never renders as an empty list.
   6. The `aoforge:ledger` skill and the CLAUDE.md protocol block exist and are routed. The full suite passes.
-**TRDs**: 10 plans (7 waves; slice 1 = 83-01..83-04, then the slice gate; every TRD tests against a fake `aoforge-ledger` until core ships)
+  7. A lane claim without `--operator` is refused with the exact command to run once the human confirms; a lane held by another session names holder and operator; `submit`, `queue` and `footprint` print core's request, queue and footprint; stale items show under "Claimable now" with the takeover command; overlaps print at claim time; an overdue CI run never reads as passed.
+  8. `orchestrate --propose` prints every batch and every warning core sent (more than 5 PRs; security, UX, user risk) and nothing acts until `--confirm`; a non-orchestrator's orchestrate, batch, reorder or eject is refused naming the lane holder; a prod promotion without a verified `/approve` from Mark or Justin is refused, nothing is promoted, and the warnings sit next to the ask.
+**TRDs**: 12 plans (7 waves; slice 1 = 83-01..83-04 and 83-11, slice 2 = 83-12; every TRD tests against a fake `aoforge-ledger` until core ships)
 
 TRDs:
 - [ ] 83-01-work-ledger-fixtures-TRD.md — (W1) fake `aoforge-ledger` script + hand-built response/payload builders, sandbox env, real-binary e2e gate
@@ -186,7 +188,9 @@ TRDs:
 - [ ] 83-04-doctor-check-and-cutover-runbook-TRD.md — (W3) doctor check 18-work-ledger, check 17 keeps `~/.aoforge/bin/aoforge-ledger`, docs/work-ledger-migration.md
 - [ ] 83-05-prompt-digest-recorder-TRD.md — (W4) UserPromptSubmit source research, prompt-digest store (no prompt text), recorder hook
 - [ ] 83-06-read-views-tui-awareness-check-todos-TRD.md — (W4) tui Ledger panel, awareness Work ledger section, check-todos Waiting on you lane, honest degraded states
-- [ ] 83-07-waits-approvals-preflight-verbs-TRD.md — (W5) `wait|resolve|heartbeat|flush` passthroughs, session-direct `approve` verification (relay refused), `preflight`
+- [ ] 83-07-waits-approvals-preflight-verbs-TRD.md — (W6) `wait|resolve|heartbeat|flush` passthroughs, session-direct `approve` verification (relay refused), `preflight`
 - [ ] 83-08-merge-and-tag-hooks-TRD.md — (W5) PostToolUse(Bash) merge and release-tag triggers via `aoforge-ledger hook …`, never blocking
 - [ ] 83-09-stop-and-session-start-hooks-TRD.md — (W6) Stop flush + heartbeat (15-minute throttle), SessionStart ≤ 8-line summary
 - [ ] 83-10-skill-protocol-routing-docs-TRD.md — (W7) `/aoforge:ledger` skill, CLAUDE.md protocol block (template v5), route-intent, help, docs, full suite
+- [ ] 83-11-lane-claims-and-queue-requests-TRD.md — (W4) orchestration slice 1: `claim lane:<repo> --operator`, `--touches`, `submit|withdraw|bump|pair`, `queue`, `footprint`; Claimable now, overlaps, CI overdue
+- [ ] 83-12-orchestrate-propose-and-prod-refusal-TRD.md — (W5) orchestration slice 2: `orchestrate --propose|--confirm`, `batch|reorder|eject`, proposal warnings, prod-promotion refusal, operator-confirmation evidence
