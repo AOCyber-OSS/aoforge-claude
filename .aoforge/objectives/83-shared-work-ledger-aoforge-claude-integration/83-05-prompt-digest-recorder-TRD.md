@@ -51,13 +51,14 @@ must_haves:
 
 <objective>
 Find out which turns reach UserPromptSubmit without a human typing them, then record digests of human-typed prompts
-out of tree so `ledger approve --channel session-direct` (83-07) can prove a human typed the approval in this
-session. Prompt text is never stored.
+out of tree, so that `ledger approve --channel session-direct` (83-07) can attach supporting evidence. Prompt text is
+never stored. Under D-WL-2 (Mark, 2026-12-10), the evidence never makes an approval verified: only Mark's own
+`/approve` comment does, through the core reducer.
 
 Purpose: WLC-05, slice 2. Core rule (plan §3.4): approvals are recorded at the channel that received them and never
 inferred; a relayed approval becomes a wait. Claude Code's docs say UserPromptSubmit also fires for cross-session
-messages, background subagent reports and scheduled tasks, so the hook must tell them apart or approvals are
-unverified (Decision 7).
+messages, background subagent reports and scheduled tasks, so the research decides only how the evidence is
+labeled (Decision 7, revised for D-WL-2).
 Output: research note, `work-ledger-prompts.cjs` + tests, the hook + tests, its registration and harness entries.
 </objective>
 

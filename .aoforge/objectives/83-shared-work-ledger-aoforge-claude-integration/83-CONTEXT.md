@@ -14,12 +14,24 @@ the contract, storage, reducer or state machines in Node.
 Mark, 2026-12-10: "This should be an aoforge implementation not claude", and "it should work with aoforge
 claude".
 
+## Mark's decisions, 2026-12-10 (recorded first-hand in a5's session; core plan §12.1)
+
+- **D-WL-1.** aoforge-claude calls the Go `aoforge-ledger` binary, and `aof-tools ledger` stays a thin wrapper.
+  No native client.
+- **D-WL-2.** Sessions post as an AOForge bot account. Only Mark posting as himself counts as a verified approval;
+  anything else is recorded as unverified.
+- **D-WL-3.** The cut-over follows slice 1: import the in-flight items, then freeze the hand-kept board.
+
+These override any older text below or in the TRDs. Decision 7 and TRDs 83-05 and 83-07 are updated to match.
+
 ## Decisions (LOCKED; implement exactly)
 
 1. **Thin client.** `aof-tools ledger <verb>` runs the core CLI, `aoforge-ledger … --json`, through one seam
    module, `lib/work-ledger-client.cjs`. Its spawn runner can be swapped in tests, in the same pattern as
-   gh-client's `_setRunGh`. The client renders the JSON and adds nothing else. This depends on Q1 in the core
-   plan; if Mark picks the native-client fallback, this decision is reopened and does not quietly drift.
+   gh-client's `_setRunGh`. The client renders the JSON and adds nothing else. Mark settled this with D-WL-1.
+   - The client sets `AOFORGE_HARNESS=claude` and passes the bot token through as `AOFORGE_LEDGER_TOKEN`. It
+     never passes Mark's `gh` token.
+   - Core's `human-token-in-session` refusal (exit 3) is rendered with an instruction to configure the bot token.
 2. **Name.** The module and docs say "work ledger". `planning-ledger.cjs` (the verb-write ledger) already exists
    and is unrelated. Do not touch it or reuse its name. The CLI verb is `ledger`.
 3. **Binary discovery and version handshake.**
@@ -49,18 +61,20 @@ claude".
      not found on disk on 2026-12-10. The objective provides `aof-tools ledger preflight --repo R --pr N
      --json`, which returns the same-subsystem window and the recorded approvals for that PR, for that hook or
      anything else to call. Do not edit files outside the repo.
-7. **Approval evidence, session-direct.**
-   - A **UserPromptSubmit** hook (new registration) records `{session_id, at, sha256(normalized prompt)}` for
-     each human-typed prompt. It writes to `~/.claude/aoforge/state/work-ledger/prompts/<session>.jsonl`, never
-     the prompt text, and keeps a rolling 24 h window.
-   - `aof-tools ledger approve … --channel session-direct --quote "<exact approval text>"` finds a recorded
-     digest in the current session whose normalized prompt contains the quote, then passes the core
-     `--evidence prompt-digest:<sha>@<at>` with `--verified`.
-   - With no match it still records, but with `verified: false`, and says so.
-   - `--channel relay` is refused before reaching core.
-   - The planner must confirm (research task, or the first test) that cross-session messages and subagent turns
-     do NOT arrive as UserPromptSubmit. If they do, the hook must tell them apart, or the approval is
-     `verified: false`.
+7. **Approval evidence (revised for D-WL-2).** The client **never passes `--verified`**. Only core's reducer
+   sets `verified`, and only for a `/approve` comment that Mark posted from his own GitHub login.
+   - **Supporting evidence.** A **UserPromptSubmit** hook (new registration) records `{session_id, at,
+     sha256(normalized prompt)}` for each prompt. It writes to
+     `~/.claude/aoforge/state/work-ledger/prompts/<session>.jsonl`, never the prompt text, and keeps a rolling
+     24 h window.
+   - **session-direct.** `aof-tools ledger approve … --channel session-direct --quote "<text>"` attaches
+     `--evidence prompt-digest:<sha>@<at>` when a digest matches, or `prompt-digest:none` when none does. It is
+     always recorded **unverified**.
+   - **Follow-up wait.** The client then opens `wait --on mark --scope <scope>`, asking Mark to post `/approve`
+     on the ledger issue, and prints that link.
+   - **No relay.** `--channel relay` is refused before reaching core.
+   - **Hook coverage research (83-05).** It still records which turns reach UserPromptSubmit, but only to label
+     the evidence. The finding cannot make an approval verified.
 8. **Views degrade honestly.**
    - **tui:** a fourth panel, "Ledger". `tui.cjs` render stays pure, and the data comes in through opts.
    - **awareness show:** a "Work ledger" section.
@@ -140,10 +154,10 @@ claude".
 
 ## Open questions (for Mark; do not block planning)
 
-These carry over from core plan §12:
-- **Q1.** Binary client or native client.
-- **Q2.** A bot identity for sessions.
-- **Q3.** Ledger repo name and approvers.
-- **Q4.** Lease length.
-- **Q5.** Who records promotions.
-- **Q6.** Migration day.
+Q1, Q2 and the migration timing are decided (D-WL-1 to D-WL-3 above). These remain open, and the defaults stand
+until Mark decides (core plan §12.2):
+- **Q3.** Repo name, and whether the bot is a GitHub App or a machine user. The default is
+  `AOCyberAI/aoforge-ledger`, private, `approvers: [mark]`.
+- **Q4.** Lease length. The default is 24 h, with a heartbeat every 15 minutes.
+- **Q5.** Who records promotions. The default is that b7 records them by hand.
+- **Q6.** Cut-over enforcement. The default is that a5 enforces "no ledger item, no coordination".

@@ -15,7 +15,7 @@ requirements: [WLC-02, WLC-05]
 must_haves:
   truths:
     - "`aof-tools ledger wait|resolve|heartbeat|flush` pass through to core with core's exit codes and rendered results"
-    - "`ledger approve --channel session-direct --quote \"<text>\"` passes `--evidence prompt-digest:<sha>@<at> --verified` only when a prompt typed in THIS session within 24 h contains the quote as whole sentence(s); otherwise it records unverified and says why"
+    - "The client never passes `--verified` (D-WL-2, Mark 2026-12-10: only Mark posting as himself is verified, set by the core reducer). `ledger approve --channel session-direct --quote \"<text>\"` records UNVERIFIED with `--evidence prompt-digest:<sha>@<at>` when a prompt in THIS session within 24 h contains the quote as whole sentence(s), else `prompt-digest:none`, then opens `wait --on mark --scope <scope>` asking Mark to `/approve` on the ledger issue and prints that link"
     - "`ledger approve --channel relay` exits 3 (relay-refused) before reaching core and prints the `ledger wait … --on <approver>` alternative"
     - "`ledger preflight --repo R --pr N [--json]` returns the ledger items linked to that PR, their verified and unverified approvals for `merge R#N`, and the 48 h window of repo items that reached merged or later; an unreachable ledger is reported as unavailable, never as 'no approvals'"
     - "Every mutating verb's refusal from core (not-owner, already-owned) is rendered with the owner and nothing else is sent"
@@ -79,20 +79,20 @@ Objective-wide rules (every task):
 <codebase_examples>
 VERBS rows follow 83-03's table (`{forwardValues, forwardBools, positional, mutating, needsIdentity}`); FLAG_SPEC and
 PROBES get one entry per new verb in the same commit (flag-guard-cli.test parity). The approve handler is the only
-place this client adds flags core receives (`--evidence`, `--verified`), and only from a digest match.
+place this client adds a flag core receives (`--evidence`, from the digest lookup). `--verified` is never sent (D-WL-2).
 </codebase_examples>
 
 <anti_patterns>
 - Accepting `--verified` or `--evidence` from the user for session-direct (the client derives them).
-- Passing `--verified` for github-comment or other-recorded (core and humans verify those).
+- Passing `--verified` on any channel. Only core's reducer sets verified, for Mark's own `/approve` comment (D-WL-2).
 - Sending `--channel relay` to core, or treating any unknown channel as relay (unknown → exit 1 usage).
 - Preflight computing subsystem overlap from file paths (the ledger has no paths; that is the caller's job) or
   treating a failed list as an empty window.
 </anti_patterns>
 
 <error_recovery>
-- 83-05's verdict is HARNESS_CAN_DISTINGUISH=false: session-direct approvals always go unverified with reason
-  `harness-cannot-distinguish`; rows 6-7 then assert that branch and the SUMMARY says so.
+- 83-05's verdict (HARNESS_CAN_DISTINGUISH true or false) only changes the evidence label (`harness-cannot-distinguish`).
+  A session-direct approval is unverified either way (D-WL-2).
 - Core's approve JSON differs from the 83-01 assumption once WL-09 lands: change the builder and renderer in one
   place, not the tests' expectations.
 </error_recovery>
@@ -111,9 +111,10 @@ place this client adds flags core receives (`--evidence`, `--verified`), and onl
   | flush | – | – | – | no |
   | preflight | – | client-only `--repo` `--pr` | – | no |
 - approve, session-direct: requires `--quote` (else exit 1 usage). `findApproval({sessionId, quote})`: matched →
-  forward `--channel session-direct --evidence prompt-digest:<sha>@<at> --verified`; not matched → forward
-  `--channel session-direct --evidence prompt-digest:none` without `--verified`, and print `recorded UNVERIFIED:
-  <reason>` after core's result (reasons from 83-05: no-session-id, no-recorded-prompt, not-whole-sentence,
+  forward `--channel session-direct --evidence prompt-digest:<sha>@<at>`; not matched → forward
+  `--channel session-direct --evidence prompt-digest:none`. Never `--verified` (D-WL-2). Then call core
+  `wait <LG-n> --on mark --scope <scope>`, and print `recorded UNVERIFIED (verified only by Mark's own /approve):
+  <reason or evidence>` plus the wait id and the ledger issue link, after core's result (reasons from 83-05: no-session-id, no-recorded-prompt, not-whole-sentence,
   harness-cannot-distinguish). The quote text is never forwarded or stored.
 - approve, relay: exit 3, stdout `refused: relayed approvals are not recorded (relay-refused). Open a wait instead:
   aof-tools ledger wait <LG-n> --on <approver> --scope '<scope>'`; nothing spawned (no `version` either).
@@ -143,13 +144,14 @@ place this client adds flags core receives (`--evidence`, `--verified`), and onl
    → exit 0 renders flushed/pending counts; flush answered offline → exit 4.
 4. approve session-direct, matched: seed `recordPrompt({sessionId: A5, prompt: 'Looks good. Yes, merge 1626.'})`;
    `ledger approve LG-212 --approver mark --scope "merge AOCyberAI/aodex#1626" --channel session-direct --quote
-   "yes, merge 1626" --session-id A5` → core argv contains `--evidence prompt-digest:<sha>@<at>` and `--verified`,
-   never the quote; exit 0.
+   "yes, merge 1626" --session-id A5` → core approve argv contains `--evidence prompt-digest:<sha>@<at>`, never
+   `--verified` and never the quote; then a core `wait LG-212 --on mark --scope "merge AOCyberAI/aodex#1626"` call;
+   stdout says UNVERIFIED and gives the wait id; exit 0.
 5. approve session-direct, digest recorded only for B7 → forwarded without `--verified`, evidence
    `prompt-digest:none`, stdout ends `recorded UNVERIFIED: no-recorded-prompt`.
 6. approve with a partial-clause quote → unverified, reason `not-whole-sentence`.
-7. In-process: `buildApproveArgs({forward, quote, identity, canDistinguish: false})` → args without `--verified`,
-   `unverified: 'harness-cannot-distinguish'` (no env knob in production code for this).
+7. In-process: `buildApproveArgs` with every combination of matched or unmatched and canDistinguish true or false →
+   args never contain `--verified`. With canDistinguish false, the label is `harness-cannot-distinguish`.
 8. approve `--channel relay` → exit 3 `relay-refused` + the wait alternative; fake log empty.
 9. approve `--channel session-direct` without `--quote` → exit 1 usage; unknown channel → exit 1; `--verified` as a
    user flag → exit 1 unknown flag (flag guard).
@@ -213,8 +215,9 @@ exitCode 0 when available.
 </verification>
 
 <success_criteria>
-- Success criterion 4: a session-direct approval is verified only against this session's typed prompt; a relayed one
-  is refused and turned into a wait suggestion.
+- Success criterion 4 (revised for D-WL-2): the client never sets verified. A session-direct approval is recorded
+  unverified, with digest evidence and a wait on Mark. A relayed approval is refused and turned into a wait
+  suggestion.
 - A merge gate can call `aof-tools ledger preflight --repo R --pr N --json` and tell "no approval" from "ledger down".
 </success_criteria>
 
