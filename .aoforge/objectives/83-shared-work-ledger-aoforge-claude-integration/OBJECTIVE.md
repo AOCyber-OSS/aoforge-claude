@@ -25,7 +25,7 @@ Release orchestration (AOCyberAI/aoforge `docs/plan/RELEASE-ORCHESTRATION-PLAN.m
 | 4 | 83-11 | Orchestration slice 1: lane claims with operator and canonical keys, streamed heartbeat, submit/withdraw/bump/pair (gates-stale, gates-red), queue, footprint, Claimable now, overlaps, CI overdue | 83-03 |
 | 5 | 83-08 | Merge and release-tag PostToolUse hooks | 83-05 |
 | 5 | 83-12 | Orchestration slice 2: `orchestrate --propose` / streamed `--confirm P-<n>`, `decide` (8 actions), `hold`, proposal warnings, not-orchestrator, proposal-stale, barrier-not-alone, prod-needs-approval, operator evidence | 83-11, 83-05 |
-| 6 | 83-07 | wait, resolve, approve (session-direct, relay refused), heartbeat, flush, preflight | 83-03, 83-05, 83-12 |
+| 6 | 83-07 | wait, resolve, approve (session-direct, relay refused), flush, preflight | 83-03, 83-05, 83-12 |
 | 6 | 83-09 | Stop flush and heartbeat, SessionStart summary | 83-08 |
 | 7 | 83-10 | `/aoforge:ledger` skill, protocol block, routing, help, docs, full suite | 83-06, 83-07, 83-09, 83-12 |
 
