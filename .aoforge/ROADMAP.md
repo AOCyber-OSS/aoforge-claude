@@ -177,7 +177,16 @@ Detail: `.aoforge/milestones/v1.6-ROADMAP.md`.
   4. `ledger approve --channel session-direct` is `verified` only when the approval text matches a human-typed prompt the UserPromptSubmit hook recorded in this session. A relayed approval is refused and turned into a wait.
   5. The tui shows a ledger panel, `awareness show` shows a ledger section, check-todos has a "waiting on you" lane, and SessionStart injects at most 8 lines (your claims, stale claims, waits on you). All of them still render, labeled degraded, when the ledger is unreachable, and an outage never renders as an empty list.
   6. The `aoforge:ledger` skill and the CLAUDE.md protocol block exist and are routed. The full suite passes.
-**Jobs:** 0 jobs
+**TRDs**: 10 plans (7 waves; slice 1 = 83-01..83-04, then the slice gate; every TRD tests against a fake `aoforge-ledger` until core ships)
 
-Jobs:
-- [ ] TBD (run /aoforge:plan-objective 83 to break down)
+TRDs:
+- [ ] 83-01-work-ledger-fixtures-TRD.md — (W1) fake `aoforge-ledger` script + hand-built response/payload builders, sandbox env, real-binary e2e gate
+- [ ] 83-02-client-seam-and-render-TRD.md — (W2) `work-ledger-client.cjs` (discovery, version handshake + cache, identity, exit-code passthrough, snapshot) and `work-ledger-render.cjs`
+- [ ] 83-03-ledger-cli-slice-1-TRD.md — (W3) `aof-tools ledger new|claim|update|release|list|show|board|import` + help/flag-spec; gated real-binary claim race
+- [ ] 83-04-doctor-check-and-cutover-runbook-TRD.md — (W3) doctor check 18-work-ledger, check 17 keeps `~/.aoforge/bin/aoforge-ledger`, docs/work-ledger-migration.md
+- [ ] 83-05-prompt-digest-recorder-TRD.md — (W4) UserPromptSubmit source research, prompt-digest store (no prompt text), recorder hook
+- [ ] 83-06-read-views-tui-awareness-check-todos-TRD.md — (W4) tui Ledger panel, awareness Work ledger section, check-todos Waiting on you lane, honest degraded states
+- [ ] 83-07-waits-approvals-preflight-verbs-TRD.md — (W5) `wait|resolve|heartbeat|flush` passthroughs, session-direct `approve` verification (relay refused), `preflight`
+- [ ] 83-08-merge-and-tag-hooks-TRD.md — (W5) PostToolUse(Bash) merge and release-tag triggers via `aoforge-ledger hook …`, never blocking
+- [ ] 83-09-stop-and-session-start-hooks-TRD.md — (W6) Stop flush + heartbeat (15-minute throttle), SessionStart ≤ 8-line summary
+- [ ] 83-10-skill-protocol-routing-docs-TRD.md — (W7) `/aoforge:ledger` skill, CLAUDE.md protocol block (template v5), route-intent, help, docs, full suite
