@@ -164,3 +164,20 @@ Detail: `.aoforge/milestones/v1.6-ROADMAP.md`.
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
+
+### Objective 83: Shared work ledger: aoforge-claude integration
+
+**Goal:** aoforge-claude becomes a client of the AOForge core work ledger (AOCyberAI/aoforge `docs/plan/WORK-LEDGER-PLAN.md`), so Claude Code sessions claim, update, wait on and release shared items (task, batch, release, test-run, wait) through `aof-tools ledger`, which calls the core `aoforge-ledger` CLI rather than re-implementing the contract. The plan covers: hooks that update the ledger on merge and tag and record approval evidence from human-typed prompts; read views (tui panel, awareness section, check-todos lane, the published board); the `aoforge:ledger` skill and the CLAUDE.md protocol block; and a doctor check that the binary and contract versions are compatible. Slice 1 (claims plus batch states replace the hand-kept board) ships first.
+**Requirements**: WLC-01..WLC-08 (in 83-CONTEXT.md)
+**Depends on:** core work ledger WL-04/WL-06/WL-07 (slice 1 binary); objective 82
+**Success Criteria** (what must be TRUE):
+  1. `aof-tools ledger claim|update|release|list|show|board` run `aoforge ledger --json` and render the result. When two sessions claim the same item, exactly one wins (shown end to end against the core fake GitHub), and the loser is told the owner.
+  2. Without the binary, or with an incompatible contract version, every `ledger` verb fails with a clear install or upgrade message, and `doctor` reports the problem. Hooks never fail or block in that case.
+  3. A successful `gh pr merge` and a pushed release tag each spool a ledger update through `aoforge ledger hook …` without blocking the tool call. The Stop hook flushes the spool and renews leases at most once every 15 minutes.
+  4. `ledger approve --channel session-direct` is `verified` only when the approval text matches a human-typed prompt the UserPromptSubmit hook recorded in this session. A relayed approval is refused and turned into a wait.
+  5. The tui shows a ledger panel, `awareness show` shows a ledger section, check-todos has a "waiting on you" lane, and SessionStart injects at most 8 lines (your claims, stale claims, waits on you). All of them still render, labeled degraded, when the ledger is unreachable, and an outage never renders as an empty list.
+  6. The `aoforge:ledger` skill and the CLAUDE.md protocol block exist and are routed. The full suite passes.
+**Jobs:** 0 jobs
+
+Jobs:
+- [ ] TBD (run /aoforge:plan-objective 83 to break down)
