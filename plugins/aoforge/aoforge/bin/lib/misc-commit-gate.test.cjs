@@ -14,6 +14,9 @@
  *        gate module even loaded
  *   8    every requested path ignored → still `skipped_gitignored`, exit 0 (the gate is not reached)
  *   9    a merge or rebase in progress skips the gate (the `merge_in_progress` refusal owns that case)
+ *   10   `commit --merge` meets the gate itself: refused on the default branch with MERGE_HEAD kept; on the linked branch
+ *        the merge commit lands, a given unscoped message gets `Refs #<objective issue>`, and with no message git's
+ *        MERGE_MSG gets it (comment lines stripped)
  *
  * TRD 52-02 extends 1-2: a `--raw` refusal keeps the bare reason code on stdout and writes the full message, naming both
  * `gh pr start` and the AOFORGE_SKIP_GH_GATE=1 escape, to stderr (1b, 2c); a JSON refusal keeps its keys and its
@@ -595,3 +598,52 @@ describe('50-06 the gate sits after the planning filter and before git add (test
     assert.equal(r.json.committed, true, r.out);
   });
 });
+
+/** On `branch`, start `git merge --no-commit --no-ff side`, where `side` adds side.txt. Stops with MERGE_HEAD. */
+function startSideMerge(p, branch) {
+  git(p, 'checkout', '-q', '-b', 'side');
+  write(p.root, 'side.txt', 'side\n');
+  git(p, 'add', 'side.txt');
+  git(p, 'commit', '-q', '-m', 'side work');
+  git(p, 'checkout', '-q', '-B', branch, 'main');
+  git(p, 'merge', '--no-commit', '--no-ff', 'side');
+  assert.ok(fs.existsSync(path.join(p.root, '.git', 'MERGE_HEAD')), 'fixture: a merge is in progress');
+}
+
+describe('commit --merge meets the store-mode gate (test 10)', () => {
+  test('10a. on the default branch → default_branch, nothing committed, MERGE_HEAD kept', (t) => {
+    if (!HAS_GIT) return t.skip('git not installed');
+    const p = storeRepo();
+    startSideMerge(p, 'main');
+    const before = head(p);
+    const r = dfRun(p, ['--merge']);
+    assert.equal(r.status, 1, `${r.out} ${r.err}`);
+    assert.equal(r.json.reason, 'default_branch', r.out);
+    assert.equal(head(p), before);
+    assert.ok(fs.existsSync(path.join(p.root, '.git', 'MERGE_HEAD')), 'the merge is still in progress');
+  });
+
+  test('10b. on the linked branch → a two-parent commit whose unscoped message gets Refs #500', (t) => {
+    if (!HAS_GIT) return t.skip('git not installed');
+    const p = storeRepo();
+    startSideMerge(p, LINKED);
+    const r = dfRun(p, ['--merge', 'Merge side into 50-enforce']);
+    assert.equal(r.status, 0, `${r.out} ${r.err}`);
+    assert.equal(r.json.committed, true, r.out);
+    assert.equal(r.json.refs, 500);
+    assert.equal(headMessage(p), 'Merge side into 50-enforce\n\nRefs #500');
+    assert.equal(git(p, 'log', '-1', '--format=%P').split(' ').length, 2);
+    assert.deepEqual(ghCalls(p), [], 'the gate is offline');
+  });
+
+  test('10c. no message → git\'s MERGE_MSG, comment lines stripped, with Refs #500', (t) => {
+    if (!HAS_GIT) return t.skip('git not installed');
+    const p = storeRepo();
+    startSideMerge(p, LINKED);
+    const r = dfRun(p, ['--merge']);
+    assert.equal(r.status, 0, `${r.out} ${r.err}`);
+    assert.equal(r.json.refs, 500);
+    assert.equal(headMessage(p), "Merge branch 'side' into 50-enforce\n\nRefs #500");
+  });
+});
+
