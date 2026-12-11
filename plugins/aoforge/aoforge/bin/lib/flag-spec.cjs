@@ -58,7 +58,7 @@ const FLAG_SPEC = deepFreeze({
   },
 
   // The tokens after --files are file names too; they do not start with `--`, so the checker passes over them.
-  commit: { values: ['--files'], bools: ['--amend'] },
+  commit: { values: ['--files'], bools: ['--amend', '--merge'] },
 
   template: {
     subcommands: {

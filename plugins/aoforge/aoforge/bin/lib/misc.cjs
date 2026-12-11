@@ -580,6 +580,45 @@ function ignoredPaths(cwd, paths) {
   }));
 }
 
+/**
+ * The store-mode branch gate (TRD 50-06), shared by `commit` and `commit --merge`. On a refusal it prints the result and
+ * returns `{ refused: true }`; otherwise `{ objective, escape }`, where `escape` is non-null when AOFORGE_SKIP_GH_GATE let
+ * a refused commit through (logged by logGateEscape once the commit has landed).
+ */
+function runGhGate(cwd, raw) {
+  const ghGate = require('./gh-gate.cjs');
+  const inputs = ghGate.readGateInputs(cwd);
+  const verdict = ghGate.evaluateGate({ ...inputs, env: process.env });
+  if (!verdict.allow) {
+    const result = { committed: false, hash: null, reason: verdict.reason, branch: inputs.branch, error: verdict.message };
+    // TRD 52-02: raw mode prints only the reason code, which would drop both remedies; the message goes to stderr.
+    if (raw) process.stderr.write(`${verdict.message}\n`);
+    output(result, raw, verdict.reason, 1);
+    return { refused: true };
+  }
+  if (verdict.escaped) return { objective: undefined, escape: { verdict, branch: inputs.branch, env: ghGate.ESCAPE_ENV } };
+  return { objective: verdict.objective, escape: null };
+}
+
+/**
+ * TRD 50-06: an escaped commit is logged only once it has landed — an override that overrode nothing (nothing to commit,
+ * a git failure) is not a signal worth keeping. The entry goes to the MAIN checkout's `.aoforge/` (a worktree's own is
+ * not where `aof-tools override --list` reads). A log failure never undoes the commit: it is reported, not thrown.
+ */
+function logGateEscape(cwd, { verdict, branch, env }) {
+  const planningMode = require('./planning-mode.cjs');
+  const reason = process.env.AOFORGE_SKIP_GH_GATE_REASON ||
+    `env ${env}=1 (${verdict.reason} on ${branch || 'a detached HEAD'})`;
+  const mainRoot = planningMode.resolveMainRoot(cwd) || cwd;
+  let logged;
+  try {
+    logged = require('./override.cjs').recordOverride({ planningDir: planningRoot(mainRoot), gate: 'gh', reason });
+  } catch (e) {
+    logged = { ok: false, message: e.message };
+  }
+  return logged.ok ? { gate_escaped: true } : { gate_escaped: true, gate_log_error: logged.message || logged.reason_code || 'override log failed' };
+}
+
 function cmdCommit(cwd, message, files, raw, amend) {
   if (!message && !amend) {
     error('commit message required');
@@ -651,18 +690,10 @@ function cmdCommit(cwd, message, files, raw, amend) {
   let gateObjective;
   let gateEscape = null;
   if (storeMode && !mergeOrRebaseInProgress(cwd)) {
-    const ghGate = require('./gh-gate.cjs');
-    const inputs = ghGate.readGateInputs(cwd);
-    const verdict = ghGate.evaluateGate({ ...inputs, env: process.env });
-    if (!verdict.allow) {
-      const result = { committed: false, hash: null, reason: verdict.reason, branch: inputs.branch, error: verdict.message };
-      // TRD 52-02: raw mode prints only the reason code, which would drop both remedies; the message goes to stderr.
-      if (raw) process.stderr.write(`${verdict.message}\n`);
-      output(result, raw, verdict.reason, 1);
-      return;
-    }
-    if (verdict.escaped) gateEscape = { verdict, branch: inputs.branch, env: ghGate.ESCAPE_ENV };
-    else gateObjective = verdict.objective;
+    const gate = runGhGate(cwd, raw);
+    if (gate.refused) return;
+    gateObjective = gate.objective;
+    gateEscape = gate.escape;
   }
 
   // TRD 44-06: staged removals whose working copy survives cannot go through the pathspec commit
@@ -793,22 +824,109 @@ function cmdCommit(cwd, message, files, raw, amend) {
   // TRD 50-06: an escaped commit is logged only once it has landed — an override that overrode nothing (nothing to commit,
   // a git failure) is not a signal worth keeping. The entry goes to the MAIN checkout's `.aoforge/` (a worktree's own is
   // not where `aof-tools override --list` reads). A log failure never undoes the commit: it is reported, not thrown.
-  let gateField = {};
-  if (gateEscape) {
-    const { verdict, branch, env } = gateEscape;
-    const reason = process.env.AOFORGE_SKIP_GH_GATE_REASON ||
-      `env ${env}=1 (${verdict.reason} on ${branch || 'a detached HEAD'})`;
-    const mainRoot = planningMode.resolveMainRoot(cwd) || cwd;
-    let logged;
-    try {
-      logged = require('./override.cjs').recordOverride({ planningDir: planningRoot(mainRoot), gate: 'gh', reason });
-    } catch (e) {
-      logged = { ok: false, message: e.message };
-    }
-    gateField = logged.ok ? { gate_escaped: true } : { gate_escaped: true, gate_log_error: logged.message || logged.reason_code || 'override log failed' };
-  }
+  const gateField = gateEscape ? logGateEscape(cwd, gateEscape) : {};
   const result = { committed: true, hash, reason: 'committed', ...skippedField, ...refsField, ...gateField };
   output(result, raw, hash || 'committed');
+}
+
+/**
+ * `aof-tools commit --merge [message]`: finish the merge in progress with a WHOLE-INDEX commit.
+ *
+ * The ordinary command commits `-- <pathspecs>`, a partial commit git refuses while MERGE_HEAD exists (issue #100
+ * finding 5), which left `AOFORGE_ALLOW_RAW_COMMIT=1 git commit --no-edit` as the only way to finish a catch-up merge.
+ * This mode makes that commit itself. It never stages anything: the index IS the resolution.
+ */
+function cmdCommitMerge(cwd, message, raw) {
+  const refuse = (reason, error, extra = {}) => {
+    output({ committed: false, hash: null, reason, ...extra, error }, raw, reason, 1);
+  };
+
+  if (!mergeInProgress(cwd)) {
+    refuse('no_merge_in_progress',
+      'No merge in progress (no MERGE_HEAD), so there is nothing for --merge to finish. Start one with ' +
+      '`git merge --no-ff --no-commit <branch>`, or commit ordinary work with `aof-tools commit "<msg>" --files <paths>`.');
+    return;
+  }
+
+  // Paths git still marks as conflicted: committing now would record conflict markers, or fail outright.
+  const listPaths = (args) => {
+    const r = execGit(cwd, args);
+    return r.exitCode === 0 ? r.stdout.split('\0').filter(Boolean) : null;
+  };
+  const unmerged = listPaths(['diff', '--name-only', '--diff-filter=U', '-z']);
+  if (unmerged === null || unmerged.length) {
+    const named = unmerged ? [...new Set(unmerged)] : ['(git diff --diff-filter=U failed)'];
+    refuse('unmerged_paths',
+      `The merge still has unresolved conflicts: ${named.join(', ')}. Nothing was committed. Resolve each one, ` +
+      '`git add` it, then rerun `aof-tools commit --merge`, or abandon the merge with `git merge --abort`.',
+      { unmerged: named });
+    return;
+  }
+
+  // Tracked files whose working copy differs from the index. A whole-index commit leaves those edits out, so resolution
+  // work done after the last `git add` would silently miss the merge commit. Untracked files are not in the index and
+  // never reach it, so they do not count.
+  const unstaged = listPaths(['diff', '--name-only', '-z']);
+  if (unstaged === null || unstaged.length) {
+    const named = unstaged || ['(git diff failed)'];
+    refuse('unstaged_changes',
+      `Tracked files have unstaged changes: ${named.join(', ')}. The merge commit takes the index only, so those ` +
+      'edits would be left out of it. Nothing was committed. `git add` them if they belong to the merge, or set them ' +
+      'aside (git restore <path> discards them), then rerun `aof-tools commit --merge`.',
+      { unstaged: named });
+    return;
+  }
+
+  // The same store-mode branch gate an ordinary commit meets (TRD 50-06): a merge commit lands on the current branch like
+  // any other commit. HEAD stays on its branch during a merge, so the gate reads it as usual. Local mode never loads it.
+  const planningMode = require('./planning-mode.cjs');
+  const storeMode = planningMode.isStoreMode(cwd);
+  let gateObjective;
+  let gateEscape = null;
+  if (storeMode) {
+    const gate = runGhGate(cwd, raw);
+    if (gate.refused) return;
+    gateObjective = gate.objective;
+    gateEscape = gate.escape;
+  }
+
+  // No message keeps git's MERGE_MSG (`--no-edit`). In store mode the `Refs #` trailer (TRD 49-07, 50-06) needs the
+  // message text, so MERGE_MSG is read and committed with `--cleanup=strip`, which drops its `#` comment lines (the
+  // "Conflicts:" list) as `--no-edit` would. A given message is committed as passed, trailers
+  // included: aof-tools adds no Co-Authored-By line to any commit; the caller writes it into the message.
+  let commitMessage = message;
+  let refsField = {};
+  let fromMergeMsg = false;
+  if (storeMode) {
+    let text = message;
+    if (!text) {
+      fromMergeMsg = true;
+      const gitDir = execGit(cwd, ['rev-parse', '--absolute-git-dir']);
+      text = gitDir.exitCode === 0 ? safeReadFile(path.join(gitDir.stdout, 'MERGE_MSG')) : null;
+    }
+    if (text) {
+      const { refsFor, applyRefs } = require('./commit-trailer.cjs');
+      const refs = refsFor(planningMode.resolveMainRoot(cwd) || cwd, text, { objective: gateObjective });
+      commitMessage = applyRefs(text, refs.issue);
+      refsField = refs.issue === null ? { refs: null, refs_reason: refs.reason } : { refs: refs.issue };
+    }
+  }
+  // `--cleanup=strip` only for git's own MERGE_MSG: a caller's message keeps git's `-m` default, so a line of theirs that
+  // starts with `#` is not dropped.
+  const commitArgs = !commitMessage ? ['commit', '--no-edit']
+    : fromMergeMsg ? ['commit', '--cleanup=strip', '-m', commitMessage]
+      : ['commit', '-m', commitMessage];
+
+  const commitResult = execGit(cwd, commitArgs);
+  if (commitResult.exitCode !== 0) {
+    refuse('commit_failed', commitResult.stderr || commitResult.stdout || 'git commit failed');
+    return;
+  }
+
+  const hashResult = execGit(cwd, ['rev-parse', '--short', 'HEAD']);
+  const hash = hashResult.exitCode === 0 ? hashResult.stdout : null;
+  const gateField = gateEscape ? logGateEscape(cwd, gateEscape) : {};
+  output({ committed: true, hash, reason: 'committed', merge: true, ...refsField, ...gateField }, raw, hash || 'committed');
 }
 
 function cmdTodoComplete(cwd, filename, raw) {
@@ -1004,6 +1122,7 @@ module.exports = {
   cmdSummaryExtract,
   cmdWebsearch,
   cmdCommit,
+  cmdCommitMerge,
   cmdTodoComplete,
   cmdScaffold,
   cmdRequirementsMarkComplete,
