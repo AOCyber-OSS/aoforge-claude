@@ -293,7 +293,7 @@ const { cmdCheckTodosRoute } = lazy('./lib/check-todos-cli.cjs', ['cmdCheckTodos
 const { cmdSyncRoadmapRoute } = lazy('./lib/roadmap-reconcile-cli.cjs', ['cmdSyncRoadmapRoute']);
 const { cmdTuiRoute } = lazy('./lib/tui-cli.cjs', ['cmdTuiRoute']);
 const { cmdSurveyDecimalObjectives } = lazy('./lib/decimal-survey.cjs', ['cmdSurveyDecimalObjectives']);
-const { cmdGenerateSlug, cmdCurrentTimestamp, cmdListTodos, cmdVerifyPathExists, cmdHistoryDigest, cmdObjectiveJobIndex, cmdSummaryExtract, cmdWebsearch, cmdCommit, cmdTodoComplete, cmdScaffold, cmdRequirementsMarkComplete } = lazy('./lib/misc.cjs', ['cmdGenerateSlug', 'cmdCurrentTimestamp', 'cmdListTodos', 'cmdVerifyPathExists', 'cmdHistoryDigest', 'cmdObjectiveJobIndex', 'cmdSummaryExtract', 'cmdWebsearch', 'cmdCommit', 'cmdTodoComplete', 'cmdScaffold', 'cmdRequirementsMarkComplete']);
+const { cmdGenerateSlug, cmdCurrentTimestamp, cmdListTodos, cmdVerifyPathExists, cmdHistoryDigest, cmdObjectiveJobIndex, cmdSummaryExtract, cmdWebsearch, cmdCommit, cmdCommitMerge, cmdTodoComplete, cmdScaffold, cmdRequirementsMarkComplete } = lazy('./lib/misc.cjs', ['cmdGenerateSlug', 'cmdCurrentTimestamp', 'cmdListTodos', 'cmdVerifyPathExists', 'cmdHistoryDigest', 'cmdObjectiveJobIndex', 'cmdSummaryExtract', 'cmdWebsearch', 'cmdCommit', 'cmdCommitMerge', 'cmdTodoComplete', 'cmdScaffold', 'cmdRequirementsMarkComplete']);
 const { cmdHandoffCreate, cmdHandoffComplete, cmdHandoffList, cmdHandoffGet } = lazy('./lib/handoff.cjs', ['cmdHandoffCreate', 'cmdHandoffComplete', 'cmdHandoffList', 'cmdHandoffGet']);
 const { cmdTrdTddInspect } = lazy('./lib/trd-tdd.cjs', ['cmdTrdTddInspect']);
 const { cmdMicro } = lazy('./lib/micro.cjs', ['cmdMicro']);
@@ -473,6 +473,24 @@ async function main() {
 
     case 'commit': {
       const amend = args.includes('--amend');
+      // `--merge` finishes an in-progress merge with a whole-index commit (cmdCommitMerge). It never stages anything,
+      // so `--files` (what to stage) and `--amend` (rewrite the last commit) have no meaning beside it.
+      if (args.includes('--merge')) {
+        const clash = ['--files', '--amend'].filter((f) => args.includes(f));
+        if (clash.length) {
+          error(`--merge cannot be combined with ${clash.join(' or ')}: it commits the whole index of the merge in progress.\nRun \`aof-tools commit --help\` for usage.`);
+        }
+        const positional = args.slice(1).filter((a) => a !== '--merge');
+        const flagLike = positional.find((a) => a.startsWith('--') && a !== '--');
+        if (flagLike) {
+          error(`Refusing to commit with '${flagLike}' as the message — that looks like a flag, not a subject.\nRun \`aof-tools commit --help\` for usage.`);
+        }
+        if (positional.length > 1) {
+          error('--merge takes at most one message argument (quote a multi-word message).');
+        }
+        cmdCommitMerge(cwd, positional[0], raw);
+        break;
+      }
       const message = args[1];
       // A message starting with `--` is a mistyped flag far more often than an
       // intended subject line (issue #87). Refuse rather than commit under it.

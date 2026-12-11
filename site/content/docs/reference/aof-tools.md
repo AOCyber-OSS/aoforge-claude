@@ -74,6 +74,7 @@ aof-tools state-snapshot
 aof-tools commit "feat(api): add rate limiting" --files src/a.go src/b.go
 aof-tools commit "docs(12-03): complete TRD" --files .aoforge/STATE.md
 aof-tools commit "..." --amend
+aof-tools commit --merge                 # finish a merge in progress
 ```
 
 This is what `gate-commits` redirects raw `git commit` to. It preserves objective
@@ -95,8 +96,35 @@ pathspec form above is a *partial commit*, and git refuses one while a merge is
 in progress — which surfaced as `{"reason": "nothing_to_commit"}` and `rc=0`, the
 one wording that makes you stop looking. Resolving a merge now reports
 `reason: "merge_in_progress"`, names the merge, and tells you to finish it with
-the whole index; any other git failure is `reason: "commit_failed"`. Only a
-genuinely empty commit is still `nothing_to_commit` with `rc=0`.
+`aof-tools commit --merge` (or abandon it with `git merge --abort`); any other git
+failure is `reason: "commit_failed"`. Only a genuinely empty commit is still
+`nothing_to_commit` with `rc=0`.
+
+**Finishing a merge: `--merge`.** To catch a branch up with main, stop the merge
+before git commits it, resolve, stage, and let aof-tools make the merge commit:
+
+```bash
+git fetch origin
+git merge --no-ff --no-commit origin/main
+# resolve any conflicts, then `git add` each resolved file
+aof-tools commit --merge                         # keeps git's "Merge ..." message
+aof-tools commit --merge "Merge main into 12-feature"   # or your own message
+```
+
+Run each line as its own command. `--merge` commits the whole index, through the
+same store-mode branch gate and `Refs #` trailer as any other commit. It never
+stages anything, and it refuses (exit 1, nothing committed, the merge left in
+progress) when:
+
+- there is no merge in progress (`no_merge_in_progress`);
+- any path is still conflicted (`unmerged_paths`, listed in `unmerged`);
+- a tracked file has unstaged changes, which the merge commit would leave out
+  (`unstaged_changes`, listed in `unstaged`). Untracked files do not count.
+
+`--merge` with `--files` or `--amend` is a usage error. A plain `git merge` that
+merges cleanly commits by itself, outside aof-tools; pass `--no-commit` so the
+merge commit goes through `aof-tools commit --merge`. The commit gate still
+blocks a raw `git commit` outside a merge.
 
 ### Validation and health
 
