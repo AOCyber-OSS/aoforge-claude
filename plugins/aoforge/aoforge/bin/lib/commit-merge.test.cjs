@@ -251,3 +251,20 @@ describe('aof-tools commit --merge finishes the merge', () => {
     assert.equal(parents(dir).length, 2);
   });
 });
+
+describe('the merge_in_progress refusal points at --merge', () => {
+  test('M9. names aof-tools commit --merge and git merge --abort, and not AOFORGE_ALLOW_RAW_COMMIT', (t) => {
+    if (!HAS_GIT) return t.skip('git not installed');
+    const dir = makeProject({ main: { 'src/a.js': 'main a\n' }, side: { 'src/a.js': 'side a\n' } });
+    startMerge(dir);
+    write(dir, 'src/a.js', 'resolved a\n');
+    const r = run(['commit', 'Merge side', '--files', 'src/a.js'], dir);
+    assert.equal(r.status, 1, `${r.out} ${r.err}`);
+    assert.equal(r.json && r.json.reason, 'merge_in_progress', r.out);
+    const text = r.json.error;
+    assert.match(text, /aof-tools commit --merge/);
+    assert.match(text, /git merge --abort/);
+    assert.ok(text.indexOf('aof-tools commit --merge') < text.indexOf('git merge --abort'), '--merge is named first');
+    assert.doesNotMatch(text, /AOFORGE_ALLOW_RAW_COMMIT/);
+  });
+});
