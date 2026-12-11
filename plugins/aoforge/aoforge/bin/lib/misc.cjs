@@ -682,7 +682,7 @@ function cmdCommit(cwd, message, files, raw, amend) {
   // of it), never on the default branch or an unlinked one. The decision is gh-gate.cjs's (50-02, offline); it runs here —
   // after the planning filter, so a commit that is wholly skipped stays `skipped` with exit 0, and BEFORE the `git add`
   // loop below, so a refusal never touches the index. A merge or rebase in progress skips it: the `merge_in_progress`
-  // refusal and the raw-commit completion path own that case, and a rebase leaves HEAD detached. Amend is gated like any
+  // refusal and `commit --merge` (which runs the gate itself) own that case, and a rebase leaves HEAD detached. Amend is gated like any
   // commit. AOFORGE_SKIP_GH_GATE=1 lets the refused commit land; the override is logged once it has (see below), in the
   // MAIN checkout's `.aoforge/`. Local mode never loads gh-gate.cjs, so its result keys and message bytes are unchanged.
   const planningMode = require('./planning-mode.cjs');
@@ -762,8 +762,9 @@ function cmdCommit(cwd, message, files, raw, amend) {
       error:
         'A merge is in progress (MERGE_HEAD exists), and git refuses a partial ' +
         '(pathspec-scoped) commit during a merge. Your changes ARE staged — ' +
-        'nothing was lost. Finish the merge with the whole index:\n' +
-        '  AOFORGE_ALLOW_RAW_COMMIT=1 git commit --no-edit\n' +
+        'nothing was lost. Finish the merge with the whole index (stage every ' +
+        'resolved file first; omit the message to keep git\'s merge message):\n' +
+        '  aof-tools commit --merge ["<message>"]\n' +
         'or, to abandon it: git merge --abort',
     };
     output(result, raw, 'merge_in_progress', 1);
