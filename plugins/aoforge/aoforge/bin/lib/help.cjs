@@ -65,7 +65,7 @@ const COMMANDS = {
     summary: 'Find an objective directory by number.',
   },
   'commit': {
-    usage: 'aof-tools commit <message> [--files <path>...] [--amend] [--raw]',
+    usage: 'aof-tools commit <message> [--files <path>...] [--amend] [--raw] | aof-tools commit --merge [<message>] [--raw]',
     summary: 'Commit planning docs (honours commit_docs + .gitignore).',
     mutates: true,
     details: [
@@ -77,10 +77,16 @@ const COMMANDS = {
       '              Omitted, the command falls back to staging and committing',
       '              .aoforge/ only — never the rest of the working tree.',
       '  --amend     Amend the previous commit (--no-edit); <message> is not required.',
+      '  --merge     Finish the merge in progress (MERGE_HEAD) with a whole-index commit.',
+      '              No <message> keeps git\'s merge message. Refused with no merge in',
+      '              progress, unresolved conflicts, or unstaged changes to tracked',
+      '              files. Not combinable with --files or --amend.',
       '',
       'Examples:',
       '  aof-tools commit "docs(12-03): complete TRD" --files .aoforge/STATE.md',
       '  aof-tools commit "chore: sync mapping" --files .aoforge/.gh-mapping.json',
+      '  git merge --no-ff --no-commit origin/main   # then, once resolved and staged:',
+      '  aof-tools commit --merge',
     ],
   },
   'verify-summary': {
