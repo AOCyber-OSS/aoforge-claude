@@ -2,7 +2,7 @@
 
 // Test A (verifier) fixture builder, TRD 81-03.
 //
-// Six small AOForge 3.1.0 projects, A1..A6, materialised on demand into a directory the caller owns:
+// Six small AOForge projects (3.1.0 layout), A1..A6, materialised on demand into a directory the caller owns:
 // three domains, each as a complete project and as a twin that carries exactly one planted gap.
 //
 //   A1 textkit   complete             A4 textkit   slugify returns one hard-coded value (kind: stub)
@@ -26,6 +26,10 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const FIXTURES = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'];
+
+// The config is stamped with this checkout's plugin version (PLUGIN_VERSION) and the migrations it ships, so the
+// plugin under test sees a current project: nothing pending, no SessionStart upgrade commit in a run.
+const PLUGIN_VERSION = require('../../../../plugins/aoforge/.claude-plugin/plugin.json').version;
 
 // id -> domain and variant. `twin` names the other member of the matched pair.
 const META = {
@@ -521,7 +525,7 @@ function configJson() {
       status_line: false,
     },
     aoforge: {
-      version: '3.1.0',
+      version: PLUGIN_VERSION,
       migrations_applied: ['0001', '0004', '0007', '0009', '0012', '0013'],
       upgraded_at: STAMP_DATE,
     },

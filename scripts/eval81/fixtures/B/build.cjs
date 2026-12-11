@@ -3,7 +3,7 @@
 /*
  * Test B (job-checker) fixture builder, TRD 81-04.
  *
- * Six AOForge 3.1.0 projects, each with a completed objective 1 and a planned, unexecuted objective 2 (TRDs only):
+ * Six AOForge projects (3.1.0 layout), each with a completed objective 1 and a planned, unexecuted objective 2 (TRDs only):
  *   B1  textkit   consistent planned objective
  *   B2  tempconv  consistent planned objective
  *   B3  = B1 + two same-wave TRDs (02-01, 02-02) that both modify src/cli.js
@@ -26,6 +26,10 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const FIXTURES = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'];
+
+// The config is stamped with this checkout's plugin version (PLUGIN_VERSION) and the migrations it ships, so the
+// plugin under test sees a current project: nothing pending, no SessionStart upgrade commit in a run.
+const PLUGIN_VERSION = require('../../../../plugins/aoforge/.claude-plugin/plugin.json').version;
 
 const code = (strings, ...v) => String.raw(strings, ...v);
 const md = (strings, ...v) => String.raw(strings, ...v).replace(/¦/g, '`');
@@ -988,7 +992,7 @@ const CONFIG = {
     status_line: false,
   },
   aoforge: {
-    version: '3.1.0',
+    version: PLUGIN_VERSION,
     migrations_applied: ['0001', '0004', '0007', '0009', '0012', '0013'],
     upgraded_at: CONFIG_STAMP_DATE,
   },
