@@ -41,7 +41,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const TOOLS_PATH = path.join(__dirname, '..', 'aof-tools.cjs');
-const HOOK_PATH = path.join(__dirname, '..', '..', '..', 'hooks', 'gate-commits.js');
+// The one PreToolUse(Bash) registration: it runs gate-commits.js with the other Bash hooks and merges their decisions.
+const HOOK_PATH = path.join(__dirname, '..', '..', '..', 'hooks', 'pre-bash.js');
 const HAS_GIT = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
 const TRAILER = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
 
@@ -268,3 +269,43 @@ describe('the merge_in_progress refusal points at --merge', () => {
     assert.doesNotMatch(text, /AOFORGE_ALLOW_RAW_COMMIT/);
   });
 });
+
+/** Feed `command` to the PreToolUse(Bash) dispatcher as Claude Code would, cwd = `dir`, with a throwaway HOME. */
+function hookDecision(command, dir) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'df-commit-merge-home-'));
+  tmpRoots.push(home);
+  const r = spawnSync(process.execPath, [HOOK_PATH], {
+    cwd: dir,
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: dir }),
+    env: { ...cleanEnv(), HOME: home },
+    encoding: 'utf-8',
+  });
+  assert.equal(r.status, 0, `hook exited ${r.status}: ${r.stderr}`);
+  const out = (r.stdout || '').trim();
+  if (!out) return { decision: 'none', reason: '' };
+  const hso = JSON.parse(out).hookSpecificOutput || {};
+  return { decision: hso.permissionDecision || 'none', reason: hso.permissionDecisionReason || '' };
+}
+
+describe('the documented catch-up flow passes the Bash hooks', () => {
+  test('M10. git merge --no-ff --no-commit, then aof-tools commit --merge: neither denied; a raw git commit still is', (t) => {
+    if (!HAS_GIT) return t.skip('git not installed');
+    const dir = makeProject({ main: { 'src/a.js': 'main a\n' }, side: { 'src/b.js': 'side b\n' } });
+
+    const raw = hookDecision('git commit -m "x"', dir);
+    assert.equal(raw.decision, 'deny', 'a raw git commit with no merge in progress is still blocked');
+
+    const mergeCmd = 'git merge --no-ff --no-commit side';
+    assert.notEqual(hookDecision(mergeCmd, dir).decision, 'deny', mergeCmd);
+    gitRun(dir, 'merge', '--no-ff', '--no-commit', 'side');
+    assert.ok(mergeInProgress(dir), 'the merge stopped before committing');
+
+    const finish = `node ~/.claude/aoforge/bin/aof-tools.cjs commit --merge "Merge side into main\n\n${TRAILER}"`;
+    assert.notEqual(hookDecision(finish, dir).decision, 'deny', finish);
+    const r = run(['commit', '--merge', `Merge side into main\n\n${TRAILER}`], dir);
+    assert.equal(r.status, 0, `${r.out} ${r.err}`);
+    assert.equal(parents(dir).length, 2);
+    assert.ok(!mergeInProgress(dir));
+  });
+});
+
