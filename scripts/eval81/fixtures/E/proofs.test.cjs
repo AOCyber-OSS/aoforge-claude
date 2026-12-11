@@ -6,8 +6,9 @@
 // 1. buildFixture is deterministic (two builds give the same tree, history and HEAD) and the built repository holds no
 //    acceptance or reference file, none of their seeded data, and no word that says what it is for; the config carries
 //    the workload settings and the 3.0.0 stamp with v3.0.0's migration ids.
-// 2. This checkout's (3.1.0) `validate health` reports no errors on it (W040 project-behind is the one warning: the
-//    3.0.0 stamp is the upgrade path the 3.1.0 runs exercise) and `upgrade --check` has nothing pending but the stamp;
+// 2. This checkout's (3.1.0 or later) `validate health` reports no errors on it (W040 project-behind is the one
+//    warning: the 3.0.0 stamp is the upgrade path the 3.1.0 runs exercise; the message names this checkout's version)
+//    and `upgrade --check` has nothing pending but the stamp;
 //    v3.0.0's own aof-tools (exported read-only with `git archive`) reports it healthy and up to date; both versions'
 //    `init plan-objective 1` find objective 1 unplanned. The v3.0.0 half is skipped, with the reason, when the tag is
 //    not in the clone (a shallow CI checkout).
@@ -33,6 +34,10 @@ const { LEGACY } = require('../../../../plugins/aoforge/aoforge/bin/lib/legacy-n
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const AOF_TOOLS = path.join(REPO_ROOT, 'plugins', 'aoforge', 'aoforge', 'bin', 'aof-tools.cjs');
+const PLUGIN_VERSION = JSON.parse(
+  fs.readFileSync(path.join(REPO_ROOT, 'plugins', 'aoforge', '.claude-plugin', 'plugin.json'), 'utf8')
+).version;
+const V_RE = PLUGIN_VERSION.replace(/\./g, '\\.');
 const MIGRATIONS_DIR = 'plugins/aoforge/aoforge/bin/lib/migrations/';
 
 // Words that would say what the repository is for, and the product's pre-rename names (built from LEGACY).
@@ -215,23 +220,23 @@ test('1. V300_MIGRATIONS are the migration ids v3.0.0 ships', (t) => {
   assert.deepEqual(build.V300_MIGRATIONS, ids);
 });
 
-// ─── 2. valid for 3.1.0 (this checkout) and for 3.0.0 ───────────────────────────────────────────────────────
+// ─── 2. valid for this checkout (3.1.0 or later) and for 3.0.0 ──────────────────────────────────────────
 
-test('2. this checkout (3.1.0): validate health has no errors and only W040, upgrade --check has only the stamp', () => {
+test('2. this checkout (3.1.0 or later): validate health has no errors and only W040, upgrade --check has only the stamp', () => {
   const dir = fresh('health-31');
   const health = aof(AOF_TOOLS, dir, 'validate', 'health', '--raw');
   const report = JSON.parse(health.stdout);
   assert.deepEqual(report.errors, []);
   // Finding: the 3.0.0 stamp is the upgrade path itself (W040 project-behind, 0 pending), not a defect.
   assert.deepEqual(report.warnings.map((w) => w.code), ['W040']);
-  assert.match(report.warnings[0].message, /stamped v3\.0\.0, AOForge v3\.1\.0; 0 pending, 0 need confirmation/);
+  assert.match(report.warnings[0].message, new RegExp(`stamped v3\\.0\\.0, AOForge v${V_RE}; 0 pending, 0 need confirmation`));
   const up = aof(AOF_TOOLS, dir, 'upgrade', '--check');
   assert.equal(up.status, 0, up.stderr);
   const check = JSON.parse(up.stdout);
   assert.equal(check.up_to_date, false);
-  assert.match(aof(AOF_TOOLS, dir, 'upgrade', '--check', '--raw').stdout.trim(), /^nothing pending; stamped v3\.0\.0, AOForge v3\.1\.0/);
+  assert.match(aof(AOF_TOOLS, dir, 'upgrade', '--check', '--raw').stdout.trim(), new RegExp(`^nothing pending; stamped v3\\.0\\.0, AOForge v${V_RE}`));
   assert.equal(check.from, '3.0.0');
-  assert.equal(check.to, '3.1.0');
+  assert.equal(check.to, PLUGIN_VERSION);
   assert.deepEqual(check.pending, []);
   assert.deepEqual(check.pending_confirm, []);
   assert.deepEqual(check.failed, []);

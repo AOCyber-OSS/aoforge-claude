@@ -22,6 +22,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The eval-81 A, B and E fixture proofs follow the plugin version.** The A and B fixture projects are stamped
+  with this checkout's `plugin.json` version instead of a hard-coded 3.1.0, so `upgrade --check` stays current after a
+  release bump, and E's W040 project-behind assertion names the running version (E's 3.0.0 stamp is unchanged).
 - **The `merge_in_progress` refusal names `aof-tools commit --merge`** (then `git merge --abort`) instead of the
   `AOFORGE_ALLOW_RAW_COMMIT=1 git commit --no-edit` bypass.
 - **The Cloudflare deploy-target diagnostic reads the Pages project directly** (objective 74, OPS-03).
