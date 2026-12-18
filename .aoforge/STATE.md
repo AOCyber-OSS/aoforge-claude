@@ -71,7 +71,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Status:** Roadmap drafted (v1.7 PR Review): objectives 83-91, awaiting approval
-Last activity: 2026-10-21 — v1.7 roadmap created (objectives 83-91, 64/64 requirements mapped)
+Last activity: 2026-12-18 - Completed quick task 47: Local decision-model eval harness (scripts/eval-decide)
 **Progress:** [░░░░░░░░░░] 0%
 
 ## Branch State (post-merge)
@@ -155,6 +155,7 @@ None
 | 44 | Objective 76 records agree with objective 81 (76 complete, MEF-06 partial), MEF-01..05 ticked, eval81 prereg tests symlink-safe | 2026-10-18 | ca1d0de0 | Done | [44-cleanups-stale-objective-76-wording-mef-](./quick/44-cleanups-stale-objective-76-wording-mef-/) |
 | 45 | PR review proposal (docs/PROPOSAL-pr-review.md): self-hosted Actions runners, local-first models, `aof-tools review` + pack impact/standup/ui hooks, six phases | 2026-10-21 | 25c5bb1d | Done | [45-write-pr-review-proposal-doc](./quick/45-write-pr-review-proposal-doc/) |
 | 46 | README drift: docs link, What's new heading, release badge link | 2026-12-02 | f0504220 | aoforge-claude | Atomic |
+| 47 | Local decision-model eval harness (scripts/eval-decide): 5 Ollama System One models vs AOForge heuristics on routing, bash risk, diff risk | 2026-12-18 | 253bc8c3 | Done | [47-local-decision-model-eval-harness-script](./quick/47-local-decision-model-eval-harness-script/) |
 
 ## Accumulated Context
 
