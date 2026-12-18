@@ -87,5 +87,7 @@ one-hot: a rule is always fully confident.
 
 `noul` is P(true). The probabilities of a choice summed to 1 here, and `parseResponse` fills an option missing from
 them with 0; `confidence` is a separate figure, not a probability (0.159 beside a top probability of 0.581), and this
-eval does not use it. A score's `probabilities` is an object keyed by level index
+eval does not use it. tev1 and tev1:0.8b accept at most 2048 prompt tokens and answer a longer state with HTTP 400
+(`prompt 0 has 5581 tokens; expected 1–2048 (input is never truncated)`): run them on `diff` with `--diff-chars 4000`.
+A score's `probabilities` is an object keyed by level index
 (`parseResponse` also accepts an array). `GET /api/tags` lists `models[].name` with its tag.
