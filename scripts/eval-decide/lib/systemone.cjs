@@ -197,7 +197,9 @@ async function request(method, baseUrl, path, body, timeoutMs) {
     return { ok: res.ok && parseFailure === null, status: res.status, json, error, timedOut: false, ms: elapsed() };
   } catch (e) {
     const timedOut = controller.signal.aborted;
-    const reason = timedOut ? `timeout after ${timeoutMs} ms` : (e && e.cause && e.cause.code) || (e && e.message) || String(e);
+    const cause = e && e.cause;
+    const causeCode = cause && (cause.code || (Array.isArray(cause.errors) && cause.errors[0] && cause.errors[0].code));
+    const reason = timedOut ? `timeout after ${timeoutMs} ms` : causeCode || (cause && cause.message) || (e && e.message) || String(e);
     return { ok: false, status: 0, json: null, error: reason, timedOut, ms: elapsed() };
   } finally {
     clearTimeout(timer);
