@@ -372,3 +372,284 @@ describe('statusSegment', () => {
     assert.equal(store.statusSegment(cfg(), health('up', 10 * MINUTE), NOW), '◆ clef');
   });
 });
+
+// ---- task 3: shadow log, jobs, worker slots ----
+
+const fileCount = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).length : 0);
+
+describe('shadow records', () => {
+  const rec = (over = {}) => ({
+    use_case: 'routing', mode: 'shadow', model: 'clef', heuristic: 'none', value: 'plan', p: 0.82, agree: false, ms: 410,
+    reason: null, source: 'shadow', excerpt: 'plan the next objective', ...over,
+  });
+
+  test('11a. a record is one JSON line in shadow-<UTC month>.jsonl with `at` first', () => {
+    const dir = tempDir();
+    assert.equal(store.appendRecord(dir, rec(), NOW), true);
+    const text = fs.readFileSync(path.join(dir, 'shadow-2026-12.jsonl'), 'utf8');
+    assert.ok(text.endsWith('\n'));
+    assert.equal(text.trimEnd().split('\n').length, 1);
+    const line = JSON.parse(text);
+    assert.equal(line.at, iso(NOW));
+    assert.deepEqual(Object.keys(line)[0], 'at');
+    assert.deepEqual({ ...line, at: undefined }, { ...rec(), at: undefined });
+    store.appendRecord(dir, rec({ value: 'build' }), NOW + 1000);
+    assert.equal(fs.readFileSync(path.join(dir, 'shadow-2026-12.jsonl'), 'utf8').trimEnd().split('\n').length, 2);
+  });
+
+  test('11b. the month rolls over at UTC midnight, not local midnight', () => {
+    const dir = tempDir();
+    const lastSecond = Date.UTC(2026, 11, 31, 23, 59, 59);
+    store.appendRecord(dir, rec(), lastSecond);
+    store.appendRecord(dir, rec(), lastSecond + 1000);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['shadow-2026-12.jsonl', 'shadow-2027-01.jsonl']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'shadow-2027-01.jsonl'), 'utf8')).at, '2027-01-01T00:00:00.000Z');
+  });
+
+  test('11c. a caller-supplied `at` cannot move a record to another month', () => {
+    const dir = tempDir();
+    store.appendRecord(dir, rec({ at: '1999-01-01T00:00:00.000Z' }), NOW);
+    assert.deepEqual(fs.readdirSync(dir), ['shadow-2026-12.jsonl']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'shadow-2026-12.jsonl'), 'utf8')).at, iso(NOW));
+  });
+
+  test('11d. a record over 4000 characters has its excerpt cut, and the line stays under 4000 bytes', () => {
+    const dir = tempDir();
+    store.appendRecord(dir, rec({ excerpt: 'x'.repeat(6000) }), NOW);
+    const text = fs.readFileSync(path.join(dir, 'shadow-2026-12.jsonl'), 'utf8');
+    const line = JSON.parse(text);
+    assert.ok(text.length - 1 <= 4000, `line ${text.length - 1}`);
+    assert.ok(line.excerpt.length > 3000, 'most of the room goes to the excerpt');
+    assert.ok(line.excerpt.length < 6000);
+    assert.equal(line.use_case, 'routing');
+    assert.equal(line.value, 'plan');
+  });
+
+  test('11e. escaping and non-ASCII text count by serialised bytes', () => {
+    const dir = tempDir();
+    store.appendRecord(dir, rec({ excerpt: '"\n'.repeat(3000) }), NOW);
+    store.appendRecord(dir, rec({ excerpt: '\u00e9'.repeat(5000) }), NOW);
+    const lines = fs.readFileSync(path.join(dir, 'shadow-2026-12.jsonl'), 'utf8').split('\n').filter(Boolean);
+    assert.equal(lines.length, 2);
+    for (const l of lines) {
+      assert.ok(Buffer.byteLength(l, 'utf8') <= 4000, `bytes ${Buffer.byteLength(l, 'utf8')}`);
+      assert.doesNotThrow(() => JSON.parse(l));
+    }
+  });
+
+  test('11f. other oversized text fields are cut too, and a record that still does not fit becomes a stub', () => {
+    const dir = tempDir();
+    store.appendRecord(dir, rec({ excerpt: '', reason: 'r'.repeat(9000) }), NOW);
+    store.appendRecord(dir, rec({ excerpt: '', value: Array.from({ length: 2000 }, (_, i) => `item-${i}`) }), NOW);
+    const lines = fs.readFileSync(path.join(dir, 'shadow-2026-12.jsonl'), 'utf8').split('\n').filter(Boolean);
+    assert.equal(lines.length, 2);
+    for (const l of lines) assert.ok(Buffer.byteLength(l, 'utf8') <= 4000);
+    const stub = JSON.parse(lines[1]);
+    assert.equal(stub.use_case, 'routing');
+    assert.equal(stub.reason, 'record-too-large');
+  });
+
+  test('11g. an unwritable dir is a false; a non-object record is refused', () => {
+    const dir = tempDir();
+    const blocker = path.join(dir, 'blocker');
+    fs.writeFileSync(blocker, 'a file', 'utf8');
+    assert.equal(store.appendRecord(blocker, rec(), NOW), false);
+    assert.equal(store.appendRecord(undefined, rec(), NOW), false);
+    assert.equal(store.appendRecord(dir, null, NOW), false);
+    assert.equal(store.appendRecord(dir, [1], NOW), false);
+  });
+
+  test('12a. readRecords reads across month files in order and returns [] for a missing dir', () => {
+    const dir = tempDir();
+    store.appendRecord(dir, rec({ value: 'dec' }), Date.UTC(2026, 11, 20));
+    store.appendRecord(dir, rec({ value: 'nov' }), Date.UTC(2026, 10, 3));
+    store.appendRecord(dir, rec({ value: 'jan' }), Date.UTC(2027, 0, 5));
+    assert.deepEqual(store.readRecords(dir).map((r) => r.value), ['nov', 'dec', 'jan']);
+    assert.deepEqual(store.readRecords(path.join(dir, 'absent')), []);
+    assert.deepEqual(store.readRecords(undefined), []);
+    assert.deepEqual(store.readRecords(dir, null).map((r) => r.value), ['nov', 'dec', 'jan']);
+  });
+
+  test('12b. sinceMs and useCase filter, and months before sinceMs are not read', () => {
+    const dir = tempDir();
+    store.appendRecord(dir, rec({ value: 'a', use_case: 'routing' }), Date.UTC(2026, 10, 30, 23, 0, 0));
+    store.appendRecord(dir, rec({ value: 'b', use_case: 'model-tier' }), Date.UTC(2026, 11, 1, 1, 0, 0));
+    store.appendRecord(dir, rec({ value: 'c', use_case: 'routing' }), Date.UTC(2026, 11, 15));
+    const since = Date.UTC(2026, 11, 1);
+    assert.deepEqual(store.readRecords(dir, { sinceMs: since }).map((r) => r.value), ['b', 'c']);
+    assert.deepEqual(store.readRecords(dir, { sinceMs: since, useCase: 'routing' }).map((r) => r.value), ['c']);
+    assert.deepEqual(store.readRecords(dir, { useCase: 'routing' }).map((r) => r.value), ['a', 'c']);
+    assert.deepEqual(store.readRecords(dir, { sinceMs: Date.UTC(2026, 11, 15) }).map((r) => r.value), ['c'], 'at >= sinceMs');
+    assert.deepEqual(store.readRecords(dir, { sinceMs: Date.UTC(2026, 11, 15) + 1 }).map((r) => r.value), []);
+    assert.deepEqual(store.readRecords(dir, { useCase: 'nothing' }), []);
+  });
+
+  test('12c. a malformed line, a non-object line and unrelated files are skipped', () => {
+    const dir = tempDir();
+    store.appendRecord(dir, rec({ value: 'ok1' }), NOW);
+    const file = path.join(dir, 'shadow-2026-12.jsonl');
+    fs.appendFileSync(file, '{"at": broken\n\n[1,2]\n"text"\nnull\n', 'utf8');
+    store.appendRecord(dir, rec({ value: 'ok2' }), NOW + 1000);
+    fs.writeFileSync(path.join(dir, 'shadow-notes.jsonl'), `${JSON.stringify(rec({ value: 'stray' }))}\n`, 'utf8');
+    fs.writeFileSync(path.join(dir, 'health.json'), '{}', 'utf8');
+    fs.mkdirSync(path.join(dir, 'shadow-2026-11.jsonl'));
+    assert.deepEqual(store.readRecords(dir).map((r) => r.value), ['ok1', 'ok2']);
+  });
+});
+
+describe('job files', () => {
+  const job = (over = {}) => ({ kind: 'shadow', use_case: 'routing', input: { prompt: 'plan the next objective' }, ...over });
+
+  test('13a. writeJob puts one .json under jobs/ and returns its path', () => {
+    const dir = tempDir();
+    const file = store.writeJob(dir, job());
+    assert.equal(typeof file, 'string');
+    assert.equal(path.dirname(file), path.join(dir, 'jobs'));
+    assert.match(path.basename(file), /^\d+-\d+-[0-9a-f]{4}\.json$/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), job());
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'jobs')), [path.basename(file)], 'no temp file is left');
+  });
+
+  test('13b. takeJob returns the job once and null the second time; the file is gone', () => {
+    const dir = tempDir();
+    const file = store.writeJob(dir, job());
+    assert.deepEqual(store.takeJob(file), job());
+    assert.equal(store.takeJob(file), null);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'jobs')), []);
+  });
+
+  test('13c. two takers of one file: exactly one gets it', () => {
+    const dir = tempDir();
+    const file = store.writeJob(dir, job());
+    const first = store.takeJob(file);
+    const second = store.takeJob(file);
+    assert.equal([first, second].filter((j) => j !== null).length, 1);
+  });
+
+  test('13d. a job file that is not JSON is dropped and reads as null', () => {
+    const dir = tempDir();
+    const jobs = path.join(dir, 'jobs');
+    fs.mkdirSync(jobs);
+    const file = path.join(jobs, '1-1-aaaa.json');
+    fs.writeFileSync(file, '{broken', 'utf8');
+    assert.equal(store.takeJob(file), null);
+    assert.deepEqual(fs.readdirSync(jobs), []);
+    assert.equal(store.takeJob(path.join(jobs, 'absent.json')), null);
+    assert.equal(store.takeJob(undefined), null);
+  });
+
+  test('13e. listJobs gives the queued .json files oldest first and ignores everything else', () => {
+    const dir = tempDir();
+    assert.deepEqual(store.listJobs(dir), []);
+    const jobs = path.join(dir, 'jobs');
+    fs.mkdirSync(jobs, { recursive: true });
+    for (const name of ['1700000000300-9-cccc.json', '1700000000100-9-aaaa.json', '1700000000200-9-bbbb.json',
+      '1700000000050-9-dddd.json.taken', '1700000000060-9-eeee.json.tmp', 'notes.txt']) {
+      fs.writeFileSync(path.join(jobs, name), '{}', 'utf8');
+    }
+    assert.deepEqual(store.listJobs(dir).map((f) => path.basename(f)), [
+      '1700000000100-9-aaaa.json', '1700000000200-9-bbbb.json', '1700000000300-9-cccc.json',
+    ]);
+    assert.deepEqual(store.listJobs(undefined), []);
+  });
+
+  test('13f. pruneJobs removes jobs and orphans older than maxAge and returns the count', () => {
+    const dir = tempDir();
+    const old = store.writeJob(dir, job({ n: 1 }));
+    const young = store.writeJob(dir, job({ n: 2 }));
+    const jobs = path.join(dir, 'jobs');
+    const orphan = path.join(jobs, '1-1-ffff.json.taken');
+    fs.writeFileSync(orphan, '{}', 'utf8');
+    const stale = path.join(jobs, '2-2-eeee.json.tmp');
+    fs.writeFileSync(stale, '{}', 'utf8');
+    const other = path.join(jobs, 'keep.txt');
+    fs.writeFileSync(other, 'x', 'utf8');
+    const past = new Date(NOW - 20 * MINUTE);
+    for (const f of [old, orphan, stale, other]) fs.utimesSync(f, past, past);
+    fs.utimesSync(young, new Date(NOW - MINUTE), new Date(NOW - MINUTE));
+    assert.equal(store.pruneJobs(dir, NOW, store.JOB_MAX_AGE_MS), 3);
+    assert.deepEqual(fs.readdirSync(jobs).sort(), ['keep.txt', path.basename(young)].sort());
+    assert.equal(store.pruneJobs(dir, NOW, store.JOB_MAX_AGE_MS), 0);
+    assert.equal(store.pruneJobs(path.join(dir, 'absent'), NOW, store.JOB_MAX_AGE_MS), 0);
+    assert.equal(store.pruneJobs(undefined, NOW, store.JOB_MAX_AGE_MS), 0);
+  });
+
+  test('13g. an unwritable dir gives null from writeJob, not a throw', () => {
+    const dir = tempDir();
+    const blocker = path.join(dir, 'blocker');
+    fs.writeFileSync(blocker, 'a file', 'utf8');
+    assert.equal(store.writeJob(blocker, job()), null);
+    assert.equal(store.writeJob(undefined, job()), null);
+    assert.equal(store.writeJob(dir, null), null);
+    assert.equal(store.writeJob(dir, 'text'), null);
+  });
+
+  test('13h. two writeJob calls never share a file name', () => {
+    const dir = tempDir();
+    const names = new Set();
+    for (let i = 0; i < 50; i += 1) names.add(store.writeJob(dir, job({ i })));
+    assert.equal(names.size, 50);
+    assert.equal(fileCount(path.join(dir, 'jobs')), 50);
+  });
+});
+
+describe('worker slots', () => {
+  const { spawnSync } = require('child_process');
+
+  test('14a. a live pid counts, and clearRunning removes it', () => {
+    const dir = tempDir();
+    assert.equal(store.runningCount(dir, NOW), 0);
+    store.markRunning(dir, process.pid, NOW);
+    assert.equal(store.runningCount(dir, NOW), 1);
+    store.clearRunning(dir, process.pid);
+    assert.equal(store.runningCount(dir, NOW), 0);
+    assert.equal(fs.existsSync(path.join(dir, 'workers', String(process.pid))), false);
+  });
+
+  test('14b. a dead pid does not count and its file is removed', () => {
+    const dir = tempDir();
+    const child = spawnSync(process.execPath, ['-e', '0'], { encoding: 'utf8' });
+    assert.ok(Number.isInteger(child.pid) && child.pid > 0);
+    store.markRunning(dir, child.pid, NOW);
+    store.markRunning(dir, process.pid, NOW);
+    assert.equal(store.runningCount(dir, NOW), 1);
+    assert.equal(fs.existsSync(path.join(dir, 'workers', String(child.pid))), false);
+    assert.equal(fs.existsSync(path.join(dir, 'workers', String(process.pid))), true);
+  });
+
+  test('14c. a stale file does not count even when its pid is alive, and is removed', () => {
+    const dir = tempDir();
+    store.markRunning(dir, process.pid, NOW - 5 * MINUTE);
+    assert.equal(store.runningCount(dir, NOW), 0);
+    assert.equal(fs.existsSync(path.join(dir, 'workers', String(process.pid))), false);
+    store.markRunning(dir, process.pid, NOW - 5 * MINUTE);
+    assert.equal(store.runningCount(dir, NOW, 10 * MINUTE), 1, 'staleMs is a parameter');
+  });
+
+  test('14d. marking again refreshes the slot', () => {
+    const dir = tempDir();
+    store.markRunning(dir, process.pid, NOW - 3 * MINUTE);
+    store.markRunning(dir, process.pid, NOW);
+    assert.equal(store.runningCount(dir, NOW), 1);
+  });
+
+  test('14e. odd names and an unusable dir count as zero and never throw', () => {
+    const dir = tempDir();
+    const workers = path.join(dir, 'workers');
+    fs.mkdirSync(workers);
+    fs.writeFileSync(path.join(workers, 'notes.txt'), 'x', 'utf8');
+    fs.writeFileSync(path.join(workers, '0'), '', 'utf8');
+    fs.writeFileSync(path.join(workers, '-5'), '', 'utf8');
+    assert.equal(store.runningCount(dir, NOW), 0);
+    assert.equal(fs.existsSync(path.join(workers, 'notes.txt')), true, 'unrelated files stay');
+    assert.equal(store.runningCount(path.join(dir, 'absent'), NOW), 0);
+    assert.equal(store.runningCount(undefined, NOW), 0);
+    const blocker = path.join(dir, 'blocker');
+    fs.writeFileSync(blocker, 'a file', 'utf8');
+    assert.doesNotThrow(() => store.markRunning(blocker, process.pid, NOW));
+    assert.equal(store.runningCount(blocker, NOW), 0);
+    assert.doesNotThrow(() => store.clearRunning(blocker, process.pid));
+    assert.doesNotThrow(() => store.markRunning(dir, 'not-a-pid', NOW));
+    assert.doesNotThrow(() => store.clearRunning(undefined, 1));
+  });
+});
