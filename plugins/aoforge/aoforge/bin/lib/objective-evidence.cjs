@@ -20,6 +20,8 @@ const { output, error, trdKey } = require('./helpers.cjs');
 const { extractFrontmatter } = require('./frontmatter.cjs');
 const { findObjectiveInternal } = require('./objective.cjs');
 const { isCheckpointOnlySummary } = require('./misc.cjs');
+const { parseMustHavesBlock } = require('./frontmatter.cjs');
+const { planningRoot } = require('./compat.cjs');
 
 const AOF_TOOLS = path.join(__dirname, '..', 'aof-tools.cjs');
 
@@ -42,20 +44,72 @@ function commitCount(cwd, key) {
   return r.status === 0 ? r.stdout.split('\n').filter(Boolean).length : null;
 }
 
-function evidence(cwd, objective) {
+const TRUTH_CUT = 80;
+// The verifier runs once per objective, so a cold model may take its time to load (decision-client opts).
+const MODEL_CALL = Object.freeze({ coldWaitMs: 60000 });
+
+function realDecideOnce() {
+  try { return require('./decision-client.cjs').decideOnce; } catch { return null; }
+}
+
+function truthsOf(trdAbs) {
+  try {
+    return parseMustHavesBlock(fs.readFileSync(trdAbs, 'utf-8'), 'truths').filter((t) => typeof t === 'string' && t.trim() !== '');
+  } catch { return []; }
+}
+
+// The eval's structural checks, the ones verify-completion.js warns on: a failed Self-Check, no Task Evidence table,
+// or a table holding only the empty row. Every truth gets the same rule-based answer.
+function structurallyEvidenced(text) {
+  return !/^## Self-Check:\s*FAILED/m.test(text) && text.includes('## Task Evidence') && !text.includes('| - | - | - | - |');
+}
+
+// A call that cannot be answered now will not be answered for the next TRD either: stop asking for this run.
+const stopAsking = (reason) => reason === 'off' || reason === 'timeout' || (typeof reason === 'string' && reason.startsWith('unavailable'));
+
+/**
+ * screenSummary(decide, planningDir, trdAbs, text) -> {entries, stop}. `entries` is [{truth, evidenced, p}] when the model
+ * answered every truth (source 'model'), else null; the rule-based answer adds nothing. Never throws.
+ */
+function screenSummary(decide, planningDir, trdAbs, text) {
+  const truths = truthsOf(trdAbs);
+  if (truths.length === 0) return { entries: null, stop: false };
+  let res = null;
+  try {
+    res = decide(planningDir, 'summary-evidence', { summaryText: text, truths }, truths.map(() => structurallyEvidenced(text)), MODEL_CALL);
+  } catch { return { entries: null, stop: true }; }
+  if (!res || res.source !== 'model') return { entries: null, stop: Boolean(res) && stopAsking(res.reason) };
+  if (!Array.isArray(res.value) || res.value.length !== truths.length) return { entries: null, stop: false };
+  return {
+    entries: truths.map((truth, i) => ({
+      truth,
+      evidenced: Boolean(res.value[i]),
+      p: Array.isArray(res.p) && Number.isFinite(res.p[i]) ? res.p[i] : null,
+    })),
+    stop: false,
+  };
+}
+
+/** evidence(cwd, objective, {decideOnce}) - `decideOnce` replaces the decision client (a test's), else the real one. */
+function evidence(cwd, objective, opts = {}) {
   const obj = findObjectiveInternal(cwd, objective);
   if (!obj || !obj.found) throw new Error(`objective ${objective} not found`);
   const dir = path.join(cwd, obj.directory);
   const files = fs.readdirSync(dir).sort();
   const trds = files.filter((f) => /-TRD\.md$/.test(f));
   const out = [];
+  const planningDir = planningRoot(cwd);
+  let decide = typeof opts.decideOnce === 'function' ? opts.decideOnce : undefined;
+  let asking = true;
   for (const trd of trds) {
     const key = trdKey(trd);
     const trdRel = path.join(obj.directory, trd);
     const summary = files.find((f) => /-SUMMARY\.md$/.test(f) && trdKey(f) === key);
     let summaryState = { exists: false };
+    let summaryText = null;
     if (summary) {
       const text = fs.readFileSync(path.join(dir, summary), 'utf-8');
+      summaryText = text;
       const self = text.match(/^## Self-Check:\s*(PASSED|FAILED)/m);
       const kf = keyFiles(extractFrontmatter(text));
       summaryState = {
@@ -66,18 +120,29 @@ function evidence(cwd, objective) {
         key_files: kf.map((f) => ({ path: f, exists: fs.existsSync(path.join(cwd, f)) })),
       };
     }
-    out.push({
+    const entry = {
       id: key,
       trd: trdRel,
       artifacts: verb(cwd, ['verify', 'artifacts', trdRel]),
       key_links: verb(cwd, ['verify', 'key-links', trdRel]),
       summary: summaryState,
       commits: commitCount(cwd, key),
-    });
+    };
+    if (asking && summaryState.exists && !summaryState.checkpoint) {
+      if (decide === undefined) decide = realDecideOnce();
+      if (typeof decide !== 'function') {
+        asking = false;
+      } else {
+        const screened = screenSummary(decide, planningDir, path.join(dir, trd), summaryText);
+        if (screened.entries) entry.model_evidence = screened.entries;
+        if (screened.stop) asking = false;
+      }
+    }
+    out.push(entry);
   }
   const completeness = verb(cwd, ['verify', 'objective-completeness', obj.objective_number]);
   const missingKeyFiles = out.flatMap((t) => (t.summary.key_files || []).filter((k) => !k.exists).map((k) => `${t.id}: ${k.path}`));
-  return {
+  const result = {
     objective: obj.objective_number,
     directory: obj.directory,
     trds: out,
@@ -94,6 +159,12 @@ function evidence(cwd, objective) {
       missing_key_files: missingKeyFiles,
     },
   };
+  // Present only when the model answered for at least one TRD: otherwise the rollup is what it always was.
+  if (out.some((t) => t.model_evidence)) {
+    result.rollup.model_unevidenced = out.flatMap((t) => (t.model_evidence || [])
+      .filter((e) => !e.evidenced).map((e) => `${t.id}: ${e.truth.slice(0, TRUTH_CUT)}`));
+  }
+  return result;
 }
 
 function cmdVerifyObjectiveEvidence(cwd, objective, raw) {
@@ -106,6 +177,7 @@ function cmdVerifyObjectiveEvidence(cwd, objective, raw) {
     ...['checkpoints', 'no_self_check', 'self_check_failed', 'artifacts_failed', 'key_links_failed', 'no_commits',
       'missing_key_files']
       .filter((k) => x[k].length).map((k) => `${k}: ${x[k].join(', ')}`),
+    ...(x.model_unevidenced || []).map((e) => `model_unevidenced: ${e}`),
   ].join('\n');
   output(r, raw, `${text}\n`);
 }
