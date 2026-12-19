@@ -460,9 +460,11 @@ async function main() {
       const objIdx = args.indexOf('--objective');
       const focusIdx = args.indexOf('--focus');
       const escIdx = args.indexOf('--escalate-from');
+      const taskIdx = args.indexOf('--task');
       cmdResolveModel(cwd, args[1], raw, objIdx !== -1 ? args[objIdx + 1] : undefined,
         focusIdx !== -1 ? args[focusIdx + 1] : undefined,
-        escIdx !== -1 ? (args[escIdx + 1] || '') : undefined);
+        escIdx !== -1 ? (args[escIdx + 1] || '') : undefined,
+        taskIdx !== -1 ? (args[taskIdx + 1] || '') : undefined);
       break;
     }
 

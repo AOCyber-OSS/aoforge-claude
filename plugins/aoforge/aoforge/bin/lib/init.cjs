@@ -421,8 +421,68 @@ function tierLayer(config, key, focus, agentModels, profile) {
   return 'table';
 }
 
+// ─── Local decision model: model-tier and change-size (quick 49, TRD 49-08) ───
+//
+// These are CLI sites, so a mode-on call may wait through a cold model (coldWaitMs); a hook never does. The model
+// acts only when decideOnce answers `source: 'model'` (decision mode on and an answer); every other result is the
+// caller's own rule-based value, and the command prints what it printed before the decision model existed.
+
+const DECISION_COLD_WAIT_MS = 60000;
+const TASK_FILE_MAX_BYTES = 64 * 1024;
+
 /**
- * resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom }) -> the resolution resolve-model prints
+ * taskText(cwd, task) -> the text a `--task` argument stands for, or '' when there is none. `@<path>` reads that file
+ * (relative to cwd, at most 64 KiB) and keeps the `<objective>` block when it has one, else the body after its
+ * frontmatter: the first 1500 characters of a TRD's frontmatter would describe no task. Any other value is the text.
+ */
+function taskText(cwd, task) {
+  if (typeof task !== 'string') return '';
+  if (!task.startsWith('@')) return task.trim();
+  const file = task.slice(1);
+  if (!file) return '';
+  let text = '';
+  try {
+    const fd = fs.openSync(path.resolve(cwd, file), 'r');
+    try {
+      const buf = Buffer.alloc(TASK_FILE_MAX_BYTES);
+      text = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, TASK_FILE_MAX_BYTES, 0));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+  text = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+  const objective = text.match(/<objective>\s*([\s\S]*?)\s*<\/objective>/);
+  return (objective ? objective[1] : text).trim();
+}
+
+/** The lowest tier the model may pick for an agent: the verdict floor for pass/fail agents, sonnet for the executor. */
+function floorTierFor(key) {
+  if (VERDICT_FLOOR.tier && (VERDICT_FLOOR.agents || []).includes(key)) return VERDICT_FLOOR.tier;
+  return key === 'executor' ? 'sonnet' : 'haiku';
+}
+
+/**
+ * decideTier(cwd, key, text, roleTier) -> {tier, raw, p} when the decision model chose a tier for this task, else null.
+ * `tier` is the model's answer raised to floorTierFor(key); `raw` is the answer before that.
+ */
+function decideTier(cwd, key, text, roleTier) {
+  if (!text) return null;
+  try {
+    const { decideOnce } = require('./decision-client.cjs');
+    const r = decideOnce(planningRoot(cwd), 'model-tier', { text, agent: key }, roleTier, { coldWaitMs: DECISION_COLD_WAIT_MS });
+    if (!r || r.source !== 'model' || TIER_RANK[r.value] === undefined) return null;
+    const floor = floorTierFor(key);
+    const tier = TIER_RANK[r.value] >= (TIER_RANK[floor] ?? 0) ? r.value : floor;
+    return { tier, raw: r.value, p: r.p };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom, task }) -> the resolution resolve-model prints
  * (quick 35, D1). The one model resolver: `aof-tools resolve-model` and every compound init command call it, so the
  * CLI and init cannot disagree. Precedence, highest first:
  *   1. --escalate-from <model the attempt ran on>: one rung above it, whatever supplied it      tier_source escalation
@@ -432,10 +492,13 @@ function tierLayer(config, key, focus, agentModels, profile) {
  *   4. the focus{} tier for --focus                                                             tier_source focus
  *   5. the package table row, then its `balanced` entry, then `sonnet`                          tier_source table
  * Over 3-5 the verdict floor raises verifier and job-checker to verdict_floor.tier (tier_source verdict_floor).
+ * `task` (text) asks the local decision model for the task's tier (quick 49): with the decision model on and an
+ * answer, it replaces the layer 3-5 tier, raised to floorTierFor(agent); tier_source `decision` and role_tier,
+ * decision_tier, decision_p are added. An override or --escalate-from applies first and asks nothing.
  * An unknown agent with no override resolves to sonnet with `unknown_agent: true`; the caller decides whether to
  * warn (resolve-model does, loudly; init does not, once per spawn).
  */
-function resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom } = {}) {
+function resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom, task } = {}) {
   const config = loadConfig(cwd);
   const { profile, source: profile_source } = resolveProfile(cwd, objective);
   const key = normalizeAgentKey(agentType);
@@ -445,6 +508,7 @@ function resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom } = 
   let model;
   let modelId;
   let tierSource;
+  let decision = null;
   if (override !== undefined) {
     const lower = override.toLowerCase();
     if (lower === 'inherit' || RUNGS.includes(lower)) {
@@ -468,6 +532,16 @@ function resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom } = 
     tierSource = tier !== raw ? 'verdict_floor' : tierLayer(config, key, focus, agentModels, profile);
     model = tierAlias(tier);
     modelId = MODEL_IDS[tier] || null;
+    if (task && escalateFrom === undefined) {
+      const d = decideTier(cwd, key, task, tier);
+      if (d) {
+        decision = { role_tier: tier, decision_tier: d.raw, decision_p: d.p };
+        tier = d.tier;
+        model = tierAlias(tier);
+        modelId = MODEL_IDS[tier] || null;
+        tierSource = 'decision';
+      }
+    }
   }
 
   let escalation = null;
@@ -488,6 +562,7 @@ function resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom } = 
   // actually be audited (TRD 28-02) — "inherit" alone hid which model ran.
   const result = { model, profile, profile_source, agent: key, tier, model_id: modelId, tier_source: tierSource };
   if (focus) result.focus = focus;
+  if (decision) Object.assign(result, decision);
   if (escalation) Object.assign(result, escalation);
   return result;
 }
@@ -498,12 +573,12 @@ function resolveModelInternal(cwd, agentType, objective, focus) {
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
 
-function cmdResolveModel(cwd, agentType, raw, objective, focus, escalateFrom) {
+function cmdResolveModel(cwd, agentType, raw, objective, focus, escalateFrom, task) {
   if (!agentType) {
     error('agent-type required');
   }
 
-  const result = resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom });
+  const result = resolveAgentModel(cwd, agentType, { objective, focus, escalateFrom, task: taskText(cwd, task) });
   if (result.unknown_agent) {
     // Be LOUD. This used to return 'sonnet' silently, which is how a whole-table
     // key mismatch survived unnoticed — every caller looked like it was working.
@@ -1472,6 +1547,7 @@ module.exports = {
   cmdInitSecurityAudit,
   cmdInitProgress,
   // TRD 18-03: exported for unit testing (underscore-prefix = test-only, not public API)
+  _taskText: taskText,
   _buildCheckTodosPreview,
   _buildAwarenessPreview,
   // TRD 22-01: --branch flag plumbing + branch-aware state readers
