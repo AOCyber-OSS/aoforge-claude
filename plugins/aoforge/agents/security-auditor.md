@@ -44,6 +44,8 @@ node ~/.claude/aoforge/bin/aof-tools.cjs security sweep --focus <focus> --raw
 ```
 Each line is `[category] file:line text` for a pattern hit, or `[category] exists: <path>` for a secret file, manifest or lockfile. The hits are leads to read in context, not findings. A `more hits than the limit` line means that check was cut off: narrow it with Grep on the relevant directories. Without `--raw` the same result comes back as JSON.
 
+A Secrets hit may carry `triage: likely fixture|likely real` from the local decision model (quick 48: no real secret was called a fixture in 18 cases). It orders your reading; read every hit anyway, and never drop one on triage alone.
+
 What the sweep covers per focus:
 - **secrets-and-code:** hardcoded secrets and token patterns (matched token values are redacted), embedded private keys, SQL and command injection, XSS sinks, path traversal, sensitive data in logs and URLs, weak hashing, `Math.random`; existence of `.env*`, `*.pem`, `*.key`, `*.p12`, `credentials.*`, `secrets.*` and the `.secrets/`, `config/secrets/`, `secrets/` directories.
 - **auth-and-access:** JWT decode without verification, route handlers (check each for auth middleware), password hashing, direct object references, role checks, CORS, rate limiting, CSRF.
