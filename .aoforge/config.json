@@ -85,5 +85,8 @@
       "0013"
     ],
     "upgraded_at": "2026-10-21T18:04:35.694Z"
+  },
+  "decision": {
+    "enabled": true
   }
 }
