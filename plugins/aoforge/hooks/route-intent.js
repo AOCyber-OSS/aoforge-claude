@@ -406,15 +406,44 @@ function renderAdoptReminder() {
   ].join('\n');
 }
 
+// Decision sites (quick 49). The decision client loads lazily and fails open: a moved or broken lib, a project without
+// a `decision` section, a disabled use case or an unreachable model all give the heuristic, i.e. today's behaviour.
+// Callers act on the model only when `source === 'model'`.
+const INTERROGATIVE = /^\s*(?:why|how|can|could|would|should|is|are|does|did|do)\b/i;
+const ROUTING_MIN_P = 0.5;
+const DECISION_LIB = path.join(__dirname, '..', 'aoforge', 'bin', 'lib');
+
+function decideWith(planningDir, useCase, input, heuristic) {
+  try {
+    const client = require(path.join(DECISION_LIB, 'decision-client.cjs'));
+    return client.decideOnce(planningDir, useCase, input, heuristic);
+  } catch {
+    return null;
+  }
+}
+
+// The advisory line for a model routing answer, or null when it is `none`, unsure (p < 0.5) or unmappable.
+function routingAdvisory(r) {
+  if (typeof r.value !== 'string' || r.value === 'none') return null;
+  if (typeof r.p !== 'number' || !(r.p >= ROUTING_MIN_P)) return null;
+  let skill = null;
+  try { skill = require(path.join(DECISION_LIB, 'decision-usecases-hooks.cjs')).SKILL_FOR_CLASS[r.value]; } catch { return null; }
+  if (typeof skill !== 'string' || !skill) return null;
+  return `AOForge routing (local model, advisory): this looks like ${skill} work (p=${r.p.toFixed(2)}). ` +
+    'Use it if it fits; otherwise carry on.';
+}
+
 // main -- entry point when executed directly
 //
 // TRD 24-02 wiring:
 //   1. Parse input (prompt from UserPromptSubmit payload)
 //   2. Find planningDir; none → adopt-only reminder (TRD 37-10), else return
 //   3. If override phrase detected → writeEditOverrideMarker BEFORE matchIntent early-return
-//      (override prompts produce no directive but MUST arm gate bypass — decisions 1+4)
+//      (override prompts produce no directive but MUST arm gate bypass — decisions 1+4);
+//      quick 49: with decision mode on the local model may veto the arming (override-intent)
 //   4. Read skillActive from .aoforge/.skill-active presence (fs I/O here, not in matchIntent)
-//   5. Match intent with { skillActive }; empty → return
+//   5. Match intent with { skillActive }; empty → return (quick 49: with decision mode on, one routing
+//      question to the local model, answered by an advisory line at most)
 //   6. Emit directive
 
 function main() {
@@ -445,13 +474,30 @@ function main() {
   // CRITICAL: write marker BEFORE matchIntent check — override prompts return [] by design
   // yet MUST still arm the gate bypass (locked decisions 1+4 from 24-CONTEXT.md)
   if (hasOverridePhrase(prompt)) {
-    writeEditOverrideMarker(planningDir);
+    // override-intent (quick 49): the phrase stays the trigger; the local model may only veto it. Mode on and a
+    // model answer of "not a request to bypass" (p <= 0.5) leaves the gate closed. Eval: clef 100%, FP 0/30.
+    // Off, shadow, unavailable or any error: the marker is armed exactly as before.
+    const r = decideWith(planningDir, 'override-intent', { prompt }, true);
+    if (!(r && r.source === 'model' && r.value === false)) writeEditOverrideMarker(planningDir);
     return;
   }
 
   const skillActive = fs.existsSync(path.join(planningDir, '.skill-active'));
   const matches = matchIntent(prompt, { skillActive });
-  if (matches.length === 0) return;
+  if (matches.length === 0) {
+    // routing (quick 49): the regex router abstained. Ask only where matchIntent could have routed: no live skill,
+    // not a slash command, not an interrogative (the same rule matchIntent uses). Eval on unrouted prompts: clef
+    // 87.5% vs the regex 58.9%. Mode on adds one short, non-obligatory line; it never adds the box.
+    if (skillActive || /^\s*\//.test(prompt) || INTERROGATIVE.test(prompt)) return;
+    const r = decideWith(planningDir, 'routing', { prompt, skillActive }, 'none');
+    const line = r && r.source === 'model' ? routingAdvisory(r) : null;
+    if (line) {
+      process.stdout.write(JSON.stringify({
+        hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: line },
+      }));
+    }
+    return;
+  }
 
   const out = {
     hookSpecificOutput: {
