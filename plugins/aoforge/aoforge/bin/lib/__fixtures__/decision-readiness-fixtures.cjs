@@ -11,9 +11,18 @@
  *   shapes                     the eight named machine shapes, each a function returning fresh facts
  *   MODEL_ABSENT / MODEL_UNKNOWN / SERVER_DOWN     facts sections for the common overrides
  *   measured outputs           OLLAMA_VERSION_*, NVIDIA_SMI_*, CLEF_SHOW, CLEF_TAGS
+ *   macHostSpec / linuxHostSpec    plain-data host descriptions (the AOFORGE_DECISION_FAKE_HOST JSON format)
+ *   fakeHost(spec)             -> {exec, which, fs, os, calls}: injectable host probes that record every call
+ *   writeFakeHost(dir, spec)   -> the AOFORGE_DECISION_FAKE_HOST file
+ *   macRoutes(overrides)       the Mac's loopback answers, plain data (fakeHttp or writeFakeResponses)
+ *   fakeHttp(routes)           -> {request, calls}: a decision-transport.request stand-in that records every call
  *
  * Not a test file. Dependency-free (node builtins and the quick-49 fixtures).
  */
+
+const fs = require('fs');
+const path = require('path');
+const decisionFixtures = require('./decision-fixtures.cjs');
 
 const GIB = 1073741824;
 const BASE_URL = 'http://127.0.0.1:11434';
@@ -194,10 +203,139 @@ function cheapFacts(base) {
   return out;
 }
 
+// ---- host and loopback stand-ins (task 2) ------------------------------------------------------------------------
+
+const MAC_PATH = '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin';
+const NVIDIA_QUERY = '--query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader,nounits';
+const NVIDIA_QUERY_NO_CC = '--query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits';
+
+/**
+ * macHostSpec(overrides) -> plain data describing the base Mac: the facts collectFacts must derive from it equal
+ * facts(). `exec` keys are `<command> <args joined by spaces>`; `exists` lists the paths that exist.
+ */
+function macHostSpec(overrides) {
+  return deepMerge({
+    os: { platform: 'darwin', arch: 'arm64', release: '27.2.0', totalmem: 128 * GIB, cpu: 'Apple M4 Max', homedir: '/Users/example' },
+    which: { brew: '/opt/homebrew/bin/brew', ollama: '/opt/homebrew/bin/ollama', curl: '/usr/bin/curl', sudo: '/usr/bin/sudo' },
+    exec: {
+      'sysctl -n hw.optional.arm64': { code: 0, stdout: '1\n', stderr: '' },
+      'sw_vers -productVersion': { code: 0, stdout: '27.2.1\n', stderr: '' },
+      '/opt/homebrew/bin/ollama --version': { code: 0, stdout: OLLAMA_VERSION_MATCH, stderr: '' },
+    },
+    exists: [
+      '/opt/homebrew/bin/ollama', '/opt/homebrew/Cellar/ollama/0.40.24/bin/ollama', '/Users/example/.ollama/models',
+    ],
+    realpath: { '/opt/homebrew/bin/ollama': '/opt/homebrew/Cellar/ollama/0.40.24/bin/ollama' },
+    statfs: { '/Users/example/.ollama/models': { bavail: 100000000, bsize: 4096 } },
+  }, overrides);
+}
+
+/**
+ * linuxHostSpec(overrides) -> a Linux box with one RTX 4090, curl, zstd, apt-get, no Ollama, no systemd. Collected with
+ * stopWhenDown it equals linuxFacts().
+ */
+function linuxHostSpec(overrides) {
+  return deepMerge({
+    os: { platform: 'linux', arch: 'x64', release: '6.8.0-example', totalmem: 64 * GIB, cpu: 'Example CPU', homedir: '/home/example' },
+    which: {
+      'nvidia-smi': '/usr/bin/nvidia-smi', curl: '/usr/bin/curl', zstd: '/usr/bin/zstd', sudo: '/usr/bin/sudo', 'apt-get': '/usr/bin/apt-get',
+    },
+    exec: { [`/usr/bin/nvidia-smi ${NVIDIA_QUERY}`]: { code: 0, stdout: NVIDIA_SMI_4090, stderr: '' } },
+    exists: ['/etc/ssl/certs/ca-certificates.crt', '/home/example'],
+    realpath: {},
+    statfs: { '/home/example': { bavail: 48828125, bsize: 4096 } },
+  }, overrides);
+}
+
+function enoent(p) {
+  return Object.assign(new Error(`ENOENT: no such file or directory, '${p}'`), { code: 'ENOENT' });
+}
+
+/**
+ * fakeHost(spec) -> {exec, which, fs, os, calls}. Every probe answers from `spec` and records its call in `calls`
+ * ({exec: [{cmd, args, key, timeoutMs, env}], which: [name], fs: [{fn, path}]}). The fs has no write method, and a
+ * missing path throws ENOENT the way the real one does.
+ */
+function fakeHost(spec) {
+  const calls = { exec: [], which: [], fs: [] };
+  const exists = new Set(spec.exists || []);
+  const realpath = spec.realpath || {};
+  const statfs = spec.statfs || {};
+  const o = spec.os || {};
+  const record = (fn, p) => calls.fs.push({ fn, path: p });
+  return {
+    calls,
+    exec(cmd, args, opts) {
+      const key = [cmd, ...(args || [])].join(' ');
+      calls.exec.push({ cmd, args, key, timeoutMs: opts && opts.timeoutMs, env: opts && opts.env });
+      const r = spec.exec && spec.exec[key];
+      if (!r) return { ok: false, code: null, stdout: '', stderr: '', error: `spawn ${cmd} ENOENT`, timedOut: false };
+      return { ok: r.code === 0, code: r.code, stdout: r.stdout || '', stderr: r.stderr || '', error: null, timedOut: false };
+    },
+    which(name) {
+      calls.which.push(name);
+      return (spec.which && spec.which[name]) || null;
+    },
+    fs: {
+      constants: { X_OK: 1 },
+      existsSync(p) {
+        record('existsSync', p);
+        return exists.has(p);
+      },
+      accessSync(p) {
+        record('accessSync', p);
+        if (!exists.has(p)) throw enoent(p);
+      },
+      realpathSync(p) {
+        record('realpathSync', p);
+        if (realpath[p] !== undefined) return realpath[p];
+        if (exists.has(p)) return p;
+        throw enoent(p);
+      },
+      statfsSync(p) {
+        record('statfsSync', p);
+        if (!statfs[p]) throw enoent(p);
+        return { bavail: statfs[p].bavail, bsize: statfs[p].bsize };
+      },
+    },
+    os: {
+      platform: () => o.platform,
+      arch: () => o.arch,
+      release: () => o.release,
+      totalmem: () => o.totalmem,
+      cpus: () => [{ model: o.cpu }],
+      homedir: () => o.homedir,
+    },
+  };
+}
+
+/** writeFakeHost(dir, spec) -> the path of a file in the AOFORGE_DECISION_FAKE_HOST format (the same plain data). */
+function writeFakeHost(dir, spec) {
+  const file = path.join(dir, 'fake-host.json');
+  fs.writeFileSync(file, JSON.stringify(spec, null, 2) + '\n', 'utf8');
+  return file;
+}
+
+/** macRoutes(overrides) -> the base Mac's loopback answers as plain `{"METHOD /path": {status, json}}` data. */
+function macRoutes(overrides) {
+  return deepMerge({
+    'GET /api/version': { status: 200, json: { version: '0.40.24' } },
+    'POST /v1/systemone': { status: 400, json: { error: 'model is required' } },
+    'GET /api/tags': { status: 200, json: CLEF_TAGS },
+    'POST /api/show': { status: 200, json: CLEF_SHOW },
+  }, overrides);
+}
+
+/** fakeHttp(routes) -> {request, calls}: quick 49's fakeTransport over `routes`, which records every request. */
+function fakeHttp(routes) {
+  return decisionFixtures.fakeTransport(routes);
+}
+
 module.exports = {
-  GIB, BASE_URL, APP_PATH, APP_CLI,
+  GIB, BASE_URL, APP_PATH, APP_CLI, MAC_PATH, NVIDIA_QUERY, NVIDIA_QUERY_NO_CC,
   OLLAMA_VERSION_MISMATCH, OLLAMA_VERSION_DOWN, OLLAMA_VERSION_MATCH,
   NVIDIA_SMI_4090, NVIDIA_SMI_TWO_GPUS, NVIDIA_SMI_NO_CC,
   CLEF_SHOW, CLEF_TAGS, MODEL_ABSENT, MODEL_UNKNOWN, SERVER_DOWN,
   deepMerge, facts, linuxFacts, shapes, macAppNoCli, cheapFacts,
+  macHostSpec, linuxHostSpec, fakeHost, writeFakeHost, macRoutes, fakeHttp,
 };

@@ -1,20 +1,24 @@
 'use strict';
 
 // Tests for decision-readiness.cjs (quick 50, TRD 50-01). Part 1 (task 1): the constants, the pure helpers and assess().
-// Every input is a hand-built fact set from __fixtures__/decision-readiness-fixtures.cjs; nothing reads the machine,
-// spawns a process or opens a socket. The numbered titles follow the TRD's test list.
+// Part 2 (task 2): collectFacts with injected probes. Every input is a hand-built fact set or host description from
+// __fixtures__/decision-readiness-fixtures.cjs; nothing reads the real machine, spawns a process or opens a socket
+// (every collectFacts call injects its probes or runs against AOFORGE_DECISION_FAKE_HOST and the fake responses file).
+// The numbered titles follow the TRD's test list.
 
-const { describe, test } = require('node:test');
+const { describe, test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const path = require('path');
 const childProcess = require('child_process');
 
 const fx = require('./__fixtures__/decision-readiness-fixtures.cjs');
+const dfx = require('./__fixtures__/decision-fixtures.cjs');
 const readiness = require('./decision-readiness.cjs');
 
 const {
   REQUIREMENTS, MIN_VERSION, NVIDIA, TIMEOUTS, VERDICTS, DISK_HEADROOM_BYTES,
-  compareVersions, parseOllamaVersion, parseNvidiaSmi, detectChannel, modelsDir, assess,
+  compareVersions, parseOllamaVersion, parseNvidiaSmi, detectChannel, modelsDir, collectFacts, assess,
 } = readiness;
 
 const { GIB } = fx;
@@ -753,5 +757,548 @@ describe('pure helpers', () => {
     assert.equal(modelsDir({ env: {}, platform: 'darwin', systemd: true, unit: true, home: '/Users/example' }), '/Users/example/.ollama/models');
     assert.equal(modelsDir({ env: { OLLAMA_MODELS: '' }, platform: 'darwin', home: '/Users/example' }), '/Users/example/.ollama/models');
     assert.equal(modelsDir({ env: {}, platform: 'darwin', home: null }), null);
+  });
+});
+
+// ---- task 2: collectFacts ---------------------------------------------------------------------------------------
+
+const made = [];
+afterEach(() => {
+  dfx.cleanup(...made.splice(0));
+});
+const tempDir = (prefix) => {
+  const dir = dfx.makeTempDir(prefix);
+  made.push(dir);
+  return dir;
+};
+
+const HOME = '/Users/example';
+const READ_ONLY_FS = new Set(['existsSync', 'accessSync', 'realpathSync', 'statfsSync']);
+
+// Collect on the base Mac with every probe injected. `spec` and `routes` override the Mac's host and loopback answers.
+function collectMac(opts = {}, { spec, routes, deps } = {}) {
+  const host = fx.fakeHost(fx.macHostSpec(spec));
+  const http = fx.fakeHttp(fx.macRoutes(routes));
+  const facts = collectFacts(
+    { model: 'clef', baseUrl: fx.BASE_URL, env: { PATH: fx.MAC_PATH }, home: HOME, ...opts },
+    { exec: host.exec, which: host.which, fs: host.fs, os: host.os, request: http.request, ...(deps || {}) },
+  );
+  return { facts, host, http };
+}
+
+function collectLinux(opts = {}, { spec, routes, deps } = {}) {
+  const host = fx.fakeHost(fx.linuxHostSpec(spec));
+  const http = fx.fakeHttp(routes || { 'GET /api/version': { error: 'connect ECONNREFUSED 127.0.0.1:11434' } });
+  const facts = collectFacts(
+    { model: 'clef', baseUrl: fx.BASE_URL, env: { PATH: '/usr/local/bin:/usr/bin:/bin' }, home: '/home/example', stopWhenDown: true, ...opts },
+    { exec: host.exec, which: host.which, fs: host.fs, os: host.os, request: http.request, ...(deps || {}) },
+  );
+  return { facts, host, http };
+}
+
+describe('collectFacts: facts from injected probes (tests 16 and 17)', () => {
+  test('16. the Mac shape collects to the mac-apple-silicon-ready facts', () => {
+    const { facts, host, http } = collectMac();
+    assert.deepEqual(facts, fx.facts());
+    assert.equal(assess(facts).verdict, 'ready');
+
+    // darwin: nvidia-smi is never looked for or run.
+    assert.equal(host.calls.which.includes('nvidia-smi'), false);
+    assert.equal(host.calls.exec.some((c) => /nvidia/.test(c.key)), false);
+    assert.deepEqual(host.calls.exec.map((c) => c.key), [
+      'sysctl -n hw.optional.arm64', 'sw_vers -productVersion', '/opt/homebrew/bin/ollama --version',
+    ]);
+    // The ollama child sees OLLAMA_HOST (the baseUrl's host:port) and nothing else inherited.
+    const ollamaCall = host.calls.exec.find((c) => c.cmd === '/opt/homebrew/bin/ollama');
+    assert.deepEqual(ollamaCall.args, ['--version']);
+    assert.deepEqual(ollamaCall.env, { PATH: fx.MAC_PATH, HOME, OLLAMA_HOST: '127.0.0.1:11434' });
+    for (const call of host.calls.exec.filter((c) => c.cmd !== '/opt/homebrew/bin/ollama')) {
+      assert.deepEqual(call.env, { PATH: fx.MAC_PATH, HOME });
+    }
+    // Loopback requests only, in order, at the setup timeouts, with the contract bodies.
+    assert.deepEqual(http.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`), [
+      'GET /api/version', 'POST /v1/systemone', 'GET /api/tags', 'POST /api/show',
+    ]);
+    assert.ok(http.calls.every((c) => c.url.startsWith('http://127.0.0.1:11434/') && c.timeoutMs === 3000));
+    assert.deepEqual(http.calls[1].body, {});
+    assert.deepEqual(http.calls[3].body, { model: 'clef' });
+    // Read-only: only the read functions of the fs were used.
+    assert.ok(host.calls.fs.length > 0);
+    assert.ok(host.calls.fs.every((c) => READ_ONLY_FS.has(c.fn)), JSON.stringify(host.calls.fs));
+  });
+
+  test('16b. the Linux shape (one RTX 4090, no Ollama, no systemd) collects to linuxFacts()', () => {
+    const { facts, host } = collectLinux();
+    assert.deepEqual(facts, fx.linuxFacts());
+    const smi = host.calls.exec.filter((c) => c.cmd === '/usr/bin/nvidia-smi');
+    assert.equal(smi.length, 1);
+    assert.deepEqual(smi[0].args, ['--query-gpu=name,memory.total,driver_version,compute_cap', '--format=csv,noheader,nounits']);
+    assert.equal(smi[0].timeoutMs, 10000);
+    assert.equal(host.calls.exec.some((c) => /sysctl|sw_vers/.test(c.key)), false);
+    assert.equal(host.calls.exec.some((c) => /ollama/.test(c.cmd)), false);
+    assert.equal(assess(facts).verdict, 'installable');
+  });
+
+  test('16c. nvidia-smi: a driver without compute_cap is retried without it; failing twice is failed; absent runs nothing', () => {
+    const noCc = collectLinux({}, {
+      spec: {
+        exec: {
+          [`/usr/bin/nvidia-smi ${fx.NVIDIA_QUERY}`]: { code: 2, stdout: '', stderr: 'Field "compute_cap" is not a valid field to query.\nmore' },
+          [`/usr/bin/nvidia-smi ${fx.NVIDIA_QUERY_NO_CC}`]: { code: 0, stdout: fx.NVIDIA_SMI_NO_CC, stderr: '' },
+        },
+      },
+    });
+    assert.equal(noCc.facts.gpu.smi, 'ok');
+    assert.deepEqual(noCc.facts.gpu.nvidia, [{ name: 'NVIDIA GeForce RTX 3090', memMiB: 24576, driver: '535.104.05', cc: null }]);
+    assert.equal(noCc.host.calls.exec.filter((c) => c.cmd === '/usr/bin/nvidia-smi').length, 2);
+    assert.ok(assess(noCc.facts).advice.some((a) => a.code === 'gpu-cc-unknown'));
+
+    const failed = collectLinux({}, {
+      spec: {
+        exec: {
+          [`/usr/bin/nvidia-smi ${fx.NVIDIA_QUERY}`]: { code: 9, stdout: '', stderr: 'NVIDIA-SMI has failed because it could not communicate with the NVIDIA driver.\nmore' },
+          [`/usr/bin/nvidia-smi ${fx.NVIDIA_QUERY_NO_CC}`]: { code: 9, stdout: '', stderr: 'NVIDIA-SMI has failed because it could not communicate with the NVIDIA driver.\nmore' },
+        },
+      },
+    });
+    assert.equal(failed.facts.gpu.smi, 'failed');
+    assert.deepEqual(failed.facts.gpu.nvidia, []);
+    assert.equal(failed.facts.gpu.error, 'NVIDIA-SMI has failed because it could not communicate with the NVIDIA driver.');
+    assert.ok(assess(failed.facts).reasons.some((r) => r.code === 'nvidia-smi-failed'));
+
+    const absent = collectLinux({}, { spec: { which: { 'nvidia-smi': null } } });
+    assert.equal(absent.facts.gpu.smi, 'absent');
+    assert.equal(absent.host.calls.exec.length, 0);
+  });
+
+  test('16d. the nvidia-smi timeout is nvidiaMs, and disk follows the systemd service directory or OLLAMA_MODELS', () => {
+    const custom = collectLinux({ timeouts: { httpMs: 500, execMs: 1234, nvidiaMs: 77 } });
+    assert.equal(custom.host.calls.exec.find((c) => c.cmd === '/usr/bin/nvidia-smi').timeoutMs, 77);
+
+    const service = collectLinux({}, {
+      spec: {
+        exists: ['/etc/ssl/certs/ca-certificates.crt', '/run/systemd/system', '/etc/systemd/system/ollama.service', '/usr/share/ollama'],
+        statfs: { '/usr/share/ollama': { bavail: 1000, bsize: 4096 } },
+      },
+    });
+    assert.equal(service.facts.tools.systemd, true);
+    assert.equal(service.facts.tools.unit, true);
+    assert.deepEqual(service.facts.disk, {
+      modelsDir: '/usr/share/ollama/.ollama/models', probedDir: '/usr/share/ollama', freeBytes: 4096000, error: null,
+    });
+
+    const override = collectLinux({ env: { PATH: '/usr/bin', OLLAMA_MODELS: '/data/models' } }, {
+      spec: { exists: ['/data'], statfs: { '/data': { bavail: 10, bsize: 4096 } } },
+    });
+    assert.deepEqual(override.facts.disk, { modelsDir: '/data/models', probedDir: '/data', freeBytes: 40960, error: null });
+  });
+
+  test('16e. caBundle: either Linux bundle counts, none is false, and it is true off Linux', () => {
+    assert.equal(collectLinux().facts.tools.caBundle, true);
+    assert.equal(collectLinux({}, { spec: { exists: ['/etc/pki/tls/certs/ca-bundle.crt', '/home/example'] } }).facts.tools.caBundle, true);
+    assert.equal(collectLinux({}, { spec: { exists: ['/home/example'] } }).facts.tools.caBundle, false);
+    assert.equal(collectMac().facts.tools.caBundle, true);
+  });
+
+  test('16f. without an injected which, the real scan reads env.PATH through the injected fs', () => {
+    const spec = fx.macHostSpec({ exists: ['/opt/homebrew/bin/brew', '/opt/homebrew/bin/ollama', '/opt/homebrew/Cellar/ollama/0.40.24/bin/ollama', '/Users/example/.ollama/models'] });
+    const host = fx.fakeHost(spec);
+    const http = fx.fakeHttp(fx.macRoutes());
+    const facts = collectFacts(
+      { model: 'clef', baseUrl: fx.BASE_URL, env: { PATH: '/nowhere:/opt/homebrew/bin:/usr/bin' }, home: HOME },
+      { exec: host.exec, fs: host.fs, os: host.os, request: http.request },
+    );
+    assert.equal(facts.tools.brew, '/opt/homebrew/bin/brew');
+    assert.equal(facts.tools.ollama, '/opt/homebrew/bin/ollama');
+    assert.equal(facts.tools.curl, null);
+    assert.equal(facts.ollama.channel, 'brew-formula');
+    assert.ok(host.calls.fs.some((c) => c.fn === 'accessSync' && c.path === '/nowhere/ollama'));
+  });
+
+  test('17. doctor mode with the server down makes exactly one HTTP call, and every exec carries timeouts.execMs', () => {
+    const timeouts = { httpMs: 500, execMs: 1234, nvidiaMs: 77 };
+    const { facts, host, http } = collectMac({ stopWhenDown: true, timeouts }, {
+      spec: { exec: { '/opt/homebrew/bin/ollama --version': { code: 0, stdout: fx.OLLAMA_VERSION_DOWN, stderr: '' } } },
+      routes: { 'GET /api/version': { error: 'connect ECONNREFUSED 127.0.0.1:11434' } },
+    });
+    assert.equal(http.calls.length, 1);
+    assert.equal(new URL(http.calls[0].url).pathname, '/api/version');
+    assert.equal(http.calls[0].timeoutMs, 500);
+    assert.ok(host.calls.exec.length >= 3);
+    assert.ok(host.calls.exec.every((c) => c.timeoutMs === 1234), JSON.stringify(host.calls.exec.map((c) => c.timeoutMs)));
+    assert.deepEqual(facts, fx.shapes['ollama-down']());
+    assert.equal(facts.ollama.clientVersion, '0.40.24');
+    assert.equal(facts.server.reachable, false);
+    assert.equal(facts.systemone.supported, null);
+    assert.equal(facts.model.present, null);
+    assert.equal(assess(facts).verdict, 'installable');
+  });
+
+  test('17a. outside doctor mode the other probes still run when /api/version fails', () => {
+    const { facts, http } = collectMac({}, { routes: { 'GET /api/version': { error: 'connect ECONNREFUSED 127.0.0.1:11434' } } });
+    assert.deepEqual(http.calls.map((c) => new URL(c.url).pathname), ['/api/version', '/v1/systemone', '/api/tags']);
+    assert.equal(facts.server.reachable, false);
+    assert.equal(facts.server.version, null);
+  });
+
+  test('17d. the total exec budget (3 x execMs) stops further exec probes', () => {
+    let clock = 0;
+    const now = () => {
+      clock += 5000;
+      return clock;
+    };
+    const { facts, host } = collectMac({ timeouts: { httpMs: 500, execMs: 1000, nvidiaMs: 1000 } }, { deps: { now } });
+    assert.deepEqual(host.calls.exec.map((c) => c.key), ['sysctl -n hw.optional.arm64']);
+    assert.equal(facts.os.appleSilicon, true);
+    assert.equal(facts.os.macos, null);
+    assert.equal(facts.ollama.clientVersion, null);
+    assert.match(facts.ollama.error, /budget/);
+  });
+
+  test('17e. a refused baseUrl makes no request and is recorded as the server error', () => {
+    for (const baseUrl of ['http://192.0.2.5:11434', 'http://127.0.0.1:8080', 'https://127.0.0.1:11434', 'http://127.0.0.1:11434/x', 'not a url']) {
+      const { facts, http, host } = collectMac({ baseUrl });
+      assert.equal(http.calls.length, 0, baseUrl);
+      assert.equal(facts.server.reachable, false, baseUrl);
+      assert.ok(facts.server.error && facts.server.error.length > 0, baseUrl);
+      assert.equal(facts.systemone.supported, null);
+      assert.equal(facts.model.present, null);
+      const ollamaCall = host.calls.exec.find((c) => c.cmd === '/opt/homebrew/bin/ollama');
+      assert.equal(ollamaCall.env.OLLAMA_HOST, undefined, baseUrl);
+    }
+  });
+
+  test('17f. a configured port reaches the requests and the ollama child env', () => {
+    const { host, http } = collectMac({ baseUrl: 'http://127.0.0.1:11500' });
+    assert.ok(http.calls.every((c) => c.url.startsWith('http://127.0.0.1:11500/')));
+    assert.equal(host.calls.exec.find((c) => c.cmd === '/opt/homebrew/bin/ollama').env.OLLAMA_HOST, '127.0.0.1:11500');
+  });
+
+  test('17g. System One: 404 is unsupported, any other status is supported, a transport failure is unknown', () => {
+    const supported = (route) => collectMac({}, { routes: { 'POST /v1/systemone': route } }).facts.systemone;
+    assert.deepEqual(supported({ status: 404, json: { error: 'not found' } }), { supported: false, via: 'endpoint', error: null });
+    assert.deepEqual(supported({ status: 400, json: { error: 'model is required' } }), { supported: true, via: 'endpoint', error: null });
+    assert.deepEqual(supported({ status: 200, json: {} }), { supported: true, via: 'endpoint', error: null });
+    assert.deepEqual(supported({ status: 500, json: { error: 'boom' } }), { supported: true, via: 'endpoint', error: null });
+    const failed = supported({ timedOut: true });
+    assert.equal(failed.supported, null);
+    assert.equal(failed.via, null);
+    assert.match(failed.error, /timeout/);
+  });
+
+  test('17h. the model: absent, present with show data, and a tag without :latest matching the wanted name', () => {
+    const absent = collectMac({}, { routes: { 'GET /api/tags': { status: 200, json: { models: [{ name: 'other:latest', size: 1 }] } } } });
+    assert.deepEqual(absent.facts.model, fx.MODEL_ABSENT);
+    assert.equal(absent.http.calls.some((c) => new URL(c.url).pathname === '/api/show'), false);
+
+    const tagged = collectMac({ model: 'clef:27b-q4_K_M' }, {
+      routes: {
+        'GET /api/tags': { status: 200, json: { models: [{ name: 'clef:27b-q4_K_M', size: 20163365522 }] } },
+        'POST /api/show': { status: 200, json: { capabilities: ['decision'], details: { quantization_level: 'Q4_K_M', format: 'gguf' } } },
+      },
+    });
+    assert.equal(tagged.facts.modelName, 'clef:27b-q4_K_M');
+    assert.equal(tagged.facts.model.present, true);
+    assert.equal(tagged.facts.model.sizeBytes, 20163365522);
+    assert.deepEqual(tagged.facts.model.capabilities, ['decision']);
+    assert.deepEqual(tagged.facts.model.details, { format: 'gguf', quantization_level: 'Q4_K_M', runner: null, parameter_size: null });
+    assert.equal(tagged.facts.model.requires, null);
+    assert.deepEqual(tagged.http.calls[3].body, { model: 'clef:27b-q4_K_M' });
+  });
+
+  test('17b. cheap mode makes zero exec and zero HTTP calls and fills os, tools, ollama paths and disk', () => {
+    const { facts, host, http } = collectMac({ cheap: true });
+    assert.equal(host.calls.exec.length, 0);
+    assert.equal(http.calls.length, 0);
+    assert.equal(facts.checked, 'cheap');
+    assert.deepEqual(facts, fx.cheapFacts(fx.facts({ os: { macos: 15 } })));
+    assert.equal(facts.os.appleSilicon, true);
+    assert.equal(facts.gpu.smi, 'not-checked');
+    assert.equal(facts.server.reachable, null);
+    assert.equal(facts.systemone.supported, null);
+    assert.equal(facts.model.present, null);
+    assert.equal(facts.ollama.clientVersion, null);
+    assert.equal(facts.tools.ollama, '/opt/homebrew/bin/ollama');
+    assert.equal(facts.ollama.channel, 'brew-formula');
+    assert.equal(facts.disk.freeBytes, 409600000000);
+    const a = assess(facts);
+    assert.equal(a.verdict, 'ready');
+    assert.deepEqual(a.advice.map((x) => x.code), ['not-fully-checked']);
+
+    const linux = collectLinux({ cheap: true });
+    assert.equal(linux.host.calls.exec.length, 0);
+    assert.equal(linux.http.calls.length, 0);
+    assert.equal(linux.facts.gpu.smi, 'not-checked');
+    assert.equal(linux.host.calls.which.includes('nvidia-smi'), false);
+    const la = assess(linux.facts);
+    assert.equal(la.reasons.some((r) => r.code === 'no-gpu'), false);
+    assert.ok(la.advice.some((x) => x.code === 'not-fully-checked'));
+  });
+
+  test('C2. cheap macOS version: Darwin 24 or later is macOS 15 or later, Darwin 23 is 14, older is release minus 9', () => {
+    const macos = (release) => collectMac({ cheap: true }, { spec: { os: { release } } }).facts.os.macos;
+    assert.equal(macos('27.2.0'), 15);
+    assert.equal(macos('25.0.0'), 15);
+    assert.equal(macos('24.1.0'), 15);
+    assert.equal(macos('23.6.0'), 14);
+    assert.equal(macos('22.1.0'), 13);
+    assert.equal(macos('21.6.0'), 12);
+    assert.equal(macos('not a release'), null);
+    const old = collectMac({ cheap: true }, { spec: { os: { release: '22.1.0' } } }).facts;
+    assert.equal(assess(old).reasons.some((r) => r.code === 'macos-too-old'), true);
+  });
+
+  test('C2. cheap Apple Silicon comes from the CPU name, not the arch (Rosetta reports x64)', () => {
+    const rosetta = collectMac({ cheap: true }, { spec: { os: { arch: 'x64' } } }).facts;
+    assert.equal(rosetta.os.appleSilicon, true);
+    const intel = collectMac({ cheap: true }, { spec: { os: { cpu: 'Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz', arch: 'x64' } } }).facts;
+    assert.equal(intel.os.appleSilicon, false);
+  });
+
+  test('17i. full mode: hw.optional.arm64 decides Apple Silicon under Rosetta, with an arch fallback when sysctl fails', () => {
+    const rosetta = collectMac({}, { spec: { os: { arch: 'x64' } } }).facts;
+    assert.equal(rosetta.os.arch, 'x64');
+    assert.equal(rosetta.os.appleSilicon, true);
+    const intel = collectMac({}, {
+      spec: { os: { arch: 'x64', cpu: 'Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz' }, exec: { 'sysctl -n hw.optional.arm64': { code: 0, stdout: '0\n', stderr: '' } } },
+    }).facts;
+    assert.equal(intel.os.appleSilicon, false);
+    const noOid = collectMac({}, {
+      spec: { os: { arch: 'x64', cpu: 'Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz' }, exec: { 'sysctl -n hw.optional.arm64': { code: 1, stdout: '', stderr: 'unknown oid' } } },
+    }).facts;
+    assert.equal(noOid.os.appleSilicon, false);
+    const noSysctl = collectMac({}, { spec: { exec: { 'sysctl -n hw.optional.arm64': { code: 1, stdout: '', stderr: 'x' } } } }).facts;
+    assert.equal(noSysctl.os.appleSilicon, true);
+    assert.equal(collectMac().facts.os.macos, 27);
+  });
+
+  test('17c. Ollama.app with no PATH ollama: the bundle CLI is used, channel app, and --version runs on it', () => {
+    const bundle = `${fx.APP_PATH}/Contents/Resources/ollama`;
+    const spec = {
+      which: { brew: null, ollama: null },
+      exec: { [`${bundle} --version`]: { code: 0, stdout: fx.OLLAMA_VERSION_MATCH, stderr: '' } },
+      exists: [fx.APP_PATH, bundle, '/Users/example/.ollama/models'],
+    };
+    const { facts, host } = collectMac({}, { spec });
+    assert.equal(facts.tools.ollama, bundle);
+    assert.equal(facts.ollama.cliOnPath, false);
+    assert.equal(facts.ollama.appPath, fx.APP_PATH);
+    assert.equal(facts.ollama.channel, 'app');
+    assert.equal(facts.ollama.realPath, bundle);
+    assert.equal(facts.ollama.clientVersion, '0.40.24');
+    assert.ok(host.calls.exec.some((c) => c.key === `${bundle} --version`));
+    assert.equal(host.calls.exec.some((c) => c.cmd === '/opt/homebrew/bin/ollama'), false);
+    const a = assess(facts);
+    assert.equal(a.reasons.some((r) => r.code === 'ollama-missing'), false);
+    assert.equal(a.verdict, 'ready');
+    assert.ok(a.advice.some((x) => x.code === 'cli-missing'));
+
+    const cask = collectMac({}, {
+      spec: { ...spec, which: { brew: '/opt/homebrew/bin/brew', ollama: null }, exists: [...spec.exists, '/opt/homebrew/Caskroom/ollama-app'] },
+    }).facts;
+    assert.equal(cask.ollama.channel, 'brew-cask-app');
+
+    const prefersPath = collectMac({}, {
+      spec: { ...spec, which: { brew: null, ollama: '/usr/local/bin/ollama' }, exists: [...spec.exists, '/usr/local/bin/ollama'], exec: { '/usr/local/bin/ollama --version': { code: 0, stdout: fx.OLLAMA_VERSION_MATCH, stderr: '' } } },
+    }).facts;
+    assert.equal(prefersPath.tools.ollama, '/usr/local/bin/ollama');
+    assert.equal(prefersPath.ollama.cliOnPath, true);
+  });
+
+  test('17j. ollama --version: a mismatch records the client version; a missing ollama leaves the ollama facts empty', () => {
+    const mismatch = collectMac({}, {
+      spec: { exec: { '/opt/homebrew/bin/ollama --version': { code: 0, stdout: fx.OLLAMA_VERSION_MISMATCH, stderr: '' } } },
+      routes: { 'GET /api/version': { status: 200, json: { version: '0.40.21' } } },
+    }).facts;
+    assert.equal(mismatch.ollama.clientVersion, '0.40.24');
+    assert.equal(mismatch.server.version, '0.40.21');
+    assert.deepEqual(mismatch, fx.shapes['version-mismatch']());
+
+    const none = collectMac({}, { spec: { which: { brew: null, ollama: null } } }).facts;
+    assert.equal(none.tools.ollama, null);
+    assert.deepEqual(none.ollama, { clientVersion: null, channel: null, appPath: null, realPath: null, cliOnPath: false, error: null });
+  });
+});
+
+describe('collectFacts: the test-context guard (tests 18 and 19)', () => {
+  const TEST_ENV = { PATH: '/usr/bin:/bin', NODE_TEST_CONTEXT: 'child-v8' };
+
+  test('18. under test context with nothing injected and no fake host: probes_disabled, nothing runs', (t) => {
+    const fsNames = ['existsSync', 'readFileSync', 'accessSync', 'realpathSync', 'statfsSync'].filter((n) => typeof fs[n] === 'function');
+    const spies = [...fsNames.map((n) => t.mock.method(fs, n)), t.mock.method(childProcess, 'spawnSync'), t.mock.method(childProcess, 'execFileSync')];
+    const facts = collectFacts({ model: 'clef', baseUrl: fx.BASE_URL, env: TEST_ENV }, {});
+    assert.deepEqual(spies.map((s) => s.mock.calls.length), spies.map(() => 0));
+    assert.equal(facts.probes_disabled, 'host probes disabled under node --test');
+    assert.equal(facts.os.platform, null);
+    assert.equal(facts.server.reachable, null);
+    const a = assess(facts);
+    assert.equal(a.verdict, 'insufficient');
+    assert.deepEqual(a.reasons.map((r) => r.code), ['probes-disabled']);
+  });
+
+  test('18a. no host seam injected means no request either, even with a request injected', () => {
+    const http = fx.fakeHttp(fx.macRoutes());
+    const facts = collectFacts({ model: 'clef', baseUrl: fx.BASE_URL, env: TEST_ENV }, { request: http.request });
+    assert.equal(facts.probes_disabled, 'host probes disabled under node --test');
+    assert.equal(http.calls.length, 0);
+  });
+
+  test('18b. a seam that is not injected stays disabled under test context: no real fs, no process', (t) => {
+    const fsNames = ['existsSync', 'accessSync', 'realpathSync', 'statfsSync'].filter((n) => typeof fs[n] === 'function');
+    const spies = [...fsNames.map((n) => t.mock.method(fs, n)), t.mock.method(childProcess, 'spawnSync'), t.mock.method(childProcess, 'execFileSync')];
+    const calls = [];
+    const exec = (cmd, args) => {
+      calls.push([cmd, args]);
+      return { ok: false, code: 1, stdout: '', stderr: '', error: 'x', timedOut: false };
+    };
+    const facts = collectFacts({ model: 'clef', baseUrl: fx.BASE_URL, env: TEST_ENV, home: HOME, cheap: true }, { exec });
+    assert.equal(facts.probes_disabled, null);
+    assert.equal(facts.os.platform, null);
+    assert.equal(facts.tools.ollama, null);
+    assert.equal(facts.disk.freeBytes, null);
+    assert.deepEqual(spies.map((s) => s.mock.calls.length), spies.map(() => 0));
+    assert.deepEqual(calls, []);
+  });
+
+  test('19. AOFORGE_DECISION_FAKE_HOST and the fake responses file give the Mac facts with no injection', () => {
+    const dir = tempDir('readiness-fake-');
+    const hostFile = fx.writeFakeHost(dir, fx.macHostSpec());
+    const responses = dfx.writeFakeResponses(dir, fx.macRoutes());
+    const env = { ...TEST_ENV, AOFORGE_DECISION_FAKE_HOST: hostFile, AOFORGE_DECISION_FAKE_RESPONSES: responses };
+    const facts = collectFacts({ model: 'clef', baseUrl: fx.BASE_URL, env, home: HOME }, {});
+    assert.deepEqual(facts, fx.facts());
+    const cheap = collectFacts({ model: 'clef', baseUrl: fx.BASE_URL, env, home: HOME, cheap: true }, {});
+    assert.deepEqual(cheap, fx.cheapFacts(fx.facts({ os: { macos: 15 } })));
+
+    const down = collectFacts({ model: 'clef', baseUrl: fx.BASE_URL, env: { ...env, AOFORGE_DECISION_FAKE_RESPONSES: undefined }, home: HOME, stopWhenDown: true }, {});
+    assert.equal(down.server.reachable, false);
+    assert.match(down.server.error, /network disabled under node --test/);
+  });
+
+  test('19a. an unreadable fake host file disables the probes and says why', () => {
+    const dir = tempDir('readiness-fake-');
+    const missing = path.join(dir, 'absent.json');
+    const bad = path.join(dir, 'bad.json');
+    fs.writeFileSync(bad, 'not json', 'utf8');
+    for (const file of [missing, bad]) {
+      const facts = collectFacts({ model: 'clef', baseUrl: fx.BASE_URL, env: { ...TEST_ENV, AOFORGE_DECISION_FAKE_HOST: file } }, {});
+      assert.match(facts.probes_disabled, /^host probes disabled under node --test/);
+      assert.match(facts.probes_disabled, /fake host/);
+    }
+  });
+
+  test('19b. outside test context the fake host variable is ignored and the injected probes are used', () => {
+    const dir = tempDir('readiness-fake-');
+    const hostFile = fx.writeFakeHost(dir, fx.macHostSpec()); // a Mac on disk; the injected host below is Linux
+    const saved = process.env.NODE_TEST_CONTEXT;
+    delete process.env.NODE_TEST_CONTEXT;
+    try {
+      const host = fx.fakeHost(fx.linuxHostSpec());
+      const http = fx.fakeHttp({ 'GET /api/version': { error: 'connect ECONNREFUSED 127.0.0.1:11434' } });
+      const facts = collectFacts(
+        { model: 'clef', baseUrl: fx.BASE_URL, env: { PATH: '/usr/local/bin:/usr/bin:/bin', AOFORGE_DECISION_FAKE_HOST: hostFile }, home: '/home/example', stopWhenDown: true },
+        { exec: host.exec, which: host.which, fs: host.fs, os: host.os, request: http.request },
+      );
+      assert.deepEqual(facts, fx.linuxFacts());
+      assert.ok(host.calls.exec.length > 0);
+    } finally {
+      if (saved === undefined) delete process.env.NODE_TEST_CONTEXT;
+      else process.env.NODE_TEST_CONTEXT = saved;
+    }
+  });
+});
+
+describe('collectFacts: probes that fail (test 20)', () => {
+  test('20. an exec that throws becomes a null fact with a one-line error, never a throw', () => {
+    const boom = () => {
+      throw new Error('boom: spawn failed\nsecond line');
+    };
+    const { facts } = collectMac({}, { deps: { exec: boom } });
+    assert.equal(facts.ollama.clientVersion, null);
+    assert.equal(facts.ollama.error, 'boom: spawn failed');
+    assert.equal(facts.os.macos, null);
+    assert.equal(facts.os.appleSilicon, true); // arch fallback
+    assert.equal(facts.server.reachable, true);
+
+    const garbage = collectMac({}, { deps: { exec: () => 'not a result' } }).facts;
+    assert.equal(garbage.ollama.clientVersion, null);
+    assert.ok(garbage.ollama.error);
+  });
+
+  test('20. a missing statfs is disk.freeBytes null with the error `statfs unavailable`', () => {
+    const host = fx.fakeHost(fx.macHostSpec());
+    const noStatfs = { ...host.fs, statfsSync: undefined };
+    const { facts } = collectMac({}, { deps: { fs: noStatfs } });
+    assert.equal(facts.disk.freeBytes, null);
+    assert.equal(facts.disk.error, 'statfs unavailable');
+    assert.equal(facts.disk.modelsDir, '/Users/example/.ollama/models');
+    const a = assess(fx.deepMerge(facts, { model: fx.MODEL_ABSENT }));
+    assert.ok(a.advice.some((x) => x.code === 'disk-unknown'));
+    assert.equal(a.reasons.some((r) => r.code === 'disk-low'), false);
+
+    const throwing = collectMac({}, { deps: { fs: { ...host.fs, statfsSync: () => { throw new Error('EIO: i/o error\nmore'); } } } }).facts;
+    assert.equal(throwing.disk.freeBytes, null);
+    assert.equal(throwing.disk.error, 'EIO: i/o error');
+  });
+
+  test('20. /api/show answering HTML leaves the model facts null with an error', () => {
+    const html = {
+      ok: false, status: 0, json: null, error: 'response is not JSON', timedOut: false, ms: 1,
+    };
+    const base = fx.fakeHttp(fx.macRoutes());
+    const request = (req) => (new URL(req.url).pathname === '/api/show' ? html : base.request(req));
+    const { facts } = collectMac({}, { deps: { request } });
+    assert.equal(facts.model.present, true);
+    assert.equal(facts.model.sizeBytes, 18107132722);
+    assert.equal(facts.model.capabilities, null);
+    assert.equal(facts.model.requires, null);
+    assert.match(facts.model.error, /response is not JSON/);
+    assert.equal(assess(facts).reasons.some((r) => r.code === 'model-not-decision'), false);
+
+    const noJson = collectMac({}, { routes: { 'POST /api/show': { status: 200 } } }).facts;
+    assert.equal(noJson.model.capabilities, null);
+    assert.ok(noJson.model.error);
+  });
+
+  test('20. /api/tags that fails or lists nothing usable leaves present null', () => {
+    const failed = collectMac({}, { routes: { 'GET /api/tags': { status: 500, json: { error: 'boom' } } } }).facts;
+    assert.equal(failed.model.present, null);
+    assert.match(failed.model.error, /500/);
+    const shaped = collectMac({}, { routes: { 'GET /api/tags': { status: 200, json: { models: 'nope' } } } }).facts;
+    assert.equal(shaped.model.present, null);
+    assert.ok(shaped.model.error);
+  });
+
+  test('20. /api/version answering without a version is reachable with no version; a throwing request is unreachable', () => {
+    const noVersion = collectMac({}, { routes: { 'GET /api/version': { status: 200, json: {} } } }).facts;
+    assert.equal(noVersion.server.reachable, true);
+    assert.equal(noVersion.server.version, null);
+    const throws = collectMac({}, { deps: { request: () => { throw new Error('socket exploded'); } } }).facts;
+    assert.equal(throws.server.reachable, false);
+    assert.match(throws.server.error, /socket exploded/);
+    assert.equal(throws.systemone.supported, null);
+    assert.equal(throws.model.present, null);
+    const nothing = collectMac({}, { deps: { request: () => undefined } }).facts;
+    assert.equal(nothing.server.reachable, false);
+  });
+
+  test('20. a throwing which, os or fs is a null fact, and garbage deps never throw', () => {
+    const throwingWhich = collectMac({}, { deps: { which: () => { throw new Error('which broke'); } } }).facts;
+    assert.equal(throwingWhich.tools.ollama, null);
+    assert.equal(throwingWhich.tools.brew, null);
+    const throwingOs = collectMac({}, { deps: { os: { platform: () => { throw new Error('no os'); }, arch: () => 'arm64', release: () => '27.2.0', totalmem: () => 1, cpus: () => [], homedir: () => HOME } } }).facts;
+    assert.equal(throwingOs.os.platform, null);
+    assert.equal(throwingOs.os.cpu, null);
+    assert.equal(assess(throwingOs).verdict, 'insufficient');
+    const throwingFs = { existsSync: () => { throw new Error('fs broke'); }, accessSync: () => { throw new Error('fs broke'); }, realpathSync: () => { throw new Error('fs broke'); } };
+    const f2 = collectMac({}, { deps: { fs: throwingFs } }).facts;
+    assert.equal(f2.ollama.realPath, null);
+    assert.equal(f2.disk.freeBytes, null);
+    for (const deps of [{ exec: 'nope', which: 7, fs: null, os: [], request: 'x' }, undefined, null, 'deps']) {
+      assert.doesNotThrow(() => collectFacts({ env: { PATH: '/usr/bin', NODE_TEST_CONTEXT: '1' } }, deps));
+    }
+    for (const opts of [undefined, null, 'opts', { env: null }, { timeouts: 'x' }, { model: 7, baseUrl: 7 }]) {
+      assert.doesNotThrow(() => collectFacts(opts, { exec: () => ({}), which: () => null, fs: {}, os: {}, request: () => ({}) }));
+    }
   });
 });
