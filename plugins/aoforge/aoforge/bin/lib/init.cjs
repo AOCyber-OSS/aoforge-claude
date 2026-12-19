@@ -429,6 +429,7 @@ function tierLayer(config, key, focus, agentModels, profile) {
 
 const DECISION_COLD_WAIT_MS = 60000;
 const TASK_FILE_MAX_BYTES = 64 * 1024;
+const SIZE_CLASSES = ['micro', 'quick', 'build'];
 
 /**
  * taskText(cwd, task) -> the text a `--task` argument stands for, or '' when there is none. `@<path>` reads that file
@@ -479,6 +480,17 @@ function decideTier(cwd, key, text, roleTier) {
   } catch {
     return null;
   }
+}
+
+/** sizeSuggestion(cwd, description, heuristic) -> {size, p} when the decision model sized the change, else null. */
+function sizeSuggestion(cwd, description, heuristic) {
+  if (!description) return null;
+  try {
+    const { decideOnce } = require('./decision-client.cjs');
+    const r = decideOnce(planningRoot(cwd), 'change-size', { description }, heuristic, { coldWaitMs: DECISION_COLD_WAIT_MS });
+    if (r && r.source === 'model' && SIZE_CLASSES.includes(r.value)) return { size: r.value, p: r.p };
+  } catch { /* fail open: no suggestion */ }
+  return null;
 }
 
 /**
@@ -1041,11 +1053,15 @@ function cmdInitQuick(cwd, description, raw, args = []) {
     }
   } catch {}
 
+  // The executor's tier is asked of the decision model for this description (quick 49); planner, checker and verifier
+  // stay from the role table. With decision off or unavailable `executor.model` is what resolveModelInternal gives.
+  const executor = resolveAgentModel(cwd, 'executor', { task: description });
+
   const result = {
     ...runtimeRootField(),
     // Models
     planner_model: resolveModelInternal(cwd, 'planner'),
-    executor_model: resolveModelInternal(cwd, 'executor'),
+    executor_model: executor.model,
     checker_model: resolveModelInternal(cwd, 'job-checker'),
     verifier_model: resolveModelInternal(cwd, 'verifier'),
 
@@ -1069,6 +1085,12 @@ function cmdInitQuick(cwd, description, raw, args = []) {
     roadmap_exists: pathExistsInternal(cwd, planningRel(cwd, 'ROADMAP.md')),
     planning_exists: pathExistsInternal(cwd, planningRel(cwd)),
   };
+
+  // Decision-model fields (quick 49): present only when the model answered. The workflow shows the size to the user;
+  // nothing is routed from here.
+  if (executor.tier_source === 'decision') result.executor_tier_source = 'decision';
+  const size = sizeSuggestion(cwd, description, 'quick');
+  if (size) result.size_suggestion = size;
 
   output(result, raw);
 }

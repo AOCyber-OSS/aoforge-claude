@@ -85,6 +85,7 @@ const jobFiles = (stateDir) => {
 const jobsOf = (stateDir) => jobFiles(stateDir).map((n) => JSON.parse(fs.readFileSync(path.join(stateDir, 'jobs', n), 'utf8')));
 
 const withoutTime = ({ timestamp, ...rest }) => rest;
+const withoutVolatile = ({ timestamp, runtime_root, ...rest }) => rest; // runtime_root follows HOME, which differs per setup()
 const DECISION_FIELDS = ['decision_p', 'decision_tier', 'role_tier'];
 const noDecisionFields = (o) => DECISION_FIELDS.every((k) => !(k in o));
 
@@ -398,7 +399,7 @@ describe('init quick: model-tier for the executor and change-size (test 9)', () 
     const s = setup({ mode: 'shadow', answers: routes({ tier: ['opus', 0.9], size: ['build', 0.9] }) });
     const plain = setup();
     const out = json(s.run(['init', 'quick', 'add a flag']));
-    assert.deepEqual(withoutTime(out), withoutTime(json(plain.run(['init', 'quick', 'add a flag']))));
+    assert.deepEqual(withoutVolatile(out), withoutVolatile(json(plain.run(['init', 'quick', 'add a flag']))));
     const jobs = jobsOf(s.stateDir);
     assert.deepEqual(jobs.map((j) => j.use_case).sort(), ['change-size', 'model-tier']);
     assert.equal(jobs.find((j) => j.use_case === 'change-size').heuristic, 'quick');

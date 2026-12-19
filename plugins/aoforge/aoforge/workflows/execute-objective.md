@@ -376,13 +376,9 @@ Note the printed `MODE` value as a literal. A shell variable does not survive in
 
 3. **Assess plan complexity for model selection:**
 
-   For each job in the wave, evaluate complexity:
-   - Read `task_count` and `files_modified` from plan index
-   - **Simple** (task_count <= 2, files_modified <= 3): use sonnet — straightforward implementation
-   - **Standard** (task_count 3-5): use `executor_model` from profile — normal execution
-   - **Complex** (task_count > 5 or files_modified > 8): use opus — benefits from stronger context management
+   For each job in the wave run `node ~/.claude/aoforge/bin/aof-tools.cjs resolve-model executor --task @<TRD path>` (JSON). When its `tier_source` is `decision`, the local decision model chose: use its `model`. Otherwise (decision off or unavailable, or the call fails) use the task-count rule from the plan index: task_count <= 2 and files_modified <= 3 → sonnet; task_count > 5 or files_modified > 8 → opus; else `executor_model`.
 
-   Log any overrides: `Model override: executor {executor_model} → {override} for {plan_id} (reason: {simple|complex} plan)`
+   Log any override: `Model override: executor {executor_model} → {override} for {plan_id} (reason: {decision|simple|complex} plan)`
 
    Safety rule: never downgrade executor below sonnet.
 

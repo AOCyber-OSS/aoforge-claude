@@ -16,7 +16,9 @@ Parse `$ARGUMENTS` as `$DESCRIPTION`. If empty, ask in plain text: "One-line des
 node ~/.claude/aoforge/bin/aof-tools.cjs micro start "$DESCRIPTION" --raw
 ```
 
-Parse JSON: `next_num`, `slug`. The `.aoforge/.skill-active` marker is written here — gate-edits.js will now allow edits. If `ok: false`, surface the error and abort.
+Parse JSON: `next_num`, `slug`, and when present `size_suggestion` ({size, p}). The `.aoforge/.skill-active` marker is written here — gate-edits.js will now allow edits. If `ok: false`, surface the error and abort.
+
+If `size_suggestion.size` is `quick` or `build`, tell the user in one line that the local model sizes this as <size> work and ask whether to continue as micro; never switch on your own.
 
 Display: `AOF ► MICRO #${next_num}: ${DESCRIPTION}`
 
