@@ -46,6 +46,11 @@
  * If the shared module (or shell-words, which it requires) cannot load, the
  * hook gates nothing (fail open, like gate-commits).
  *
+ * Local decision model (quick 49, TRD 49-07): on a pattern hit, `decision.useCases.interactive-fallback` may ask the
+ * local model (clef) whether the command really needs a terminal. Only in mode `on`, and only when it is sure it does
+ * not (P(interactive) under 0.2), the command runs: no deny and no pending record. With decision off, shadow or
+ * unavailable the hook is exactly as described above.
+ *
  * Escape hatch: AOFORGE_SKIP_INTERACTIVE_GATE=1
  * Test override: AOFORGE_HANDOFF_PID_FILE=<path>
  */
@@ -93,6 +98,25 @@ function isWatcherLive() {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * confirmWithModel(cmd) -> the decision client's result for a pattern hit, or null (no project above the working
+ * directory, the client cannot load, or anything throws). Quick 49, TRD 49-07: the client answers `true` (divert,
+ * today's rule) unless decision mode is `on` and the model answered; the caller acts on `source === 'model'` only.
+ * compat.cjs and decision-client.cjs load here, on a hit, and nowhere else: a command with no hit costs nothing new.
+ */
+function confirmWithModel(cmd) {
+  try {
+    const lib = path.join(__dirname, '..', 'aoforge', 'bin', 'lib');
+    const { findProjectRoot, planningRoot } = require(path.join(lib, 'compat.cjs'));
+    const root = findProjectRoot(process.cwd(), { maxUp: Infinity });
+    if (!root) return null;
+    const { decideOnce } = require(path.join(lib, 'decision-client.cjs'));
+    return decideOnce(planningRoot(root), 'interactive-fallback', { command: cmd }, true);
+  } catch {
+    return null;
   }
 }
 
@@ -173,6 +197,14 @@ function main() {
 
   const hit = detectInteractive(cmd);
   if (!hit) return;
+
+  // A pattern hit is a guess about the command's text. With decision mode `on` clef reads the command and may release
+  // it: P(interactive) under 0.2 and the command runs as if no pattern matched, with no deny and no pending record
+  // (the model is asked before either is written). False positives were 0% in the quick 48 eval; on the 10 pattern
+  // hits clef was right 9 times, and the 3 it rated under 0.2 were all truly non-interactive. It never denies
+  // anything the patterns pass. Off, shadow or unavailable, the answer is `true` and everything below is as before.
+  const decided = confirmWithModel(cmd);
+  if (decided && decided.source === 'model' && decided.value === false) return;
 
   const watcherInfo = readWatcherInfo();
   const watcherLive = isWatcherLive();
