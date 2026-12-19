@@ -148,7 +148,7 @@ describe('validateBaseUrl and isLoopbackUrl', () => {
   test('5. refuses https, other hosts, other loopback addresses, credentials, port 8080, empty and schemeless input', () => {
     const refused = [
       'https://127.0.0.1:11434',
-      'http://10.0.0.5:11434',
+      'http://192.0.2.5:11434',
       'http://example.com:11434',
       'http://127.0.0.2:11434',
       'http://0.0.0.0:11434',
@@ -185,8 +185,8 @@ describe('validateBaseUrl and isLoopbackUrl', () => {
   });
 
   test('5c. a refusal names the url and a reason; a password in the url is never echoed', () => {
-    const plain = dc.validateBaseUrl('http://10.0.0.5:11434');
-    assert.match(plain.error, /10\.0\.0\.5/);
+    const plain = dc.validateBaseUrl('http://192.0.2.5:11434');
+    assert.match(plain.error, /192\.0\.2\.5/);
     assert.match(plain.error, /loopback|127\.0\.0\.1/);
     const withPw = dc.validateBaseUrl('http://user:hunter2@127.0.0.1:11434');
     assert.equal(withPw.ok, false);
@@ -197,10 +197,10 @@ describe('validateBaseUrl and isLoopbackUrl', () => {
 
 describe('readDecisionConfig: a refused base URL or model switches the client off', () => {
   test('6. a refused decision.baseUrl -> enabled false, the error names the url and why, modeFor off for all ten', () => {
-    const cfg = readWith(fx.enabledDecision({ baseUrl: 'http://10.0.0.5:11434', useCases: { routing: 'on' } }));
+    const cfg = readWith(fx.enabledDecision({ baseUrl: 'http://192.0.2.5:11434', useCases: { routing: 'on' } }));
     assert.equal(cfg.enabled, false);
     assert.equal(cfg.errors.length, 1);
-    assert.match(cfg.errors[0], /10\.0\.0\.5/);
+    assert.match(cfg.errors[0], /192\.0\.2\.5/);
     assert.match(cfg.errors[0], /baseUrl/);
     assert.ok(allOff(cfg));
     assert.equal(cfg.baseUrl === 'http://127.0.0.1:11434', false, 'a refused url is never replaced by the default');
@@ -229,7 +229,7 @@ describe('readDecisionConfig: a refused base URL or model switches the client of
     assert.ok(allOff(bad));
 
     // An env value replaces the config value, so the config url is not consulted: only the effective url is validated.
-    const rescued = readWith(fx.enabledDecision({ baseUrl: 'http://10.0.0.5:11434' }), { AOFORGE_DECISION_BASE_URL: 'http://127.0.0.1:11434' });
+    const rescued = readWith(fx.enabledDecision({ baseUrl: 'http://192.0.2.5:11434' }), { AOFORGE_DECISION_BASE_URL: 'http://127.0.0.1:11434' });
     assert.equal(rescued.enabled, true);
     assert.deepEqual(rescued.errors, []);
 
