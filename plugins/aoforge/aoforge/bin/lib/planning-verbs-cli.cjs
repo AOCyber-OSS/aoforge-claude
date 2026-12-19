@@ -369,12 +369,50 @@ function localTodoFile(cwd, arg) {
   return arg;
 }
 
+/** `todo add` flags a possible duplicate (todo-dedupe, quick 49) after the write: the todo is written either way. */
+function todoAddFlagged(cwd, text, rest) {
+  const res = entity.todoAdd(cwd, { text, stem: flagValue(rest, '--stem'), ...flushOpts(rest) });
+  if (res.ok === false || typeof res.stem !== 'string') return res;
+  try {
+    const found = require('./todo-dedupe.cjs').possibleDuplicates(cwd, text, { coldWaitMs: 60000, skipStem: res.stem });
+    if (found.duplicates.length === 0) return res;
+    const warnings = found.duplicates.map((d) => `possible duplicate of ${d.stem} (p=${Number(d.p).toFixed(2)})`);
+    return { ...res, possible_duplicates: found.duplicates, warnings: [...(res.warnings || []), ...warnings] };
+  } catch {
+    return res; // advisory only: a failed check never changes what `todo add` reports
+  }
+}
+
+const TODO_DEDUPE_FLAGS = { todo: { subcommands: { dedupe: { values: ['--from'] } } } };
+
+/**
+ * `todo dedupe --from <path|-> [--raw]`: ask the local decision model whether the todo in the draft duplicates a pending
+ * one (read-only; the add-todo workflow runs it before writing). Advisory, so it exits 0 whatever the model says. It is
+ * not in FLAG_SPEC (it writes nothing), so it refuses any other flag itself, the way the dispatcher's guard would.
+ */
+function cmdTodoDedupe(cwd, rest, raw, io) {
+  const { checkFlags, formatUnknownFlag } = require('./flag-guard.cjs');
+  const bad = checkFlags(['todo', 'dedupe', ...rest], TODO_DEDUPE_FLAGS);
+  if (bad) return report('todo dedupe', usageResult(formatUnknownFlag(bad)), raw);
+  const input = readFrom(rest, { cwd, ...io });
+  if (input.error) return report('todo dedupe', usageResult(input.error), raw);
+  const res = require('./todo-dedupe.cjs').possibleDuplicates(cwd, input.text, { coldWaitMs: 60000 });
+  if (raw) {
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    return finish(EXIT.OK);
+  }
+  if (res.reason) line('stdout', `local decision model not used (${res.reason})`);
+  else if (res.duplicates.length === 0) line('stdout', `no likely duplicate among ${res.checked} pending todo${res.checked === 1 ? '' : 's'} checked`);
+  for (const d of res.duplicates) line('stdout', `possible duplicate of ${d.stem} (p=${Number(d.p).toFixed(2)}): ${d.title}`);
+  return finish(EXIT.OK);
+}
+
 function cmdTodoVerb(cwd, args, raw, io = {}) {
   const [sub, ...rest] = args;
   if (sub === 'add') {
-    return withInput('todo add', cwd, rest, raw, io, (text) =>
-      entity.todoAdd(cwd, { text, stem: flagValue(rest, '--stem'), ...flushOpts(rest) }));
+    return withInput('todo add', cwd, rest, raw, io, (text) => todoAddFlagged(cwd, text, rest));
   }
+  if (sub === 'dedupe') return cmdTodoDedupe(cwd, rest, raw, io);
   if (sub === 'complete') {
     // args[1] exactly as the old dispatcher's args[2], so the local form is byte-identical.
     if (planningMode.isStoreMode(cwd)) return report('todo complete', entity.todoComplete(cwd, { stem: args[1], ...flushOpts(rest) }), raw);

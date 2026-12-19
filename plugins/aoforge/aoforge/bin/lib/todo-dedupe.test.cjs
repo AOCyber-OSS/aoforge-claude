@@ -320,10 +320,23 @@ describe('todo add and todo dedupe (spawned)', () => {
     assert.equal(fs.readFileSync(path.join(s.pendingDir, `${NEW_STEM}.md`), 'utf8'), todoText(NEW_AUTH), 'the todo is still written');
     assert.equal(logRecords(s.stateDir).length, 1, 'the todo just written is not its own candidate and the unrelated todos are not asked');
 
-    const raw = json(s.run(['todo', 'add', '--from', file, '--stem', `${NEW_STEM}-b`, '--raw']));
+  });
+
+  test('6a. todo add --raw carries possible_duplicates and the warning', () => {
+    const s = setup({ mode: 'on', todos: [AUTH, ...OTHERS], answers: ON_ANSWERS(0.93) });
+    const raw = json(s.run(['todo', 'add', '--from', draft(s), '--stem', NEW_STEM, '--raw']));
     assert.equal(raw.ok, true);
+    assert.equal(raw.stem, NEW_STEM);
     assert.deepEqual(raw.possible_duplicates, [{ stem: AUTH.stem, title: AUTH.title, p: 0.93 }]);
-    assert.equal(raw.stem, `${NEW_STEM}-b`);
+    assert.deepEqual(raw.warnings, [`possible duplicate of ${AUTH.stem} (p=0.93)`]);
+  });
+
+  test('6c. a second add of the same restated todo finds the first (the one just written is only skipped for itself)', () => {
+    const s = setup({ mode: 'on', todos: [AUTH], answers: ON_ANSWERS(0.93) });
+    const file = draft(s);
+    assert.equal(s.run(['todo', 'add', '--from', file, '--stem', NEW_STEM]).status, 0);
+    const second = json(s.run(['todo', 'add', '--from', file, '--stem', `${NEW_STEM}-b`, '--raw']));
+    assert.deepEqual(second.possible_duplicates.map((d) => d.stem).sort(), [AUTH.stem, NEW_STEM].sort());
   });
 
   test('6b. todo add waits for a cold model (it is one user-driven call)', () => {
