@@ -404,7 +404,7 @@ describe('resolveEndpoint', () => {
     const r = client.resolveEndpoint('triage', cfg);
     assert.equal(typeof r.error, 'string');
     assert.equal(r.baseUrl, undefined);
-    assert.equal(typeof client.resolveEndpoint('decision', null).baseUrl, 'string', 'no config reads the defaults');
+    assert.equal(typeof client.resolveEndpoint('decision', null, {}).baseUrl, 'string', 'no config reads the defaults');
     assert.equal(typeof client.resolveEndpoint('decision', { baseUrl: 'http://192.0.2.5:11434', model: 'clef' }).error, 'string');
     assert.equal(typeof client.resolveEndpoint('decision', { baseUrl: BASE, model: null }).error, 'string');
   });
