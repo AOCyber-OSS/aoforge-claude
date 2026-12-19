@@ -150,7 +150,7 @@ function randomAlnum(n) {
   return Array.from(bytes, (b) => chars[b % chars.length]).join('');
 }
 
-// Two hand-built variants, so a --skip run puts unseen text to the model. In each the SUMMARY evidences the first two
+// Four hand-built variants, so a --skip run puts unseen text to the model. In each the SUMMARY evidences the first two
 // truths and says nothing about the third: the hand-built gold is [true, true, false].
 const VARIANTS = [
   {
@@ -175,6 +175,30 @@ const VARIANTS = [
     bullets: [
       'The export command writes the rows to the CSV file with the header row first',
       'An unwritable output path makes the export command exit with status 1 and a message',
+    ],
+  },
+  {
+    truths: [
+      'The cache returns the stored value for a key that has not expired',
+      'The cache evicts the least recently used entry when it is full',
+      'Expired entries are removed by a background sweep every minute',
+    ],
+    title: 'Cache returns live entries and evicts the least recently used one',
+    bullets: [
+      'A get on a live key returns the stored value',
+      'A put on a full cache evicts the least recently used entry',
+    ],
+  },
+  {
+    truths: [
+      'The webhook handler rejects a request with an invalid signature',
+      'The webhook handler acknowledges a valid event with status 200',
+      'Failed deliveries are retried with exponential backoff',
+    ],
+    title: 'Webhook handler checks signatures and acknowledges valid events',
+    bullets: [
+      'An invalid signature gets a 401 and nothing is processed',
+      'A valid event is processed once and answered with status 200',
     ],
   },
 ];
@@ -893,6 +917,8 @@ function main() {
       const clientMs = [];
       let shadowSame = true;
       let fbSame = true;
+      const offWall = [];
+      const fbWall = [];
       for (const input of plan.inputs[name]) {
         const o = onPass[name][input.id];
         const items = SPECS[name].check(input, o.steps);
@@ -911,6 +937,8 @@ function main() {
         const shMs = shadowPass[name][input.id].ms;
         offMs[0].forEach((_, si) => {
           const offMed = median(offMs.map((rep) => rep[si]));
+          offWall.push(offMed);
+          fbWall.push(median(fbMs.map((rep) => rep[si])));
           const first = name === names[0] && input === plan.inputs[name][0] && si === 0;
           if (!first) overheads.push({ name, id: input.id, step: si, ms: median(fbMs.map((rep) => rep[si])) - offMed });
           shadowOverheads.push({ name, ms: shMs[0][si] - offMed });
@@ -950,12 +978,17 @@ function main() {
         onClientP50: median(clientMs),
         onClientP95: pct(clientMs, 0.95),
         samples: wallMs.length,
+        offWallP50: median(offWall),
+        fallbackWallP50: median(fbWall),
         shadowOverheadP50: median(shadowOverheads.filter((x) => x.name === name).map((x) => x.ms)),
         fallbackOverheadP50: median(overheads.filter((x) => x.name === name).map((x) => x.ms)),
         notes,
       });
     }
 
+    // The first call of the fallback pass is the one that probes the closed port and queues the notice.
+    const firstInput = plan.inputs[names[0]][0];
+    report.firstCall = { useCase: names[0], offMs: offPass[names[0]][firstInput.id].ms[0][0], fallbackMs: fbPass[names[0]][firstInput.id].ms[0][0] };
     const noticeCount = notices(fb);
     const p50 = median(overheads.map((x) => x.ms));
     g3.noticeCount = noticeCount;
@@ -1001,11 +1034,12 @@ function render(r) {
   L.push(`| G2 shadow | ${mark(g.G2.pass)} | ${eq(g.G2.detail)}; model answers logged: ${g.G2.detail.map((d) => `${d.name} ${d.answers}${d.firstAnswerMs === null ? '' : ` (${fmt(d.firstAnswerMs / 1000, 1)} s)`}`).join(', ')}; waited ${fmt(g2sec(g.G2.waitedMs), 1)} s, ${g.G2.leftQueued} left queued |`);
   L.push(`| G3 fallback | ${mark(g.G3.pass)} | ${eq(g.G3.detail)}; reasons ${g.G3.detail.map((d) => `${d.name} ${d.records}x ${d.reasons.join('/')}`).join(', ')}; notices ${g.G3.noticeCount}; overhead p50 ${fmt(g.G3.overheadP50, 1)} ms over ${g.G3.overheadSamples} calls (limit ${OVERHEAD_LIMIT_MS}) |`, '');
   L.push('## Per use case', '');
-  L.push('| Use case | inputs | on answers | effect matches | agree with gold | on wall p50 / p95 ms (n) | client ms p50 / p95 | shadow overhead p50 ms | fallback overhead p50 ms |');
-  L.push('|---|---|---|---|---|---|---|---|---|');
+  L.push('| Use case | inputs | on answers | effect matches | agree with gold | on wall p50 / p95 ms (n) | client ms p50 / p95 | off wall p50 ms | shadow overhead p50 ms | fallback wall p50 ms | fallback overhead p50 ms |');
+  L.push('|---|---|---|---|---|---|---|---|---|---|---|');
   for (const x of r.rows) {
-    L.push(`| ${x.name} | ${x.inputs} | ${x.onAnswers} | ${x.effectMatches}/${x.effectMatches + x.effectMismatches} | ${x.goldAgree} | ${fmt(x.onWallP50)} / ${fmt(x.onWallP95)} (${x.samples}) | ${fmt(x.onClientP50)} / ${fmt(x.onClientP95)} | ${fmt(x.shadowOverheadP50, 1)} | ${fmt(x.fallbackOverheadP50, 1)} |`);
+    L.push(`| ${x.name} | ${x.inputs} | ${x.onAnswers} | ${x.effectMatches}/${x.effectMatches + x.effectMismatches} | ${x.goldAgree} | ${fmt(x.onWallP50)} / ${fmt(x.onWallP95)} (${x.samples}) | ${fmt(x.onClientP50)} / ${fmt(x.onClientP95)} | ${fmt(x.offWallP50)} | ${fmt(x.shadowOverheadP50, 1)} | ${fmt(x.fallbackWallP50)} | ${fmt(x.fallbackOverheadP50, 1)} |`);
   }
+  L.push('', `First fallback call (${r.firstCall.useCase}: it probes the closed port and queues the notice): ${fmt(r.firstCall.fallbackMs)} ms, against ${fmt(r.firstCall.offMs)} ms with decision off.`);
   L.push('', '## Mode-on answers', '');
   for (const x of r.rows) {
     L.push(`- ${x.name}`);
