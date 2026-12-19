@@ -499,3 +499,456 @@ describe('decision-usecases index', () => {
 });
 
 // ---- Task 2 tests are appended below ----
+
+// ---- Task 2: the mode-on path ----
+
+const readLog = (dir) => store.readRecords(dir, {});
+const healthOf = (dir) => store.readHealth(dir, { baseUrl: BASE, model: 'clef' });
+const warmJobs = (dir) => store.listJobs(dir).map((f) => JSON.parse(fs.readFileSync(f, 'utf8'))).filter((j) => j.kind === 'warm');
+
+describe('decide(): on, answering', () => {
+  test('7. on with fresh up health sends one POST and returns the model answer and its record', () => {
+    const h = mk({ decision: on(), routes: upRoutes(answerJson(0.9)) });
+    store.writeHealth(h.dir, healthRec('up', T0 - 1000));
+    const text = `${'x'.repeat(100)}SECRET-TAIL`;
+    const r = h.c.decide('routing', { text }, false);
+    assert.deepEqual({ value: r.value, source: r.source, mode: r.mode, reason: r.reason, p: r.p }, {
+      value: true, source: 'model', mode: 'on', reason: null, p: 0.9,
+    });
+    assert.equal(typeof r.ms, 'number');
+    assert.equal(h.tr.calls.length, 1, 'fresh health: no probe');
+    const call = h.tr.calls[0];
+    assert.equal(call.method, 'POST');
+    assert.equal(call.url, `${BASE}/v1/systemone`);
+    assert.deepEqual(call.body, so.buildRequest('clef', `state:${text}`, [QUESTION], { keepAlive: '30m' }));
+    assert.equal(call.timeoutMs, 5000);
+    const log = readLog(h.dir);
+    assert.equal(log.length, 1);
+    assert.deepEqual(
+      { use_case: log[0].use_case, mode: log[0].mode, source: log[0].source, model: log[0].model, heuristic: log[0].heuristic, value: log[0].value, p: log[0].p, agree: log[0].agree, reason: log[0].reason },
+      { use_case: 'routing', mode: 'on', source: 'on', model: 'clef', heuristic: false, value: true, p: 0.9, agree: false, reason: null },
+    );
+    assert.equal(typeof log[0].ms, 'number');
+    assert.equal(log[0].excerpt, 'x'.repeat(20));
+    assert.equal(JSON.stringify(log[0]).includes('SECRET-TAIL'), false, 'the raw input is never logged');
+    assert.equal(h.spawns.length, 0);
+  });
+
+  test('7b. an answer that agrees with the heuristic is logged agree true', () => {
+    const h = mk({ decision: on(), routes: upRoutes(answerJson(0.2)) });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.value, false);
+    assert.equal(r.source, 'model');
+    assert.equal(readLog(h.dir)[0].agree, true);
+  });
+
+  test('8. on with no health probes tags then ps, writes up, then sends the POST', () => {
+    const h = mk({ decision: on(), routes: upRoutes(answerJson(0.8)) });
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.source, 'model');
+    assert.deepEqual(h.tr.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`), ['GET /api/tags', 'GET /api/ps', 'POST /v1/systemone']);
+    assert.equal(healthOf(h.dir).status, 'up');
+    assert.equal(healthOf(h.dir).checked_at, new Date(T0).toISOString());
+    for (const probeCall of h.tr.calls.slice(0, 2)) {
+      assert.ok(probeCall.timeoutMs < 5000, 'the probe is shorter than the decision timeout');
+      assert.ok(probeCall.timeoutMs <= 1500);
+    }
+  });
+
+  test('8b. the probe timeout stays below a short decision timeout', () => {
+    const h = mk({ decision: fx.enabledDecision({ timeoutMs: 400, useCases: { routing: 'on' } }), routes: upRoutes(answerJson(0.8)) });
+    h.c.decide('routing', { text: 'a' }, false);
+    for (const probeCall of h.tr.calls.slice(0, 2)) assert.ok(probeCall.timeoutMs < 400, `probe ${probeCall.timeoutMs}`);
+  });
+
+  test('8c. a second call within the health TTL does not probe again', () => {
+    const h = mk({ decision: on(), routes: upRoutes(answerJson(0.8)) });
+    h.c.decide('routing', { text: 'a' }, false);
+    h.clock.t += 120000;
+    h.c.decide('routing', { text: 'b' }, false);
+    assert.deepEqual(h.tr.calls.map((c) => c.method), ['GET', 'GET', 'POST', 'POST']);
+  });
+
+  test('18b. on mode prepares a deferPrepare adapter before the POST, and a null prepare is not-asked', () => {
+    const seen = [];
+    const adapter = fakeAdapter({
+      deferPrepare: true,
+      prepare: (locator) => { seen.push(locator); return locator.file === 'gone.js' ? null : { text: 'read from disk' }; },
+    });
+    const h = mk({ decision: fx.enabledDecision({ useCases: { 'secret-vs-fixture': 'on' } }), adapter, routes: upRoutes(answerJson(0.9)) });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    const locator = { root: '/r', file: 'a.js', line: 2 };
+    const r = h.c.decide('secret-vs-fixture', locator, true);
+    assert.equal(r.source, 'model');
+    assert.deepEqual(seen, [locator]);
+    assert.equal(h.tr.calls[0].body.state, 'state:read from disk');
+
+    const none = h.c.decide('secret-vs-fixture', { root: '/r', file: 'gone.js', line: 1 }, true);
+    assert.equal(none.reason, 'not-asked');
+    assert.equal(h.tr.calls.length, 1, 'no request for a locator that prepares to null');
+  });
+});
+
+describe('decide(): on, unavailable', () => {
+  test('9. a refused probe is unavailable:down, queues one global notice and the next call within the TTL does neither', () => {
+    const h = mk({ decision: on(), routes: { 'GET /api/tags': { error: 'ECONNREFUSED' } }, useDefaultNotify: true });
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'unavailable:down');
+    assert.equal(r.value, false);
+    assert.equal(r.source, 'heuristic');
+    assert.equal(r.mode, 'on');
+    assert.equal(h.tr.calls.length, 1);
+    assert.equal(healthOf(h.dir).status, 'down');
+    const first = noticesAt(h.home);
+    assert.equal(first.length, 1);
+    assert.equal(first[0].key, 'decision-unavailable');
+    assert.equal(first[0].level, 'warn');
+    assert.equal(first[0].source, 'decision');
+    assert.equal(first[0].message, 'Local decision model clef at http://127.0.0.1:11434 is down; AOForge is using its rule-based checks. Run `aof-tools decision probe` to re-check.');
+    const log = readLog(h.dir);
+    assert.equal(log.length, 1);
+    assert.equal(log[0].value, null);
+    assert.equal(log[0].reason, 'unavailable:down');
+    assert.equal(log[0].source, 'on');
+
+    h.clock.t = T0 + 30000;
+    const again = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(again.reason, 'unavailable:down');
+    assert.equal(h.tr.calls.length, 1, 'cached health: no request');
+    const second = noticesAt(h.home);
+    assert.equal(second.length, 1);
+    assert.equal(second[0].id, first[0].id, 'no new notice');
+  });
+
+  test('9b. a model that is not pulled is unavailable:missing and also notified', () => {
+    const h = mk({ decision: on(), routes: { 'GET /api/tags': { status: 200, json: fx.tagsJson(['other:latest']) } } });
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'unavailable:missing');
+    assert.equal(healthOf(h.dir).status, 'missing');
+    assert.equal(h.notes.length, 1);
+    assert.match(h.notes[0].message, /is missing;/);
+  });
+
+  test('10. the notice is sent at most once per 6 hours', () => {
+    const h = mk({ decision: on(), routes: { 'GET /api/tags': { error: 'ECONNREFUSED' } } });
+    h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(h.notes.length, 1);
+    h.clock.t = T0 + 3600000;
+    assert.equal(h.c.decide('routing', { text: 'a' }, false).reason, 'unavailable:down');
+    assert.equal(h.notes.length, 1, 'health expired and re-probed, but the notice is still quiet');
+    assert.equal(h.tr.calls.length, 2, 'the expired record was probed again');
+    h.clock.t = T0 + 7 * 3600000;
+    h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(h.notes.length, 2);
+    assert.deepEqual(h.notes[0], { ...h.notes[1] });
+    assert.equal(h.notes[0].key, 'decision-unavailable');
+  });
+
+  test('10b. a notify that throws never changes the answer', () => {
+    const h = mk({ decision: on(), routes: { 'GET /api/tags': { error: 'ECONNREFUSED' } }, deps: { notify: () => { throw new Error('disk full'); } } });
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'unavailable:down');
+  });
+
+  test('10c. without a chosen HOME a test run never writes a notice', () => {
+    const notices = require('./notices.cjs');
+    const append = mock.method(notices, 'appendNotice', () => { throw new Error('the real home must not be written'); });
+    const project = fx.makeProject({ decision: on() });
+    const home = fx.makeHome();
+    made.push(project, home);
+    const c = client.createClient({
+      planningDir: project.planningDir,
+      env: { NODE_TEST_CONTEXT: 'child-v8', AOFORGE_DECISION_STATE_DIR: fx.stateDirIn(home) },
+      deps: { request: fx.fakeTransport({ 'GET /api/tags': { error: 'ECONNREFUSED' } }).request, lookup: () => fakeAdapter() },
+    });
+    assert.equal(c.decide('routing', { text: 'a' }, false).reason, 'unavailable:down');
+    assert.equal(append.mock.callCount(), 0);
+  });
+
+  test('11. a cold model gives unavailable:cold and one warm-up job per two minutes', () => {
+    const routes = { ...upRoutes(answerJson(0.9)), 'GET /api/ps': { status: 200, json: fx.psJson([]) } };
+    const h = mk({ decision: on(), routes });
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'unavailable:cold');
+    assert.equal(r.value, false);
+    assert.equal(h.tr.calls.some((c) => c.method === 'POST'), false, 'a hook never waits through a model load');
+    assert.equal(healthOf(h.dir).status, 'cold');
+    let warm = warmJobs(h.dir);
+    assert.equal(warm.length, 1);
+    assert.deepEqual(
+      { kind: warm[0].kind, baseUrl: warm[0].baseUrl, model: warm[0].model, keepAlive: warm[0].keepAlive, created_at: warm[0].created_at },
+      { kind: 'warm', baseUrl: BASE, model: 'clef', keepAlive: '30m', created_at: T0 },
+    );
+    assert.equal(h.spawns.length, 1);
+    assert.equal(h.notes.length, 0, 'a cold model is warming, not an outage');
+    assert.equal(readLog(h.dir)[0].reason, 'unavailable:cold');
+
+    h.clock.t = T0 + 60000;
+    assert.equal(h.c.decide('routing', { text: 'a' }, false).reason, 'unavailable:cold');
+    assert.equal(warmJobs(h.dir).length, 1, 'no second warm job inside the guard');
+    assert.equal(h.spawns.length, 1);
+
+    h.clock.t = T0 + 130000;
+    h.c.decide('routing', { text: 'a' }, false);
+    warm = warmJobs(h.dir);
+    assert.equal(warm.length, 2);
+    assert.equal(h.spawns.length, 2);
+  });
+
+  test('12. a cold model with coldWaitMs waits through the load and answers', () => {
+    const routes = { ...upRoutes(answerJson(0.9)), 'GET /api/ps': { status: 200, json: fx.psJson([]) } };
+    const h = mk({ decision: on(), routes });
+    const r = h.c.decide('routing', { text: 'a' }, false, { coldWaitMs: 60000 });
+    assert.equal(r.source, 'model');
+    assert.equal(r.value, true);
+    const post = h.tr.calls.find((c) => c.method === 'POST');
+    assert.equal(post.timeoutMs, 60000);
+    assert.equal(healthOf(h.dir).status, 'up', 'an answer proves the model is loaded');
+    assert.equal(warmJobs(h.dir).length, 0);
+  });
+
+  test('12b. a coldWaitMs below the timeout does not shorten it, and a warm model ignores coldWaitMs', () => {
+    const routes = { ...upRoutes(answerJson(0.9)), 'GET /api/ps': { status: 200, json: fx.psJson([]) } };
+    const cold = mk({ decision: on(), routes });
+    cold.c.decide('routing', { text: 'a' }, false, { coldWaitMs: 1000 });
+    assert.equal(cold.tr.calls.find((c) => c.method === 'POST').timeoutMs, 5000);
+    const warm = mk({ decision: on(), routes: upRoutes(answerJson(0.9)) });
+    warm.c.decide('routing', { text: 'a' }, false, { coldWaitMs: 60000 });
+    assert.equal(warm.tr.calls.find((c) => c.method === 'POST').timeoutMs, 5000);
+  });
+
+  test('13. a POST that times out is reason timeout, marks the model cold and queues a warm-up', () => {
+    const h = mk({ decision: on(), routes: upRoutes({ timedOut: true }) });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'timeout');
+    assert.equal(r.value, false);
+    assert.equal(r.source, 'heuristic');
+    assert.equal(healthOf(h.dir).status, 'cold');
+    assert.equal(warmJobs(h.dir).length, 1);
+    assert.equal(h.spawns.length, 1);
+    assert.equal(h.notes.length, 0);
+    assert.equal(readLog(h.dir)[0].reason, 'timeout');
+  });
+
+  test('14. a POST answered 404 is unavailable:missing and marks the endpoint missing', () => {
+    const h = mk({ decision: on(), routes: upRoutes({ status: 404, json: { error: 'page not found' } }) });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'unavailable:missing');
+    assert.equal(healthOf(h.dir).status, 'missing');
+    assert.equal(healthOf(h.dir).error, 'no /v1/systemone');
+    assert.equal(h.notes.length, 1);
+  });
+
+  test('14b. a connection error on the POST marks the model down and notifies', () => {
+    const h = mk({ decision: on(), routes: upRoutes({ error: 'ECONNRESET' }) });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    const r = h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'unavailable:down');
+    assert.equal(healthOf(h.dir).status, 'down');
+    assert.equal(h.notes.length, 1);
+    h.clock.t = T0 + 5000;
+    h.c.decide('routing', { text: 'a' }, false);
+    assert.equal(h.tr.calls.filter((c) => c.method === 'POST').length, 1, 'down is cached: no second POST');
+  });
+
+  test('14c. the call stays inside timeoutMs plus one second when the probe is slow', () => {
+    for (const [spentPerGet, expected] of [[2000, 2000], [2950, null]]) {
+      const posts = [];
+      let h = null;
+      const request = (req) => {
+        if (req.method === 'GET') {
+          h.clock.t += spentPerGet;
+          const json = new URL(req.url).pathname === '/api/tags' ? fx.tagsJson(['clef:latest']) : fx.psJson(['clef:latest']);
+          return { ok: true, status: 200, json, error: null, timedOut: false, ms: spentPerGet };
+        }
+        posts.push(req.timeoutMs);
+        return { ok: true, status: 200, json: fx.systemOneJson({ q: fx.nounAnswer(0.9) }), error: null, timedOut: false, ms: 10 };
+      };
+      h = mk({ decision: on(), deps: { request } });
+      const r = h.c.decide('routing', { text: 'a' }, false);
+      if (expected === null) {
+        // 2 x 2950 ms of the 6000 ms budget is gone: under the 200 ms floor no request is sent
+        assert.equal(posts.length, 0);
+        assert.equal(r.reason, 'timeout');
+        assert.equal(r.value, false);
+      } else {
+        assert.equal(posts.length, 1);
+        assert.equal(posts[0], expected, 'timeoutMs 5000 + 1000 of slack - 4000 spent probing');
+        assert.equal(r.source, 'model');
+      }
+    }
+  });
+});
+
+describe('decide(): on, bad answers', () => {
+  test('15. an answer without the question is malformed; a 200 that is not JSON is malformed', () => {
+    const noQuestion = mk({ decision: on(), routes: upRoutes({ status: 200, json: fx.systemOneJson({ other: fx.nounAnswer(0.9) }) }) });
+    store.writeHealth(noQuestion.dir, healthRec('up', T0));
+    assert.equal(noQuestion.c.decide('routing', { text: 'a' }, false).reason, 'malformed');
+
+    const notJson = mk({
+      decision: on(),
+      deps: { request: () => ({ ok: false, status: 200, json: null, error: 'response is not JSON', timedOut: false, ms: 4 }) },
+    });
+    store.writeHealth(notJson.dir, healthRec('up', T0));
+    const r = notJson.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'malformed');
+    assert.equal(r.value, false);
+    assert.equal(healthOf(notJson.dir).status, 'up', 'a bad answer does not make the model unavailable');
+    assert.equal(readLog(notJson.dir)[0].reason, 'malformed');
+  });
+
+  test('15b. an out-of-range probability, a null json and a null fromAnswers are malformed', () => {
+    for (const post of [{ status: 200, json: fx.systemOneJson({ q: { type: 'noul', noul: 1.5 } }) }, { status: 200, json: null }]) {
+      const h = mk({ decision: on(), routes: upRoutes(post) });
+      store.writeHealth(h.dir, healthRec('up', T0));
+      assert.equal(h.c.decide('routing', { text: 'a' }, false).reason, 'malformed');
+    }
+    const h = mk({ decision: on(), routes: upRoutes(answerJson(0.9)), adapter: fakeAdapter({ fromAnswers: () => null }) });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    assert.equal(h.c.decide('routing', { text: 'a' }, false).reason, 'malformed');
+  });
+
+  test('15c. another HTTP error, a throwing transport and a throwing adapter are error', () => {
+    const http500 = mk({ decision: on(), routes: upRoutes({ status: 500, json: { error: 'model runner has unexpectedly stopped' } }) });
+    store.writeHealth(http500.dir, healthRec('up', T0));
+    assert.equal(http500.c.decide('routing', { text: 'a' }, false).reason, 'error');
+    assert.equal(healthOf(http500.dir).status, 'up');
+
+    const throwing = mk({ decision: on(), deps: { request: () => { throw new Error('boom'); } } });
+    store.writeHealth(throwing.dir, healthRec('up', T0));
+    assert.equal(throwing.c.decide('routing', { text: 'a' }, false).reason, 'error');
+
+    const badAdapter = mk({ decision: on(), routes: upRoutes(answerJson(0.9)), adapter: fakeAdapter({ state: () => { throw new Error('x'); } }) });
+    store.writeHealth(badAdapter.dir, healthRec('up', T0));
+    const r = badAdapter.c.decide('routing', { text: 'a' }, false);
+    assert.equal(r.reason, 'error');
+    assert.equal(r.value, false);
+  });
+
+  test('a question the System One port refuses is an error, not a request', () => {
+    const h = mk({ decision: on(), routes: upRoutes(answerJson(0.9)), adapter: fakeAdapter({ questions: () => [] }) });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    assert.equal(h.c.decide('routing', { text: 'a' }, false).reason, 'error');
+    assert.equal(h.tr.calls.length, 0);
+  });
+});
+
+describe('decide(): chunked adapters', () => {
+  const SUMMARY = [
+    '# Quick 1 Summary', '', '**A feature**', '', '## Accomplishments', '', '- built the thing', '',
+    '## Task Evidence', '', '| Task | Verify | Status |', '|---|---|---|', '| 1 | `npm test` | PASS |', '',
+  ].join('\n');
+  const truths = ['t1', 't2', 't3', 't4', 't5', 't6'];
+  const answersFor = (ps) => (req) => ({
+    status: 200,
+    json: fx.systemOneJson(Object.fromEntries(Object.keys(req.body.questions).map((k, i) => [k, fx.nounAnswer(ps[i])]))),
+  });
+
+  test('17. six truths are two POSTs and the values and probabilities are concatenated in order', () => {
+    const chunkPs = [[0.9, 0.1, 0.8, 0.2], [0.7, 0.3]];
+    let n = 0;
+    const h = mk({
+      decision: fx.enabledDecision({ useCases: { 'summary-evidence': 'on' } }),
+      routes: upRoutes((req) => answersFor(chunkPs[n++])(req)),
+      deps: { lookup: usecases.get },
+    });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    const heuristic = [true, true, true, true, true, true];
+    const r = h.c.decide('summary-evidence', { summaryText: SUMMARY, truths }, heuristic);
+    assert.equal(r.source, 'model');
+    assert.deepEqual(r.value, [true, false, true, false, true, false]);
+    assert.deepEqual(r.p, [0.9, 0.1, 0.8, 0.2, 0.7, 0.3]);
+    const posts = h.tr.calls.filter((c) => c.method === 'POST');
+    assert.equal(posts.length, 2);
+    assert.deepEqual(Object.keys(posts[0].body.questions), ['c1', 'c2', 'c3', 'c4']);
+    assert.deepEqual(Object.keys(posts[1].body.questions), ['c1', 'c2']);
+    const log = readLog(h.dir);
+    assert.equal(log.length, 1);
+    assert.equal(log[0].agree, false);
+    assert.deepEqual(log[0].value, r.value);
+  });
+
+  test('17b. when the second chunk fails the whole call returns the heuristic with that reason', () => {
+    for (const [second, reason] of [[{ status: 500, json: { error: 'x' } }, 'error'], [{ timedOut: true }, 'timeout'], [{ status: 200, json: fx.systemOneJson({}) }, 'malformed']]) {
+      let n = 0;
+      const h = mk({
+        decision: fx.enabledDecision({ useCases: { 'summary-evidence': 'on' } }),
+        routes: upRoutes((req) => (n++ === 0 ? answersFor([0.9, 0.1, 0.8, 0.2])(req) : second)),
+        deps: { lookup: usecases.get },
+      });
+      store.writeHealth(h.dir, healthRec('up', T0));
+      const heuristic = [true, true, true, true, true, true];
+      const r = h.c.decide('summary-evidence', { summaryText: SUMMARY, truths }, heuristic);
+      assert.equal(r.reason, reason);
+      assert.equal(r.source, 'heuristic');
+      assert.deepEqual(r.value, heuristic);
+      assert.equal(readLog(h.dir)[0].value, null);
+    }
+  });
+
+  test('17c. four truths or fewer are one POST', () => {
+    const h = mk({
+      decision: fx.enabledDecision({ useCases: { 'summary-evidence': 'on' } }),
+      routes: upRoutes(answersFor([0.9, 0.1, 0.8])),
+      deps: { lookup: usecases.get },
+    });
+    store.writeHealth(h.dir, healthRec('up', T0));
+    const r = h.c.decide('summary-evidence', { summaryText: SUMMARY, truths: ['a', 'b', 'c'] }, [true, true, true]);
+    assert.deepEqual(r.value, [true, false, true]);
+    assert.equal(h.tr.calls.filter((c) => c.method === 'POST').length, 1);
+  });
+});
+
+describe('composition: the real transport, the real routing adapter', () => {
+  test('21. a model answer from the fake-responses file reaches the call site as value quick', () => {
+    const project = fx.makeProject({ decision: fx.enabledDecision({ useCases: { routing: 'on' } }) });
+    const home = fx.makeHome();
+    const filesDir = fx.makeTempDir('decision-fake-');
+    made.push(project, home, filesDir);
+    const probs = { micro: 0.02, quick: 0.9, build: 0.03, debug: 0.01, plan: 0.01, verify: 0.01, status: 0.01, none: 0.01 };
+    const responses = fx.writeFakeResponses(filesDir, {
+      'GET /api/tags': { status: 200, json: fx.tagsJson(['clef:latest']) },
+      'GET /api/ps': { status: 200, json: fx.psJson(['clef:latest']) },
+      'POST /v1/systemone#skill': { status: 200, json: fx.systemOneJson({ skill: fx.choiceAnswer('quick', probs) }) },
+    });
+    const dir = fx.stateDirIn(home);
+    const env = { NODE_TEST_CONTEXT: 'child-v8', AOFORGE_DECISION_STATE_DIR: dir, AOFORGE_DECISION_FAKE_RESPONSES: responses };
+    const r = client.decideOnce(project.planningDir, 'routing', { prompt: 'please add a small script that lists todos', skillActive: false }, 'none', { env, home });
+    assert.equal(r.value, 'quick');
+    assert.equal(r.source, 'model');
+    assert.equal(r.mode, 'on');
+    assert.equal(r.reason, null);
+    assert.equal(r.p, 0.9);
+    assert.equal(healthOf(dir).status, 'up');
+    const log = readLog(dir);
+    assert.equal(log.length, 1);
+    assert.equal(log[0].value, 'quick');
+    assert.equal(log[0].agree, false);
+  });
+
+  test('21b. under a test with no fake responses the model is unreachable and the call falls back', () => {
+    const project = fx.makeProject({ decision: fx.enabledDecision({ useCases: { routing: 'on' } }) });
+    const home = fx.makeHome();
+    made.push(project, home);
+    const env = { NODE_TEST_CONTEXT: 'child-v8', AOFORGE_DECISION_STATE_DIR: fx.stateDirIn(home) };
+    const r = client.decideOnce(project.planningDir, 'routing', { prompt: 'please add a small script', skillActive: false }, 'none', { env, home });
+    assert.equal(r.reason, 'unavailable:down');
+    assert.equal(r.value, 'none');
+    assert.equal(r.source, 'heuristic');
+  });
+
+  test('21c. a client whose env lacks NODE_TEST_CONTEXT still cannot reach the network from a test process', () => {
+    const project = fx.makeProject({ decision: fx.enabledDecision({ useCases: { routing: 'on' } }) });
+    const home = fx.makeHome();
+    made.push(project, home);
+    const env = { AOFORGE_DECISION_STATE_DIR: fx.stateDirIn(home), PATH: process.env.PATH };
+    const spawn = mock.method(childProcess, 'spawnSync', () => { throw new Error('the transport must not spawn a child under a test'); });
+    const r = client.decideOnce(project.planningDir, 'routing', { prompt: 'please add a small script', skillActive: false }, 'none', { env, home, deps: { notify: () => {} } });
+    assert.equal(r.reason, 'unavailable:down');
+    assert.equal(spawn.mock.callCount(), 0);
+  });
+});
