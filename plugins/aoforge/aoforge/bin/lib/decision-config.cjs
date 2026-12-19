@@ -45,7 +45,7 @@ const NOT_WIRED = Object.freeze({
   diff: 'no production call site yet (v1.7 PR review)',
   'context-relevance': 'no production call site yet (needs a context-pruning hook)',
   'trd-quality': 'keep the job-structure checks (quick 48: keep-heuristic)',
-  'review-triage': 'do not use: 69% (quick 48)',
+  'review-triage': 'do not use: best row 78.0%, under the 85% bar (quick 48)',
 });
 
 const DEFAULTS = deepFreeze({
