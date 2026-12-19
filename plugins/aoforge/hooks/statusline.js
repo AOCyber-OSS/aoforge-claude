@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Claude Code Statusline - AOForge Edition
-// Shows: model | current task | directory | watcher status | estimated time remaining | context usage
+// Shows: model | current task | directory | watcher status | estimated time remaining | local decision model | context usage
 
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 // The planning directory is `.aoforge/` (compat.cjs).
-const { planningRoot } = require('../aoforge/bin/lib/compat.cjs');
+const { planningRoot, findProjectRoot } = require('../aoforge/bin/lib/compat.cjs');
 
 // 23-02: cache resolved watcher-state lib across renders within this process
 let _stateLibPath = null;
@@ -139,14 +139,53 @@ process.stdin.on('end', () => {
       // statusline must NEVER crash on estimate state errors
     }
 
+    // quick 49 (TRD 49-12): local decision model mark. `◆ clef` (gold) while decision is enabled and the cached
+    // health says up, `◇ clef <cold|missing|down>` (dim) otherwise; nothing when decision is off or skipped, when the
+    // model was never probed, or when the record is older than 30 min. It reads <project>/.aoforge/config.json and ONE
+    // cached file (health.json) through the synced decision-config and decision-store libs: no probe, no request, no
+    // spawn, nothing written, so the line is as fast as before. The project root is found upward from current_dir,
+    // like the estimate segment. Fail-open like the blocks above: no libs, no config, a malformed health.json or any
+    // error leaves the rest of the line unchanged.
+    let decisionStatus = '';
+    try {
+      const decisionLibDir = path.join(homeDir, '.claude', 'aoforge', 'bin', 'lib');
+      const decisionConfigPath = path.join(decisionLibDir, 'decision-config.cjs');
+      const decisionStorePath = path.join(decisionLibDir, 'decision-store.cjs');
+      const decisionPlanning = planningRoot(findProjectRoot(dir) || dir);
+      if (
+        fs.existsSync(path.join(decisionPlanning, 'config.json')) &&
+        fs.existsSync(decisionConfigPath) &&
+        fs.existsSync(decisionStorePath)
+      ) {
+        const decisionConfig = require(decisionConfigPath);
+        const decisionCfg = decisionConfig.readDecisionConfig(decisionPlanning);
+        if (decisionCfg.enabled === true && !decisionCfg.skipped) {
+          const decisionStore = require(decisionStorePath);
+          const healthRec = decisionStore.readHealth(
+            decisionConfig.stateDir({ home: homeDir }),
+            { baseUrl: decisionCfg.baseUrl, model: decisionCfg.model }
+          );
+          const seg = decisionStore.statusSegment(decisionCfg, healthRec, Date.now());
+          if (seg) {
+            // gold while available, dim otherwise
+            const colour = seg.startsWith('◆') ? '\x1b[38;5;178m' : '\x1b[2m';
+            decisionStatus = `${colour}${seg}\x1b[0m`;
+          }
+        }
+      }
+    } catch (e) {
+      // statusline must NEVER crash on decision state errors
+    }
+
     // Output
     const dirname = path.basename(dir);
     const wsBlock = watcherStatus ? ` │ ${watcherStatus}` : '';
     const estBlock = estimateStatus ? ` │ ${estimateStatus}` : '';
+    const decBlock = decisionStatus ? ` │ ${decisionStatus}` : '';
     if (task) {
-      process.stdout.write(`\x1b[2m${model}\x1b[0m │ \x1b[1m${task}\x1b[0m │ \x1b[2m${dirname}\x1b[0m${wsBlock}${estBlock}${ctx}`);
+      process.stdout.write(`\x1b[2m${model}\x1b[0m │ \x1b[1m${task}\x1b[0m │ \x1b[2m${dirname}\x1b[0m${wsBlock}${estBlock}${decBlock}${ctx}`);
     } else {
-      process.stdout.write(`\x1b[2m${model}\x1b[0m │ \x1b[2m${dirname}\x1b[0m${wsBlock}${estBlock}${ctx}`);
+      process.stdout.write(`\x1b[2m${model}\x1b[0m │ \x1b[2m${dirname}\x1b[0m${wsBlock}${estBlock}${decBlock}${ctx}`);
     }
   } catch (e) {
     // Silent fail - don't break statusline on parse errors
