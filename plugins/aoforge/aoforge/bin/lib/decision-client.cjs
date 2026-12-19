@@ -140,6 +140,194 @@ function prepareInputs(a, input, prepareDeferred) {
   return { prepared, inputs };
 }
 
+// ---- the runtime: probe, request, fail-open bookkeeping (shared with decision-worker.cjs) ----
+
+const PROBE_TIMEOUT_MAX_MS = 1500; // two probe GETs at most, so a hung Ollama costs a hook 3 s, not 4
+const PROBE_TIMEOUT_MIN_MS = 100;
+const BUDGET_SLACK_MS = 1000; // a call may spend timeoutMs plus this on the probe and the request together
+const MIN_REQUEST_MS = 200; // below this much budget left, a request is not worth sending
+
+const probeTimeoutMs = (timeoutMs) => Math.max(PROBE_TIMEOUT_MIN_MS, Math.min(PROBE_TIMEOUT_MAX_MS, Math.floor(timeoutMs / 2)));
+
+function firstLine(text, max = 160) {
+  return String(text === null || text === undefined ? '' : text).split('\n')[0].slice(0, max);
+}
+
+function noticeMessage(ep, status) {
+  return `Local decision model ${ep.model} at ${ep.baseUrl} is ${status}; AOForge is using its rule-based checks. Run \`aof-tools decision probe\` to re-check.`;
+}
+
+/**
+ * makeRuntime({dir, ep, store, so, request, now, notify, spawnWorker, env}) -> {ask, post, record, setHealth,
+ * maybeNotice, maybeWarm, spawnIfRoom}. One endpoint, one state dir. The client builds one per mode-on call; the worker
+ * builds one per job. Nothing here throws: every side effect (health, notice, warm-up, log) is best effort.
+ *
+ *   ask(adapter, inputs, {coldWaitMs, warm}) -> {ok: true, value, p, ms} | {ok: false, reason, ms}
+ *     Reads the cached health or probes (GET /api/tags, /api/ps), then POSTs one System One request per input and
+ *     joins the answers. A cold model is a fallback unless coldWaitMs > 0 (then the request waits through the load).
+ *   post(body, timeoutMs, warm) -> {ok: true, r} | {ok: false, reason}   one POST /v1/systemone, health bookkeeping
+ *   record({useCase, mode, source, a, input, heuristic, res})            one shadow-log line, excerpt only
+ */
+function makeRuntime({ dir, ep, store, so, request, now, notify, spawnWorker, env }) {
+  const iso = () => new Date(now()).toISOString();
+
+  function setHealth(status, error, ms) {
+    const rec = { status, base_url: ep.baseUrl, model: ep.model, checked_at: iso(), ms: ms || 0, error: error ? firstLine(error) : null };
+    try {
+      store.writeHealth(dir, rec);
+    } catch { /* fail open: the next call probes again */ }
+    return rec;
+  }
+
+  function spawnIfRoom() {
+    try {
+      if (store.runningCount(dir, now()) < store.MAX_WORKERS) spawnWorker(dir, env);
+    } catch { /* the job stays queued */ }
+  }
+
+  // One global notice per outage: at most every NOTICE_QUIET_MS, whichever process (hook or worker) sees it first.
+  function maybeNotice(status) {
+    try {
+      const t = now();
+      if (store.stampAgeMs(dir, 'notice', t) <= store.NOTICE_QUIET_MS) return;
+      store.touchStamp(dir, 'notice', t);
+      notify({ level: 'warn', source: 'decision', key: 'decision-unavailable', status, model: ep.model, baseUrl: ep.baseUrl, message: noticeMessage(ep, status) });
+    } catch { /* a notice must never change an answer */ }
+  }
+
+  // One warm-up request per WARM_GUARD_MS: queue a job and make sure a worker will run it.
+  function maybeWarm() {
+    try {
+      const t = now();
+      if (store.stampAgeMs(dir, 'warm', t) <= store.WARM_GUARD_MS) return;
+      store.touchStamp(dir, 'warm', t);
+      const file = store.writeJob(dir, {
+        kind: 'warm', baseUrl: ep.baseUrl, model: ep.model, keepAlive: ep.keepAlive, timeoutMs: ep.timeoutMs, created_at: t,
+      });
+      if (file) spawnIfRoom();
+    } catch { /* fail open */ }
+  }
+
+  function post(body, timeoutMs, warm) {
+    let r = null;
+    try {
+      r = request({ method: 'POST', url: `${ep.baseUrl}/v1/systemone`, body, timeoutMs });
+    } catch {
+      r = null;
+    }
+    if (!isObject(r)) return { ok: false, reason: 'error' };
+    if (r.timedOut === true) {
+      setHealth('cold', r.error || 'timeout', r.ms); // a loading model: the short cold TTL brings a re-probe soon
+      if (warm) maybeWarm();
+      return { ok: false, reason: 'timeout' };
+    }
+    if (r.status === 404) {
+      setHealth('missing', 'no /v1/systemone', r.ms);
+      maybeNotice('missing');
+      return { ok: false, reason: 'unavailable:missing' };
+    }
+    if (r.ok !== true) {
+      if (!(r.status > 0)) { // no HTTP status was seen: refused, reset, unreachable, or the transport failed
+        setHealth('down', r.error, r.ms);
+        maybeNotice('down');
+        return { ok: false, reason: 'unavailable:down' };
+      }
+      return { ok: false, reason: r.status === 200 ? 'malformed' : 'error' };
+    }
+    return { ok: true, r };
+  }
+
+  function ask(a, inputs, o = {}) {
+    const t0 = now();
+    const fail = (reason) => ({ ok: false, reason, ms: Math.max(0, now() - t0) });
+
+    let rec = store.freshHealth(store.readHealth(dir, ep), t0);
+    if (!rec) {
+      rec = store.probe({ baseUrl: ep.baseUrl, model: ep.model, timeoutMs: probeTimeoutMs(ep.timeoutMs) }, { request, now });
+      try {
+        store.writeHealth(dir, rec);
+      } catch { /* fail open */ }
+    }
+    if (rec.status === 'down' || rec.status === 'missing') {
+      maybeNotice(rec.status);
+      return fail(`unavailable:${rec.status}`);
+    }
+    const cold = rec.status === 'cold';
+    const coldWaitMs = Number.isFinite(o.coldWaitMs) && o.coldWaitMs > 0 ? o.coldWaitMs : 0;
+    if (cold && coldWaitMs === 0) {
+      if (o.warm) maybeWarm();
+      return fail('unavailable:cold');
+    }
+
+    const wanted = cold ? Math.max(ep.timeoutMs, coldWaitMs) : ep.timeoutMs;
+    const endAt = t0 + wanted + BUDGET_SLACK_MS;
+    const values = [];
+    const ps = [];
+    for (const x of inputs) {
+      const remaining = endAt - now();
+      if (remaining < MIN_REQUEST_MS) return fail('timeout');
+      let body;
+      let questions;
+      try {
+        questions = a.questions(x);
+        body = so.buildRequest(ep.model, a.state(x), questions, { keepAlive: ep.keepAlive });
+      } catch {
+        return fail('error');
+      }
+      const res = post(body, Math.min(wanted, remaining), o.warm === true);
+      if (!res.ok) return fail(res.reason);
+      let out;
+      try {
+        out = a.fromAnswers(so.parseResponse(res.r.json, questions).answers, x);
+      } catch (e) {
+        return fail(e instanceof so.ParseError ? 'malformed' : 'error');
+      }
+      if (!isObject(out) || out.value === undefined) return fail('malformed');
+      values.push(out.value);
+      ps.push(out.p);
+    }
+    if (cold) setHealth('up', null, 0); // an answer proves the model is loaded
+    const chunked = typeof a.chunks === 'function';
+    return {
+      ok: true,
+      value: chunked ? [].concat(...values) : values[0],
+      p: chunked ? [].concat(...ps) : ps[0],
+      ms: Math.max(0, now() - t0),
+    };
+  }
+
+  function record({ useCase, mode, source, a, input, heuristic, res }) {
+    try {
+      const ok = res.ok === true;
+      let agree = null;
+      if (ok) {
+        try {
+          agree = typeof a.agree === 'function' ? Boolean(a.agree(heuristic, res.value)) : heuristic === res.value;
+        } catch { /* agree stays null */ }
+      }
+      let excerpt = '';
+      try {
+        if (typeof a.logExcerpt === 'function') excerpt = String(a.logExcerpt(input) || '');
+      } catch { /* no excerpt */ }
+      store.appendRecord(dir, {
+        use_case: useCase,
+        mode,
+        source,
+        model: ep.model,
+        heuristic,
+        value: ok ? res.value : null,
+        p: ok ? res.p : null,
+        agree,
+        ms: res.ms,
+        reason: ok ? null : res.reason,
+        excerpt,
+      }, now());
+    } catch { /* the log is best effort */ }
+  }
+
+  return { ask, post, record, setHealth, maybeNotice, maybeWarm, spawnIfRoom };
+}
+
 // ---- the client ----
 
 /**
@@ -188,6 +376,8 @@ function createClient(opts = {}) {
       const pre = prepareInputs(a, input, m === 'on');
       if (pre.reason) return fallback(pre.reason, m);
 
+      const rt = makeRuntime({ dir, ep, store: parts.store, so: parts.so, request: parts.request, now, notify: parts.notify, spawnWorker: parts.spawnWorker, env });
+
       if (m === 'shadow') {
         const st = parts.store;
         const rec = st.freshHealth(st.readHealth(dir, ep), now());
@@ -204,11 +394,14 @@ function createClient(opts = {}) {
           created_at: now(),
         });
         if (!file) return fallback('error', m);
-        if (st.runningCount(dir, now()) < st.MAX_WORKERS) parts.spawnWorker(dir, env);
+        rt.spawnIfRoom();
         return fallback('shadow', m);
       }
 
-      return fallback('error', m);
+      const res = rt.ask(a, pre.inputs, { coldWaitMs: call.coldWaitMs, warm: true });
+      rt.record({ useCase, mode: 'on', source: 'on', a, input: pre.prepared, heuristic, res });
+      if (!res.ok) return fallback(res.reason, m);
+      return { value: res.value, source: 'model', mode: 'on', reason: null, p: res.p, ms: elapsed() };
     } catch {
       return fallback('error', m);
     }
@@ -231,4 +424,4 @@ function decideOnce(planningDir, useCase, input, heuristic, opts) {
   }
 }
 
-module.exports = { createClient, decideOnce, resolveEndpoint, REASONS, resolveParts, prepareInputs };
+module.exports = { createClient, decideOnce, resolveEndpoint, REASONS, resolveParts, prepareInputs, makeRuntime };
