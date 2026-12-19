@@ -33,6 +33,17 @@
  * writes there. Files older than SESSION_TTL_MS are pruned on a session's first
  * write only, so the sweep costs one readdir per session, not per call.
  *
+ * Local decision model (quick 49, TRD 49-07): the counter only sees identical calls. Where it fires, and at every 4th
+ * call of a run of one tool whose arguments vary, `decision.useCases.no-progress` may ask the local model (clef) to
+ * read the last calls from the session transcript. The model only ever softens or adds a warning; it never blocks:
+ *   - trip, model says progress (p <= 0.5): the 3rd-call warning is dropped, the 5th-call `ask` becomes a stderr warning;
+ *   - run point, model says stuck (p > 0.5): a stderr warning, never an `ask`;
+ *   - anything else, and every case with decision off, shadow or unavailable: today's output, byte for byte.
+ * quick 48 measured the counter alone at 50% against clef at 93.5% (no false negatives): where the counter fired clef
+ * agreed 12 of 12 times; where it did not, clef was right 31 of 34 times, with 3 false alarms. A false alarm costs one
+ * line on stderr, so it is a warning, not a gate (decision 9: flag, never block). The client is loaded lazily, only at
+ * a trip or a run point, so a call where nothing fired costs what it cost before.
+ *
  * Escape: AOFORGE_SKIP_PROGRESS_GUARD=1
  */
 
@@ -47,13 +58,63 @@ const { findProjectRoot, planningRoot } = require('../aoforge/bin/lib/compat.cjs
 // is safe to load from a hook — unlike most of bin/lib, which pulls in
 // helpers.cjs and reads JSON at module load. progress-guard-store.cjs follows the
 // same rule (fs, os, path only).
-const { record, message } = require('../aoforge/bin/lib/progress-guard.cjs');
+const { record, message, DEFAULT_WINDOW } = require('../aoforge/bin/lib/progress-guard.cjs');
 const store = require('../aoforge/bin/lib/progress-guard-store.cjs');
 
 /** Session files untouched for longer than this are pruned. */
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 /** Tools whose repetition is normal and not a loop signal. */
 const IGNORED_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'AskUserQuestion']);
+
+/** A run of one tool is looked at every RUN_POINT_EVERY calls, from this length on. */
+const RUN_POINT_EVERY = 4;
+const SOFTENED_NOTE = ' (A local model judged these calls as making progress, so this is a warning, not a question.)';
+
+/**
+ * trailingRun(recent, tool) -> how many consecutive entries at the end of `recent` ([{sig, tool}], newest last) are
+ * `tool`. It counts the current call too once the guard has recorded it.
+ */
+function trailingRun(recent, tool) {
+  if (!Array.isArray(recent)) return 0;
+  let n = 0;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    if (recent[i] && recent[i].tool === tool) n += 1;
+    else break;
+  }
+  return n;
+}
+
+/** The warning at a run point the model calls stuck. */
+function runPointMessage(runLen, tool) {
+  return `No-progress guard (local model): your last ${runLen} ${tool} calls look like the same attempt repeated. ` +
+    'Vary the approach or say plainly that you are stuck.';
+}
+
+/**
+ * The transcript the decision reads: the subagent's own when the payload names one, else the session's. A subagent
+ * payload with no transcript of its own is skipped: the main transcript does not hold a subagent's calls. null = skip.
+ */
+function decisionTranscript(input) {
+  if (typeof input.agent_transcript_path === 'string' && input.agent_transcript_path !== '') return input.agent_transcript_path;
+  if (input.agent_id) return null;
+  return typeof input.transcript_path === 'string' && input.transcript_path !== '' ? input.transcript_path : null;
+}
+
+/**
+ * askModel(planningDir, input, tool, heuristic) -> the decision client's result, or null when the call is skipped or the
+ * client cannot load. The client answers `heuristic` (source 'heuristic') unless the mode is `on` and the model
+ * answered; the caller acts on the model only when source is 'model'. Never throws.
+ */
+function askModel(planningDir, input, tool, heuristic) {
+  try {
+    const transcriptPath = decisionTranscript(input);
+    if (!transcriptPath) return null;
+    const { decideOnce } = require('../aoforge/bin/lib/decision-client.cjs');
+    return decideOnce(planningDir, 'no-progress', { transcriptPath, current: { tool, args: input.tool_input || {} } }, heuristic);
+  } catch {
+    return null;
+  }
+}
 
 function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
@@ -101,9 +162,29 @@ function main() {
     try { store.pruneStale(dir, now, SESSION_TTL_MS, file); } catch { /* best effort */ }
   }
 
-  if (!result.tripped) return;
+  // A run point: the 4th, 8th, ... call of one tool's run that the counter did not trip on. The window keeps the last
+  // DEFAULT_WINDOW calls, so a run that fills it has an unknown length and is not a run point (or every call after the
+  // 40th of a run would be one).
+  const runLen = trailingRun(result.state.recent, tool);
+  const runPoint = !result.tripped && runLen >= RUN_POINT_EVERY && runLen % RUN_POINT_EVERY === 0 && runLen < DEFAULT_WINDOW;
+  if (!result.tripped && !runPoint) return;
+
+  // The heuristic is the counter's own verdict: stuck at a trip, not stuck at a run point.
+  const r = askModel(planningDir, input, tool, result.tripped);
+  const model = Boolean(r) && r.source === 'model';
+
+  if (runPoint) {
+    if (model && r.value === true) process.stderr.write(`${runPointMessage(runLen, tool)}\n`);
+    return;
+  }
 
   const text = message(result, tool);
+
+  // The model read the recent calls and sees progress: soften, never block.
+  if (model && r.value === false) {
+    if (result.level === 'stuck') process.stderr.write(`${text}${SOFTENED_NOTE}\n`);
+    return;
+  }
 
   if (result.level === 'stuck') {
     process.stdout.write(JSON.stringify({
@@ -122,4 +203,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { main, findPlanningDir, IGNORED_TOOLS, SESSION_TTL_MS };
+module.exports = { main, findPlanningDir, trailingRun, IGNORED_TOOLS, SESSION_TTL_MS };
