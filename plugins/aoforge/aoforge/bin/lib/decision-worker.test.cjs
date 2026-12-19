@@ -204,6 +204,33 @@ describe('runJob: shadow', () => {
     assert.equal(log[1].value, null);
   });
 
+  test('28. a shadow job holds the input the client already prepared: the worker does not prepare it again (no-progress)', () => {
+    const calls = [
+      { tool: 'Bash', args: { command: 'make test' }, result: 'exit 1' },
+      { tool: 'Bash', args: { command: 'make test' }, result: 'exit 1' },
+      { tool: 'Bash', args: { command: 'make test' }, result: '(about to run)' },
+    ];
+    const w = mk({ routes: upRoutes({ status: 200, json: fx.systemOneJson({ stuck: fx.nounAnswer(0.9) }) }), deps: { lookup: undefined } });
+    store.writeHealth(w.dir, healthRec('up', T0));
+    const r = worker.runJob(shadowJob({ use_case: 'no-progress', input: { calls }, heuristic: true }), w.deps);
+    assert.equal(r.reason, null, 'prepare reads a transcript path the prepared input no longer has: it must not run again');
+    const log = store.readRecords(w.dir, {});
+    assert.equal(log.length, 1);
+    assert.equal(log[0].value, true);
+    assert.equal(log[0].reason, null);
+  });
+
+  test('28b. a non-deferred adapter is not prepared in the worker, only a deferPrepare one', () => {
+    const seen = [];
+    const adapter = fakeAdapter({ prepare: (raw) => { seen.push(raw); return null; } });
+    const w = mk({ routes: upRoutes(answerJson(0.9)), adapter });
+    store.writeHealth(w.dir, healthRec('up', T0));
+    const r = worker.runJob(shadowJob({ input: { text: 'already prepared' } }), w.deps);
+    assert.equal(r.reason, null);
+    assert.deepEqual(seen, []);
+    assert.equal(w.tr.calls[0].body.state, 'state:already prepared');
+  });
+
   test('a shouldAsk that says no after prepare is not-asked', () => {
     const w = mk({ routes: upRoutes(answerJson(0.9)), adapter: fakeAdapter({ shouldAsk: () => false }) });
     assert.equal(worker.runJob(shadowJob(), w.deps).reason, 'not-asked');
@@ -345,6 +372,25 @@ describe('drain', () => {
     assert.equal(r.ran, 3);
     assert.equal(store.readRecords(w.dir, {}).length, 3);
     assert.equal(store.runningCount(w.dir, T0), 0);
+  });
+
+  test('25f. a job queued while the worker runs is taken in the same run, not left until a later hook call', () => {
+    const w = mk({ routes: upRoutes(answerJson(0.9)) });
+    store.writeHealth(w.dir, healthRec('up', T0));
+    writeShadowJobs(w.dir, 1);
+    const inner = w.deps.request;
+    let late = false;
+    w.deps.request = (req) => {
+      if (!late && req.method === 'POST') {
+        late = true;
+        store.writeJob(w.dir, shadowJob({ input: { text: 'late' } })); // queued after the worker listed its jobs
+      }
+      return inner(req);
+    };
+    const r = worker.drain(w.dir, w.deps);
+    assert.equal(r.ran, 2);
+    assert.equal(store.listJobs(w.dir).length, 0);
+    assert.equal(store.readRecords(w.dir, {}).length, 2);
   });
 
   test('25e. an empty or missing state dir drains to nothing', () => {
