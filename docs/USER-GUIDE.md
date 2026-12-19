@@ -13,6 +13,7 @@ A detailed reference for workflows, troubleshooting, and configuration. For quic
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
 - [Recovery Quick Reference](#recovery-quick-reference)
+- [Developer secrets with 1Password](SECRETS-1PASSWORD.md) (separate guide)
 
 ---
 
