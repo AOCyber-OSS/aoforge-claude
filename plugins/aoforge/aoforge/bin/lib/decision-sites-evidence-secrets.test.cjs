@@ -18,6 +18,7 @@ const { spawnSync } = require('child_process');
 const fx = require('./__fixtures__/decision-fixtures.cjs');
 const { decideOnce } = require('./decision-client.cjs');
 const evidenceMod = require('./objective-evidence.cjs');
+const sweepMod = require('./security-sweep.cjs');
 
 const TOOLS = path.join(__dirname, '..', 'aof-tools.cjs');
 const CLOSED_PORT_URL = 'http://127.0.0.1:11499';
@@ -352,6 +353,246 @@ describe('verify objective-evidence: summary-evidence', () => {
   });
 });
 
+// ---- security sweep ----
+
+// Values the sweep matches, built at run time. REAL looks like a credential; FIXTURE is a placeholder.
+const REAL_VALUE = ['Zq9Rt7', 'LmP2xV4w', 'Hd8Kc3Yb'].join('');
+const FIXTURE_VALUE = ['dummy', '-', 'value', '-', 'for', '-', 'tests'].join('');
+const TOKEN_VALUE = ['sk', '-', 'x'.repeat(40)].join('');
+
+const passwordLine = (value) => `const password = "${value}";\n`;
+
+function sweepWorld(decision, files) {
+  const w = world(decision);
+  for (const [rel, text] of Object.entries(files)) put(w.root, rel, text);
+  return w;
+}
+
+const sweepArgs = ['security', 'sweep', '--focus', 'secrets-and-code'];
+
+function secretHits(json) {
+  return json.checks.filter((c) => c.category === 'Secrets').flatMap((c) => c.hits);
+}
+
+function secretAnswer(p) {
+  return { status: 200, json: fx.systemOneJson({ real: fx.nounAnswer(p) }) };
+}
+
+describe('security sweep: secret-vs-fixture', () => {
+  const TWO_SECRETS = {
+    'src/config.js': passwordLine(REAL_VALUE) + `const apiToken = "${TOKEN_VALUE}";\n`,
+    'tests/fixtures/sample.js': passwordLine(FIXTURE_VALUE),
+  };
+
+  test('7. with no decision config the raw lines are exactly what the sweep prints today, and nothing about triage', () => {
+    const w = sweepWorld(undefined, TWO_SECRETS);
+    const r = runTools(w.root, [...sweepArgs, '--raw'], spawnEnv({ home: w.home }));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const lines = r.stdout.split('\n');
+    assert.equal(lines[0], 'security sweep: focus secrets-and-code, 2 files scanned');
+    assert.ok(lines.includes('[Secrets] src/config.js:1 const password = [REDACTED]'), r.stdout);
+    assert.ok(lines.includes('[Secrets] tests/fixtures/sample.js:1 const password = [REDACTED]'), r.stdout);
+    assert.ok(!r.stdout.includes('triage'));
+    assert.ok(!r.stdout.includes(REAL_VALUE) && !r.stdout.includes(FIXTURE_VALUE) && !r.stdout.includes(TOKEN_VALUE));
+    // Skipped, shadow-less and guarded runs print the same bytes.
+    const skipped = runTools(w.root, [...sweepArgs, '--raw'], spawnEnv({ home: w.home, stateDir: w.stateDir, extra: { AOFORGE_SKIP_DECISION: '1' } }));
+    assert.equal(skipped.stdout, r.stdout);
+    const j = runTools(w.root, sweepArgs, spawnEnv({ home: w.home }));
+    assert.ok(secretHits(j.json).every((h) => !('triage' in h) && !('triage_p' in h)));
+    assert.ok(!('triage_skipped' in j.json));
+  });
+
+  test('8. mode on: a fixture-looking line is likely-fixture, a real-looking one likely-real; the redacted text stays', () => {
+    const a = sweepWorld(onFor('secret-vs-fixture'), { 'tests/fixtures/sample.js': passwordLine(FIXTURE_VALUE) });
+    const respA = responsesFor(a, { 'POST /v1/systemone#real': secretAnswer(0.05) });
+    const envA = spawnEnv({ home: a.home, stateDir: a.stateDir, responses: respA });
+    const fixture = runTools(a.root, sweepArgs, envA);
+    assert.equal(fixture.status, 0, fixture.stdout + fixture.stderr);
+    const [hit] = secretHits(fixture.json);
+    assert.equal(hit.file, 'tests/fixtures/sample.js');
+    assert.equal(hit.text, 'const password = [REDACTED]');
+    assert.equal(hit.triage, 'likely-fixture');
+    assert.equal(hit.triage_p, 0.05);
+    const rawA = runTools(a.root, [...sweepArgs, '--raw'], envA);
+    assert.ok(rawA.stdout.split('\n').includes('[Secrets] tests/fixtures/sample.js:1 const password = [REDACTED] (triage: likely fixture, p=0.05)'), rawA.stdout);
+
+    const b = sweepWorld(onFor('secret-vs-fixture'), { 'src/config.js': passwordLine(REAL_VALUE) });
+    const respB = responsesFor(b, { 'POST /v1/systemone#real': secretAnswer(0.93) });
+    const envB = spawnEnv({ home: b.home, stateDir: b.stateDir, responses: respB });
+    const real = runTools(b.root, sweepArgs, envB);
+    const [realHit] = secretHits(real.json);
+    assert.equal(realHit.triage, 'likely-real');
+    assert.equal(realHit.triage_p, 0.93);
+    assert.equal(realHit.text, 'const password = [REDACTED]');
+    const rawB = runTools(b.root, [...sweepArgs, '--raw'], envB);
+    assert.ok(rawB.stdout.split('\n').includes('[Secrets] src/config.js:1 const password = [REDACTED] (triage: likely real, p=0.93)'), rawB.stdout);
+    // Neither the raw value nor the raw line reaches either output.
+    for (const out of [fixture.stdout, rawA.stdout, real.stdout, rawB.stdout]) {
+      assert.ok(!out.includes(REAL_VALUE) && !out.includes(FIXTURE_VALUE));
+    }
+  });
+
+  test('8b. in one sweep each hit gets its own answer; no hit is removed or reordered; the raw line goes only to the request', () => {
+    const w = sweepWorld(onFor('secret-vs-fixture'), TWO_SECRETS);
+    const bodies = [];
+    const tr = fx.fakeTransport(upRoutes({
+      'POST /v1/systemone': (req) => {
+        const body = JSON.stringify(req.body);
+        bodies.push(body);
+        return secretAnswer(body.includes('tests/fixtures') ? 0.04 : 0.95);
+      },
+    }));
+    const base = sweepMod.sweep({ root: w.root, focus: 'secrets-and-code' });
+    const before = JSON.parse(JSON.stringify(base));
+    const result = sweepMod.triage(JSON.parse(JSON.stringify(base)), w.root, { decideOnce: viaFake(w, tr) });
+    const hits = secretHits(result);
+    // The same hits in the same order, with only the two triage fields added.
+    const stripped = secretHits(JSON.parse(JSON.stringify(result))).map(({ triage, triage_p, ...rest }) => rest);
+    assert.deepEqual(stripped, secretHits(before));
+    assert.equal(hits.length, 3);
+    const byFile = Object.fromEntries(hits.map((h) => [`${h.file}:${h.line}`, h.triage]));
+    assert.equal(byFile['tests/fixtures/sample.js:1'], 'likely-fixture');
+    assert.equal(byFile['src/config.js:1'], 'likely-real');
+    assert.equal(byFile['src/config.js:2'], 'likely-real');
+    // The request carried the line read from the file; the result never did.
+    assert.equal(bodies.length, 3);
+    assert.ok(bodies.some((b) => b.includes(REAL_VALUE)), 'the request holds the raw line');
+    assert.ok(!JSON.stringify(result).includes(REAL_VALUE));
+    assert.ok(!JSON.stringify(result).includes(TOKEN_VALUE));
+    assert.ok(tr.calls.every((c) => c.url.startsWith('http://127.0.0.1:')));
+  });
+
+  test('9. a non-Secrets hit is never asked about and carries no triage', () => {
+    const files = {
+      'src/db.js': 'const rows = query("SELECT * FROM t WHERE id = " + id + " AND ok = 1");\n',
+      'src/config.js': passwordLine(REAL_VALUE),
+    };
+    const w = sweepWorld(onFor('secret-vs-fixture'), files);
+    const responses = responsesFor(w, { 'POST /v1/systemone#real': secretAnswer(0.93) });
+    const r = runTools(w.root, sweepArgs, spawnEnv({ home: w.home, stateDir: w.stateDir, responses }));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const injection = r.json.checks.find((c) => c.id === 'sql-injection').hits;
+    assert.equal(injection.length, 1);
+    assert.ok(!('triage' in injection[0]) && !('triage_p' in injection[0]));
+    assert.equal(secretHits(r.json).length, 1);
+    assert.equal(secretHits(r.json)[0].triage, 'likely-real');
+
+    // And in process: one request for the one Secrets hit, none for the injection hit.
+    const wp = sweepWorld(onFor('secret-vs-fixture'), files);
+    const tr = fx.fakeTransport(upRoutes({ 'POST /v1/systemone': secretAnswer(0.93) }));
+    sweepMod.triage(sweepMod.sweep({ root: wp.root, focus: 'secrets-and-code' }), wp.root, { decideOnce: viaFake(wp, tr) });
+    assert.equal(tr.calls.filter((c) => c.method === 'POST').length, 1);
+  });
+
+  test('10. 45 secret hits: 40 are triaged and triage_skipped says 5', () => {
+    const lines = Array.from({ length: 45 }, (_, i) => `const password = "${REAL_VALUE}${i}";`).join('\n') + '\n';
+    const w = sweepWorld(onFor('secret-vs-fixture'), { 'src/many.js': lines });
+    const responses = responsesFor(w, { 'POST /v1/systemone#real': secretAnswer(0.9) });
+    const r = runTools(w.root, sweepArgs, spawnEnv({ home: w.home, stateDir: w.stateDir, responses }));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const hits = secretHits(r.json);
+    assert.equal(hits.length, 45);
+    assert.equal(hits.filter((h) => h.triage).length, 40);
+    assert.deepEqual(hits.slice(0, 40).every((h) => h.triage === 'likely-real'), true);
+    assert.equal(r.json.triage_skipped, 5);
+    const raw = runTools(w.root, [...sweepArgs, '--raw'], spawnEnv({ home: w.home, stateDir: w.stateDir, responses }));
+    assert.ok(/5 Secrets hits were not triaged/.test(raw.stdout), raw.stdout);
+  });
+
+  test('10b. an answer that is not a model answer stops the asking and adds no field', () => {
+    const w = sweepWorld(onFor('secret-vs-fixture'), TWO_SECRETS);
+    const seen = [];
+    const down = (...a) => {
+      seen.push(a[2].file);
+      return { value: true, source: 'heuristic', mode: 'on', reason: 'unavailable:down', p: null, ms: 1 };
+    };
+    const result = sweepMod.triage(sweepMod.sweep({ root: w.root, focus: 'secrets-and-code' }), w.root, { decideOnce: down });
+    assert.equal(seen.length, 1, 'a down model is asked once, not once per hit');
+    assert.ok(secretHits(result).every((h) => !('triage' in h)));
+    assert.ok(!('triage_skipped' in result));
+  });
+
+  test('10c. a hit whose file cannot be read (not-asked) is skipped and the next hit is still asked', () => {
+    const w = sweepWorld(onFor('secret-vs-fixture'), TWO_SECRETS);
+    let n = 0;
+    const answers = () => {
+      n += 1;
+      return n === 1
+        ? { value: true, source: 'heuristic', mode: 'on', reason: 'not-asked', p: null, ms: 0 }
+        : { value: false, source: 'model', mode: 'on', reason: null, p: 0.1, ms: 1 };
+    };
+    const result = sweepMod.triage(sweepMod.sweep({ root: w.root, focus: 'secrets-and-code' }), w.root, { decideOnce: answers });
+    const hits = secretHits(result);
+    assert.equal(n, 3);
+    assert.ok(!('triage' in hits[0]));
+    assert.equal(hits[1].triage, 'likely-fixture');
+  });
+
+  test('10d. a project with no planning directory gets no triage and no request', () => {
+    const root = fx.makeTempDir('decision-bare-');
+    made.push(root);
+    put(root, 'src/config.js', passwordLine(REAL_VALUE));
+    let asked = 0;
+    const result = sweepMod.triage(sweepMod.sweep({ root, focus: 'secrets-and-code' }), root, {
+      decideOnce: () => { asked += 1; return { value: true, source: 'model', mode: 'on', reason: null, p: 0.9, ms: 0 }; },
+    });
+    assert.equal(asked, 0);
+    assert.ok(secretHits(result).every((h) => !('triage' in h)));
+  });
+
+  test('10e. sweep() itself stays pure: it never adds a triage field', () => {
+    const w = sweepWorld(onFor('secret-vs-fixture'), TWO_SECRETS);
+    const result = sweepMod.sweep({ root: w.root, focus: 'secrets-and-code' });
+    assert.ok(secretHits(result).every((h) => !('triage' in h)));
+    assert.ok(!('triage_skipped' in result));
+  });
+
+  test('11. shadow: the same output as today, and job files that name file and line but never the secret value', () => {
+    const w = sweepWorld(shadowFor('secret-vs-fixture'), TWO_SECRETS);
+    const plain = runTools(w.root, [...sweepArgs, '--raw'], spawnEnv({ home: w.home }));
+    const r = runTools(w.root, [...sweepArgs, '--raw'], spawnEnv({ home: w.home, stateDir: w.stateDir }));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.stdout, plain.stdout);
+    const rj = runTools(w.root, sweepArgs, spawnEnv({ home: w.home, stateDir: w.stateDir }));
+    assert.ok(secretHits(rj.json).every((h) => !('triage' in h)));
+    const files = jobFiles(w.stateDir);
+    assert.ok(files.length >= 3, `one job per Secrets hit, got ${files.length}`);
+    const jobs = files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
+    assert.ok(jobs.every((j) => j.use_case === 'secret-vs-fixture' && typeof j.input.file === 'string' && Number.isInteger(j.input.line)));
+    for (const f of files) {
+      const text = fs.readFileSync(f, 'utf8');
+      for (const secret of [REAL_VALUE, FIXTURE_VALUE, TOKEN_VALUE]) assert.ok(!text.includes(secret), `${path.basename(f)} holds a secret value`);
+    }
+    // No shadow-log record carries one either.
+    const logs = fs.existsSync(w.stateDir) ? fs.readdirSync(w.stateDir).filter((n) => n.startsWith('shadow-')) : [];
+    for (const n of logs) {
+      const text = fs.readFileSync(path.join(w.stateDir, n), 'utf8');
+      for (const secret of [REAL_VALUE, FIXTURE_VALUE, TOKEN_VALUE]) assert.ok(!text.includes(secret));
+    }
+  });
+
+  test('12. mode on against the closed port 127.0.0.1:11499 prints today\'s output', () => {
+    const w = sweepWorld(onFor('secret-vs-fixture'), TWO_SECRETS);
+    const plain = runTools(w.root, [...sweepArgs, '--raw'], spawnEnv({ home: w.home }));
+    const down = runTools(w.root, [...sweepArgs, '--raw'], spawnEnv({
+      home: w.home, stateDir: w.stateDir, extra: { AOFORGE_DECISION_BASE_URL: CLOSED_PORT_URL },
+    }));
+    assert.equal(down.status, 0, down.stdout + down.stderr);
+    assert.equal(down.stdout, plain.stdout);
+    const j = runTools(w.root, sweepArgs, spawnEnv({
+      home: w.home, stateDir: w.stateDir, extra: { AOFORGE_DECISION_BASE_URL: CLOSED_PORT_URL },
+    }));
+    assert.ok(secretHits(j.json).every((h) => !('triage' in h)));
+  });
+
+  test('12b. the command takes no new argument: a triage flag is refused like any unknown one', () => {
+    const w = sweepWorld(onFor('secret-vs-fixture'), TWO_SECRETS);
+    const r = runTools(w.root, [...sweepArgs, '--triage'], spawnEnv({ home: w.home, stateDir: w.stateDir }));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /unknown argument/);
+  });
+});
+
 // ---- the agents are told what the new fields mean ----
 
 describe('agent notes', () => {
@@ -363,5 +604,12 @@ describe('agent notes', () => {
     assert.ok(t.includes('model_evidence'));
     assert.ok(t.includes('rollup.model_unevidenced'));
     assert.match(t, /never mark a truth verified on it alone/);
+  });
+
+  test('security-auditor.md names the triage field and says read every hit anyway', () => {
+    const t = read('security-auditor.md');
+    assert.match(t, /triage: likely fixture\|likely real/);
+    assert.match(t, /read every hit anyway/);
+    assert.match(t, /never drop one on triage alone/);
   });
 });
