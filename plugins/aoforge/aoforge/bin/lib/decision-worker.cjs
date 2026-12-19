@@ -71,7 +71,11 @@ function failRecord(rt, job, a, reason) {
 function runShadow(job, rt, parts) {
   const a = parts.lookup(job.use_case);
   if (!isObject(a)) return failRecord(rt, job, null, 'error');
-  const pre = client.prepareInputs(a, job.input, true);
+  // The job holds the input the client already prepared at call time, except for a deferPrepare adapter, whose job holds
+  // the raw locator and is prepared here. A prepare is not idempotent (no-progress reads a transcript path the prepared
+  // input no longer has), so a prepared input must not be prepared again.
+  const ready = a.deferPrepare === true ? a : { ...a, prepare: undefined };
+  const pre = client.prepareInputs(ready, job.input, true);
   if (pre.reason) return failRecord(rt, job, a, pre.reason);
   const res = rt.ask(a, pre.inputs, { coldWaitMs: WARM_TIMEOUT_MS, warm: false });
   rt.record({ useCase: job.use_case, mode: 'shadow', source: 'shadow', a, input: pre.prepared, heuristic: job.heuristic, res });
@@ -134,23 +138,30 @@ function drain(dir, deps) {
   const st = parts.store;
   try {
     st.markRunning(dir, process.pid, now());
-    for (const file of st.listJobs(dir)) {
-      if (ran >= MAX_JOBS_PER_RUN) break;
-      const job = st.takeJob(file);
-      if (!job) continue;
-      const t = now();
-      if (!Number.isFinite(job.created_at) || t - job.created_at > st.JOB_MAX_AGE_MS) {
-        dropped += 1;
-        if (job.kind === 'shadow') {
-          st.appendRecord(dir, { use_case: job.use_case, mode: 'shadow', source: 'shadow', value: null, reason: 'dropped-stale' }, t);
+    // List again after each pass: a job queued while this worker ran (a hook that found both slots busy spawned nothing)
+    // is taken here, not left until some later hook call starts a worker. A pass that took no job ends the loop.
+    let took = true;
+    while (took && ran < MAX_JOBS_PER_RUN) {
+      took = false;
+      for (const file of st.listJobs(dir)) {
+        if (ran >= MAX_JOBS_PER_RUN) break;
+        const job = st.takeJob(file);
+        if (!job) continue;
+        took = true;
+        const t = now();
+        if (!Number.isFinite(job.created_at) || t - job.created_at > st.JOB_MAX_AGE_MS) {
+          dropped += 1;
+          if (job.kind === 'shadow') {
+            st.appendRecord(dir, { use_case: job.use_case, mode: 'shadow', source: 'shadow', value: null, reason: 'dropped-stale' }, t);
+          }
+          continue;
         }
-        continue;
+        st.markRunning(dir, process.pid, t); // a long cold wait must not let the slot go stale between jobs
+        try {
+          runJob(job, { ...d, dir });
+        } catch { /* runJob does not throw; this is belt and braces */ }
+        ran += 1;
       }
-      st.markRunning(dir, process.pid, t); // a long cold wait must not let the slot go stale between jobs
-      try {
-        runJob(job, { ...d, dir });
-      } catch { /* runJob does not throw; this is belt and braces */ }
-      ran += 1;
     }
     st.pruneJobs(dir, now(), st.JOB_MAX_AGE_MS);
   } catch { /* fail open: whatever is left in the queue is dropped when it expires */ } finally {
