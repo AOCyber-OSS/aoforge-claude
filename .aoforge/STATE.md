@@ -71,7 +71,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Status:** Roadmap drafted (v1.7 PR Review): objectives 83-91, awaiting approval
-Last activity: 2026-12-18 - Completed quick task 48: decision-model eval expansion (15 use cases, scripts/eval-decide/REPORT.md)
+Last activity: 2026-12-19 - Completed quick task 49: local decision model (clef) with rule-based fallback, 10 sites in shadow
 **Progress:** [░░░░░░░░░░] 0%
 
 ## Branch State (post-merge)
@@ -157,6 +157,7 @@ None
 | 46 | README drift: docs link, What's new heading, release badge link | 2026-12-02 | f0504220 | aoforge-claude | Atomic |
 | 47 | Local decision-model eval harness (scripts/eval-decide): 5 Ollama System One models vs AOForge heuristics on routing, bash risk, diff risk | 2026-12-18 | 253bc8c3 | Done | [47-local-decision-model-eval-harness-script](./quick/47-local-decision-model-eval-harness-script/) |
 | 48 | Decision-model eval expansion: 12 more AOForge decision points (15 total, 730 hand-labelled cases) x 5 local System One models; REPORT.md verdicts (clef adopt on 7, hybrids on 4, keep heuristic on bash/trd-quality, do-not-use on review-triage) | 2026-12-18 | 145823b8 | Verified | [48-decision-model-eval-expansion-12-more-ao](./quick/48-decision-model-eval-expansion-12-more-ao/) |
+| 49 | Local decision model: clef via loopback Ollama /v1/systemone at 10 AOForge decision sites (off/shadow/on, fail-open to each rule-based check), `aof-tools decision status|probe|shadow-report`, doctor check 34, status-line mark; this repo in shadow | 2026-12-19 | b778dd3d | Verified | [49-local-decision-model-clef-with-rule-fall](./quick/49-local-decision-model-clef-with-rule-fall/) |
 
 ## Accumulated Context
 
