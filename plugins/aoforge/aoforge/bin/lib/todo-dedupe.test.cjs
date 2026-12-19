@@ -9,6 +9,7 @@
 // Numbering follows the TRD's test list (a letter marks a variant):
 //   library   1 off   2 on, one duplicate among a capped prefilter   3 skipStem   4 model down
 //   spawned   5 `todo add` off   6 `todo add` on   7 `todo dedupe`   8 flag and subcommand refusals
+//   sync      9 notice   10 dry run   11 off
 
 const { describe, test, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
@@ -17,10 +18,16 @@ const path = require('path');
 const childProcess = require('child_process');
 
 const dedupe = require('./todo-dedupe.cjs');
+const sync = require('./todo-sync.cjs');
+const notices = require('./notices.cjs');
 const fx = require('./__fixtures__/decision-fixtures.cjs');
+const tfx = require('./__fixtures__/todo-transcript-fixtures.cjs');
+const af = require('./__fixtures__/todo-archive-fixtures.cjs');
 
 const AOF_TOOLS = path.join(__dirname, '..', 'aof-tools.cjs');
 const CLOSED_PORT_URL = 'http://127.0.0.1:11499';
+const NOW = Date.UTC(2026, 11, 19, 12, 0, 0);
+const SESSION = 'sess0049-aaaa';
 
 const made = [];
 afterEach(() => {
@@ -407,5 +414,133 @@ describe('todo add and todo dedupe (spawned)', () => {
     const missing = s.run(['todo', 'dedupe', '--from', path.join(s.scratch, 'nope.md')]);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /could not read --from/);
+  });
+});
+
+// ---- syncTodos ----
+
+const SYNC_AUTH = {
+  stem: '2026-12-19-refresh-auth-tokens',
+  subject: 'Refresh auth tokens before they expire',
+  description: 'Users are logged out in the middle of a long session because the access token expires.',
+};
+const SYNC_NOTES = {
+  stem: '2026-12-19-write-release-notes',
+  subject: 'Write release notes for the plugin',
+  description: 'The plugin release notes are missing the hook changes.',
+};
+
+/** A transcript file holding one TaskCreate per item, each carrying its stem as aoforge_todo metadata. */
+function syncTranscript(s, items) {
+  const groups = items.map((it, i) => tfx.taskCreate({
+    subject: `Todo: ${it.subject}`,
+    description: it.description,
+    metadata: { aoforge_todo: it.stem },
+    taskId: i + 1,
+    ts: tfx.ts(i + 1),
+  }));
+  return af.writeTranscript(s.scratch, `${SESSION}.jsonl`, tfx.transcriptOf(...groups));
+}
+
+const noticesOf = (s) => notices.readNotices(notices.projectNoticesPath(s.root));
+// Pending todos for the sync tests sit in distinct non-general areas: a session todo is area general, so no area bonus applies.
+const SYNC_PENDING = [AUTH, ...OTHERS];
+
+describe('todo sync (library)', () => {
+  test('9. a restated todo queues one notice naming the pair; both todos are written', () => {
+    const s = setup({ mode: 'on', todos: SYNC_PENDING });
+    const tr = pairTransport({ [AUTH.title]: 0.91 });
+    const t = syncTranscript(s, [SYNC_AUTH, SYNC_NOTES]);
+    const r = sync.syncTodos(s.root, { transcripts: [t], sessionId: SESSION, now: NOW, decision: { env: s.env, home: s.home, deps: { request: tr.request } } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.exit, 0);
+    assert.deepEqual(r.added, [SYNC_AUTH.stem, SYNC_NOTES.stem]);
+    for (const it of [SYNC_AUTH, SYNC_NOTES]) assert.equal(fs.existsSync(path.join(s.pendingDir, `${it.stem}.md`)), true, `${it.stem} was not written`);
+    assert.deepEqual(tr.asked, [AUTH.title], 'one question: the restated todo against its pending twin');
+
+    const list = noticesOf(s);
+    assert.equal(list.length, 1);
+    assert.equal(list[0].key, 'todo-sync-duplicates');
+    assert.equal(list[0].source, 'todo-sync');
+    assert.equal(list[0].level, 'info');
+    assert.ok(list[0].message.includes(`${SYNC_AUTH.stem} may duplicate ${AUTH.stem} (p=0.91)`), list[0].message);
+    assert.ok(!list[0].message.includes(SYNC_NOTES.stem), 'the unrelated todo is not named');
+    assert.deepEqual(r.possible_duplicates, [{ stem: SYNC_AUTH.stem, of: AUTH.stem, title: AUTH.title, p: 0.91 }]);
+  });
+
+  test('9b. session todos are never candidates for each other', () => {
+    const s = setup({ mode: 'on', todos: SYNC_PENDING });
+    const tr = pairTransport({ [AUTH.title]: 0.91 });
+    const t = syncTranscript(s, [SYNC_AUTH, { stem: '2026-12-19-refresh-expired-auth-tokens', subject: 'Refresh expired auth tokens in long sessions', description: 'Auth tokens expire during long sessions.' }]);
+    const r = sync.syncTodos(s.root, { transcripts: [t], sessionId: SESSION, now: NOW, decision: { env: s.env, home: s.home, deps: { request: tr.request } } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.added.length, 2);
+    assert.ok(tr.asked.every((a) => a === AUTH.title), `a session todo was asked about: ${tr.asked.join(' | ')}`);
+    assert.equal(noticesOf(s).length, 1);
+  });
+
+  test('9c. a cold model is not waited for (the Stop hook never waits through a load): no notice, todos written', () => {
+    const s = setup({ mode: 'on', todos: SYNC_PENDING });
+    const tr = fx.fakeTransport({
+      'GET /api/tags': { status: 200, json: fx.tagsJson(['clef:latest']) },
+      'GET /api/ps': { status: 200, json: fx.psJson([]) },
+      'POST /v1/systemone': answer(0.99),
+    });
+    const t = syncTranscript(s, [SYNC_AUTH]);
+    const r = sync.syncTodos(s.root, { transcripts: [t], sessionId: SESSION, now: NOW, decision: { env: s.env, home: s.home, deps: { request: tr.request } } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(r.added, [SYNC_AUTH.stem]);
+    assert.equal(tr.calls.filter((c) => c.method === 'POST').length, 0);
+    assert.deepEqual(noticesOf(s), []);
+    assert.equal(Object.prototype.hasOwnProperty.call(r, 'possible_duplicates'), false);
+  });
+
+  test('9d. a failure in the check never changes ok or exit', () => {
+    const s = setup({ mode: 'on', todos: SYNC_PENDING });
+    const t = syncTranscript(s, [SYNC_AUTH, SYNC_NOTES]);
+    const boom = { get request() { throw new Error('boom'); } };
+    const r = sync.syncTodos(s.root, { transcripts: [t], sessionId: SESSION, now: NOW, decision: { env: s.env, home: s.home, deps: boom } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.exit, 0);
+    assert.deepEqual(r.added, [SYNC_AUTH.stem, SYNC_NOTES.stem]);
+    assert.deepEqual(noticesOf(s), []);
+  });
+
+  test('9e. several restated todos are listed in the one notice', () => {
+    const s = setup({ mode: 'on', todos: SYNC_PENDING });
+    const tr = pairTransport({ [AUTH.title]: 0.91 });
+    const other = { stem: '2026-12-19-auth-token-expiry', subject: 'Handle auth token expiry', description: 'The access token expires and users are logged out in long sessions.' };
+    const t = syncTranscript(s, [SYNC_AUTH, other]);
+    const r = sync.syncTodos(s.root, { transcripts: [t], sessionId: SESSION, now: NOW, decision: { env: s.env, home: s.home, deps: { request: tr.request } } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const list = noticesOf(s);
+    assert.equal(list.length, 1);
+    assert.ok(list[0].message.includes(`${SYNC_AUTH.stem} may duplicate ${AUTH.stem} (p=0.91)`), list[0].message);
+    assert.ok(list[0].message.includes(`${other.stem} may duplicate ${AUTH.stem} (p=0.91)`), list[0].message);
+  });
+
+  test('10. a dry run makes no request and queues no notice', () => {
+    const s = setup({ mode: 'on', todos: SYNC_PENDING });
+    const tr = pairTransport({ [AUTH.title]: 0.91 });
+    const t = syncTranscript(s, [SYNC_AUTH, SYNC_NOTES]);
+    const r = sync.syncTodos(s.root, { transcripts: [t], sessionId: SESSION, now: NOW, dryRun: true, decision: { env: s.env, home: s.home, deps: { request: tr.request } } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.dry_run, true);
+    assert.equal(tr.calls.length, 0);
+    assert.deepEqual(noticesOf(s), []);
+    assert.equal(fs.existsSync(path.join(s.pendingDir, `${SYNC_AUTH.stem}.md`)), false);
+  });
+
+  test('11. with the model off the result is the one today produces, with no notice and no request', () => {
+    const off = setup({ mode: 'off', todos: SYNC_PENDING });
+    const none = setup({ todos: SYNC_PENDING });
+    const tr = pairTransport({ [AUTH.title]: 0.91 });
+    const a = sync.syncTodos(off.root, { transcripts: [syncTranscript(off, [SYNC_AUTH, SYNC_NOTES])], sessionId: SESSION, now: NOW, decision: { env: off.env, home: off.home, deps: { request: tr.request } } });
+    const b = sync.syncTodos(none.root, { transcripts: [syncTranscript(none, [SYNC_AUTH, SYNC_NOTES])], sessionId: SESSION, now: NOW });
+    assert.deepEqual(a, b);
+    assert.equal(Object.prototype.hasOwnProperty.call(a, 'possible_duplicates'), false);
+    assert.equal(tr.calls.length, 0);
+    assert.deepEqual(noticesOf(off), []);
+    assert.equal(fs.existsSync(notices.projectNoticesPath(off.root)), false);
   });
 });
