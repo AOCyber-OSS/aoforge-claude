@@ -6,6 +6,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A local decision model with a rule-based fallback** (quick 49). Ten sites that a rule decided alone can now ask a
+  local model (`clef`, served by Ollama on `127.0.0.1`) a small yes/no or pick-a-class question: `routing` and
+  `override-intent` (route-intent), `auto-continue` (the Stop hook), `no-progress` (guard-no-progress),
+  `interactive-fallback` (gate-interactive), `model-tier` (`resolve-model --task`, `init quick`), `change-size`
+  (`init quick`, `micro start`), `summary-evidence` (`verify objective-evidence`), `todo-dedupe` (`todo add`, the new
+  read-only `todo dedupe`, `todo sync`) and `secret-vs-fixture` (`security sweep`). It is off by default
+  (`decision.enabled` false, an optional config section, so no project gets an upgrade commit for it) and asks only a
+  loopback Ollama: any other host and port 8080 are refused before a connection is made. Each use case is `off`,
+  `shadow` (the default once enabled: the site acts on the rule, a detached worker asks the model and logs model against
+  rule to `~/.claude/aoforge/state/decision/`, never off the machine) or `on` (the model's answer acts). Every failure
+  (a refused connection, a timeout, a cold, missing or down model, an answer that does not parse) returns the rule's
+  answer, a down Ollama costs one probe and then the cached health, and the user gets one notice per outage. New
+  commands: `aof-tools decision status|probe|shadow-report`. Availability shows in doctor check 34
+  (`decision-model`, report-only, offline) and as a status-line mark (`◆ clef` while up, `◇ clef <status>` otherwise,
+  read from the cached health only). Five measured checks (`bash`, `diff`, `context-relevance`, `trd-quality`,
+  `review-triage`) are deliberately not wired. This repository ships with the model enabled in shadow mode in its own
+  `.aoforge/config.json` (quick 49-13), logging only to the local state directory; `decision.enabled` stays false for
+  every other project. The accuracy and latency numbers are in `scripts/eval-decide/REPORT.md`; the guide is "Local
+  decision model" in `docs/USER-GUIDE.md`.
+
 ### Fixed
 
 - **The Cloudflare deploy-target diagnostic reads the Pages project directly** (objective 74, OPS-03).

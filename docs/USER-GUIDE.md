@@ -9,6 +9,7 @@ A detailed reference for workflows, troubleshooting, and configuration. For quic
 - [Renamed to AOForge (3.0.0)](#renamed-to-aoforge-300)
 - [Workflow Diagrams](#workflow-diagrams)
 - [Command Reference](#command-reference)
+- [Local decision model](#local-decision-model)
 - [Configuration Reference](#configuration-reference)
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
@@ -332,7 +333,7 @@ An `aof-tools` command that writes (the ones `aof-tools --help` marks with `*`) 
 | `/aoforge:set-profile <profile>` | Quick profile switch | Change cost/quality tradeoff |
 | `/aoforge:cleanup` | Archive completed debug sessions, prune stale files | Periodic maintenance |
 | `/aoforge:status check [--migrate]` | Validate `.aoforge/` integrity and fix issues; `--migrate` upgrades the project in place (runs `aof-tools upgrade`) | Planning files feel stale or corrupt, after an AOForge update, or when `validate health` reports W040 (`aof-tools validate requirements [--objective <N>]` runs the W065 requirements check alone; see [Health checks](#health-checks-for-the-skill-marker-and-requirements-e006-w064-w065)) |
-| `/aoforge:doctor [--fix] [--global] [path]` | Diagnose the AOForge environment (runtime mirror, plugin cache, hooks, runtime state inside the repo, stale or git-tracked skill markers (check 23) and backups, resolved decisions whose multi-line answer a pre-52 writer flattened (check 33), and what the 3.0.0 rename leaves behind: a legacy-prefixed install (check 15, report-only), the pre-rename plugin, runtime home and environment variables (check 16, report-only) and 3.0.0's files in `~/.aoforge/` (check 17) with `--global`, the legacy planning layout W066/W067/W069 (check 27); see [Renamed to AOForge](#renamed-to-aoforge-300)); read-only unless `--fix`, which applies only safe, reversible repairs | AOForge behaves oddly, after a plugin update, or a repo shows `.aoforge` runtime files changing |
+| `/aoforge:doctor [--fix] [--global] [path]` | Diagnose the AOForge environment (runtime mirror, plugin cache, hooks, runtime state inside the repo, stale or git-tracked skill markers (check 23) and backups, resolved decisions whose multi-line answer a pre-52 writer flattened (check 33), the local decision model's cached availability (check 34, report-only, never probes), and what the 3.0.0 rename leaves behind: a legacy-prefixed install (check 15, report-only), the pre-rename plugin, runtime home and environment variables (check 16, report-only) and 3.0.0's files in `~/.aoforge/` (check 17) with `--global`, the legacy planning layout W066/W067/W069 (check 27); see [Renamed to AOForge](#renamed-to-aoforge-300)); read-only unless `--fix`, which applies only safe, reversible repairs | AOForge behaves oddly, after a plugin update, or a repo shows `.aoforge` runtime files changing |
 
 ### Adopting an Existing Repo (`/aoforge:adopt`)
 
@@ -670,6 +671,122 @@ path, and there are no forwarding aliases:
 
 ---
 
+## Local decision model
+
+AOForge's hooks and commands settle a handful of small questions with a rule: does this prompt name a skill, is that command interactive, are these two todos the same. A local model, `clef`, served by Ollama on your own machine, can answer ten of them (quick 49). It is **off by default**, it asks only a loopback Ollama, nothing it is sent leaves the machine, and every failure gives the rule's answer, so a project behaves exactly as before whenever the model is off, down, cold or wrong. Port 8080 is never used.
+
+### Why
+
+Quick 48 (`scripts/eval-decide/REPORT.md`) measured five local models on 15 AOForge decision points (730 cases) against the rule that decides each one today. On the ten wired here, clef's own row against the rule's, with clef's warm p95 latency:
+
+| use case | rule | clef | clef p95 |
+|---|---|---|---|
+| routing | 58.9% | 87.5% | 1.3 s |
+| override-intent | 60.0% | 100.0% | 0.8 s |
+| auto-continue | 73.6% | 86.8% | 1.3 s |
+| no-progress | 50.0% | 93.5% | 3.6 s |
+| interactive-fallback | 57.7% | 90.4% | 1.0 s |
+| model-tier | 40.8% | 91.8% | 1.3 s |
+| change-size | 46.8% | 78.7% | 1.1 s |
+| summary-evidence | 55.5% | 91.5% | 2.8 s |
+| todo-dedupe | 65.9% | 95.5% | 1.6 s |
+| secret-vs-fixture | 52.9% | 96.1% | 1.3 s |
+
+Read these as an upper bound. The sets are small (44 to 164 items per use case, so the 95% intervals are wide), over-represent the hard cases where a rule does worst, and were labelled by an agent with no human review. The latencies are for a model already loaded on one machine under other load; the first request after an unload pays a load the run did not measure. That is why the model is introduced in shadow mode first (below).
+
+### Turn it on
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs config-set decision.enabled true     # every use case runs in shadow
+node ~/.claude/aoforge/bin/aof-tools.cjs decision probe                       # is clef reachable: up, cold, missing or down
+node ~/.claude/aoforge/bin/aof-tools.cjs decision status                      # config, mode per use case, cached health; no request
+node ~/.claude/aoforge/bin/aof-tools.cjs decision shadow-report --since 7     # how often clef agrees with the rule, per use case
+node ~/.claude/aoforge/bin/aof-tools.cjs config-set decision.useCases.routing on   # once the report agrees, per use case
+```
+
+`decision status`, `probe` and `shadow-report` print prose by default and the result JSON with `--raw`, and refuse any other flag. `probe` checks `GET /api/tags` (is the model pulled) and then `GET /api/ps` (is it loaded), writes the health cache and exits 0 whatever it finds (1 only for a refused `decision.baseUrl`); inside 60 s of the last record it prints that record, marked cached, instead of asking again. `shadow-report` reads only the log: per use case and mode it gives the records, the model's answers, agreement with the rule, unavailable and dropped counts and p50 and p95 latency. `decision.enabled` is an optional section of `.aoforge/config.json`, so no existing project gets an upgrade commit for it; a new project gets it from the template, with `enabled` false.
+
+**This repository.** AOForge's own `.aoforge/config.json` enables the model in shadow mode for every use case (quick 49-13). Shadow acts on the rule's answer, logs only to the local state directory below and never sends anything off the machine. It takes effect once a release carrying this code is installed. `decision.enabled` is false for every other project, and for every new project from the template, until its owner turns it on.
+
+### Modes
+
+Each use case has a mode under `decision.useCases.<name>`:
+
+| Mode | What happens |
+|---|---|
+| `off` | The site is not asked: no request, no job, no log. |
+| `shadow` (the default once decision is enabled) | The site acts on the rule's answer. The call writes a job file and starts a detached worker (at most 2 at once, each drains up to 20 jobs); the worker asks the model and appends the model's answer next to the rule's to the log. It costs the hook a few milliseconds and never a wait for the model. A job older than 10 minutes is dropped and counted. |
+| `on` | When the model answers, its answer acts (the table below says how) and is logged too. When it does not, the rule's answer acts, exactly as in shadow. |
+
+With `decision.enabled` false (the default), or with `AOFORGE_SKIP_DECISION=1`, every use case is `off`. A result carries a model field only when the model answered in mode `on`; in every other case the output is what it was without the feature.
+
+### What each use case does
+
+| Use case | Where | Asked when | Rule it falls back to | Mode `on` acts on the model by |
+|---|---|---|---|---|
+| `routing` | `route-intent` (UserPromptSubmit) | no rule matched, no skill is live, the prompt is not a slash command or a question | no suggestion | one advisory line naming the skill (answer other than `none`, p at least 0.5); never the obligatory routing box |
+| `override-intent` | `route-intent` | the prompt holds an edit-override phrase; never without one | arm the override | not arming it when the model says the phrase is a mention, not a request; the model never arms it |
+| `auto-continue` | `auto-continue` (Stop) | a skill marker is live and no background task runs | the sentence pattern | blocking the stop (once) when the model says the last message announced more work, allowing it otherwise |
+| `no-progress` | `guard-no-progress` | the counter trips (3rd and 5th repeat) and every 4th call of a same-tool run, with at least 3 calls readable from the transcript | the counter | at a trip, dropping the warning at 3 and turning the `ask` at 5 into a stderr warning when the model sees progress; at a run point, adding a stderr warning when it sees none; never blocking |
+| `interactive-fallback` | `gate-interactive` | a command matched an interactive pattern | divert it to `aoforge-watch` | letting the command run when the model puts the chance it is interactive under 0.2 |
+| `model-tier` | `resolve-model <agent> --task <text\|@file>`, `init quick`, execute-objective step 3 | a task text is given | the role table's tier | the model's tier, floored by the verdict floor and the executor minimum (sonnet); `model_overrides` and `--escalate-from` still win; the result says `tier_source: decision` |
+| `change-size` | `init quick`, `micro start` | always, on the description | the size you invoked | a `size_suggestion` field (`size`, `p`) that the workflow shows and asks about; it never re-routes on its own |
+| `summary-evidence` | `verify objective-evidence` | a TRD with a final SUMMARY and must-have truths (4 per request) | the structural checks | a `model_evidence` field per truth and `rollup.model_unevidenced`: a first judgement for the verifier |
+| `todo-dedupe` | `todo add`, `todo dedupe`, `todo sync` | a pending todo the title prefilter keeps (at most 5) | normalized titles equal | a warning (`todo add`), a report (`todo dedupe --from <path\|-> [--raw]`, which the add-todo workflow runs first) or one project notice (`todo sync`) naming the possible duplicate; the todo is always written |
+| `secret-vs-fixture` | `security sweep` | a Secrets-category hit (at most 40) | every hit is real | a `triage` field (`likely-fixture` or `likely-real`) and `triage_p` on the hit; no hit is removed |
+
+A model never acts destructively: a duplicate todo is flagged and still written, a likely fixture stays visible, and the size and evidence fields are advice. Hooks never wait through a model load. The CLI sites that can (`resolve-model --task`, `init quick`, `security sweep`, `verify objective-evidence`, `todo add`, `todo dedupe`) wait up to 60 s for a cold model once; `micro start` and `todo sync` never wait.
+
+### When the model is not available
+
+Every failure returns the site's rule-based answer and a named reason. A hook waits at most `decision.timeoutMs` plus about a second:
+
+| Situation | What happens |
+|---|---|
+| Connection refused, Ollama not running | The health is cached as `down` for 60 s. Every call in that window returns the rule's answer in about 0 ms, with no request. |
+| Timeout | The rule's answer; the model is marked `cold` and one warm-up request is queued (at most one per 2 minutes). |
+| Cold (pulled but not loaded) | The rule's answer, plus one detached warm-up request that loads it (`decision.keepAlive`, 30 minutes by default). The cold health is re-checked every 15 s. |
+| Missing (not pulled, or `/v1/systemone` answers 404) | The rule's answer; cached for 60 s. |
+| Malformed (an answer that does not parse, HTTP 500) | The rule's answer for that call; the health is left alone. |
+| Any exception inside the client | The rule's answer. |
+
+A model that is `up` is re-checked every 5 minutes. The user is told **once per outage**: when the health changes to unavailable the client queues one global notice (`decision-unavailable`), at most one every 6 hours across hooks and workers, and `route-results` shows it on your next prompt. No hook prints its own.
+
+### Loopback only
+
+`decision.baseUrl` (and `AOFORGE_DECISION_BASE_URL`) accept `http://127.0.0.1`, `http://[::1]` and `http://localhost` only, on any port but 8080. Any other host, `https` and port 8080 are refused before a connection is made; the value is never swapped for the default, so a typo cannot send a prompt somewhere unexpected. A refused value turns decision off and shows up in `decision status` and doctor check 34. The default is `http://127.0.0.1:11434`. Under `node --test` the transport never connects at all.
+
+### Not wired, and why
+
+Five of the 15 measured points are rejected by name in config (`decision.useCases.bash: on` reports an error instead of doing nothing):
+
+- `bash` (the four Bash risks): the rule is as accurate as clef (96.7% each), a hybrid with clef gained 2.7 points while clef's p95 is 2.45 s, and the gates run before every Bash command. The interactive question, the rules' largest miss, is covered on pattern hits by `interactive-fallback`.
+- `diff`: no production call site yet; it belongs to the pull-request review flow.
+- `context-relevance`: needs a context-pruning hook that does not exist.
+- `trd-quality`: the job-structure checks stay (clef and the rule both scored 87.3%).
+- `review-triage`: do not use; the best row, 78.0%, is under the 85% bar.
+
+### Environment variables and state
+
+| Variable | Effect |
+|---|---|
+| `AOFORGE_SKIP_DECISION=1` | every use case off, whatever the config says |
+| `AOFORGE_DECISION_BASE_URL` | replaces `decision.baseUrl`; validated the same way |
+| `AOFORGE_DECISION_MODEL` | replaces `decision.model`; validated the same way |
+| `AOFORGE_DECISION_STATE_DIR` | replaces the state directory below |
+
+State lives under `~/.claude/aoforge/state/decision/`, never in a repository: `health.json` (the cached health, keyed by address and model), `shadow-YYYY-MM.jsonl` (the log, one file per UTC month), `jobs/` (queued shadow jobs, which hold the input until a worker has answered it), `workers/` and `stamps/` (the notice and warm-up rate limits). A log line holds the use case, mode, the model's and the rule's answers, whether they agree, the latency, the reason when the model was unavailable and a short excerpt of the input; for `secret-vs-fixture` it holds `file:line` only, never the secret.
+
+### Seeing whether it is available
+
+- **`aof-tools decision status`** shows the config, each use case's mode and the cached health with its age. It reads files and makes no request.
+- **Doctor check 34 (`decision-model`)** is report-only, project scope and offline. It is ok when decision is off or the cached health is up (for example `clef up at 127.0.0.1:11434 (checked 3 min ago)`), and warns when decision is on but the model was never probed, is cold, missing or down, or the config was refused; the fix command is `aof-tools decision probe`. `doctor --global` runs the same checks as before.
+- **The status line** shows `◆ clef` in gold while decision is enabled and the cached health is up, and `◇ clef cold|missing|down` dim otherwise. It shows nothing when decision is off, the model was never probed or the record is older than 30 minutes. It reads `config.json` and the one cached `health.json` and nothing else: no probe, no request and no spawn, so the line is as fast as before.
+
+### The gateway
+
+`resolveEndpoint('decision', cfg, env)` in `lib/decision-client.cjs` is the single place that turns the config into an endpoint, and the transport is injectable. The gateway planned for objective 84 can serve the `decision` role without any call site changing. No gateway exists yet and nothing is sent off this machine.
+
 ## Configuration Reference
 
 AOForge stores project settings in `.aoforge/config.json`. Configure during `/aoforge:new-project` or update later with `/aoforge:settings`.
@@ -845,6 +962,21 @@ Opt-in. With `github.store: true` GitHub is the system of record; with it off, A
 `git.branching_strategy` is deprecated. In store mode (`github.store: true`) it no longer applies: each objective gets one linked branch and one pull request (see **One branch and one pull request per objective** under **GitHub is the system of record (store mode)**), and `init` reports a configured strategy as `branching_strategy_ignored`. In local mode it behaves as above and `init` prints a deprecation notice for `objective` and `milestone`.
 
 **Template variables:** `{objective}` = zero-padded number (e.g., "03"), `{slug}` = lowercase hyphenated name, `{milestone}` = version (e.g., "v1.0").
+
+### Local Decision Model
+
+An optional section: absent means off. See [Local decision model](#local-decision-model) for what each use case does.
+
+| Setting | Options | Default | What it Controls |
+|---------|---------|---------|------------------|
+| `decision.enabled` | `true`, `false` | `false` | Turns the local decision model on; each use case then runs in its own mode |
+| `decision.model` | an Ollama model name | `clef` | The model asked (letters, digits, `.`, `_`, `:` and `-`) |
+| `decision.baseUrl` | a loopback `http` URL | `http://127.0.0.1:11434` | `127.0.0.1`, `[::1]` or `localhost` only, never port 8080; anything else is refused and switches decision off |
+| `decision.timeoutMs` | 200 to 120000 | `5000` | One call's wait; a call is bounded by this plus about a second |
+| `decision.keepAlive` | a number and `s`, `m` or `h` | `30m` | How long Ollama keeps the model loaded after a request |
+| `decision.useCases.<name>` | `off`, `shadow`, `on` | `shadow` | Per use case: `routing`, `override-intent`, `auto-continue`, `no-progress`, `interactive-fallback`, `model-tier`, `change-size`, `summary-evidence`, `todo-dedupe`, `secret-vs-fixture`; an excluded name is rejected |
+
+Set a key with `aof-tools config-set decision.enabled true` or `aof-tools config-set decision.useCases.routing on`. The environment variables `AOFORGE_SKIP_DECISION`, `AOFORGE_DECISION_BASE_URL`, `AOFORGE_DECISION_MODEL` and `AOFORGE_DECISION_STATE_DIR` override the file.
 
 ### Model Profiles (Per-Agent Breakdown)
 
