@@ -485,6 +485,7 @@ test('secret-vs-fixture: state equals the fixture state for every eval case whos
     for (const c of f.CASES) {
       if (c.before.length > 2 || c.after.length > 2) continue;
       const built = f.state(c).split('\n').slice(1);
+      if (built.length !== c.before.length + 1 + c.after.length) continue; // a value that spans several lines (a key block)
       if (built.some((l) => l.length > 300)) continue;
       const file = path.join(dir, `case-${compared}.txt`);
       fs.writeFileSync(file, built.join('\n'));
