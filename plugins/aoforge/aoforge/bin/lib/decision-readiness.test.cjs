@@ -485,10 +485,10 @@ describe('assess: Ollama version floor, model and advice', () => {
   });
 
   test('14a. assess reads nothing: no fs, no process, no clock', (t) => {
+    const fsNames = ['existsSync', 'readFileSync', 'accessSync', 'realpathSync', 'statfsSync'].filter((n) => typeof fs[n] === 'function');
     const spies = [
-      t.mock.method(fs, 'existsSync'), t.mock.method(fs, 'readFileSync'), t.mock.method(fs, 'statfsSync'),
-      t.mock.method(fs, 'accessSync'), t.mock.method(childProcess, 'spawnSync'), t.mock.method(childProcess, 'execFileSync'),
-      t.mock.method(Date, 'now'),
+      ...fsNames.map((n) => t.mock.method(fs, n)),
+      t.mock.method(childProcess, 'spawnSync'), t.mock.method(childProcess, 'execFileSync'), t.mock.method(Date, 'now'),
     ];
     for (const make of Object.values(fx.shapes)) assess(make());
     assess(fx.cheapFacts(fx.facts()));
