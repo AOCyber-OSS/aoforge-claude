@@ -192,7 +192,7 @@ describe('status (tests 3, 4)', () => {
   });
 
   test('3d. a refused config is reported in errors, with the health lookup left empty', () => {
-    const s = setup({ decision: fx.enabledDecision({ baseUrl: 'http://10.0.0.5:11434' }) });
+    const s = setup({ decision: fx.enabledDecision({ baseUrl: 'http://192.0.2.5:11434' }) });
     const out = json(s.run(['decision', 'status', '--raw']));
     assert.equal(out.config.enabled, false);
     assert.equal(out.config.errors.length, 1);
@@ -302,10 +302,10 @@ describe('probe (tests 5, 6)', () => {
   });
 
   test('6. a non-loopback decision.baseUrl is refused: exit 1 and the refusal message', () => {
-    const s = setup({ decision: fx.enabledDecision({ baseUrl: 'http://10.0.0.5:11434' }), responses: upRoutes() });
+    const s = setup({ decision: fx.enabledDecision({ baseUrl: 'http://192.0.2.5:11434' }), responses: upRoutes() });
     const r = s.run(['decision', 'probe']);
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /^Error: decision base URL refused: http:\/\/10\.0\.0\.5:11434: the host must be loopback/m);
+    assert.match(r.stderr, /^Error: decision base URL refused: http:\/\/192\.0\.2\.5:11434: the host must be loopback/m);
     assert.equal(fs.existsSync(path.join(s.stateDir, 'health.json')), false);
   });
 
