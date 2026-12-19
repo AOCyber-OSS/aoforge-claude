@@ -5,8 +5,11 @@
  * directory (decision-config.stateDir: ~/.claude/aoforge/state/decision, or $AOFORGE_DECISION_STATE_DIR) that the
  * caller passes in as `dir`:
  *
- *   health.json            {schema: 1, entries: {"<base_url>|<model>": rec}}   the health cache (task 2)
+ *   health.json            {schema: 1, entries: {"<base_url>|<model>": rec}}   the health cache
  *   stamps/<name>          mtime is the stamp: 'notice' (once-per-outage notice), 'warm' (warm-up guard)
+ *   shadow-YYYY-MM.jsonl   one JSON line per decision, UTC month; the shadow log `aof-tools decision shadow-report` reads
+ *   jobs/<ms>-<pid>-<hex>.json   queued shadow and warm-up jobs; a worker claims one by renaming it to .taken
+ *   workers/<pid>          one file per running detached worker, touched while it runs
  *
  * Fail open, like hook-marker-store.cjs and progress-guard-store.cjs: node builtins only, every function swallows its
  * own errors and answers null, false, 0 or a no-op, because a broken state dir must never break a hook. Writes are
@@ -226,6 +229,281 @@ function stampAgeMs(dir, name, nowMs) {
   }
 }
 
+// ---- shadow log ----
+
+const SHADOW_FILE_RE = /^shadow-(\d{4}-\d{2})\.jsonl$/;
+const RECORD_MAX_BYTES = 4000; // one appendFileSync of a line under 4 KiB is atomic on a local disk
+const OTHER_FIELD_MAX_CHARS = 500; // every text field of a record but `excerpt`
+
+function byteLength(text) {
+  return Buffer.byteLength(text, 'utf8');
+}
+
+function monthOf(ms) {
+  return new Date(ms).toISOString().slice(0, 7);
+}
+
+// One JSON line of at most RECORD_MAX_BYTES bytes. Long metadata strings are cut first, then `excerpt` is cut to the
+// longest prefix that fits; a record that still does not fit is replaced by a stub that says so.
+function fitRecord(record) {
+  const out = { ...record };
+  for (const [key, value] of Object.entries(out)) {
+    if (key !== 'excerpt' && typeof value === 'string' && value.length > OTHER_FIELD_MAX_CHARS) {
+      out[key] = value.slice(0, OTHER_FIELD_MAX_CHARS);
+    }
+  }
+  const whole = JSON.stringify(out);
+  if (byteLength(whole) <= RECORD_MAX_BYTES) return whole;
+  if (typeof out.excerpt === 'string') {
+    const full = out.excerpt;
+    out.excerpt = '';
+    if (byteLength(JSON.stringify(out)) <= RECORD_MAX_BYTES) {
+      let fits = 0;
+      let over = full.length; // the longest prefix is in [fits, over]
+      while (fits < over) {
+        const mid = Math.ceil((fits + over) / 2);
+        out.excerpt = full.slice(0, mid);
+        if (byteLength(JSON.stringify(out)) <= RECORD_MAX_BYTES) fits = mid;
+        else over = mid - 1;
+      }
+      out.excerpt = full.slice(0, fits);
+      return JSON.stringify(out);
+    }
+  }
+  const stub = { at: out.at, reason: 'record-too-large' };
+  for (const key of ['use_case', 'mode', 'source']) {
+    if (typeof record[key] === 'string') stub[key] = record[key].slice(0, 100);
+  }
+  return JSON.stringify(stub);
+}
+
+/**
+ * appendRecord(dir, rec, nowMs) -> whether the line landed. Appends `{at: ISO(nowMs), ...rec}` as one JSON line to
+ * shadow-<YYYY-MM>.jsonl, the month being the UTC month of nowMs. `at` is always nowMs. Lines are capped at 4000 bytes.
+ *
+ * Fields the client writes (not validated here): use_case, mode ('shadow'|'on'), model, heuristic, value, p, agree, ms,
+ * reason, source ('shadow'|'on'), excerpt. A record of an unavailable model has value null and a reason.
+ */
+function appendRecord(dir, rec, nowMs) {
+  try {
+    if (!usableDir(dir) || !isObject(rec)) return false;
+    const now = nowOr(nowMs);
+    const at = new Date(now).toISOString();
+    const full = { at, ...rec };
+    full.at = at; // a caller-supplied `at` must not move the record to another month's file
+    const line = fitRecord(full);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, `shadow-${monthOf(now)}.jsonl`), `${line}\n`, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * readRecords(dir, {sinceMs, useCase}) -> the shadow records, oldest month first. Reads the month files from the month
+ * of sinceMs on; keeps a record whose `at` is >= sinceMs (any record when sinceMs is 0) and, when useCase is given,
+ * whose use_case matches. Skips malformed lines and unreadable files. [] for a missing dir.
+ */
+function readRecords(dir, opts) {
+  try {
+    if (!usableDir(dir)) return [];
+    const o = isObject(opts) ? opts : {};
+    const sinceMs = Number.isFinite(o.sinceMs) && o.sinceMs > 0 ? o.sinceMs : 0;
+    const sinceMonth = monthOf(sinceMs);
+    const files = fs.readdirSync(dir)
+      .filter((name) => {
+        const m = SHADOW_FILE_RE.exec(name);
+        return m !== null && m[1] >= sinceMonth;
+      })
+      .sort();
+    const out = [];
+    for (const name of files) {
+      let text;
+      try {
+        text = fs.readFileSync(path.join(dir, name), 'utf8');
+      } catch {
+        continue;
+      }
+      for (const line of text.split('\n')) {
+        if (line.trim() === '') continue;
+        let rec;
+        try {
+          rec = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (!isObject(rec)) continue;
+        if (sinceMs > 0 && !(Date.parse(rec.at) >= sinceMs)) continue;
+        if (o.useCase !== undefined && rec.use_case !== o.useCase) continue;
+        out.push(rec);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+// ---- job files ----
+
+const JOB_FILE_RE = /\.json$/;
+const JOB_DEBRIS_RE = /\.(?:json|taken|tmp)$/; // queued jobs, claimed jobs and half-written ones
+let jobSeq = Math.floor(Math.random() * 0x10000);
+
+function jobsDir(dir) {
+  return path.join(dir, 'jobs');
+}
+
+/**
+ * writeJob(dir, job) -> the job file's path, or null. `jobs/<Date.now()>-<pid>-<4 hex>.json`, written tmp + rename so
+ * a worker never reads half a job. The 4 hex digits are a counter from a random start: unique within a process, and
+ * the pid separates processes.
+ */
+function writeJob(dir, job) {
+  try {
+    if (!usableDir(dir) || !isObject(job)) return null;
+    jobSeq = (jobSeq + 1) % 0x10000;
+    const name = `${Date.now()}-${process.pid}-${jobSeq.toString(16).padStart(4, '0')}.json`;
+    const file = path.join(jobsDir(dir), name);
+    return atomicWrite(file, `${JSON.stringify(job)}\n`) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** listJobs(dir) -> the queued job files, oldest first (by the timestamp in their names). [] when there are none. */
+function listJobs(dir) {
+  try {
+    if (!usableDir(dir)) return [];
+    return fs.readdirSync(jobsDir(dir))
+      .filter((name) => JOB_FILE_RE.test(name))
+      .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || (a < b ? -1 : a > b ? 1 : 0))
+      .map((name) => path.join(jobsDir(dir), name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * takeJob(file) -> the job, or null. Claims the file by renaming it to `<file>.taken`: of several workers racing for
+ * one job exactly one rename succeeds. The claimed file is read and removed; one that is not JSON is dropped (null).
+ */
+function takeJob(file) {
+  if (typeof file !== 'string' || file === '') return null;
+  const taken = `${file}.taken`;
+  try {
+    fs.renameSync(file, taken);
+  } catch {
+    return null; // gone: another worker took it
+  }
+  let job = null;
+  try {
+    job = JSON.parse(fs.readFileSync(taken, 'utf8'));
+  } catch {
+    job = null;
+  }
+  try {
+    fs.unlinkSync(taken);
+  } catch { /* leave it for pruneJobs */ }
+  return isObject(job) ? job : null;
+}
+
+/** pruneJobs(dir, nowMs, maxAgeMs) -> how many files it removed: queued, claimed (.taken) and half-written (.tmp) job files older than maxAgeMs. */
+function pruneJobs(dir, nowMs, maxAgeMs) {
+  let names;
+  try {
+    if (!usableDir(dir)) return 0;
+    names = fs.readdirSync(jobsDir(dir));
+  } catch {
+    return 0;
+  }
+  const now = nowOr(nowMs);
+  let removed = 0;
+  for (const name of names) {
+    if (!JOB_DEBRIS_RE.test(name)) continue;
+    const file = path.join(jobsDir(dir), name);
+    try {
+      if (now - fs.statSync(file).mtimeMs > maxAgeMs) {
+        fs.unlinkSync(file);
+        removed += 1;
+      }
+    } catch { /* one bad entry must not stop the sweep */ }
+  }
+  return removed;
+}
+
+// ---- worker slots ----
+
+const PID_NAME_RE = /^[1-9][0-9]*$/;
+const DEFAULT_STALE_MS = 120000;
+
+function workersDir(dir) {
+  return path.join(dir, 'workers');
+}
+
+function validPid(pid) {
+  return Number.isInteger(pid) && pid > 0;
+}
+
+/** markRunning(dir, pid, nowMs) records that the worker `pid` runs; call again to refresh the slot. */
+function markRunning(dir, pid, nowMs) {
+  try {
+    if (!usableDir(dir) || !validPid(pid)) return;
+    const now = nowOr(nowMs);
+    fs.mkdirSync(workersDir(dir), { recursive: true });
+    const file = path.join(workersDir(dir), String(pid));
+    fs.writeFileSync(file, String(now), 'utf8');
+    fs.utimesSync(file, now / 1000, now / 1000);
+  } catch { /* fail open */ }
+}
+
+/** clearRunning(dir, pid) removes the worker's slot. */
+function clearRunning(dir, pid) {
+  try {
+    if (!usableDir(dir) || !validPid(pid)) return;
+    fs.unlinkSync(path.join(workersDir(dir), String(pid)));
+  } catch { /* already gone */ }
+}
+
+/**
+ * runningCount(dir, nowMs, staleMs = 120000) -> how many workers run: slot files touched within staleMs whose pid is
+ * alive. A stale slot or a dead pid is removed on the way.
+ */
+function runningCount(dir, nowMs, staleMs = DEFAULT_STALE_MS) {
+  let names;
+  try {
+    if (!usableDir(dir)) return 0;
+    names = fs.readdirSync(workersDir(dir));
+  } catch {
+    return 0;
+  }
+  const now = nowOr(nowMs);
+  let count = 0;
+  for (const name of names) {
+    if (!PID_NAME_RE.test(name)) continue;
+    const file = path.join(workersDir(dir), name);
+    try {
+      if (now - fs.statSync(file).mtimeMs > staleMs) {
+        fs.unlinkSync(file);
+        continue;
+      }
+      let alive = true;
+      try {
+        process.kill(Number(name), 0);
+      } catch (e) {
+        alive = Boolean(e) && e.code === 'EPERM'; // EPERM: the process exists but is not ours
+      }
+      if (alive) {
+        count += 1;
+      } else {
+        fs.unlinkSync(file);
+      }
+    } catch { /* one bad entry must not stop the count */ }
+  }
+  return count;
+}
+
 // ---- status line ----
 
 /**
@@ -261,6 +539,15 @@ module.exports = {
   freshHealth,
   checkedAtMs,
   probe,
+  appendRecord,
+  readRecords,
+  writeJob,
+  listJobs,
+  takeJob,
+  pruneJobs,
+  markRunning,
+  clearRunning,
+  runningCount,
   touchStamp,
   stampAgeMs,
   statusSegment,
