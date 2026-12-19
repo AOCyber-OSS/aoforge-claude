@@ -327,3 +327,148 @@ describe('help (test 11)', () => {
     assert.match(r.stdout, /model-tier/);
   });
 });
+
+describe('init quick: model-tier for the executor and change-size (test 9)', () => {
+  test('9. mode on: executor_model from clef, executor_tier_source, size_suggestion', () => {
+    const s = setup({ mode: 'on', extra: QUALITY, answers: routes({ tier: ['sonnet', 0.6], size: ['quick', 0.7] }) });
+    const out = json(s.run(['init', 'quick', 'add a flag']));
+    assert.equal(out.executor_model, 'sonnet');
+    assert.equal(out.executor_tier_source, 'decision');
+    assert.deepEqual(out.size_suggestion, { size: 'quick', p: 0.7 });
+    // planner, checker and verifier stay from the role table
+    for (const [field, agent] of [['planner_model', 'planner'], ['checker_model', 'job-checker'], ['verifier_model', 'verifier']]) {
+      assert.equal(out[field], s.run(['resolve-model', agent, '--raw']).stdout, field);
+    }
+    assert.equal(out.description, 'add a flag');
+    const recs = logRecords(s.stateDir);
+    assert.deepEqual(recs.map((r) => r.use_case).sort(), ['change-size', 'model-tier']);
+  });
+
+  test('9b. mode on: the model sizes it build and the executor tier agrees with the table: both fields still named', () => {
+    const s = setup({ mode: 'on', answers: routes({ tier: ['sonnet', 0.9], size: ['build', 0.8] }) });
+    const out = json(s.run(['init', 'quick', 'replace the storage layer']));
+    assert.equal(out.executor_model, 'sonnet');
+    assert.equal(out.executor_tier_source, 'decision');
+    assert.deepEqual(out.size_suggestion, { size: 'build', p: 0.8 });
+  });
+
+  test('9c. clef answers haiku for the executor: init quick keeps it at sonnet', () => {
+    const s = setup({ mode: 'on', extra: QUALITY, answers: routes({ tier: ['haiku', 0.9], size: ['micro', 0.9] }) });
+    const out = json(s.run(['init', 'quick', 'fix a typo']));
+    assert.equal(out.executor_model, 'sonnet');
+    assert.deepEqual(out.size_suggestion, { size: 'micro', p: 0.9 });
+  });
+
+  test('9d. a model_overrides entry for the executor wins in init quick; the size is still suggested', () => {
+    const s = setup({
+      mode: 'on', extra: { model_overrides: { executor: 'haiku' } }, answers: routes({ tier: ['opus', 0.9], size: ['quick', 0.7] }),
+    });
+    const out = json(s.run(['init', 'quick', 'add a flag']));
+    assert.equal(out.executor_model, 'haiku');
+    assert.ok(!('executor_tier_source' in out));
+    assert.deepEqual(out.size_suggestion, { size: 'quick', p: 0.7 });
+    assert.deepEqual(logRecords(s.stateDir).map((r) => r.use_case), ['change-size']);
+  });
+
+  test('9e. a cold model is waited for in init quick (a CLI one-off): both answers arrive', () => {
+    const s = setup({ mode: 'on', extra: QUALITY, answers: routes({ cold: true, tier: ['sonnet', 0.6], size: ['quick', 0.7] }) });
+    const out = json(s.run(['init', 'quick', 'add a flag']));
+    assert.equal(out.executor_tier_source, 'decision');
+    assert.deepEqual(out.size_suggestion, { size: 'quick', p: 0.7 });
+  });
+
+  test('9f. init quick without a description asks nothing', () => {
+    const s = setup({ mode: 'on', answers: routes({ tier: ['opus', 0.9], size: ['build', 0.9] }) });
+    const out = json(s.run(['init', 'quick']));
+    assert.ok(!('size_suggestion' in out));
+    assert.ok(!('executor_tier_source' in out));
+    assert.deepEqual(logFiles(s.stateDir), []);
+  });
+
+  test('9g. a description that starts with @ is text, never a file', () => {
+    const s = setup({ mode: 'on', answers: routes({ tier: ['sonnet', 0.6], size: ['quick', 0.7] }) });
+    fs.writeFileSync(path.join(s.root, 'notes.md'), 'a file the description must not read', 'utf8');
+    const out = json(s.run(['init', 'quick', '@notes.md', 'fix']));
+    assert.equal(out.description, '@notes.md fix');
+    assert.deepEqual(out.size_suggestion, { size: 'quick', p: 0.7 });
+    assert.ok(logRecords(s.stateDir).every((r) => !r.excerpt.includes('must not read')));
+  });
+
+  test('9h. shadow: init quick prints no decision fields and queues both questions', () => {
+    const s = setup({ mode: 'shadow', answers: routes({ tier: ['opus', 0.9], size: ['build', 0.9] }) });
+    const plain = setup();
+    const out = json(s.run(['init', 'quick', 'add a flag']));
+    assert.deepEqual(withoutTime(out), withoutTime(json(plain.run(['init', 'quick', 'add a flag']))));
+    const jobs = jobsOf(s.stateDir);
+    assert.deepEqual(jobs.map((j) => j.use_case).sort(), ['change-size', 'model-tier']);
+    assert.equal(jobs.find((j) => j.use_case === 'change-size').heuristic, 'quick');
+  });
+});
+
+describe('micro start: change-size (test 10)', () => {
+  test('10. mode on: ok, size_suggestion build, and the marker is still written', () => {
+    const s = setup({ mode: 'on', answers: routes({ size: ['build', 0.6] }) });
+    const out = json(s.run(['micro', 'start', 'rename the README heading']));
+    assert.equal(out.ok, true);
+    assert.deepEqual(out.size_suggestion, { size: 'build', p: 0.6 });
+    assert.equal(out.marker.skill, 'micro');
+    assert.ok(fs.existsSync(path.join(s.root, '.aoforge', '.skill-active')));
+    assert.ok(fs.existsSync(path.join(s.root, '.aoforge', '.micro-description')));
+  });
+
+  test('10b. a cold model is not waited for in micro: ok, no suggestion, a warm-up is queued', () => {
+    const s = setup({ mode: 'on', answers: routes({ cold: true, size: ['build', 0.6] }) });
+    const out = json(s.run(['micro', 'start', 'rename the README heading']));
+    assert.equal(out.ok, true);
+    assert.ok(!('size_suggestion' in out));
+    const recs = logRecords(s.stateDir);
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].reason, 'unavailable:cold');
+    assert.deepEqual(jobsOf(s.stateDir).map((j) => j.kind), ['warm']);
+  });
+
+  test('10c. shadow: micro prints no size_suggestion and queues the question with the micro heuristic', () => {
+    const s = setup({ mode: 'shadow', answers: routes({ size: ['build', 0.6] }) });
+    const out = json(s.run(['micro', 'start', 'rename the README heading']));
+    assert.equal(out.ok, true);
+    assert.ok(!('size_suggestion' in out));
+    const jobs = jobsOf(s.stateDir);
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].use_case, 'change-size');
+    assert.equal(jobs[0].heuristic, 'micro');
+  });
+
+  test('10d. a refused start (no description) asks nothing', () => {
+    const s = setup({ mode: 'on', answers: routes({ size: ['build', 0.6] }) });
+    const r = s.run(['micro', 'start']);
+    assert.notEqual(r.status, 0);
+    assert.deepEqual(logFiles(s.stateDir), []);
+  });
+});
+
+describe('workflows show the suggestion and never switch on their own (task 2)', () => {
+  const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'workflows', name), 'utf8');
+
+  test('quick.md parses size_suggestion and executor_tier_source and asks before changing size', () => {
+    const md = read('quick.md');
+    assert.match(md, /`size_suggestion`/);
+    assert.match(md, /`executor_tier_source`/);
+    assert.match(md, /local model sizes this as/);
+    assert.match(md, /never switch on your own/);
+  });
+
+  test('micro.md shows a quick or build suggestion and never re-routes on its own', () => {
+    const md = read('micro.md');
+    assert.match(md, /`size_suggestion`/);
+    assert.match(md, /local model sizes this as/);
+    assert.match(md, /never switch on your own/);
+  });
+
+  test('execute-objective.md step 3 asks resolve-model executor --task per TRD and keeps the sonnet floor and the model-source note', () => {
+    const md = read('execute-objective.md');
+    assert.match(md, /resolve-model executor --task @<TRD path>/);
+    assert.match(md, /never downgrade executor below sonnet/);
+    assert.match(md, /<!-- model-source: resolved_executor_model from executor_model -->/);
+    assert.match(md, /task_count/);
+  });
+});
