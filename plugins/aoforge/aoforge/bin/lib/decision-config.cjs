@@ -38,8 +38,9 @@ const USE_CASES = Object.freeze([
 const MODES = Object.freeze(['off', 'shadow', 'on']);
 
 // Decision points that are deliberately NOT wired, with the reason. Config rejects them by name so a typo or a
-// hopeful `bash: on` is reported instead of silently doing nothing.
-const EXCLUDED = Object.freeze({
+// hopeful `bash: on` is reported instead of silently doing nothing. Exported as EXCLUDED; the local name differs
+// because repo-state-delegation.test.cjs forbids a declaration spelled like the repo-state set in any other lib file.
+const NOT_WIRED = Object.freeze({
   bash: 'heuristic only: the gates run before every Bash command; hybrid:clef +2.7 points at p95 2.45 s (quick 48)',
   diff: 'no production call site yet (v1.7 PR review)',
   'context-relevance': 'no production call site yet (needs a context-pruning hook)',
@@ -174,8 +175,8 @@ function setUseCases(cfg, map, errors) {
     return;
   }
   for (const [name, mode] of Object.entries(map)) {
-    if (has(EXCLUDED, name)) {
-      errors.push(`decision.useCases.${name}: not a decision use case (${EXCLUDED[name]})`);
+    if (has(NOT_WIRED, name)) {
+      errors.push(`decision.useCases.${name}: not a decision use case (${NOT_WIRED[name]})`);
     } else if (!USE_CASES.includes(name)) {
       errors.push(`decision.useCases.${name}: unknown use case (known: ${USE_CASES.join(', ')})`);
     } else if (!MODES.includes(mode)) {
@@ -297,7 +298,7 @@ function stateDir({ env = process.env, home = os.homedir() } = {}) {
 module.exports = {
   DEFAULTS,
   USE_CASES,
-  EXCLUDED,
+  EXCLUDED: NOT_WIRED,
   MODES,
   validateBaseUrl,
   isLoopbackUrl,
