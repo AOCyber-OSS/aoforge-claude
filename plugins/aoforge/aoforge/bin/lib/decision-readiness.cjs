@@ -807,7 +807,7 @@ function call(c, method, pathname, body) {
   if (body !== undefined) req.body = body;
   let result;
   try {
-    result = c.request(req, { env: c.env });
+    result = c.request(req, { env: c.requestEnv });
   } catch (e) {
     return { ok: false, status: 0, json: null, error: errorLine(e), timedOut: false, ms: 0 };
   }
@@ -1033,8 +1033,13 @@ function collectFacts(opts, deps) {
     }
     const timeouts = pickTimeouts(o.timeouts);
     const checked = validateBaseUrl(facts.baseUrl);
+    // The transport serves fake responses (and never connects) when ITS env says it runs under `node --test`. A process
+    // that runs under test keeps the guard on even when the caller's env does not carry the marker.
+    const requestEnv = !transport.testContext(env) && transport.testContext(process.env)
+      ? { ...env, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT }
+      : env;
     const c = {
-      facts, env, cheap, timeouts,
+      facts, env, requestEnv, cheap, timeouts,
       exec: host.exec, which: host.which, fs: host.fs, os: host.os,
       request: d.request || ((req, x) => transport.request(req, x)),
       now: d.now || Date.now,

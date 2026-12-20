@@ -1198,6 +1198,22 @@ describe('collectFacts: the test-context guard (tests 18 and 19)', () => {
     }
   });
 
+  test('19c. the default request stays behind the test guard even when the passed env lacks NODE_TEST_CONTEXT', (t) => {
+    // The process runs under node --test, so the transport must never spawn a child. The spy turns a spawn into an
+    // error instead of a real loopback request.
+    const spawn = t.mock.method(childProcess, 'spawnSync', () => {
+      throw new Error('the transport must not spawn under node --test');
+    });
+    const host = fx.fakeHost(fx.macHostSpec());
+    const facts = collectFacts(
+      { model: 'clef', baseUrl: fx.BASE_URL, env: { PATH: fx.MAC_PATH }, home: HOME, stopWhenDown: true },
+      { exec: host.exec, which: host.which, fs: host.fs, os: host.os },
+    );
+    assert.equal(spawn.mock.calls.length, 0);
+    assert.equal(facts.server.reachable, false);
+    assert.equal(facts.server.error, 'network disabled under node --test');
+  });
+
   test('19b. outside test context the fake host variable is ignored and the injected probes are used', () => {
     const dir = tempDir('readiness-fake-');
     const hostFile = fx.writeFakeHost(dir, fx.macHostSpec()); // a Mac on disk; the injected host below is Linux
