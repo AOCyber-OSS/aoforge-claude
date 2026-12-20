@@ -96,7 +96,7 @@ const EXPECTED_ROWS = [
  * section (none when undefined); `health` is a health.json entry body written under the default endpoint's key;
  * `responses` are the fake model's routes; `files` maps a state-dir file name to its text.
  */
-function setup({ decision, health, responses, files } = {}) {
+function setup({ decision, health, responses, files, host, env: extraEnv } = {}) {
   const project = fx.makeProject({ decision });
   const home = fx.makeHome();
   const stateDir = fx.makeTempDir('decision-state-');
@@ -107,11 +107,14 @@ function setup({ decision, health, responses, files } = {}) {
   }
   for (const [name, text] of Object.entries(files || {})) fs.writeFileSync(path.join(stateDir, name), text);
   const fake = responses ? fx.writeFakeResponses(scratch, responses) : null;
+  const fakeHost = host ? rfx.writeFakeHost(scratch, typeof host === 'function' ? host(home) : host) : null;
 
   function run(args) {
     const env = { ...process.env, HOME: home, NODE_TEST_CONTEXT: 'child-v8', AOFORGE_DECISION_STATE_DIR: stateDir };
-    for (const k of ['AOFORGE_DECISION_FAKE_RESPONSES', 'AOFORGE_DECISION_BASE_URL', 'AOFORGE_DECISION_MODEL', 'AOFORGE_SKIP_DECISION']) delete env[k];
+    for (const k of ['AOFORGE_DECISION_FAKE_RESPONSES', 'AOFORGE_DECISION_FAKE_HOST', 'AOFORGE_DECISION_BASE_URL', 'AOFORGE_DECISION_MODEL', 'AOFORGE_SKIP_DECISION']) delete env[k];
     if (fake) env.AOFORGE_DECISION_FAKE_RESPONSES = fake;
+    if (fakeHost) env.AOFORGE_DECISION_FAKE_HOST = fakeHost;
+    Object.assign(env, extraEnv || {});
     return childProcess.spawnSync(process.execPath, [AOF_TOOLS, '--cwd', project.root, ...args], { env, encoding: 'utf8', timeout: 60000 });
   }
   return { root: project.root, home, stateDir, fake, run };
@@ -779,10 +782,88 @@ describe('decision setup flags, config and the collector (tests S6, S8, S9)', ()
   });
 });
 
+// ---- decision setup, spawned (test S7): the real aof-tools on a fake machine ----
+
+/** The base Mac as a host spec whose models directory sits under `home` (what collectFacts measures for a fake HOME). */
+function macHostFor(home) {
+  const models = path.join(home, '.ollama', 'models');
+  const base = rfx.macHostSpec();
+  return rfx.macHostSpec({
+    os: { homedir: home },
+    exists: [...base.exists, models],
+    statfs: { [models]: { bavail: 100000000, bsize: 4096 } },
+  });
+}
+
+describe('decision setup, spawned (test S7)', () => {
+  test('S7. --raw on the fake Mac: the JSON verdict is ready, nothing is planned, and applied is null (exit 0)', () => {
+    const s = setup({ host: macHostFor, responses: rfx.macRoutes() });
+    const out = json(s.run(['decision', 'setup', '--raw']));
+    assert.equal(out.verdict, 'ready');
+    assert.equal(out.model, 'clef');
+    assert.equal(out.baseUrl, BASE_URL);
+    assert.deepEqual(out.plan.steps, []);
+    assert.equal(out.applied, null);
+    assert.deepEqual(out.reasons, []);
+    assert.equal(out.facts.os.appleSilicon, true);
+    assert.equal(out.facts.model.present, true);
+    assert.equal(out.facts.disk.modelsDir, path.join(s.home, '.ollama', 'models'));
+  });
+
+  test('S7b. the prose form on a client/server mismatch: advice with the restart, ~ for the home directory, exit 0', () => {
+    const mismatch = (home) => {
+      const spec = macHostFor(home);
+      spec.exec['/opt/homebrew/bin/ollama --version'] = { code: 0, stdout: rfx.OLLAMA_VERSION_MISMATCH, stderr: '' };
+      return spec;
+    };
+    const s = setup({ host: mismatch, responses: rfx.macRoutes({ 'GET /api/version': { status: 200, json: { version: '0.40.21' } } }) });
+    const r = s.run(['decision', 'setup']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^Verdict: ready$/m);
+    assert.match(r.stdout, /brew services restart ollama/);
+    assert.match(r.stdout, /Setup does not restart it/);
+    assert.match(r.stdout, /free at ~\/\.ollama\/models$/m);
+    assert.ok(!r.stdout.includes(s.home), 'the home directory is printed as ~');
+  });
+
+  test('S7c. without a fake host the test guard answers: insufficient with probes-disabled, nothing probed, exit 0', () => {
+    const s = setup();
+    const out = json(s.run(['decision', 'setup', '--raw']));
+    assert.equal(out.verdict, 'insufficient');
+    assert.deepEqual(out.reasons.map((x) => x.code), ['probes-disabled']);
+    assert.equal(out.facts.probes_disabled, 'host probes disabled under node --test');
+    assert.deepEqual(out.plan.steps, []);
+    const prose = s.run(['decision', 'setup']);
+    assert.equal(prose.status, 0);
+    assert.match(prose.stdout, /^Verdict: insufficient$/m);
+    assert.match(prose.stdout, /Host checks did not run/);
+  });
+
+  test('S7d. a 24 GiB fake Mac: insufficient with the clef-flash option, and the project config is untouched', () => {
+    const small = (home) => ({ ...macHostFor(home), os: { ...macHostFor(home).os, totalmem: 24 * rfx.GIB } });
+    const s = setup({ host: small, responses: rfx.macRoutes(), decision: fx.enabledDecision() });
+    const file = path.join(s.root, '.aoforge', 'config.json');
+    const before = fs.readFileSync(file, 'utf8');
+    const out = json(s.run(['decision', 'setup', '--raw']));
+    assert.equal(out.verdict, 'insufficient');
+    assert.equal(out.alternative.model, 'clef-flash');
+    assert.equal(out.alternative.command, 'aof-tools config-set decision.model clef-flash');
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  });
+
+  test('S7e. a refused decision.baseUrl: exit 1 and the refusal on stderr, even under --raw', () => {
+    const s = setup({ decision: fx.enabledDecision({ baseUrl: 'http://192.0.2.10:11434' }), host: macHostFor });
+    const r = s.run(['decision', 'setup', '--raw']);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /^Error: decision base URL refused: .*192\.0\.2\.10.*loopback/);
+  });
+});
+
 describe('flags and unknown subcommands (test 8)', () => {
   test('8. the dispatcher guard names an unknown flag on each new subcommand, and exits 1', () => {
     const s = setup();
-    for (const sub of ['status', 'probe', 'shadow-report']) {
+    for (const sub of SUBCOMMANDS) {
       const r = s.run(['decision', sub, '--zz']);
       assert.equal(r.status, 1, `${sub}: ${r.stdout}`);
       assert.match(r.stderr, new RegExp(`^Error: unknown flag --zz for \`decision ${sub}\``), sub);
@@ -797,6 +878,11 @@ describe('flags and unknown subcommands (test 8)', () => {
       assert.match(r.stderr, /unknown flag --(since|use-case|limit) for `decision (status|probe|shadow-report)`/, argv.join(' '));
     }
     assert.equal(s.run(['decision', 'shadow-report', '--since', '3', '--use-case', 'routing']).status, 0);
+    for (const argv of [['setup', '--since', '3'], ['setup', '--install'], ['setup', '--apply']]) {
+      const r = s.run(['decision', ...argv]);
+      assert.equal(r.status, 1, argv.join(' '));
+      assert.match(r.stderr, /unknown flag --(since|install|apply) for `decision setup`/, argv.join(' '));
+    }
   });
 
   test('8c. decision-cli refuses an unknown flag, a stray argument and a bad value on its own', () => {
@@ -822,11 +908,11 @@ describe('flags and unknown subcommands (test 8)', () => {
     assert.match(err(['shadow-report', '--use-case', 'bash']), /bash is not wired/);
   });
 
-  test('8d. `decision bogus` lists all five subcommands', () => {
+  test('8d. `decision bogus` lists all six subcommands (S10)', () => {
     const s = setup();
     const r = s.run(['decision', 'bogus']);
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /Unknown decision subcommand: bogus\. Available: open, answer, status, probe, shadow-report/);
+    assert.match(r.stderr, /Unknown decision subcommand: bogus\. Available: open, answer, status, probe, shadow-report, setup/);
   });
 
   test('8e. cmdDecisionModel is exported and the subcommand list is the three plus setup', () => {
@@ -853,7 +939,7 @@ describe('the decision queue is untouched, and help (tests 9, 10)', () => {
   test('9b. `decision` with no subcommand still names the choices', () => {
     const r = setup().run(['decision']);
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /Unknown decision subcommand\. Available: open, answer, status, probe, shadow-report/);
+    assert.match(r.stderr, /Unknown decision subcommand\. Available: open, answer, status, probe, shadow-report, setup/);
   });
 
   test('10. `decision --help` lists status, probe and shadow-report, and says what --raw does', () => {
@@ -863,5 +949,13 @@ describe('the decision queue is untouched, and help (tests 9, 10)', () => {
     assert.match(r.stdout, /--raw/);
     assert.ok(COMMANDS.decision.usage.includes('status|probe|shadow-report'));
     assert.equal(COMMANDS.decision.mutates, true);
+  });
+
+  test('S11. `decision --help` lists setup and --yes, says setup only checks without it, and that it never restarts', () => {
+    const r = setup().run(['decision', '--help']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(COMMANDS.decision.usage.includes('setup [--yes]'), COMMANDS.decision.usage);
+    for (const word of ['setup', '--yes', 'check 34', 'restart']) assert.ok(r.stdout.includes(word), word);
+    assert.match(r.stdout, /Without --yes it only checks/);
   });
 });

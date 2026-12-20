@@ -218,6 +218,7 @@ const PROBES = {
   'decision status': ['decision', 'status'],
   'decision probe': ['decision', 'probe'],
   'decision shadow-report': ['decision', 'shadow-report', '--since', '3'],
+  'decision setup': ['decision', 'setup'],
   'debug put': ['debug', 'put', 'a-bug', '--from', 'draft.md'],
   'debug resolve': ['debug', 'resolve', 'a-bug'],
   'quick put': ['quick', 'put', '1', 'a-slug', '--from', 'draft.md'],

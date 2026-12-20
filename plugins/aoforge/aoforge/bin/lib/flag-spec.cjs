@@ -149,6 +149,9 @@ const FLAG_SPEC = deepFreeze({
       status: {},
       probe: {},
       'shadow-report': { values: ['--since', '--use-case'] },
+      // setup writes nothing to the project: --yes changes the machine (Ollama, the model), not the repo, so it carries no
+      // FLUSH flags either. Without --yes it only checks.
+      setup: { bools: ['--yes'] },
     },
   },
 

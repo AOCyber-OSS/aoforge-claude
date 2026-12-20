@@ -237,8 +237,8 @@ const COMMANDS = {
     details: VERB_DETAILS,
   },
   'decision': {
-    usage: 'aof-tools decision <open <trd-id> --question <text|@path>|answer <trd-id>-d<k> (--from <path|-> | --text <t>)|status|probe|shadow-report [--since <days>] [--use-case <name>]> [--raw]',
-    summary: 'Open or answer a decision a TRD waits on (local ids are DECISION-NNN); show, probe and report on the local decision model.',
+    usage: 'aof-tools decision <open <trd-id> --question <text|@path>|answer <trd-id>-d<k> (--from <path|-> | --text <t>)|status|probe|shadow-report [--since <days>] [--use-case <name>]|setup [--yes]> [--raw]',
+    summary: 'Open or answer a decision a TRD waits on (local ids are DECISION-NNN); show, probe, report on and set up the local decision model.',
     mutates: true,
     details: [
       ...VERB_DETAILS,
@@ -250,7 +250,13 @@ const COMMANDS = {
       '  shadow-report  Per use case and mode (shadow, on): records, model answers, agreement with the rule-based answer,',
       '                 unavailable and dropped counts, p50/p95 latency, from the shadow log only. --since <days> (default 7),',
       '                 --use-case <name> filters.',
-      '  status, probe and shadow-report print prose by default and the result JSON with --raw; they refuse any other flag.',
+      '  setup          Can this machine run the decision model, and what would it take? Prints the machine, the verdict (the same',
+      '                 as doctor check 34), the reasons, any advice and the exact plan. Without --yes it only checks: no prompt,',
+      '                 no install, nothing leaves this machine. With --yes it installs Ollama (Homebrew first, else a verified',
+      '                 official download), starts the server and pulls the model; it never uninstalls, restarts, stops or',
+      '                 removes anything. Exit 0 ready, 1 not ready or a step failed, 2 a step is yours to run (sudo without a',
+      '                 terminal, the restart after an upgrade). It does not change decision.model or turn the model on.',
+      '  status, probe, shadow-report and setup print prose by default and the result JSON with --raw; they refuse any other flag.',
     ],
   },
   'debug': {

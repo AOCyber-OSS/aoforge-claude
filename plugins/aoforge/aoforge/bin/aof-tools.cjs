@@ -91,6 +91,10 @@
  *   decision shadow-report [--since D] [--use-case U]
  *                                      Per use case: records, model answers, agreement with the rule, latency (from the log)
  *                                      (prose by default, JSON with --raw; `decision open|answer` is the decision queue)
+ *   decision setup [--yes]             Can this machine run the model? The verdict (as doctor check 34) and the exact plan.
+ *                                      Check-only by default; --yes installs Ollama (Homebrew, else a verified download),
+ *                                      starts it and pulls the model; never restarts or removes anything. Exit 0 ready,
+ *                                      1 not ready or a step failed, 2 a step is yours to run
  *
  * Scaffolding:
  *   scaffold context --objective <N>       Create CONTEXT.md template
@@ -854,8 +858,8 @@ async function main() {
     }
 
     case 'decision': {
-      // status|probe|shadow-report are the local decision model's commands (quick 49); open|answer are the decision queue.
-      if (['status', 'probe', 'shadow-report'].includes(args[1])) {
+      // status|probe|shadow-report|setup are the local decision model's commands (quick 49, quick 50); open|answer are the decision queue.
+      if (['status', 'probe', 'shadow-report', 'setup'].includes(args[1])) {
         require('./lib/decision-cli.cjs').cmdDecisionModel(cwd, args.slice(1), raw);
       } else {
         require('./lib/planning-verbs-cli.cjs').cmdDecision(cwd, args.slice(1), raw);

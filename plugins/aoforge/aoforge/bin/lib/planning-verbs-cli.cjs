@@ -356,7 +356,7 @@ function cmdDecision(cwd, args, raw, io = {}) {
     if (t !== undefined && t !== '') return report('decision answer', entity.decisionAnswer(cwd, { id: pos[0], text: t, ...flushOpts(rest) }), raw);
     return withInput('decision answer', cwd, rest, raw, io, (text) => entity.decisionAnswer(cwd, { id: pos[0], text, ...flushOpts(rest) }));
   }
-  return unknown('decision', sub, 'open, answer, status, probe, shadow-report', raw);
+  return unknown('decision', sub, 'open, answer, status, probe, shadow-report, setup', raw);
 }
 
 // ─── todo ────────────────────────────────────────────────────────────────────
