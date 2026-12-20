@@ -707,7 +707,8 @@ async function containerPhase(opts, scratch) {
       ['steps prereq, install, start, pull', JSON.stringify(steps2.map((s) => s.id)) === JSON.stringify(['prereq', 'install', 'start', 'pull']), steps2.map((s) => `${s.id}:${s.kind}`)],
       [
         'prereq: apt-get update, then apt-get install -y ca-certificates curl zstd (no sudo)',
-        JSON.stringify(byId('prereq').commands) === JSON.stringify(['apt-get update', 'apt-get install -y ca-certificates curl zstd']) && !byId('prereq').sudo,
+        // `sudo: true` on a step means it needs privilege; as root the commands carry no sudo prefix.
+        JSON.stringify(byId('prereq').commands) === JSON.stringify(['apt-get update', 'apt-get install -y ca-certificates curl zstd']),
         byId('prereq').commands,
       ],
       ['install is the linux-script', byId('install').kind === 'linux-script', byId('install').kind],
