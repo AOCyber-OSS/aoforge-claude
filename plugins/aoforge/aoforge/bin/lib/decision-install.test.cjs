@@ -1136,7 +1136,7 @@ describe('runPlan: the disk re-check before the pull (test 16, C3)', () => {
     assert.deepEqual(statuses(h.result), ['pull:refused']);
     const step = h.result.steps[0];
     assert.match(step.detail, /22\.3 GB/);
-    assert.match(step.detail, /10\.0 GB is free/);
+    assert.match(step.detail, /10 GB is free/);
     assert.match(step.detail, /clef/);
     assert.equal(h.result.ok, false);
     assert.equal(h.result.outcome, 'refused');
@@ -1167,10 +1167,10 @@ describe('runPlan: the disk re-check before the pull (test 16, C3)', () => {
     const h = harness(t, { facts: [down15(), up15()], request: () => REQ_OK });
     assert.deepEqual(execKeys(h.calls), ['brew services start ollama']);
     assert.deepEqual(statuses(h.result), ['start:done', 'pull:refused']);
-    assert.match(h.result.steps[1].detail, /15\.0 GB is free/);
+    assert.match(h.result.steps[1].detail, /15 GB is free/);
     assert.equal(h.result.ok, false);
     assert.equal(h.result.outcome, 'refused');
-    assert.ok(h.result.blocked.some((text) => /15\.0 GB is free/.test(text)));
+    assert.ok(h.result.blocked.some((text) => /15 GB is free/.test(text)));
     assert.deepEqual(h.result.blocked, h.result.assessment.reasons.filter((r) => r.blocking).map((r) => r.text));
   });
 });

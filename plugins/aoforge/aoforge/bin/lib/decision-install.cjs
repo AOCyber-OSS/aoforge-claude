@@ -10,6 +10,11 @@
  *       after, blocked, blockedReason, restart]}: `commands` are the strings shown to the user, `argv` the arrays the run
  *       executes. A restart is advice, never a command: it sits in `restart` and `note`, so no `commands` entry restarts
  *       anything.
+ *   runPlan({model, baseUrl, env, home}, deps) -> {ok, noop?, steps, facts, assessment, blocked?, outcome}
+ *       Carries the plan out. It collects the facts, takes the first step of the plan the facts give, runs it, collects
+ *       again, and stops at the first failure, the first manual step, the first step that needs a password nobody can
+ *       type, or an upgrade (the server keeps the old version until the user restarts it). It never runs a step id twice.
+ *   exitCode(result) -> 0 ok or no-op, 2 needs-user, 1 anything else.
  *   FORBIDDEN -> the patterns no command, planned or executed, may match.
  *
  * Nothing here uninstalls, restarts, stops, removes or re-pulls anything, and nothing runs `curl | sh`. The only things
@@ -19,8 +24,14 @@
  * This module is required only by decision-cli.cjs. No hook, doctor check or status line requires it.
  */
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const childProcess = require('child_process');
+
 const readiness = require('./decision-readiness.cjs');
 const downloads = require('./decision-download.cjs');
+const transport = require('./decision-transport.cjs');
 const { validateBaseUrl } = require('./decision-config.cjs');
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
@@ -31,6 +42,16 @@ const DOWNLOAD_PAGE = 'https://ollama.com/download';
 const WINDOWS_PAGE = 'https://ollama.com/download/windows';
 const SERVE_LOG_SHOWN = '~/.ollama/aoforge-serve.log';
 const RELEASE_ASSETS = `${downloads.RELEASES}/download/v<latest>`;
+
+const DISABLED = 'disabled under node --test';
+const MAX_ITERATIONS = 6;
+const POLL_COUNT = 30;
+const POLL_MS = 1000;
+const TIMEOUT_LONG_MS = 30 * 60 * 1000; // brew, apt-get and the install script
+const TIMEOUT_PULL_MS = 2 * 60 * 60 * 1000;
+const TIMEOUT_STEP_MS = 5 * 60 * 1000;
+const TIMEOUT_SUDO_MS = 5000;
+const EXEC_MAX_BUFFER = 8 * 1024 * 1024;
 
 // ---- FORBIDDEN -------------------------------------------------------------------------------------------------
 
@@ -64,7 +85,7 @@ function guardArgv(argv, platform) {
   const hit = FORBIDDEN.find((re) => re.test(text));
   if (hit) return `refused: ${text} matches the forbidden pattern ${hit}`;
   if (platform === 'darwin' && /install\.sh/.test(text)) return `refused: ${text} would run the Linux install script on macOS`;
-  if (/(?:^|[^0-9])8080(?:$|[^0-9])/.test(text)) return `refused: ${text} names port 8080`;
+  if (/(?:[:=]|\s)8080(?![0-9])/.test(text)) return `refused: ${text} names port 8080`;
   return null;
 }
 
@@ -458,8 +479,514 @@ function buildPlan(facts, assessment, opts) {
   return { steps, blocked: [] };
 }
 
+// ---- runPlan ---------------------------------------------------------------------------------------------------
+
+function firstLine(text, max = 200) {
+  return String(text).split('\n')[0].slice(0, max);
+}
+
+function failedExec(error) {
+  return { ok: false, code: null, stdout: '', stderr: '', error, timedOut: false };
+}
+
+function normExec(r) {
+  if (!isObj(r)) return failedExec('exec returned no result');
+  let error = null;
+  if (r.error) error = firstLine(typeof r.error === 'string' ? r.error : r.error.message || r.error);
+  return {
+    ok: r.ok === true,
+    code: Number.isInteger(r.code) ? r.code : null,
+    stdout: typeof r.stdout === 'string' ? r.stdout : '',
+    stderr: typeof r.stderr === 'string' ? r.stderr : '',
+    error,
+    timedOut: r.timedOut === true,
+  };
+}
+
+/**
+ * realExec(cmd, args, {timeoutMs, env, stdio}) -> {ok, code, stdout, stderr, error, timedOut}. The real exec: an argv
+ * array, never a shell. `stdio: 'inherit'` (the long steps) passes progress to the user, so stdout and stderr are empty.
+ * Exported for the tests; runPlan uses it only outside `node --test`.
+ */
+function realExec(cmd, args, o) {
+  const opts = isObj(o) ? o : {};
+  const r = childProcess.spawnSync(cmd, args, {
+    encoding: 'utf8',
+    timeout: opts.timeoutMs,
+    env: opts.env,
+    stdio: opts.stdio === undefined ? 'pipe' : opts.stdio,
+    killSignal: 'SIGTERM',
+    maxBuffer: EXEC_MAX_BUFFER,
+  });
+  return {
+    ok: !r.error && r.status === 0,
+    code: typeof r.status === 'number' ? r.status : null,
+    stdout: typeof r.stdout === 'string' ? r.stdout : '',
+    stderr: typeof r.stderr === 'string' ? r.stderr : '',
+    error: r.error ? firstLine(r.error.message || r.error) : null,
+    timedOut: Boolean(r.error && r.error.code === 'ETIMEDOUT'),
+  };
+}
+
+/**
+ * makeSpawnDetached({childProcess, fs}) -> spawnDetached(cmd, args, {env, logFile}) -> {ok, pid} | {ok: false, error}.
+ * Starts a process that outlives this one, with its output appended to `logFile` and no stdin. Exported for the tests.
+ */
+function makeSpawnDetached(seams) {
+  const cp = (seams && seams.childProcess) || childProcess;
+  const fsApi = (seams && seams.fs) || fs;
+  return function spawnDetached(cmd, args, o) {
+    let fd = null;
+    try {
+      fsApi.mkdirSync(path.dirname(o.logFile), { recursive: true });
+      fd = fsApi.openSync(o.logFile, 'a');
+      const child = cp.spawn(cmd, args, { detached: true, stdio: ['ignore', fd, fd], env: o.env });
+      child.on('error', () => {}); // a missing binary is reported as a missing pid, not as an unhandled event
+      child.unref();
+      if (typeof child.pid !== 'number') return { ok: false, error: `${cmd} did not start` };
+      return { ok: true, pid: child.pid };
+    } catch (e) {
+      return { ok: false, error: firstLine(e && e.message ? e.message : e) };
+    } finally {
+      if (fd !== null) {
+        try {
+          fsApi.closeSync(fd);
+        } catch {
+          // the child holds its own copy of the descriptor
+        }
+      }
+    }
+  };
+}
+
+function realSleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function outcomeOf(r) {
+  if (r.noop) return 'noop';
+  if (r.ok) return 'ready';
+  const last = r.steps[r.steps.length - 1];
+  if (last && (last.status === 'needs-user' || last.status === 'refused' || last.status === 'failed')) return last.status;
+  return Array.isArray(r.blocked) && r.blocked.length > 0 ? 'insufficient' : 'incomplete';
+}
+
+function finishResult(steps, fields) {
+  const r = {
+    ok: fields.ok === true,
+    ...(fields.noop === true ? { noop: true } : {}),
+    steps,
+    facts: fields.facts || null,
+    assessment: fields.assessment || null,
+    ...(Array.isArray(fields.blocked) ? { blocked: fields.blocked } : {}),
+  };
+  r.outcome = outcomeOf(r);
+  return r;
+}
+
+/** exitCode(result) -> 0 when the machine is ready (or already was), 2 when the user has to do something, else 1. */
+function exitCode(result) {
+  if (!isObj(result)) return 1;
+  if (result.ok === true) return 0;
+  return result.outcome === 'needs-user' ? 2 : 1;
+}
+
+function blockingTexts(a) {
+  return list(a.reasons).filter((r) => isObj(r) && r.blocking === true).map((r) => String(r.text));
+}
+
+function failureDetail(argv, r) {
+  const why = r.timedOut ? 'timed out' : r.error ? r.error : r.code !== null ? `exit code ${r.code}` : 'no exit code';
+  const tail = r.stderr.split('\n').map((l) => l.trimEnd()).filter((l) => l !== '').slice(-5).join(' / ');
+  return `${shown(argv)} failed (${why})${tail ? `: ${tail}` : ''}`;
+}
+
+function removeTemp(ctx, dir, prefix) {
+  if (!dir || !path.basename(dir).startsWith(prefix) || path.resolve(path.dirname(dir)) !== path.resolve(ctx.tmpdir)) return;
+  try {
+    ctx.fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // a temp directory left behind is not worth failing a finished install
+  }
+}
+
+// Runs one argv through the exec seam, after the guard. Never throws.
+function runArgv(ctx, argv, o) {
+  const refused = guardArgv(argv, ctx.platform);
+  if (refused) return { ok: false, status: 'refused', detail: refused };
+  ctx.log(`$ ${shown(argv)}`);
+  let r;
+  try {
+    r = normExec(ctx.exec(argv[0], argv.slice(1), { timeoutMs: o.timeoutMs, env: o.env, stdio: o.stdio }));
+  } catch (e) {
+    r = failedExec(firstLine(e && e.message ? e.message : e));
+  }
+  if (r.ok) return { ok: true, detail: `${shown(argv)} finished` };
+  return { ok: false, status: 'failed', detail: failureDetail(argv, r) };
+}
+
+function runEach(ctx, argvs, o) {
+  const details = [];
+  for (const argv of argvs) {
+    const r = runArgv(ctx, argv, o);
+    if (!r.ok) return r;
+    details.push(r.detail);
+  }
+  return { ok: true, detail: details.join('; ') };
+}
+
+function fail(detail) {
+  return { ok: false, status: 'failed', detail };
+}
+
+function latestVersion(ctx) {
+  const latest = ctx.dl.resolveLatestVersion(ctx.downloadDeps);
+  if (!isObj(latest) || latest.ok !== true || !str(latest.version)) {
+    return { error: `could not find the latest Ollama release: ${isObj(latest) && latest.error ? latest.error : 'no answer'}` };
+  }
+  return { version: latest.version };
+}
+
+// JOB decision 6, macOS: the verified zip, then the signature checks, then a copy that never overwrites an app.
+function runAppDownload(ctx) {
+  const dest = path.join(ctx.appsDir, 'Ollama.app');
+  if (ctx.fs.existsSync(dest)) return { ok: false, status: 'refused', detail: `${dest} already exists; setup never overwrites it.` };
+  const latest = latestVersion(ctx);
+  if (latest.error) return fail(latest.error);
+  let tmp = null;
+  try {
+    tmp = ctx.fs.mkdtempSync(path.join(ctx.tmpdir, 'ollama-app-'));
+    const got = ctx.dl.fetchVerified({ version: latest.version, asset: 'Ollama-darwin.zip', dir: tmp }, ctx.downloadDeps);
+    if (!isObj(got) || got.ok !== true) return fail(`the download of Ollama-darwin.zip ${latest.version} failed: ${isObj(got) && got.error ? got.error : 'no answer'}`);
+    const extracted = path.join(tmp, 'x');
+    const ex = ctx.dl.extractZip(got.file, extracted, ctx.downloadDeps);
+    if (!isObj(ex) || ex.ok !== true) return fail(`the downloaded zip could not be extracted: ${isObj(ex) && ex.error ? ex.error : 'no answer'}`);
+    const app = path.join(extracted, 'Ollama.app');
+    const verified = ctx.dl.verifyMacApp(app, ctx.downloadDeps);
+    if (!isObj(verified) || verified.ok !== true) return fail(`the downloaded app failed its signature check: ${isObj(verified) && verified.error ? verified.error : 'no answer'}`);
+    // Someone may have installed Ollama while the zip was downloading: never overwrite it.
+    if (ctx.fs.existsSync(dest)) {
+      return { ok: false, status: 'refused', detail: `${dest} already exists (Ollama was installed while setup was downloading); setup never overwrites it.` };
+    }
+    const copied = runArgv(ctx, ['ditto', app, dest], { timeoutMs: TIMEOUT_STEP_MS, env: ctx.env, stdio: 'pipe' });
+    if (!copied.ok) return copied;
+    return {
+      ok: true,
+      detail: `installed Ollama ${latest.version} to ${dest} (sha256 ${got.sha256}; signature, notarization and team ${downloads.MAC_TEAM_ID} verified)`,
+    };
+  } catch (e) {
+    return fail(`the app download stopped: ${firstLine(e && e.message ? e.message : e)}`);
+  } finally {
+    removeTemp(ctx, tmp, 'ollama-app-');
+  }
+}
+
+// JOB decision 6, Linux: the verified script, saved, shown and run as a file with OLLAMA_VERSION pinned. Never `curl | sh`.
+function runLinuxScript(ctx) {
+  const latest = latestVersion(ctx);
+  if (latest.error) return fail(latest.error);
+  let tmp = null;
+  try {
+    tmp = ctx.fs.mkdtempSync(path.join(ctx.tmpdir, 'ollama-install-'));
+    const got = ctx.dl.fetchVerified({ version: latest.version, asset: 'install.sh', dir: tmp }, ctx.downloadDeps);
+    if (!isObj(got) || got.ok !== true) {
+      removeTemp(ctx, tmp, 'ollama-install-');
+      return fail(`the download of install.sh ${latest.version} failed: ${isObj(got) && got.error ? got.error : 'no answer'}`);
+    }
+    ctx.log(`install.sh v${latest.version} saved to ${got.file} (sha256 ${got.sha256}); it runs sudo for: the /usr/local install, the ollama user and the systemd unit`);
+    const argv = [...(ctx.root ? [] : ['sudo']), 'env', `OLLAMA_VERSION=${latest.version}`, 'sh', got.file];
+    const r = runArgv(ctx, argv, { timeoutMs: TIMEOUT_LONG_MS, env: ctx.env, stdio: ctx.stdio });
+    const kept = `the verified script is kept at ${got.file} (sha256 ${got.sha256})`;
+    if (!r.ok) return { ...r, detail: `${r.detail}; ${kept}` };
+    return { ok: true, detail: `ran the verified install script ${got.file} (sha256 ${got.sha256}) as Ollama ${latest.version}; ${kept}` };
+  } catch (e) {
+    return fail(`the install script step stopped: ${firstLine(e && e.message ? e.message : e)}`);
+  }
+}
+
+function runServe(ctx, step) {
+  const argv = step.argv[0];
+  const refused = guardArgv(argv, ctx.platform);
+  if (refused) return { ok: false, status: 'refused', detail: refused };
+  const logFile = path.join(ctx.home, '.ollama', 'aoforge-serve.log');
+  ctx.log(`$ ${shown(argv)} (detached, output in ${logFile})`);
+  let r;
+  try {
+    r = ctx.spawnDetached(argv[0], argv.slice(1), { env: { ...ctx.env, ...(step.env || {}) }, logFile });
+  } catch (e) {
+    r = { ok: false, error: firstLine(e && e.message ? e.message : e) };
+  }
+  if (!isObj(r) || r.ok !== true) return fail(`could not start ${shown(argv)}: ${isObj(r) && r.error ? r.error : 'no answer'}`);
+  return { ok: true, detail: `started ${shown(argv)} in the background (output in ${logFile}); it stops at logout or reboot` };
+}
+
+function executeStep(ctx, step) {
+  const env = { ...ctx.env, ...(step.env || {}) };
+  const long = { timeoutMs: TIMEOUT_LONG_MS, env, stdio: ctx.stdio };
+  if (step.id === 'prereq' || step.id === 'upgrade') return runEach(ctx, list(step.argv), long);
+  if (step.id === 'install') {
+    if (step.kind === 'app-download') return runAppDownload(ctx);
+    if (step.kind === 'linux-script') return runLinuxScript(ctx);
+    return runEach(ctx, list(step.argv), long);
+  }
+  if (step.id === 'start') {
+    if (step.kind === 'serve-detached') return runServe(ctx, step);
+    return runEach(ctx, list(step.argv), { timeoutMs: TIMEOUT_STEP_MS, env, stdio: step.sudo ? ctx.stdio : 'pipe' });
+  }
+  if (step.id === 'pull') return runEach(ctx, list(step.argv), { timeoutMs: TIMEOUT_PULL_MS, env, stdio: ctx.stdio });
+  return fail(`unknown step ${step.id}`);
+}
+
+// GET /api/version once a second, up to 30 times. True as soon as the server answers.
+function waitForServer(ctx) {
+  const url = `${ctx.ep.url}/api/version`;
+  for (let n = 1; n <= POLL_COUNT; n += 1) {
+    let r = null;
+    try {
+      r = ctx.request({ method: 'GET', url, timeoutMs: POLL_MS }, { env: ctx.requestEnv });
+    } catch {
+      r = null;
+    }
+    if (isObj(r) && r.ok === true) return true;
+    if (n < POLL_COUNT) ctx.sleep(POLL_MS);
+  }
+  return false;
+}
+
+function logHint(ctx, kind) {
+  if (kind === 'brew-services') return '$HOMEBREW_PREFIX/var/log/ollama.log';
+  if (kind === 'open-app') return path.join(ctx.home, '.ollama', 'logs', 'server.log');
+  if (kind === 'systemctl') return 'journalctl -u ollama';
+  return path.join(ctx.home, '.ollama', 'aoforge-serve.log');
+}
+
+// The pull is refused when the plan marked it blocked, when the model is somehow already there, or when a cheap fresh
+// look at the disk (no probes of the server) says the model no longer fits. Returns the reason, or null.
+function pullRefusal(ctx, step, facts, collect) {
+  if (step.blocked) return step.blockedReason || 'Pulling is blocked: there is not enough free disk space.';
+  if (isObj(facts.model) && facts.model.present === true) {
+    return `${ctx.model} is already pulled on the server; setup never pulls a model that is present.`;
+  }
+  const fresh = collect({ cheap: true });
+  if (!isObj(fresh) || !isObj(fresh.disk)) return null;
+  const low = readiness.assess({ ...facts, disk: fresh.disk }).reasons.find((r) => r.code === 'disk-low');
+  return low ? String(low.text) : null;
+}
+
+function describeFacts(facts) {
+  const t = isObj(facts.tools) ? facts.tools : {};
+  const ol = isObj(facts.ollama) ? facts.ollama : {};
+  const s = isObj(facts.server) ? facts.server : {};
+  const m = isObj(facts.model) ? facts.model : {};
+  return `installed: ${Boolean(t.ollama || ol.appPath)}, server reachable: ${s.reachable}, model present: ${m.present}`;
+}
+
+function boolSeam(value, fallback) {
+  if (typeof value === 'function') return Boolean(value());
+  if (value !== undefined && value !== null) return value === true;
+  return fallback();
+}
+
+function runLoop(o, d, steps) {
+  const env = isObj(o.env) ? o.env : process.env;
+  const model = str(o.model) || DEFAULT_MODEL;
+  const ep = endpoint(str(o.baseUrl) || DEFAULT_BASE_URL);
+  if (!ep.ok) {
+    steps.push({ id: 'setup', kind: 'base-url', status: 'refused', detail: ep.error });
+    return finishResult(steps, { ok: false });
+  }
+  const inTest = transport.testContext(env) || transport.testContext(process.env);
+  const injected = ['collect', 'collectDeps', 'exec', 'spawnDetached', 'download'].some((k) => d[k] !== undefined && d[k] !== null);
+  if (inTest && !injected) {
+    steps.push({ id: 'setup', kind: 'guard', status: 'refused', detail: DISABLED });
+    return finishResult(steps, { ok: false });
+  }
+
+  const home = str(d.home) || str(o.home) || str(env.HOME) || os.homedir();
+  const ctx = {
+    model,
+    ep,
+    env,
+    home,
+    platform: null,
+    root: false,
+    tty: false,
+    collect: typeof d.collect === 'function' ? d.collect : (copts) => readiness.collectFacts(copts, d.collectDeps),
+    exec: typeof d.exec === 'function' ? d.exec : inTest ? () => failedExec(DISABLED) : realExec,
+    spawnDetached: typeof d.spawnDetached === 'function' ? d.spawnDetached : inTest ? () => ({ ok: false, error: DISABLED }) : makeSpawnDetached({}),
+    dl: isObj(d.download) ? { ...downloads, ...d.download } : downloads,
+    downloadDeps: isObj(d.downloadDeps) ? d.downloadDeps : {},
+    request: typeof d.request === 'function' ? d.request : (req, x) => transport.request(req, x),
+    requestEnv: inTest && !transport.testContext(env) ? { ...env, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT } : env,
+    sleep: typeof d.sleep === 'function' ? d.sleep : inTest ? () => {} : realSleep,
+    appsDir: str(d.appsDir) || DEFAULT_APPS_DIR,
+    tmpdir: str(d.tmpdir) || os.tmpdir(),
+    fs: d.fs || fs,
+    stdio: d.stdio !== undefined ? d.stdio : 'inherit',
+    log: typeof d.log === 'function' ? d.log : inTest ? () => {} : (line) => process.stderr.write(`${line}\n`),
+  };
+  ctx.root = boolSeam(d.isRoot, () => !inTest && typeof process.getuid === 'function' && process.getuid() === 0);
+  ctx.tty = boolSeam(d.tty, () => !inTest && process.stdin.isTTY === true);
+
+  const collect = (extra) => {
+    try {
+      const facts = ctx.collect({ model, baseUrl: ep.url, timeouts: readiness.TIMEOUTS.setup, env, home, ...(extra || {}) });
+      return isObj(facts) ? facts : null;
+    } catch {
+      return null;
+    }
+  };
+  const push = (id, kind, status, detail, command) => {
+    steps.push({ id, kind, status, detail, ...(command ? { command } : {}) });
+  };
+
+  let facts = collect();
+  if (!facts) {
+    push('setup', 'collect', 'failed', 'the machine could not be examined (collecting the facts failed)');
+    return finishResult(steps, { ok: false });
+  }
+  let a = readiness.assess(facts);
+  if (a.verdict === 'insufficient') return finishResult(steps, { ok: false, facts, assessment: a, blocked: blockingTexts(a) });
+  if (a.verdict === 'ready') return finishResult(steps, { ok: true, noop: true, facts, assessment: a });
+
+  // JOB decision 4: a step that needs sudo runs when we are root, when a terminal can answer sudo's prompt, or when sudo
+  // has cached credentials. Asked once.
+  let sudoKnown = null;
+  const canSudo = () => {
+    if (sudoKnown !== null) return sudoKnown;
+    if (ctx.root || ctx.tty) {
+      sudoKnown = true;
+    } else {
+      sudoKnown = runArgv(ctx, ['sudo', '-n', 'true'], { timeoutMs: TIMEOUT_SUDO_MS, env, stdio: 'pipe' }).ok;
+    }
+    return sudoKnown;
+  };
+
+  const ran = new Set();
+  let stopped = false;
+  let iteration = 0;
+  while (!stopped) {
+    ctx.platform = isObj(facts.os) ? facts.os.platform : null;
+    const plan = buildPlan(facts, a, { model, baseUrl: ep.url, root: ctx.root, appsDir: ctx.appsDir });
+    const step = plan.steps[0];
+    if (!step) break;
+    iteration += 1;
+    if (iteration > MAX_ITERATIONS) {
+      push(step.id, step.kind, 'failed', `setup stopped after ${MAX_ITERATIONS} steps; the next step would be ${step.id}`);
+      stopped = true;
+      break;
+    }
+    const command = step.commands.length > 0 ? step.commands.join('\n') : step.restart || '';
+    if (ran.has(step.id)) {
+      push(step.id, step.kind, 'failed', `step ${step.id} would repeat; the facts did not change as expected (${describeFacts(facts)})`, command);
+      stopped = true;
+      break;
+    }
+    if (step.manual) {
+      push(step.id, step.kind, 'needs-user', [step.title, step.note].filter(Boolean).join(' '), command);
+      stopped = true;
+      break;
+    }
+    if (step.sudo && !canSudo()) {
+      push(step.id, step.kind, 'needs-user',
+        `${step.title} This needs sudo, which has no cached credentials here, and there is no terminal to ask for a password. Run \`aof-tools decision setup --yes\` in your own terminal (sudo will prompt), or run the command as root.`,
+        command);
+      stopped = true;
+      break;
+    }
+    if (step.id === 'pull') {
+      const refusal = pullRefusal(ctx, step, facts, collect);
+      if (refusal) {
+        push('pull', step.kind, 'refused', refusal, command);
+        stopped = true;
+        break;
+      }
+    }
+
+    ran.add(step.id);
+    ctx.log(`step ${step.id}: ${step.title}`);
+    const r = executeStep(ctx, step);
+    if (!r.ok) {
+      push(step.id, step.kind, r.status || 'failed', r.detail, command);
+      stopped = true;
+      break;
+    }
+    if (step.id === 'start' && !waitForServer(ctx)) {
+      push('start', step.kind, 'failed',
+        `${command.split('\n')[0]} ran, but no server answered at ${ep.url} within ${POLL_COUNT} s; look in ${logHint(ctx, step.kind)}`, command);
+      stopped = true;
+      break;
+    }
+    // C2: only a systemd that runs may already be starting the unit the script wrote; elsewhere re-collect at once.
+    if (step.id === 'install' && step.kind === 'linux-script' && isObj(facts.tools) && facts.tools.systemd === true) waitForServer(ctx);
+
+    const fresh = collect();
+    if (fresh) {
+      facts = fresh;
+      a = readiness.assess(facts);
+    }
+    push(step.id, step.kind, 'done', r.detail, command);
+    if (!fresh) {
+      push('setup', 'collect', 'failed', 'the machine could not be examined again after the step');
+      stopped = true;
+      break;
+    }
+    // JOB decision 10: brew upgrade replaced the files, but the running server keeps the old version until the user
+    // restarts it, so there is nothing to pull yet.
+    if (step.id === 'upgrade') {
+      push('restart', 'restart', 'needs-user',
+        `Ollama was upgraded, but the running server still has the old version. Restart it yourself when a restart is fine, then run setup again: ${step.restart}`,
+        step.restart);
+      stopped = true;
+      break;
+    }
+  }
+
+  if (stopped) return finishResult(steps, { ok: false, facts, assessment: a });
+  if (a.verdict === 'ready') return finishResult(steps, { ok: true, facts, assessment: a });
+  if (a.verdict === 'insufficient') {
+    // C3: a step changed the facts and the machine no longer qualifies (typically the disk): say which reasons.
+    const blocked = blockingTexts(a);
+    const disk = list(a.reasons).some((r) => isObj(r) && r.code === 'disk-low' && r.blocking === true);
+    push(disk ? 'pull' : 'setup', disk ? 'pull' : 'blocked', 'refused', blocked.join(' '));
+    return finishResult(steps, { ok: false, facts, assessment: a, blocked });
+  }
+  push('setup', 'plan', 'failed', `no step could be planned for the remaining reasons: ${list(a.reasons).map((r) => r.code).join(', ')}`);
+  return finishResult(steps, { ok: false, facts, assessment: a });
+}
+
+/**
+ * runPlan({model, baseUrl, env, home}, deps) -> {ok, noop?, steps, facts, assessment, blocked?, outcome}. A step record is
+ * {id, kind, status: 'done'|'failed'|'needs-user'|'refused', detail, command?}. `outcome` is the CLI's summary:
+ * noop | ready | needs-user | refused | failed | insufficient | incomplete.
+ *
+ * deps (every one optional; the real one is used when it is missing, except under `node --test`, where a seam that is
+ * not injected is disabled and a run with none injected is refused):
+ *   collect(opts) -> facts          readiness.collectFacts with TIMEOUTS.setup (collectDeps feeds its host seams)
+ *   exec(cmd, args, {timeoutMs, env, stdio}) -> {ok, code, stdout, stderr, error, timedOut}
+ *   spawnDetached(cmd, args, {env, logFile}) -> {ok, pid, error}
+ *   download {resolveLatestVersion, fetchVerified, extractZip, verifyMacApp}   decision-download (downloadDeps feeds it)
+ *   request(req, {env}), sleep(ms), isRoot(), tty, appsDir, tmpdir, home, fs, log(line), stdio
+ * Never throws.
+ */
+function runPlan(opts, deps) {
+  const o = isObj(opts) ? opts : {};
+  const d = isObj(deps) ? deps : {};
+  const steps = [];
+  try {
+    return runLoop(o, d, steps);
+  } catch (e) {
+    steps.push({ id: 'setup', kind: 'error', status: 'failed', detail: `setup stopped on an unexpected error: ${firstLine(e && e.message ? e.message : e)}` });
+    return finishResult(steps, { ok: false });
+  }
+}
+
 module.exports = {
   buildPlan,
+  runPlan,
   FORBIDDEN,
+  exitCode,
   guardArgv,
+  realExec,
+  makeSpawnDetached,
 };
