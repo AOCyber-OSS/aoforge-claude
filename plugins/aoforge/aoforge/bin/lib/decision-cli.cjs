@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * decision-cli.cjs — `aof-tools decision status|probe|shadow-report` (quick 49, TRD 49-11): how the user sees and checks
- * the local decision model, and decides from evidence which use cases to turn from shadow to on.
+ * decision-cli.cjs — `aof-tools decision status|probe|shadow-report|setup` (quick 49, TRD 49-11; setup is quick 50, TRD
+ * 50-05): how the user sees and checks the local decision model, decides from evidence which use cases to turn from shadow
+ * to on, and sets the model up.
  *
  *   status          the decision.* config (enabled, model, baseUrl, timeoutMs, every use case's mode, errors), the cached
  *                   health with its age, and the use cases that are not wired. It reads files only: no request.
@@ -12,15 +13,29 @@
  *                   and its GETs use half the call timeout (at most 1.5 s), the way the client's own probe does.
  *   shadow-report   per use case and mode (shadow, on): records, model answers, agreement with the heuristic, unavailable
  *                   and dropped counts, p50 and p95 latency. It reads the shadow JSONL only.
+ *   setup [--yes]   whether this machine can run the configured model and what it would take: the same verdict as doctor
+ *                   check 34 (decision-readiness.cjs), then the exact install plan (decision-install.cjs). Without --yes it
+ *                   only checks: no prompt, no install and no request that leaves this machine, with a terminal or without
+ *                   one. With --yes it carries the plan out (Homebrew first, else a verified official download; start the
+ *                   server; pull the model), never uninstalls, restarts, stops or removes anything, and exits 0 when the
+ *                   machine is ready, 1 when it is not or a step failed, and 2 when a step is the user's to run (sudo
+ *                   without a terminal, a manual step, the restart after an upgrade). It runs with decision disabled too:
+ *                   the user sets the model up before turning it on. Nothing but this file requires the installer: doctor,
+ *                   the hooks and the status line only ever read (decision-setup-reach.repo.test.cjs).
  *
  * These share the `decision` command with the decision queue (`open|answer`, planning-verbs-cli.cjs); the dispatcher sends
- * only these three names here. They write nothing to the project (probe writes the runtime health cache). Unknown flags
- * are refused twice: by the dispatcher's flag guard (FLAG_SPEC `decision`) and here, so a direct call is as strict.
+ * only these four names here. They write nothing to the project (probe writes the runtime health cache; `setup --yes`
+ * changes the machine, not the repo). Unknown flags are refused twice: by the dispatcher's flag guard (FLAG_SPEC
+ * `decision`) and here, so a direct call is as strict.
  *
  * Output: prose by default, the result JSON with --raw (the same as the planning verbs).
  *
  * execute(cwd, args, deps) -> {exit, result, text} | {exit: 1, error}   the whole command without process I/O, for tests
  *   deps: {env, home, now, request}   the environment, HOME, a clock and a transport stand-in (decision-transport.request)
+ *   setup also takes {collect, collectDeps, runPlan, runDeps, isRoot, raw}: the fact collector (decision-readiness
+ *   collectFacts) and its host seams, the plan runner (decision-install runPlan) and its seams, whether this process is
+ *   root, and whether --raw was given (child output then goes to stderr, so stdout stays JSON).
+ *   `exit` is 0, except for `setup --yes`, which also answers 1 and 2 with a result and text (see setup above).
  * cmdDecisionModel(cwd, args, raw, deps)   execute + print + exit
  */
 
@@ -31,14 +46,18 @@ const {
 const { resolveEndpoint } = require('./decision-client.cjs');
 const store = require('./decision-store.cjs');
 
-const SUBCOMMANDS = Object.freeze(['status', 'probe', 'shadow-report']);
+const SUBCOMMANDS = Object.freeze(['status', 'probe', 'shadow-report', 'setup']);
 
-/** The flags each subcommand accepts (all of them take a value). `--raw`, `--cwd` and `--help` are the dispatcher's. */
+/** The flags each subcommand accepts. `--raw`, `--cwd` and `--help` are the dispatcher's. */
 const FLAGS = Object.freeze({
   status: Object.freeze([]),
   probe: Object.freeze([]),
   'shadow-report': Object.freeze(['--since', '--use-case']),
+  setup: Object.freeze(['--yes']),
 });
+/** The flags that take no value (`--yes=1` is refused); every other flag takes one. */
+const BOOLEAN_FLAGS = Object.freeze(['--yes']);
+const FLAG_KEYS = Object.freeze({ '--since': 'since', '--use-case': 'useCase', '--yes': 'yes' });
 
 const DAY_MS = 86400000;
 const DEFAULT_SINCE_DAYS = 7;
@@ -72,6 +91,11 @@ function parseFlags(sub, rest) {
       const list = accepted.length > 0 ? `accepted: ${accepted.join(', ')}` : 'it takes no flags';
       return { error: `unknown flag ${name} for decision ${sub} (${list})` };
     }
+    if (BOOLEAN_FLAGS.includes(name)) {
+      if (eq !== -1) return { error: `${name} takes no value (got ${token})` };
+      flags[FLAG_KEYS[name]] = true;
+      continue;
+    }
     let value;
     if (eq !== -1) {
       value = token.slice(eq + 1);
@@ -81,7 +105,7 @@ function parseFlags(sub, rest) {
     }
     const noValue = name === '--since' ? '--since needs a number of days' : '--use-case needs a use case name';
     if (value === undefined || value === '') return { error: noValue };
-    flags[name === '--since' ? 'since' : 'useCase'] = value;
+    flags[FLAG_KEYS[name]] = value;
   }
   return { flags };
 }
@@ -332,6 +356,294 @@ function runShadowReport(ctx, flags) {
   return done(result, text);
 }
 
+// ---- setup ----
+
+const GIB_BYTES = 1073741824;
+const PROCESS_STDIO_TO_STDERR = Object.freeze(['inherit', 2, 2]);
+
+const CHANNEL_LABELS = Object.freeze({
+  'brew-formula': 'Homebrew formula',
+  'brew-cask-app': 'Homebrew cask, app',
+  'brew-cask-binary': 'Homebrew cask, command line',
+  app: 'Ollama.app',
+  'linux-script': 'install script',
+  unknown: 'unknown install',
+});
+
+const finite = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const text = (x) => (typeof x === 'string' && x !== '' ? x : null);
+const gibText = (bytes) => String(Math.round((bytes / GIB_BYTES) * 10) / 10);
+const gbText = (bytes) => {
+  const gb = bytes / 1e9;
+  return `${gb >= 100 ? Math.round(gb) : Math.round(gb * 10) / 10} GB`;
+};
+
+/**
+ * tilde(body, home) -> `body` with the home directory written `~`. Only the directory itself is replaced: a longer name
+ * that starts with it (`/home/example2`) and a path that merely contains it (`/mnt/home/example`) are left alone.
+ */
+function tilde(body, home) {
+  const h = typeof home === 'string' && home.length > 1 && home.endsWith('/') ? home.slice(0, -1) : home;
+  if (typeof h !== 'string' || h.length < 2) return body;
+  const pathChar = /[A-Za-z0-9._-]/;
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const at = body.indexOf(h, from);
+    if (at === -1) break;
+    const before = at > 0 ? body[at - 1] : '';
+    const after = body[at + h.length] === undefined ? '' : body[at + h.length];
+    const whole = !(before !== '' && pathChar.test(before)) && !(after !== '' && pathChar.test(after));
+    out += body.slice(from, at) + (whole ? '~' : h);
+    from = at + h.length;
+  }
+  return out + body.slice(from);
+}
+
+function machineLine(f) {
+  if (text(f.probes_disabled)) return `not examined (${f.probes_disabled})`;
+  const os = isObject(f.os) ? f.os : {};
+  let system;
+  if (os.platform === 'darwin') system = `macOS ${finite(os.macos) !== null ? os.macos : '(version unknown)'}`;
+  else if (os.platform === 'linux') system = `Linux${text(os.release) ? ` ${os.release}` : ''}`;
+  else if (os.platform === 'win32') system = 'Windows';
+  else system = text(os.platform) || 'unknown system';
+  if (text(os.arch)) system += ` ${os.arch}`;
+  if (os.appleSilicon === true) system += ' (Apple Silicon)';
+  else if (os.platform === 'darwin' && os.arch === 'x64') system += ' (Intel)';
+
+  const parts = [system];
+  if (finite(os.totalMemBytes) !== null) parts.push(`${gibText(os.totalMemBytes)} GiB ${os.appleSilicon === true ? 'unified memory' : 'memory'}`);
+  const gpu = isObject(f.gpu) ? f.gpu : {};
+  if (os.platform !== 'darwin') {
+    const cards = Array.isArray(gpu.nvidia) ? gpu.nvidia.filter(isObject) : [];
+    if (cards.length > 0) {
+      parts.push(cards.map((g) => `${g.name} (${finite(g.memMiB) !== null ? `${gibText(g.memMiB * 1048576)} GiB` : 'memory unknown'}${text(g.driver) ? `, driver ${g.driver}` : ''})`).join(', '));
+    } else if (gpu.smi === 'failed') {
+      parts.push('nvidia-smi failed');
+    } else if (gpu.smi === 'ok' || gpu.smi === 'absent') {
+      parts.push('no NVIDIA GPU found');
+    }
+  }
+  const disk = isObject(f.disk) ? f.disk : {};
+  if (finite(disk.freeBytes) !== null) parts.push(`${gbText(disk.freeBytes)} free${text(disk.modelsDir) ? ` at ${disk.modelsDir}` : ''}`);
+  else if (text(disk.modelsDir)) parts.push(`free space at ${disk.modelsDir} not known`);
+  return parts.join(', ');
+}
+
+function ollamaLine(f) {
+  const ol = isObject(f.ollama) ? f.ollama : {};
+  const tools = isObject(f.tools) ? f.tools : {};
+  const server = isObject(f.server) ? f.server : {};
+  const so = isObject(f.systemone) ? f.systemone : {};
+  const installed = text(ol.clientVersion) || text(tools.ollama) || text(ol.appPath);
+  const parts = [];
+  if (installed) {
+    const label = CHANNEL_LABELS[ol.channel] || null;
+    parts.push(`${text(ol.clientVersion) || 'version unknown'}${label ? ` (${label})` : ''}`);
+  } else {
+    parts.push('not installed');
+  }
+  if (server.reachable === true) parts.push(`server ${text(server.version) || 'version unknown'} running`);
+  else if (server.reachable === false) parts.push(`no server answering at ${f.baseUrl}`);
+  else parts.push('server not checked');
+  if (so.supported === true) parts.push('System One supported');
+  else if (so.supported === false) parts.push('System One not supported');
+  return parts.join(', ');
+}
+
+function modelLine(f, model) {
+  const m = isObject(f.model) ? f.model : {};
+  if (m.present === true) {
+    const caps = Array.isArray(m.capabilities) ? m.capabilities.filter((c) => typeof c === 'string') : [];
+    const d = isObject(m.details) ? m.details : {};
+    const build = [d.quantization_level, d.runner, finite(m.sizeBytes) !== null ? gbText(m.sizeBytes) : null].filter(text);
+    const inner = [caps.join(', '), build.join(', ')].filter((p) => p !== '').join('; ');
+    return `${model} present${inner ? ` (${inner})` : ''}`;
+  }
+  if (m.present === false) return `${model} not pulled`;
+  return `${model} not checked`;
+}
+
+function reasonLines(a) {
+  const reasons = Array.isArray(a.reasons) ? a.reasons.filter(isObject) : [];
+  const shown = a.verdict === 'insufficient' ? reasons.filter((r) => r.blocking === true) : reasons;
+  return shown.length > 0 ? ['Why:', ...shown.map((r) => `  - ${r.text}`)] : [];
+}
+
+// Advice that ends with a restart: setup tells the user plainly that it never does it.
+const RESTART_ADVICE = Object.freeze(['version-mismatch', 'restart-after-upgrade']);
+
+function adviceLines(a) {
+  const advice = Array.isArray(a.advice) ? a.advice.filter(isObject) : [];
+  if (advice.length === 0) return [];
+  const lines = ['Advice:'];
+  for (const item of advice) {
+    lines.push(`  - ${item.text}${RESTART_ADVICE.includes(item.code) ? ' Setup does not restart it.' : ''}`);
+    if (text(item.command) && !String(item.text).includes(item.command)) lines.push(`      ${item.command}`);
+  }
+  return lines;
+}
+
+function alternativeLines(a) {
+  if (!isObject(a.alternative)) return [];
+  return [`Option: ${a.alternative.text}`, `  ${a.alternative.command}`, 'Setup does not change decision.model for you.'];
+}
+
+function stepCommands(step) {
+  if (Array.isArray(step.commands) && step.commands.length > 0) return step.commands;
+  return text(step.restart) ? [step.restart] : [];
+}
+
+function planLines(a, plan) {
+  const steps = isObject(plan) && Array.isArray(plan.steps) ? plan.steps : [];
+  if (steps.length === 0) {
+    return a.verdict === 'insufficient'
+      ? ['Plan: none; setup does not install on a machine that cannot run the model.']
+      : ['Plan: nothing to do.'];
+  }
+  const lines = ['Plan (run with --yes to apply):'];
+  steps.forEach((step, i) => {
+    const marks = [step.sudo === true ? '[sudo]' : null, step.manual === true ? '[you run this]' : null, text(step.blocked) ? `[blocked: ${step.blocked}]` : null].filter(Boolean);
+    lines.push(`  ${i + 1}. ${step.title}${marks.length > 0 ? ` ${marks.join(' ')}` : ''}`);
+    for (const command of stepCommands(step)) lines.push(...String(command).split('\n').map((l) => `       ${l}`));
+    if (text(step.blockedReason)) lines.push(`     blocked: ${step.blockedReason}`);
+    if (text(step.note)) lines.push(`     note: ${step.note}`);
+  });
+  const pull = steps.find((s) => s.id === 'pull' && s.manual !== true);
+  const ollama = steps.some((s) => (s.id === 'install' || s.id === 'upgrade') && s.manual !== true);
+  const what = [
+    ollama ? 'Ollama' : null,
+    pull ? `the model${finite(pull.bytes) !== null ? ` (about ${gbText(pull.bytes)})` : ''}` : null,
+  ].filter(Boolean);
+  if (what.length > 0) {
+    lines.push(`Downloads: ${what.join(' and ')}, from ollama.com, github.com/ollama/ollama releases and Homebrew only.`);
+  }
+  return lines;
+}
+
+function appliedLines(applied, model) {
+  const lines = ['Applied:'];
+  applied.steps.forEach((s, i) => {
+    lines.push(`  ${i + 1}. ${s.id}: ${s.status}.${text(s.detail) ? ` ${String(s.detail).split('\n').join('\n     ')}` : ''}`);
+    if (text(s.command) && s.status !== 'done') {
+      const restart = s.id === 'restart';
+      lines.push(restart ? '     Setup never restarts Ollama; the restart is yours to run:' : s.status === 'needs-user' ? '     Run it yourself:' : '     Command:');
+      lines.push(...String(s.command).split('\n').map((l) => `       ${l}`));
+    }
+  });
+  if (applied.noop) lines.push('Result: nothing to do; this machine is ready.');
+  else if (applied.ok) lines.push('Result: ready.');
+  else if (applied.outcome === 'needs-user') lines.push('Result: setup stopped for you to act (exit 2).');
+  else if (applied.outcome === 'insufficient') lines.push(`Result: not ready; setup does not install on a machine that cannot run ${model}.`);
+  else lines.push(`Result: not ready.${applied.blocked.length > 0 ? ` ${applied.blocked.join(' ')}` : ''}`);
+  return lines;
+}
+
+/** The text report for `decision setup`: machine, verdict, why, advice, option, plan and, after --yes, what was applied. */
+function setupText({ model, baseUrl, facts, assessment, plan, applied, home }) {
+  const lines = [
+    `Decision model: ${model} at ${baseUrl}`,
+    `Machine: ${machineLine(facts)}`,
+    `Ollama: ${ollamaLine(facts)}`,
+    `Model: ${modelLine(facts, model)}`,
+    `Verdict: ${assessment.verdict}`,
+    ...reasonLines(assessment),
+    ...adviceLines(assessment),
+    ...alternativeLines(assessment),
+    ...planLines(assessment, plan),
+    ...(applied ? appliedLines(applied, model) : []),
+  ];
+  return tilde(lines.join('\n'), home);
+}
+
+const blockingTexts = (a) => (Array.isArray(a.reasons) ? a.reasons.filter((r) => isObject(r) && r.blocking === true).map((r) => String(r.text)) : []);
+
+function appliedFrom(result, install) {
+  const r = isObject(result) ? result : {};
+  const steps = Array.isArray(r.steps) ? r.steps.filter(isObject) : [];
+  const after = isObject(r.assessment) ? r.assessment : null;
+  const exit = isObject(result) ? install.exitCode(result) : 1;
+  return {
+    applied: {
+      ok: r.ok === true,
+      noop: r.noop === true,
+      outcome: typeof r.outcome === 'string' ? r.outcome : isObject(result) ? 'incomplete' : 'failed',
+      steps,
+      blocked: Array.isArray(r.blocked) ? r.blocked : [],
+      verdict: after ? after.verdict : null,
+      reasons: after && Array.isArray(after.reasons) ? after.reasons : null,
+    },
+    exit,
+  };
+}
+
+function runSetup(ctx, flags, deps) {
+  // The flags are known to be valid here (parseFlags ran first); nothing has been collected yet.
+  const cfg = readDecisionConfig(ctx.planningDir, { env: ctx.env });
+  const ep = resolveEndpoint('decision', cfg, ctx.env);
+  if (ep.error) return fail(ep.error);
+
+  const readiness = require('./decision-readiness.cjs');
+  const install = require('./decision-install.cjs');
+  const home = text(deps.home) || text(ctx.env.HOME) || require('os').homedir();
+  const underTest = Boolean(ctx.env.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT);
+  const isRoot = deps.isRoot !== undefined
+    ? (typeof deps.isRoot === 'function' ? Boolean(deps.isRoot()) : deps.isRoot === true)
+    : !underTest && typeof process.getuid === 'function' && process.getuid() === 0;
+
+  const collect = typeof deps.collect === 'function' ? deps.collect : readiness.collectFacts;
+  let facts = null;
+  try {
+    facts = collect({ model: ep.model, baseUrl: ep.baseUrl, timeouts: readiness.TIMEOUTS.setup, env: ctx.env, home }, deps.collectDeps);
+  } catch {
+    facts = null;
+  }
+  if (!isObject(facts)) return fail('the machine could not be examined (collecting the facts failed)');
+  if (text(facts.error)) return fail(`the machine could not be examined: ${String(facts.error).split('\n')[0]}`);
+
+  const assessment = readiness.assess(facts);
+  const plan = install.buildPlan(facts, assessment, { model: ep.model, baseUrl: ep.baseUrl, root: isRoot });
+  const result = {
+    model: ep.model,
+    baseUrl: ep.baseUrl,
+    verdict: assessment.verdict,
+    reasons: assessment.reasons,
+    advice: assessment.advice,
+    alternative: assessment.alternative,
+    requirement: assessment.requirement,
+    facts,
+    plan,
+    applied: null,
+  };
+  const view = { model: ep.model, baseUrl: ep.baseUrl, facts, assessment, plan, applied: null, home };
+  if (flags.yes !== true) return done(result, setupText(view));
+
+  // --yes: a ready machine has nothing to do, an insufficient one is never installed on, anything else runs the plan.
+  let applied;
+  let exit;
+  if (assessment.verdict === 'ready') {
+    applied = { ok: true, noop: true, outcome: 'noop', steps: [], blocked: [], verdict: 'ready', reasons: assessment.reasons };
+    exit = 0;
+  } else if (assessment.verdict === 'insufficient') {
+    applied = { ok: false, noop: false, outcome: 'insufficient', steps: [], blocked: blockingTexts(assessment), verdict: 'insufficient', reasons: assessment.reasons };
+    exit = 1;
+  } else {
+    const run = typeof deps.runPlan === 'function' ? deps.runPlan : install.runPlan;
+    const runDeps = { ...(isObject(deps.runDeps) ? deps.runDeps : {}), ...(deps.raw === true ? { stdio: PROCESS_STDIO_TO_STDERR } : {}) };
+    let outcome = null;
+    try {
+      outcome = run({ model: ep.model, baseUrl: ep.baseUrl, env: ctx.env, home }, runDeps);
+    } catch {
+      outcome = null;
+    }
+    ({ applied, exit } = appliedFrom(outcome, install));
+    if (!isObject(outcome)) applied.steps = [{ id: 'setup', kind: 'run', status: 'failed', detail: 'setup stopped without a result' }];
+  }
+  result.applied = applied;
+  return { exit, result, text: setupText({ ...view, applied }) };
+}
+
 // ---- entry points ----
 
 function execute(cwd, args, deps) {
@@ -344,18 +656,23 @@ function execute(cwd, args, deps) {
     const ctx = context(cwd, d);
     if (sub === 'status') return runStatus(ctx);
     if (sub === 'probe') return runProbe(ctx, d);
+    if (sub === 'setup') return runSetup(ctx, parsed.flags, d);
     return runShadowReport(ctx, parsed.flags);
   } catch (e) {
     return fail(`decision ${Array.isArray(args) && args[0] ? args[0] : ''} failed: ${String((e && e.message) || e).split('\n')[0]}`);
   }
 }
 
-/** cmdDecisionModel(cwd, args, raw, deps): args[0] is status, probe or shadow-report. Prose by default, JSON with --raw. */
+/**
+ * cmdDecisionModel(cwd, args, raw, deps): args[0] is status, probe, shadow-report or setup. Prose by default, JSON with
+ * --raw. An error prints `Error: ...` and exits 1. A `setup --yes` that did not finish prints its whole report first and
+ * then exits 1 or 2, so a failed step still shows what was done.
+ */
 function cmdDecisionModel(cwd, args, raw, deps = {}) {
   const { output, error } = require('./helpers.cjs');
-  const r = execute(cwd, args, deps);
-  if (r.exit !== 0) return error(r.error);
-  return output(r.result, !raw, `${r.text}\n`);
+  const r = execute(cwd, args, { ...(isObject(deps) ? deps : {}), raw: raw === true });
+  if (r.error !== undefined) return error(r.error);
+  return output(r.result, !raw, `${r.text}\n`, r.exit);
 }
 
 module.exports = { cmdDecisionModel, execute, summarize, SUBCOMMANDS };
