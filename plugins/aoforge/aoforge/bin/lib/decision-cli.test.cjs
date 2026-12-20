@@ -729,6 +729,46 @@ describe('decision setup --yes (test S5)', () => {
   });
 });
 
+describe('decision setup --yes through the real runPlan (test S5j)', () => {
+  const CUSTOM = 'http://127.0.0.1:11500';
+  const okExec = () => ({ ok: true, code: 0, stdout: '', stderr: '', error: null, timedOut: false });
+
+  test('S5j. Homebrew installs, then the start on a non-default port is the user\'s: exit 2, with the OLLAMA_HOST command', () => {
+    const before = rfx.deepMerge(rfx.shapes['no-brew-direct-download'](), { baseUrl: CUSTOM, tools: { brew: '/opt/homebrew/bin/brew' }, disk: homeDisk });
+    const after = rfx.deepMerge(rfx.shapes['ollama-down'](), { baseUrl: CUSTOM, disk: homeDisk });
+    const queue = [before, after];
+    const execs = [];
+    const { r } = setupRun(['--yes'], {
+      env: { AOFORGE_DECISION_BASE_URL: CUSTOM },
+      facts: before,
+      deps: {
+        runDeps: {
+          collect: () => queue.shift() || after,
+          exec: (cmd, args) => { execs.push([cmd, ...args].join(' ')); return okExec(); },
+          tty: false,
+          isRoot: false,
+          sleep: () => {},
+        },
+      },
+    });
+    assert.deepEqual(execs, ['brew install ollama']);
+    assert.equal(r.exit, 2, r.text);
+    assert.equal(r.result.applied.outcome, 'needs-user');
+    assert.deepEqual(r.result.applied.steps.map((x) => `${x.id}:${x.status}`), ['install:done', 'start:needs-user']);
+    assert.match(r.text, /install: done\./);
+    assert.match(r.text, /start: needs-user\./);
+    assert.match(r.text, /^ {7}OLLAMA_HOST=127\.0\.0\.1:11500 ollama serve$/m);
+    assert.match(r.text, /^Result: setup stopped for you to act \(exit 2\)\.$/m);
+  });
+
+  test('S5k. the real runPlan stops at once when nothing is injected under node --test: a refusal, exit 1, nothing run', () => {
+    const { r } = setupRun(['--yes'], { facts: rfx.shapes['no-brew-direct-download']() });
+    assert.equal(r.exit, 1);
+    assert.equal(r.result.applied.ok, false);
+    assert.match(r.result.applied.steps[0].detail, /disabled under node --test/);
+  });
+});
+
 describe('decision setup flags, config and the collector (tests S6, S8, S9)', () => {
   test('S6. --yes=1, --zz, a stray argument: an error naming it, and nothing is collected', () => {
     for (const [argv, pattern] of [
