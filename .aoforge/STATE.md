@@ -71,7 +71,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Status:** Roadmap drafted (v1.7 PR Review): objectives 83-91, awaiting approval
-Last activity: 2026-12-19 - Completed quick task 49: local decision model (clef) with rule-based fallback, 10 sites in shadow
+Last activity: 2026-12-20 - Completed quick task 50: decision-model setup (readiness check in doctor, `decision setup --yes` installer)
 **Progress:** [░░░░░░░░░░] 0%
 
 ## Branch State (post-merge)
@@ -158,6 +158,7 @@ None
 | 47 | Local decision-model eval harness (scripts/eval-decide): 5 Ollama System One models vs AOForge heuristics on routing, bash risk, diff risk | 2026-12-18 | 253bc8c3 | Done | [47-local-decision-model-eval-harness-script](./quick/47-local-decision-model-eval-harness-script/) |
 | 48 | Decision-model eval expansion: 12 more AOForge decision points (15 total, 730 hand-labelled cases) x 5 local System One models; REPORT.md verdicts (clef adopt on 7, hybrids on 4, keep heuristic on bash/trd-quality, do-not-use on review-triage) | 2026-12-18 | 145823b8 | Verified | [48-decision-model-eval-expansion-12-more-ao](./quick/48-decision-model-eval-expansion-12-more-ao/) |
 | 49 | Local decision model: clef via loopback Ollama /v1/systemone at 10 AOForge decision sites (off/shadow/on, fail-open to each rule-based check), `aof-tools decision status|probe|shadow-report`, doctor check 34, status-line mark; this repo in shadow | 2026-12-19 | b778dd3d | Verified | [49-local-decision-model-clef-with-rule-fall](./quick/49-local-decision-model-clef-with-rule-fall/) |
+| 50 | Decision-model setup: `aof-tools decision setup [--yes]` checks hardware, disk, Ollama and clef (ready/installable/insufficient) and with --yes installs Ollama (Homebrew first, else verified official download) and pulls the model; doctor check 34 reports the same verdict read-only | 2026-12-20 | 5ea580c1 | Verified | [50-decision-model-setup](./quick/50-decision-model-setup/) |
 
 ## Accumulated Context
 
