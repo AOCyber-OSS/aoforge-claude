@@ -383,6 +383,8 @@ describe('buildPlan: upgrade (JOB decision 10) and the restart that follows it (
     assert.equal(formula.manual, false);
     assert.equal(formula.sudo, false);
     assert.match(formula.note, /brew services restart ollama/);
+    assert.equal(formula.restart, 'brew services restart ollama');
+    assert.doesNotMatch(formula.commands.join('\n'), /restart/);
     const advice = assess(tooOld('brew-formula')).advice.find((x) => x.code === 'restart-after-upgrade');
     assert.equal(advice.command, 'brew services restart ollama');
 
@@ -405,6 +407,8 @@ describe('buildPlan: upgrade (JOB decision 10) and the restart that follows it (
       assert.equal(step.manual, true, String(channel));
       assert.equal(step.kind, 'manual', String(channel));
       assert.match(step.commands.join('\n'), /https:\/\/ollama\.com\/download/, String(channel));
+      assert.equal(typeof step.restart, 'string', String(channel));
+      assert.doesNotMatch(step.commands.join('\n'), /restart|quit/, String(channel));
     }
   });
 
@@ -436,7 +440,9 @@ describe('buildPlan: upgrade (JOB decision 10) and the restart that follows it (
       assert.equal(step.id, 'upgrade', client);
       assert.equal(step.kind, 'restart', client);
       assert.equal(step.manual, true, client);
-      assert.deepEqual(step.commands, ['brew services restart ollama'], client);
+      assert.equal(step.restart, 'brew services restart ollama', client);
+      assert.match(step.note, /brew services restart ollama/, client);
+      assert.deepEqual(step.commands, [], 'the restart is advice: it is never in `commands`');
       assert.doesNotMatch(commandsOf(plan).join('\n'), /brew upgrade/, client);
     }
   });
@@ -446,7 +452,7 @@ describe('buildPlan: upgrade (JOB decision 10) and the restart that follows it (
       ollama: { clientVersion: '0.40.24', channel: 'brew-cask-app' }, server: { version: '0.34.9' }, systemone: { supported: false },
     })).plan;
     assert.equal(app.steps[0].kind, 'restart');
-    assert.match(app.steps[0].commands.join('\n'), /quit Ollama from the menu bar and open it again/);
+    assert.match(app.steps[0].restart, /quit Ollama from the menu bar and open it again/);
     const unit = planFor(fx.linuxFacts({
       tools: { ollama: '/usr/local/bin/ollama', systemd: true, unit: true },
       ollama: { clientVersion: '0.40.25', channel: 'linux-script', realPath: '/usr/local/bin/ollama', cliOnPath: true },
@@ -454,8 +460,16 @@ describe('buildPlan: upgrade (JOB decision 10) and the restart that follows it (
       systemone: { supported: false, via: 'endpoint' },
       model: { present: true, capabilities: ['decision'] },
     })).plan;
-    assert.deepEqual(unit.steps[0].commands, ['sudo systemctl restart ollama']);
+    assert.equal(unit.steps[0].restart, 'sudo systemctl restart ollama');
     assert.equal(unit.steps[0].manual, true);
+    const asRoot = planFor(fx.linuxFacts({
+      tools: { ollama: '/usr/local/bin/ollama', systemd: true, unit: true },
+      ollama: { clientVersion: '0.40.25', channel: 'linux-script', realPath: '/usr/local/bin/ollama', cliOnPath: true },
+      server: { reachable: true, version: '0.34.9', error: null },
+      systemone: { supported: false, via: 'endpoint' },
+      model: { present: true, capabilities: ['decision'] },
+    }), { root: true }).plan;
+    assert.equal(asRoot.steps[0].restart, 'systemctl restart ollama');
   });
 
   test('C1. the floor matches assess: the client one patch below it is upgraded, at it is only restarted', () => {
@@ -566,7 +580,9 @@ describe('buildPlan: shape, purity and the PATTERN comment (C4)', () => {
         assert.equal(typeof s.manual, 'boolean', sc.name);
         assert.equal(typeof s.sudo, 'boolean', sc.name);
         assert.ok(typeof s.title === 'string' && s.title.length > 0, sc.name);
-        assert.ok(Array.isArray(s.commands) && s.commands.length > 0, `${sc.name}: ${s.id}`);
+        assert.ok(Array.isArray(s.commands), `${sc.name}: ${s.id}`);
+        if (s.kind !== 'restart') assert.ok(s.commands.length > 0, `${sc.name}: ${s.id} has commands`);
+        if (s.kind === 'restart') assert.equal(typeof s.restart, 'string', `${sc.name}: a restart step names the restart`);
         for (const c of s.commands) assert.equal(typeof c, 'string');
       }
       const order = plan.steps.map((s) => ['prereq', 'install', 'upgrade', 'start', 'pull'].indexOf(s.id));
