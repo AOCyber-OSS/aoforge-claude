@@ -935,10 +935,21 @@ describe('collectFacts: facts from injected probes (tests 16 and 17)', () => {
   });
 
   test('17a. outside doctor mode the other probes still run when /api/version fails', () => {
-    const { facts, http } = collectMac({}, { routes: { 'GET /api/version': { error: 'connect ECONNREFUSED 127.0.0.1:11434' } } });
-    assert.deepEqual(http.calls.map((c) => new URL(c.url).pathname), ['/api/version', '/v1/systemone', '/api/tags']);
-    assert.equal(facts.server.reachable, false);
-    assert.equal(facts.server.version, null);
+    const refused = { error: 'connect ECONNREFUSED 127.0.0.1:11434' };
+    const onlyVersion = collectMac({}, { routes: { 'GET /api/version': refused } });
+    assert.deepEqual(onlyVersion.http.calls.map((c) => new URL(c.url).pathname), ['/api/version', '/v1/systemone', '/api/tags', '/api/show']);
+    assert.equal(onlyVersion.facts.server.reachable, false);
+    assert.equal(onlyVersion.facts.server.version, null);
+
+    const allDown = collectMac({}, {
+      routes: { 'GET /api/version': refused, 'POST /v1/systemone': refused, 'GET /api/tags': refused },
+    });
+    assert.deepEqual(allDown.http.calls.map((c) => new URL(c.url).pathname), ['/api/version', '/v1/systemone', '/api/tags']);
+    assert.equal(allDown.facts.server.reachable, false);
+    assert.deepEqual(allDown.facts.systemone, { supported: null, via: null, error: 'connect ECONNREFUSED 127.0.0.1:11434' });
+    assert.equal(allDown.facts.model.present, null);
+    assert.equal(allDown.facts.model.error, 'connect ECONNREFUSED 127.0.0.1:11434');
+    assert.equal(assess(allDown.facts).verdict, 'installable');
   });
 
   test('17d. the total exec budget (3 x execMs) stops further exec probes', () => {

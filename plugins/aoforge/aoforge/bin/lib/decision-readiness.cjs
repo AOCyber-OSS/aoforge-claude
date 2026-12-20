@@ -17,7 +17,14 @@
  * every request goes through decision-transport.request(), which refuses a non-loopback host and port 8080.
  */
 
+const childProcess = require('child_process');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+
+const transport = require('./decision-transport.cjs');
+const { validateBaseUrl } = require('./decision-config.cjs');
+const { hasModel } = require('./decision-systemone.cjs');
 
 const GIB = 1073741824;
 const DEFAULT_MODEL = 'clef';
@@ -567,6 +574,491 @@ function assess(facts) {
   return finish(alternativeFor(c, requirement), prereqs);
 }
 
+// ---- collectFacts ----------------------------------------------------------------------------------------------
+
+const DISABLED_REASON = 'host probes disabled under node --test';
+const HOST_SEAMS = ['exec', 'which', 'fs', 'os'];
+const APP_PATH = '/Applications/Ollama.app';
+const EXEC_BUDGET_FACTOR = 3;
+const EXEC_MAX_BUFFER = 1024 * 1024;
+const TOOL_BINARIES = {
+  brew: 'brew', ollama: 'ollama', curl: 'curl', zstd: 'zstd', sudo: 'sudo', apt: 'apt-get', dnf: 'dnf', systemctl: 'systemctl',
+};
+
+function attempt(fn, fallback = null) {
+  try {
+    const value = fn();
+    return value === undefined ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+
+function errorLine(e) {
+  return firstLine(e && e.message ? e.message : e);
+}
+
+function failedExec(error) {
+  return { ok: false, code: null, stdout: '', stderr: '', error, timedOut: false };
+}
+
+function normaliseExec(r) {
+  if (!isObj(r)) return failedExec('exec returned no result');
+  let error = null;
+  if (r.error) error = firstLine(typeof r.error === 'string' ? r.error : r.error.message || r.error);
+  return {
+    ok: r.ok === true,
+    code: Number.isInteger(r.code) ? r.code : null,
+    stdout: typeof r.stdout === 'string' ? r.stdout : '',
+    stderr: typeof r.stderr === 'string' ? r.stderr : '',
+    error,
+    timedOut: r.timedOut === true,
+  };
+}
+
+// The real exec: an argv array, never a shell, a timeout, a whitelisted child env and a bounded output.
+function realExec(cmd, args, o) {
+  const r = childProcess.spawnSync(cmd, args, {
+    encoding: 'utf8', timeout: o.timeoutMs, env: o.env, killSignal: 'SIGKILL', maxBuffer: EXEC_MAX_BUFFER,
+  });
+  return {
+    ok: !r.error && r.status === 0,
+    code: typeof r.status === 'number' ? r.status : null,
+    stdout: r.stdout || '',
+    stderr: r.stderr || '',
+    error: r.error ? errorLine(r.error) : null,
+    timedOut: Boolean(r.error && r.error.code === 'ETIMEDOUT'),
+  };
+}
+
+// The real which: scans env.PATH for an executable file through the (injectable) fs.
+function makeWhich(fsImpl, osImpl) {
+  return function which(name, env) {
+    const win = attempt(() => osImpl.platform()) === 'win32';
+    const exts = win ? ['', '.exe', '.cmd', '.bat'] : [''];
+    const mode = fsImpl && fsImpl.constants && Number.isFinite(fsImpl.constants.X_OK) ? fsImpl.constants.X_OK : 1;
+    for (const dir of String((env && env.PATH) || '').split(win ? ';' : ':')) {
+      if (!dir) continue;
+      for (const ext of exts) {
+        const candidate = path.join(dir, name + ext);
+        try {
+          fsImpl.accessSync(candidate, mode);
+          if (typeof fsImpl.statSync === 'function' && !fsImpl.statSync(candidate).isFile()) continue;
+          return candidate;
+        } catch {
+          // not an executable file here
+        }
+      }
+    }
+    return null;
+  };
+}
+
+function disabledError() {
+  throw new Error(DISABLED_REASON);
+}
+
+// What a seam that is not injected becomes under `node --test`: it touches nothing and reports nothing found.
+const DISABLED_SEAMS = {
+  exec: () => failedExec(DISABLED_REASON),
+  fs: {
+    constants: { X_OK: 1 },
+    existsSync: () => false,
+    accessSync: disabledError,
+    realpathSync: disabledError,
+    statfsSync: disabledError,
+  },
+  os: { platform: () => null, arch: () => null, release: () => null, totalmem: () => null, cpus: () => [], homedir: () => null },
+};
+
+// AOFORGE_DECISION_FAKE_HOST (test context only): {os, which, exec, exists, realpath, statfs} as plain JSON.
+function fakeHostFrom(spec) {
+  if (!isObj(spec)) throw new Error('not a JSON object');
+  const o = isObj(spec.os) ? spec.os : {};
+  const whichMap = isObj(spec.which) ? spec.which : {};
+  const execMap = isObj(spec.exec) ? spec.exec : {};
+  const exists = new Set(Array.isArray(spec.exists) ? spec.exists : []);
+  const realpath = isObj(spec.realpath) ? spec.realpath : {};
+  const statfs = isObj(spec.statfs) ? spec.statfs : {};
+  const own = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
+  const enoent = (p) => Object.assign(new Error(`ENOENT: no such file or directory, '${p}'`), { code: 'ENOENT' });
+  return {
+    os: {
+      platform: () => (typeof o.platform === 'string' ? o.platform : null),
+      arch: () => (typeof o.arch === 'string' ? o.arch : null),
+      release: () => (typeof o.release === 'string' ? o.release : null),
+      totalmem: () => (typeof o.totalmem === 'number' ? o.totalmem : null),
+      cpus: () => [{ model: typeof o.cpu === 'string' ? o.cpu : null }],
+      homedir: () => (typeof o.homedir === 'string' ? o.homedir : null),
+    },
+    which: (name) => (own(whichMap, name) && typeof whichMap[name] === 'string' ? whichMap[name] : null),
+    exec: (cmd, args) => {
+      const key = [cmd, ...(Array.isArray(args) ? args : [])].join(' ');
+      const hit = own(execMap, key) ? execMap[key] : null;
+      if (!isObj(hit)) return failedExec(`spawn ${cmd} ENOENT`);
+      return {
+        ok: hit.code === 0, code: Number.isInteger(hit.code) ? hit.code : null,
+        stdout: String(hit.stdout || ''), stderr: String(hit.stderr || ''), error: null, timedOut: false,
+      };
+    },
+    fs: {
+      constants: { X_OK: 1 },
+      existsSync: (p) => exists.has(p),
+      accessSync: (p) => {
+        if (!exists.has(p)) throw enoent(p);
+      },
+      realpathSync: (p) => {
+        if (own(realpath, p)) return realpath[p];
+        if (exists.has(p)) return p;
+        throw enoent(p);
+      },
+      statfsSync: (p) => {
+        if (!own(statfs, p) || !isObj(statfs[p])) throw enoent(p);
+        return { bavail: statfs[p].bavail, bsize: statfs[p].bsize };
+      },
+    },
+  };
+}
+
+// Picks each host seam: an injected one, else the fake host (test context only), else the real one, or a disabled
+// stand-in under test context. `disabled` is set when no host seam is available at all under test context.
+function resolveHost(d, env) {
+  const inTest = transport.testContext(env) || transport.testContext(process.env);
+  const injected = HOST_SEAMS.some((key) => d[key]);
+  let fake = null;
+  let problem = null;
+  const file = inTest ? str(env.AOFORGE_DECISION_FAKE_HOST) : null;
+  if (file) {
+    try {
+      fake = fakeHostFrom(JSON.parse(fs.readFileSync(file, 'utf8')));
+    } catch (e) {
+      problem = `fake host unreadable: ${errorLine(e)}`;
+    }
+  }
+  if (inTest && !injected && !fake) return { disabled: problem ? `${DISABLED_REASON} (${problem})` : DISABLED_REASON };
+  const pick = (key, real) => d[key] || (fake && fake[key]) || (inTest ? DISABLED_SEAMS[key] : real);
+  const fsImpl = pick('fs', fs);
+  const osImpl = pick('os', os);
+  return {
+    exec: pick('exec', realExec),
+    fs: fsImpl,
+    os: osImpl,
+    which: d.which || (fake && fake.which) || makeWhich(fsImpl, osImpl),
+  };
+}
+
+function blankFacts(modelName, baseUrl, cheap) {
+  return {
+    schema: 1,
+    modelName,
+    baseUrl,
+    checked: cheap ? 'cheap' : 'full',
+    probes_disabled: null,
+    os: { platform: null, arch: null, release: null, macos: null, appleSilicon: null, cpu: null, totalMemBytes: null },
+    gpu: { smi: null, nvidia: [], error: null },
+    tools: {
+      brew: null, ollama: null, curl: null, zstd: null, sudo: null, apt: null, dnf: null, systemctl: null,
+      systemd: false, unit: false, caBundle: true,
+    },
+    ollama: { clientVersion: null, channel: null, appPath: null, realPath: null, cliOnPath: false, error: null },
+    server: { reachable: null, version: null, error: null },
+    systemone: { supported: null, via: null, error: null },
+    model: {
+      present: null, sizeBytes: null, capabilities: null,
+      details: { format: null, quantization_level: null, runner: null, parameter_size: null },
+      requires: null, error: null,
+    },
+    disk: { modelsDir: null, probedDir: null, freeBytes: null, error: null },
+  };
+}
+
+function pickTimeouts(t) {
+  const given = isObj(t) ? t : {};
+  const pick = (key) => (Number.isFinite(given[key]) && given[key] > 0 ? given[key] : SETUP_TIMEOUTS[key]);
+  return { httpMs: pick('httpMs'), execMs: pick('execMs'), nvidiaMs: pick('nvidiaMs') };
+}
+
+const exists = (c, p) => attempt(() => c.fs.existsSync(p) === true, false);
+
+function tick(c) {
+  const n = attempt(() => c.now(), 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+// One exec probe. The child env is {PATH, HOME} plus `extraEnv`: nothing else is inherited. Once the probes have spent
+// more than 3 x execMs in total, further exec probes are skipped.
+function runExec(c, cmd, args, timeoutMs, extraEnv) {
+  if (c.execSpent > c.execBudget) return failedExec('exec time budget exhausted');
+  const childEnv = { PATH: str(c.env.PATH) || '', HOME: c.home || '', ...(extraEnv || {}) };
+  const started = tick(c);
+  let result;
+  try {
+    result = c.exec(cmd, args, { timeoutMs, env: childEnv });
+  } catch (e) {
+    result = failedExec(errorLine(e));
+  }
+  c.execSpent += Math.max(0, tick(c) - started);
+  return normaliseExec(result);
+}
+
+// One loopback request through decision-transport.request (which refuses anything but loopback and port 8080).
+function call(c, method, pathname, body) {
+  const req = { method, url: `${c.base}${pathname}`, timeoutMs: c.timeouts.httpMs };
+  if (body !== undefined) req.body = body;
+  let result;
+  try {
+    result = c.request(req, { env: c.env });
+  } catch (e) {
+    return { ok: false, status: 0, json: null, error: errorLine(e), timedOut: false, ms: 0 };
+  }
+  if (!isObj(result)) return { ok: false, status: 0, json: null, error: 'request returned no result', timedOut: false, ms: 0 };
+  return result;
+}
+
+function collectOs(c) {
+  const o = c.facts.os;
+  o.platform = attempt(() => str(c.os.platform()));
+  o.arch = attempt(() => str(c.os.arch()));
+  o.release = attempt(() => str(c.os.release()));
+  o.totalMemBytes = attempt(() => num(c.os.totalmem()));
+  o.cpu = attempt(() => {
+    const cpus = c.os.cpus();
+    return Array.isArray(cpus) && isObj(cpus[0]) ? str(cpus[0].model) : null;
+  });
+  if (o.platform !== 'darwin') {
+    o.appleSilicon = o.platform === null ? null : false;
+    return;
+  }
+  if (c.cheap) {
+    // No exec: the CPU name says Apple Silicon (Rosetta reports arch x64), and the Darwin major says the macOS floor
+    // (Darwin 24 or later is macOS 15 or later; Darwin 23 is 14).
+    o.appleSilicon = o.cpu === null ? null : /apple/i.test(o.cpu);
+    const major = parseInt(o.release, 10);
+    if (Number.isFinite(major)) o.macos = major >= 24 ? 15 : major === 23 ? 14 : major >= 20 ? major - 9 : 10;
+    return;
+  }
+  const arm = runExec(c, 'sysctl', ['-n', 'hw.optional.arm64'], c.timeouts.execMs);
+  const flag = arm.ok ? arm.stdout.trim() : '';
+  if (flag === '1' || flag === '0') {
+    o.appleSilicon = flag === '1'; // 1 means Apple Silicon even under Rosetta, where arch lies
+  } else if (o.arch === 'arm64' || (o.cpu !== null && /apple/i.test(o.cpu))) {
+    o.appleSilicon = true;
+  } else {
+    o.appleSilicon = o.arch !== null || o.cpu !== null ? false : null;
+  }
+  const version = runExec(c, 'sw_vers', ['-productVersion'], c.timeouts.execMs);
+  const major = version.ok ? /^(\d+)/.exec(version.stdout.trim()) : null;
+  o.macos = major ? Number(major[1]) : null;
+}
+
+function collectTools(c) {
+  const t = c.facts.tools;
+  for (const [key, binary] of Object.entries(TOOL_BINARIES)) {
+    t[key] = attempt(() => str(c.which(binary, c.env)));
+  }
+  t.systemd = exists(c, '/run/systemd/system');
+  t.unit = exists(c, '/etc/systemd/system/ollama.service');
+  t.caBundle = c.facts.os.platform !== 'linux'
+    ? true
+    : exists(c, '/etc/ssl/certs/ca-certificates.crt') || exists(c, '/etc/pki/tls/certs/ca-bundle.crt');
+}
+
+function collectGpu(c) {
+  const g = c.facts.gpu;
+  const p = c.facts.os.platform;
+  if (p !== 'linux' && p !== 'win32') {
+    g.smi = 'absent';
+    return;
+  }
+  const smi = attempt(() => str(c.which('nvidia-smi', c.env)));
+  if (!smi) {
+    g.smi = 'absent';
+    return;
+  }
+  const run = (query) => runExec(c, smi, [`--query-gpu=${query}`, '--format=csv,noheader,nounits'], c.timeouts.nvidiaMs);
+  let r = run('name,memory.total,driver_version,compute_cap');
+  if (!r.ok) r = run('name,memory.total,driver_version'); // older drivers lack compute_cap
+  if (!r.ok) {
+    g.smi = 'failed';
+    g.error = firstLine(r.stderr.trim() || r.error || `exit ${r.code}`);
+    return;
+  }
+  g.smi = 'ok';
+  g.nvidia = parseNvidiaSmi(r.stdout);
+}
+
+function collectOllama(c) {
+  const { facts } = c;
+  const ol = facts.ollama;
+  const t = facts.tools;
+  const platform = facts.os.platform;
+  if (platform === 'darwin' && exists(c, APP_PATH)) ol.appPath = APP_PATH;
+  let cli = t.ollama;
+  ol.cliOnPath = Boolean(cli);
+  if (!cli && ol.appPath) {
+    // A fresh Ollama.app links nothing onto PATH until its first launch asks to; its bundled CLI is used until then.
+    const bundled = `${ol.appPath}/Contents/Resources/ollama`;
+    if (exists(c, bundled)) {
+      cli = bundled;
+      t.ollama = bundled;
+    }
+  }
+  if (!cli) return;
+  ol.realPath = attempt(() => str(c.fs.realpathSync(cli)));
+  const brewPrefix = t.brew ? path.dirname(path.dirname(t.brew)) : null;
+  ol.channel = detectChannel({
+    ollamaPath: cli, realPath: ol.realPath || cli, platform, brewPrefix, exists: (p) => exists(c, p),
+  });
+  if (c.cheap) return;
+  const r = runExec(c, cli, ['--version'], c.timeouts.execMs, c.hostPort ? { OLLAMA_HOST: c.hostPort } : undefined);
+  const parsed = parseOllamaVersion(`${r.stdout}\n${r.stderr}`);
+  if (parsed.client) {
+    ol.clientVersion = parsed.client;
+  } else {
+    ol.error = firstLine(r.error || r.stderr.trim() || 'ollama --version did not report a client version');
+  }
+}
+
+function collectServer(c) {
+  const { facts } = c;
+  const s = facts.server;
+  if (!c.base) {
+    s.reachable = false;
+    s.error = c.baseError;
+    return;
+  }
+  const v = call(c, 'GET', '/api/version');
+  if (v.ok && isObj(v.json)) {
+    s.reachable = true;
+    s.version = str(v.json.version);
+    if (!s.version) s.error = 'the /api/version answer has no version';
+  } else {
+    s.reachable = false;
+    s.error = firstLine(v.error || 'unexpected /api/version answer');
+    if (c.stopWhenDown) return;
+  }
+
+  const so = call(c, 'POST', '/v1/systemone', {});
+  if (so.status === 404) {
+    facts.systemone.supported = false;
+    facts.systemone.via = 'endpoint';
+  } else if (Number.isFinite(so.status) && so.status > 0) {
+    facts.systemone.supported = true; // any other status, 400 "model is required" included, means the route exists
+    facts.systemone.via = 'endpoint';
+  } else {
+    facts.systemone.error = firstLine(so.error || 'no answer');
+  }
+
+  const m = facts.model;
+  const tags = call(c, 'GET', '/api/tags');
+  if (!(tags.ok && isObj(tags.json) && Array.isArray(tags.json.models))) {
+    m.error = firstLine(tags.error || 'unexpected /api/tags answer');
+    return;
+  }
+  const entries = tags.json.models.filter(isObj);
+  m.present = hasModel(entries.map((e) => e.name).filter((n) => typeof n === 'string'), facts.modelName);
+  if (!m.present) return;
+  const wanted = facts.modelName.includes(':') ? facts.modelName : `${facts.modelName}:latest`;
+  const entry = entries.find((e) => e.name === wanted);
+  m.sizeBytes = entry ? num(entry.size) : null;
+  const show = call(c, 'POST', '/api/show', { model: facts.modelName });
+  if (!(show.ok && isObj(show.json))) {
+    m.error = firstLine(show.error || 'unexpected /api/show answer');
+    return;
+  }
+  m.capabilities = Array.isArray(show.json.capabilities) ? show.json.capabilities.filter((x) => typeof x === 'string') : null;
+  m.requires = str(show.json.requires);
+  const details = isObj(show.json.details) ? show.json.details : {};
+  for (const key of Object.keys(m.details)) m.details[key] = str(details[key]);
+}
+
+function collectDisk(c) {
+  const { facts } = c;
+  const d = facts.disk;
+  d.modelsDir = modelsDir({
+    env: c.env, platform: facts.os.platform, channel: facts.ollama.channel,
+    systemd: facts.tools.systemd, unit: facts.tools.unit, home: c.home,
+  });
+  if (!d.modelsDir) {
+    d.error = 'home directory unknown';
+    return;
+  }
+  // The nearest existing ancestor is the directory whose filesystem will hold the models.
+  let probe = d.modelsDir;
+  for (let i = 0; i < 64 && probe && !exists(c, probe); i += 1) {
+    const parent = path.dirname(probe);
+    probe = parent === probe ? null : parent;
+  }
+  if (!probe || !exists(c, probe)) {
+    d.error = 'no existing parent directory';
+    return;
+  }
+  d.probedDir = probe;
+  if (typeof c.fs.statfsSync !== 'function') {
+    d.error = 'statfs unavailable'; // Node before 18.15
+    return;
+  }
+  try {
+    const s = c.fs.statfsSync(probe);
+    const free = Number(s.bavail) * Number(s.bsize);
+    if (Number.isFinite(free)) d.freeBytes = free;
+    else d.error = 'statfs returned no size';
+  } catch (e) {
+    d.error = errorLine(e);
+  }
+}
+
+/**
+ * collectFacts({model, baseUrl, timeouts, stopWhenDown, cheap, env, home}, deps) -> facts. Read-only and never
+ * throws: a probe that fails, times out or answers garbage becomes a null fact with an `error` line.
+ *
+ *   deps: {exec(cmd, args, {timeoutMs, env}) -> {ok, code, stdout, stderr, error, timedOut}, which(name, env) -> path|null,
+ *          fs, os, request, now}. A missing dep gets its real default, except under `node --test`: a host seam that is
+ *          not injected is then served from AOFORGE_DECISION_FAKE_HOST (a JSON file) or disabled, and with no host seam
+ *          at all the facts come back with probes_disabled set and nothing runs and nothing is requested.
+ *   opts.cheap: os, which, fs and statfs only: no exec and no HTTP (doctor with the decision client off).
+ *   opts.stopWhenDown: stop after a failed /api/version (doctor).
+ */
+function collectFacts(opts, deps) {
+  const o = isObj(opts) ? opts : {};
+  const d = isObj(deps) ? deps : {};
+  const env = isObj(o.env) ? o.env : process.env;
+  const cheap = o.cheap === true;
+  const facts = blankFacts(str(o.model) || DEFAULT_MODEL, str(o.baseUrl) || DEFAULT_BASE_URL, cheap);
+  try {
+    const host = resolveHost(d, env);
+    if (host.disabled) {
+      facts.probes_disabled = host.disabled;
+      return facts;
+    }
+    const timeouts = pickTimeouts(o.timeouts);
+    const checked = validateBaseUrl(facts.baseUrl);
+    const c = {
+      facts, env, cheap, timeouts,
+      exec: host.exec, which: host.which, fs: host.fs, os: host.os,
+      request: d.request || ((req, x) => transport.request(req, x)),
+      now: d.now || Date.now,
+      home: str(o.home) || attempt(() => str(env.HOME)) || attempt(() => str(host.os.homedir())),
+      stopWhenDown: o.stopWhenDown === true,
+      base: checked.ok ? checked.url : null,
+      baseError: checked.ok ? null : checked.error,
+      hostPort: checked.ok ? attempt(() => { const u = new URL(checked.url); return `${u.hostname}:${u.port || 80}`; }) : null,
+      execSpent: 0,
+      execBudget: timeouts.execMs * EXEC_BUDGET_FACTOR,
+    };
+    collectOs(c);
+    collectTools(c);
+    if (cheap) facts.gpu.smi = 'not-checked';
+    else collectGpu(c);
+    collectOllama(c);
+    if (!cheap) collectServer(c);
+    collectDisk(c);
+  } catch (e) {
+    facts.error = errorLine(e);
+  }
+  return facts;
+}
+
 module.exports = {
   REQUIREMENTS,
   MIN_VERSION,
@@ -581,5 +1073,6 @@ module.exports = {
   parseNvidiaSmi,
   detectChannel,
   modelsDir,
+  collectFacts,
   assess,
 };

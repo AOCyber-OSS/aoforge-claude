@@ -316,14 +316,18 @@ function writeFakeHost(dir, spec) {
   return file;
 }
 
-/** macRoutes(overrides) -> the base Mac's loopback answers as plain `{"METHOD /path": {status, json}}` data. */
+/**
+ * macRoutes(overrides) -> the base Mac's loopback answers as plain `{"METHOD /path": {status, json}}` data. An override
+ * REPLACES the whole route (a route is one answer, so `{error}` must not inherit the base status and json).
+ */
 function macRoutes(overrides) {
-  return deepMerge({
+  return clone({
     'GET /api/version': { status: 200, json: { version: '0.40.24' } },
     'POST /v1/systemone': { status: 400, json: { error: 'model is required' } },
     'GET /api/tags': { status: 200, json: CLEF_TAGS },
     'POST /api/show': { status: 200, json: CLEF_SHOW },
-  }, overrides);
+    ...(overrides || {}),
+  });
 }
 
 /** fakeHttp(routes) -> {request, calls}: quick 49's fakeTransport over `routes`, which records every request. */
