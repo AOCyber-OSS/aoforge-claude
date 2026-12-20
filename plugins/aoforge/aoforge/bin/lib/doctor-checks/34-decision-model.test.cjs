@@ -71,6 +71,15 @@ function onWorld(decision) {
 
 const ready = () => rfx.shapes['mac-apple-silicon-ready']();
 
+/** The base Mac host, with the models dir of the world's fake HOME present (the check passes ctx.userHome as home). */
+function macHostFor(w) {
+  const modelsDir = path.join(w.home, '.ollama', 'models');
+  const spec = rfx.macHostSpec();
+  spec.exists.push(modelsDir);
+  spec.statfs[modelsDir] = { bavail: 100000000, bsize: 4096 };
+  return rfx.fakeHost(spec);
+}
+
 /** Run the check with decision on and `facts` as the collected machine. */
 function runOn(facts, { env, decision } = {}) {
   const w = onWorld(decision);
@@ -161,7 +170,7 @@ describe('check 34 decision-model: decision off, skipped and config errors', () 
 
   test('1e. decision off through the real collectFacts with a fake host and a fake request: zero exec, zero HTTP', () => {
     const w = world({ decision: { enabled: false } });
-    const host = rfx.fakeHost(rfx.macHostSpec());
+    const host = macHostFor(w);
     const http = rfx.fakeHttp(rfx.macRoutes());
     const deps = { exec: host.exec, which: host.which, fs: host.fs, os: host.os, request: http.request };
     const r = check.runWith(ctxFor(w), { deps });
@@ -268,11 +277,21 @@ describe('check 34 decision-model: decision on, the readiness verdict', () => {
   });
 
   test('4b. several reasons are joined with semicolons, each without its closing full stop', () => {
+    const { result: r } = runOn(rfx.facts({ server: { version: '0.34.0' }, systemone: { supported: false, via: 'endpoint' }, model: rfx.MODEL_ABSENT }));
+    assert.equal(r.severity, 'warn');
+    assert.equal(r.fix_command, SETUP);
+    assert.equal(
+      r.finding,
+      'clef is not ready: The Ollama server (version 0.34.0) has no System One endpoint; clef needs Ollama 0.40.0 or later; clef is not pulled on the Ollama server at http://127.0.0.1:11434',
+    );
+    assert.equal(r.details.reasons.length, 2);
+  });
+
+  test('4c. Ollama not installed is installable and names the missing install', () => {
     const { result: r } = runOn(rfx.shapes['no-brew-direct-download']());
     assert.equal(r.severity, 'warn');
     assert.equal(r.fix_command, SETUP);
-    assert.match(r.finding, /^clef is not ready: Ollama is not installed on this machine; No Ollama server answers/);
-    assert.ok(!/\.; /.test(r.finding), `no "; " after a full stop in: ${r.finding}`);
+    assert.equal(r.finding, 'clef is not ready: Ollama is not installed on this machine');
   });
 
   test('5. insufficient (15 GB free, clef not pulled): a warn with the reasons, the hint, and no fix_command', () => {
@@ -366,7 +385,7 @@ describe('check 34 decision-model: decision on, the readiness verdict', () => {
   });
 
   test('8. the collector receives the doctor timeouts, stopWhenDown, the model, the address and the env', () => {
-    const cases = [[5000, 1500], [150, 100], [2000, 1000]];
+    const cases = [[5000, 1500], [200, 100], [2000, 1000], [30000, 1500]];
     for (const [timeoutMs, httpMs] of cases) {
       const w = onWorld({ timeoutMs });
       const ctx = ctxFor(w);
@@ -392,7 +411,7 @@ describe('check 34 decision-model: decision on, the readiness verdict', () => {
 
   test('8. through the real collectFacts the doctor timeouts reach exec and HTTP, and it stops after a failed /api/version', () => {
     const w = onWorld();
-    const host = rfx.fakeHost(rfx.macHostSpec());
+    const host = macHostFor(w);
     const http = rfx.fakeHttp(rfx.macRoutes({ 'GET /api/version': { error: 'connect ECONNREFUSED 127.0.0.1:11434' } }));
     const deps = { exec: host.exec, which: host.which, fs: host.fs, os: host.os, request: http.request };
     const r = check.runWith(ctxFor(w), { deps });
@@ -408,7 +427,7 @@ describe('check 34 decision-model: decision on, the readiness verdict', () => {
 
   test('8. through the real collectFacts a healthy Mac is ready', () => {
     const w = onWorld();
-    const host = rfx.fakeHost(rfx.macHostSpec());
+    const host = macHostFor(w);
     const http = rfx.fakeHttp(rfx.macRoutes());
     const deps = { exec: host.exec, which: host.which, fs: host.fs, os: host.os, request: http.request };
     const r = check.runWith(ctxFor(w), { deps });
