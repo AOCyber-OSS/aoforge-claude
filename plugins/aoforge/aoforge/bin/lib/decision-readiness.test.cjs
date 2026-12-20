@@ -433,6 +433,7 @@ describe('assess: Ollama version floor, model and advice', () => {
     assert.ok(find(old.advice, 'nvfp4-pre-blackwell'));
     assert.match(find(old.advice, 'nvfp4-pre-blackwell').text, /aof-tools config-set decision\.model clef:27b-q4_K_M/);
     assert.match(find(old.advice, 'nvfp4-pre-blackwell').text, /MLX/);
+    assert.match(find(old.advice, 'nvfp4-pre-blackwell').text, /compute capability 8\.9\) is below 12\.0;/);
     assert.equal(old.verdict, 'ready');
     assert.equal(find(assess(installed(12.0)).advice, 'nvfp4-pre-blackwell'), undefined);
     assert.equal(find(assess(fx.facts()).advice, 'nvfp4-pre-blackwell'), undefined);

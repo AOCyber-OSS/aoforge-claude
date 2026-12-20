@@ -535,7 +535,7 @@ function assess(facts) {
     && f.os.platform !== 'darwin' && maxCc !== null && maxCc < NVIDIA.blackwellCc) {
     c.tip(
       'nvfp4-pre-blackwell',
-      `${f.modelName} reports an nvfp4 build; clef's nvfp4 tag is the Apple Silicon (MLX) build, and this GPU (compute capability ${maxCc}) is below ${NVIDIA.blackwellCc}. A GGUF build runs on any supported NVIDIA GPU: \`aof-tools config-set decision.model clef:27b-q4_K_M\` selects it.`,
+      `${f.modelName} reports an nvfp4 build; clef's nvfp4 tag is the Apple Silicon (MLX) build, and this GPU (compute capability ${maxCc}) is below ${NVIDIA.blackwellCc.toFixed(1)}; a GGUF build runs on any supported NVIDIA GPU: \`aof-tools config-set decision.model clef:27b-q4_K_M\` selects it.`,
       'aof-tools config-set decision.model clef:27b-q4_K_M',
     );
   }
