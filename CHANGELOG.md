@@ -21,12 +21,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (a refused connection, a timeout, a cold, missing or down model, an answer that does not parse) returns the rule's
   answer, a down Ollama costs one probe and then the cached health, and the user gets one notice per outage. New
   commands: `aof-tools decision status|probe|shadow-report`. Availability shows in doctor check 34
-  (`decision-model`, report-only, offline) and as a status-line mark (`◆ clef` while up, `◇ clef <status>` otherwise,
+  (`decision-model`, report-only; since quick 50 it checks whether this machine can run the model) and as a status-line mark (`◆ clef` while up, `◇ clef <status>` otherwise,
   read from the cached health only). Five measured checks (`bash`, `diff`, `context-relevance`, `trd-quality`,
   `review-triage`) are deliberately not wired. This repository ships with the model enabled in shadow mode in its own
   `.aoforge/config.json` (quick 49-13), logging only to the local state directory; `decision.enabled` stays false for
   every other project. The accuracy and latency numbers are in `scripts/eval-decide/REPORT.md`; the guide is "Local
   decision model" in `docs/USER-GUIDE.md`.
+- **Set up the local decision model** (quick 50). Can this machine run `clef`, and what would it take? Doctor check 34
+  now answers the first half: it reports `ready`, `installable` or `insufficient` with the reasons and the next step,
+  from local facts (operating system, memory, `nvidia-smi` on Linux, free disk, `ollama --version`) and loopback
+  requests only, within short timeouts, writing nothing; with decision off it reads cheap local facts only. The second
+  half is the new `aof-tools decision setup [--yes] [--raw]`. Without `--yes` it only checks, with a terminal or
+  without one: the machine, the verdict (the same one doctor reports), the reasons, any advice, a smaller-model option
+  when only memory is short, and the exact plan. With `--yes` it carries the plan out: Ollama through Homebrew when
+  `brew` is present, else a verified official download (the release's `sha256sum.txt`, every redirect hop checked
+  against an allowlist, and on macOS `codesign`, Apple's notarization and the Ollama team id), then it starts the server
+  the way it was installed and pulls the model after a disk check sized for the larger clef build (22.3 GB with
+  headroom). It never uninstalls, restarts, stops, removes or re-pulls anything; an upgrade runs once and then stops
+  with the restart command for you to run, the Linux script upgrade is printed and never run, a non-default port is
+  never started for you, and a step never runs twice. Exit 0 when ready, 1 when the machine is insufficient or a step
+  failed, 2 when a step is yours (sudo without a terminal, a manual step, the restart). It never changes
+  `decision.model` or turns the model on, and doctor never installs: the installer is reachable only from
+  `decision setup` (`decision-setup-reach.repo.test.cjs`). The thresholds are estimates: a 128 GiB Apple Silicon Mac
+  is the only machine measured, so clef on Macs with 32 to 47 GiB, on NVIDIA GPUs, which build Linux receives from
+  `ollama pull clef` and CPU latency are unverified, and the Linux `install.sh` downloads its own tarball without a
+  checksum (setup checks only the script itself). See "Set it up" in `docs/USER-GUIDE.md`.
 
 ### Fixed
 

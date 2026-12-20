@@ -333,7 +333,7 @@ An `aof-tools` command that writes (the ones `aof-tools --help` marks with `*`) 
 | `/aoforge:set-profile <profile>` | Quick profile switch | Change cost/quality tradeoff |
 | `/aoforge:cleanup` | Archive completed debug sessions, prune stale files | Periodic maintenance |
 | `/aoforge:status check [--migrate]` | Validate `.aoforge/` integrity and fix issues; `--migrate` upgrades the project in place (runs `aof-tools upgrade`) | Planning files feel stale or corrupt, after an AOForge update, or when `validate health` reports W040 (`aof-tools validate requirements [--objective <N>]` runs the W065 requirements check alone; see [Health checks](#health-checks-for-the-skill-marker-and-requirements-e006-w064-w065)) |
-| `/aoforge:doctor [--fix] [--global] [path]` | Diagnose the AOForge environment (runtime mirror, plugin cache, hooks, runtime state inside the repo, stale or git-tracked skill markers (check 23) and backups, resolved decisions whose multi-line answer a pre-52 writer flattened (check 33), the local decision model's cached availability (check 34, report-only, never probes), and what the 3.0.0 rename leaves behind: a legacy-prefixed install (check 15, report-only), the pre-rename plugin, runtime home and environment variables (check 16, report-only) and 3.0.0's files in `~/.aoforge/` (check 17) with `--global`, the legacy planning layout W066/W067/W069 (check 27); see [Renamed to AOForge](#renamed-to-aoforge-300)); read-only unless `--fix`, which applies only safe, reversible repairs | AOForge behaves oddly, after a plugin update, or a repo shows `.aoforge` runtime files changing |
+| `/aoforge:doctor [--fix] [--global] [path]` | Diagnose the AOForge environment (runtime mirror, plugin cache, hooks, runtime state inside the repo, stale or git-tracked skill markers (check 23) and backups, resolved decisions whose multi-line answer a pre-52 writer flattened (check 33), whether this machine can run the local decision model (check 34, report-only; `decision setup` installs), and what the 3.0.0 rename leaves behind: a legacy-prefixed install (check 15, report-only), the pre-rename plugin, runtime home and environment variables (check 16, report-only) and 3.0.0's files in `~/.aoforge/` (check 17) with `--global`, the legacy planning layout W066/W067/W069 (check 27); see [Renamed to AOForge](#renamed-to-aoforge-300)); read-only unless `--fix`, which applies only safe, reversible repairs | AOForge behaves oddly, after a plugin update, or a repo shows `.aoforge` runtime files changing |
 
 ### Adopting an Existing Repo (`/aoforge:adopt`)
 
@@ -694,6 +694,94 @@ Quick 48 (`scripts/eval-decide/REPORT.md`) measured five local models on 15 AOFo
 
 Read these as an upper bound. The sets are small (44 to 164 items per use case, so the 95% intervals are wide), over-represent the hard cases where a rule does worst, and were labelled by an agent with no human review. The latencies are for a model already loaded on one machine under other load; the first request after an unload pays a load the run did not measure. That is why the model is introduced in shadow mode first (below).
 
+### Set it up
+
+`aof-tools decision setup` answers one question: can this machine run the configured model, and what would it take? It prints the machine, a verdict, the reasons, any advice and the exact plan. **Without `--yes` it only checks.** It asks no question, installs nothing and sends nothing off this machine, with a terminal or without one, so it behaves the same under Claude's Bash tool as in your own shell. It runs even while `decision.enabled` is false, because you set the model up before you turn it on. Doctor check 34 reports the same verdict (both call `lib/decision-readiness.cjs`); only `decision setup --yes` installs anything.
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs decision setup           # check only: the verdict and the plan
+node ~/.claude/aoforge/bin/aof-tools.cjs decision setup --yes     # carry the printed plan out
+node ~/.claude/aoforge/bin/aof-tools.cjs decision setup --raw     # the same as JSON
+```
+
+An example of the check-only output on a Mac that is ready:
+
+```
+Decision model: clef at http://127.0.0.1:11434
+Machine: macOS 27 arm64 (Apple Silicon), 128 GiB unified memory, 277 GB free at ~/.ollama/models
+Ollama: 0.40.24 (Homebrew formula), server 0.40.21 running, System One supported
+Model: clef present (decision, vision; nvfp4, mlx, 18.1 GB)
+Verdict: ready
+Advice:
+  - The ollama command is 0.40.24 but the running server is 0.40.21; the server keeps the old version until it is restarted: run `brew services restart ollama`. Setup does not restart it.
+Plan: nothing to do.
+```
+
+**What it checks.** The operating system and its version, the processor (Apple Silicon or Intel), memory (unified memory on Apple Silicon; on Linux and Windows the GPU memory `nvidia-smi` reports), free disk space where Ollama keeps its models (`OLLAMA_MODELS`, else `~/.ollama/models`), the Ollama command and how it was installed, the server at `decision.baseUrl` and its version, whether the server has System One, and whether the model is pulled and reports the `decision` capability. Every probe is read-only, short and bounded; the only requests are to loopback.
+
+**The three verdicts.**
+
+| Verdict | Meaning | What setup does |
+|---|---|---|
+| `ready` | The machine can run the model and everything is in place. | Nothing. A client/server version mismatch is advice, never a reason. |
+| `installable` | The machine can run the model, but Ollama or the model is missing, the server is down, or the server is too old. | The plan lists exactly what `--yes` will do. |
+| `insufficient` | The machine cannot run the model, or a probe failed so it cannot be confirmed. | Nothing: it never installs on a guess. It prints the reasons and, when a smaller model fits, an option. |
+
+**Thresholds.** Each one carries its reason and where it comes from. "Measured" means measured on the one Apple Silicon Mac with 128 GiB that the numbers below were taken from; "estimate" means derived from file sizes or documentation and not tried on that hardware.
+
+| Check | clef | clef-flash | Reason and source |
+|---|---|---|---|
+| Apple Silicon unified memory | 32 GiB (tight below 48) | 24 GiB | The MLX weights are 18.1 GB (16.9 GiB, measured), and macOS is reported to let the GPU use only about two thirds of RAM up to 36 GiB, which would refuse a 24 GiB Mac (not measured here). A loaded size of 37.7 GB was seen right after load on the 128 GiB Mac. **Estimate**: no Mac with 32 to 47 GiB was measured. |
+| NVIDIA GPU memory (Linux, Windows), summed over usable GPUs | 22 GiB (tight below 32) | 12 GiB | The GGUF build is 20.2 GB (18.8 GiB, from the registry), and a card sold as 24 GB reports 24,564 MiB, so a 24 GiB floor would refuse it. **Estimate and unverified**: clef was not run on NVIDIA. |
+| NVIDIA driver and GPU | driver 550 or later, compute capability 5.0 or later (a card at 6.2 or below needs driver 570) | same | Ollama's GPU documentation (docs.ollama.com/gpu). |
+| macOS | 14 (Sonoma) or later; Intel Macs are refused | same | Ollama's macOS documentation. An Intel Mac runs on the CPU alone. |
+| No usable GPU (Intel Mac, Linux without `nvidia-smi`, AMD not assessed) | insufficient | insufficient | A 27B model on a CPU is expected to miss the 5 s `decision.timeoutMs`, so every call would fall back. **Estimate**: CPU latency was not measured. |
+| Free disk, when the model is not pulled | 22.3 GB | 12.7 GB | The larger known build plus 2 GiB. Which build `ollama pull` receives is unverified, so setup sizes for the larger one (clef: 20.2 GB GGUF against 18.1 GB MLX). |
+| Ollama version | 0.35.1, and 0.40.0 on Apple Silicon (the MLX build); the model's own `requires` wins when it reports one | 0.35.1, 0.40.0 on Apple Silicon | Release notes of Ollama 0.35.1 (clef) and 0.40.0 (MLX by default). System One needs 0.35.0. |
+
+**What is estimated and what is not verified.** Read these as estimates, not guarantees: clef on a Mac with 32 to 47 GiB; clef on any NVIDIA GPU; which build (MLX or GGUF) a Linux machine receives from `ollama pull clef`; how slow the model is on a CPU; and the install script's own download (see below). If your machine is near a threshold, run setup, then `decision probe` and `decision shadow-report` and trust what you measure.
+
+**The plan.** Steps run in this order, and each is shown with its exact commands: prerequisites (Linux script only), install, upgrade, start, pull. Homebrew comes first; without it setup falls back to a verified direct download.
+
+| Machine | Install | Start |
+|---|---|---|
+| macOS 15 or later, Apple Silicon, with Homebrew | `brew install ollama` (the formula; headless, with flash attention and a q8_0 KV cache) | `brew services start ollama` |
+| macOS 14, with Homebrew | `brew install --cask ollama-app` (the formula has no bottle for macOS 14) | `open -a Ollama --args hidden` |
+| macOS without Homebrew | the release's `Ollama-darwin.zip`, checked and copied to `/Applications` (below) | `open -a Ollama --args hidden` |
+| Linux with Homebrew | `brew install --cask ollama-binary` (the formula is CPU-only on Linux) | a detached `ollama serve` |
+| Linux without Homebrew | the release's `install.sh`, checked and run as `sudo env OLLAMA_VERSION=<version> sh <file>` | `systemctl start ollama` when systemd runs, else a detached `ollama serve` |
+| Windows | prints `https://ollama.com/download/windows` and stops | you |
+
+The pull is `OLLAMA_HOST=<host:port> ollama pull <model>`, after a fresh disk check. Setup uses no host but loopback, `ollama.com`, `github.com/ollama/ollama` releases and Homebrew, and never port 8080.
+
+**A verified download.** Setup resolves the latest release once, takes the asset and `sha256sum.txt` from that same tag, checks every redirect hop against an allowlist of hosts and paths (`ollama.com`, `github.com/ollama/ollama` releases and the GitHub release-asset hosts that github.com redirects to), and compares the asset's sha256 with the release's own list; a mismatch deletes the file. On macOS it then extracts the zip, runs `codesign --verify --deep --strict`, requires Apple's "Notarized Developer ID" assessment and the team `3MU9H2V9Y9`, and copies the app to `/Applications` only if no `Ollama.app` is there. On Linux it saves `install.sh`, checks its sha256, prints the path and the checksum, and runs the saved file; it never pipes `curl` into a shell. **Not verified:** the script then downloads its own tarball from `ollama.com` over HTTPS and checks no digest, as upstream designed it. Setup does not hash that tarball, because doing so would mean reimplementing the script. Check-only never resolves a version or downloads anything, so the plan says "the latest release" and the version is fixed when `--yes` runs.
+
+**What `--yes` does and does not do.** It runs exactly the printed plan, re-planning after every step from fresh facts, and it never runs the same step twice in one run (a step that would repeat ends the run as failed). It never uninstalls, reinstalls, stops, restarts or removes anything, never re-pulls a model that is present and never overwrites `/Applications/Ollama.app`. A second run on a finished machine does nothing. These rules came out of review:
+
+- **An upgrade runs once, then setup stops.** Setup upgrades only an Ollama whose server lacks System One or is below the version floor, and only through a Homebrew channel (`brew upgrade` replaces the files and leaves the running server alone). It then stops with exit 2 and prints the restart command for you to run, because the server still runs the old version and there is nothing to pull yet.
+- **The Linux script upgrade is printed, never run**, because the script restarts its own systemd service. An app or an install setup did not make gets a manual step too.
+- **A non-default port is never started for you.** `brew services`, the app and `systemctl` all listen on 11434. When `decision.baseUrl` has another port, the start step is yours, with `OLLAMA_HOST=127.0.0.1:<port> ollama serve`.
+- **A fresh Ollama.app needs no PATH link.** It puts nothing on `PATH` until its first launch offers to link `/usr/local/bin/ollama`; setup counts the app as installed and uses the CLI inside it.
+- **The pull is sized for the larger clef build** (22.3 GB with headroom), and the disk is checked again just before the pull.
+- **A server with no `ollama` command here is left alone.** If a server answers at `decision.baseUrl` and no Ollama is installed on this machine (a container, a remote host), setup installs nothing; the pull is a manual step to run where the server runs.
+
+**Sudo, and no terminal.** A step that needs sudo (the Linux script, a prerequisite install, `systemctl`) runs when setup is root, when `sudo -n true` succeeds, or when a terminal is attached, where sudo prompts you. Otherwise setup stops before downloading anything, prints the exact command, and exits 2 so you can run `aof-tools decision setup --yes` in your own terminal. There is no `--interactive` mode and setup never prompts.
+
+**Exit codes.**
+
+| Command | Exit |
+|---|---|
+| `decision setup` (check only) | 0 whatever the verdict is (it reported); 1 for a refused `decision.baseUrl` or when the machine could not be examined at all |
+| `decision setup --yes` | 0 when the machine is ready (including a no-op); 1 when it is insufficient or a step failed; 2 when a step is yours to run (sudo without a terminal, any manual step, the restart after an upgrade) |
+
+With `--raw` the result is `{model, baseUrl, verdict, reasons, advice, alternative, requirement, facts, plan, applied}`; `applied` is `null` for a check and holds the step results after `--yes`. Child processes then write to stderr, so stdout stays JSON.
+
+**The smaller model.** When clef fails only on memory and clef-flash (9.5B, a smaller model that answers more roughly) fits, setup prints it as an option with the command `aof-tools config-set decision.model clef-flash`. Setup never changes `decision.model` for you: you switch, then run setup again. Its memory figures carry the same estimate caveats as the table above.
+
+**NVIDIA before Blackwell.** clef's `nvfp4` tag is the Apple Silicon (MLX) build. For a plain request the registry serves the GGUF build, which runs on any supported NVIDIA GPU, but Linux amd64 also has an MLX (CUDA) runner, so what a Linux client receives is unverified. When a clef that is already pulled reports `nvfp4` on a GPU below compute capability 12.0, setup adds advice (it never blocks) and offers `aof-tools config-set decision.model clef:27b-q4_K_M` as an explicit choice.
+
+Setup does not turn the model on. When the verdict is `ready`, continue with "Turn it on" below.
+
 ### Turn it on
 
 ```bash
@@ -780,7 +868,7 @@ State lives under `~/.claude/aoforge/state/decision/`, never in a repository: `h
 ### Seeing whether it is available
 
 - **`aof-tools decision status`** shows the config, each use case's mode and the cached health with its age. It reads files and makes no request.
-- **Doctor check 34 (`decision-model`)** is report-only, project scope and offline. It is ok when decision is off or the cached health is up (for example `clef up at 127.0.0.1:11434 (checked 3 min ago)`), and warns when decision is on but the model was never probed, is cold, missing or down, or the config was refused; the fix command is `aof-tools decision probe`. `doctor --global` runs the same checks as before.
+- **Doctor check 34 (`decision-model`)** reports whether this machine can run the configured model: ready, installable or insufficient, with the reasons and the next step. It is report-only, project scope, and writes nothing (not even the health cache). With decision on it reads local facts (the operating system, memory, `nvidia-smi` on Linux when it is on `PATH`, free disk, `ollama --version`) and makes loopback requests only, each within a short timeout (half `decision.timeoutMs`, at most 1.5 s); it stops at the first failed `/api/version`, so a typical run costs under 300 ms. With decision off it reads only cheap local facts (no command, no request), is always ok and says `not fully checked; decision is off`. A ready verdict is ok (for example `clef ready at 127.0.0.1:11434 (Ollama 0.40.24)`); an installable one warns with the fix command `aof-tools decision setup`; an insufficient one warns with the blocking reasons and the hint `aof-tools decision setup shows the full report` (setup cannot fix it, so no fix command); a refused config also warns. It is never a `--fix`: doctor installs nothing. `doctor --global` runs the same checks as before.
 - **The status line** shows `◆ clef` in gold while decision is enabled and the cached health is up, and `◇ clef cold|missing|down` dim otherwise. It shows nothing when decision is off, the model was never probed or the record is older than 30 minutes. It reads `config.json` and the one cached `health.json` and nothing else: no probe, no request and no spawn, so the line is as fast as before.
 
 ### The gateway
