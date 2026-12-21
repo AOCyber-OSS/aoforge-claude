@@ -40,11 +40,13 @@ completed: 2026-12-18
 
 # Quick 48: decision-model eval expansion, 12 more AOForge decision points Summary
 
+> **History note (2026-12-21):** quick 48's 37 commits were squashed into `965f738d` before the branch was first pushed, so fixture text the privacy audit later replaced never reaches the remote. Every commit hash below now reads `965f738d`; the individual commits exist only in this checkout\'s local backup ref.
+
 **One harness, 15 hand-labelled decision points (730 cases) and one real run of five local models (3,650 requests, 0 failed): RULE v1 adopts a model in 8 use cases, a hybrid in 4, keeps the heuristic in 2 and rejects a model for review-triage.**
 
 ## Performance
 
-- 11 TRDs in four waves; 35 commits (`2b47469c` to `145823b8`). Durations are in each SUMMARY (48-04 did not record one; 48-06's is an estimate). The real run took 45 minutes (22:09 to 22:54 UTC on 2026-12-18).
+- 11 TRDs in four waves; 35 commits (`965f738d` to `965f738d`). Durations are in each SUMMARY (48-04 did not record one; 48-06's is an estimate). The real run took 45 minutes (22:09 to 22:54 UTC on 2026-12-18).
 - Tests: the eval-decide unit tests grew from 95 (before 48-11) to 143 over 5 new files; the three tests in the validation gate pass 99 of 99.
 
 ## Progress
@@ -65,17 +67,17 @@ completed: 2026-12-18
 
 | TRD | What | Commits |
 |---|---|---|
-| 48-01 | Generic harness; routing, bash and diff migrated, baselines reproduce quick 47 exactly | `2b47469c` `ab262af5` `88d27b42` `5234ef3d` |
-| 48-02 | auto-continue 53 cases (18 true, 35 false, 53% real), override-intent 50 (20 true, 30 false, 60% real) | `07cedd0e` `d9f79247` |
-| 48-03 | no-progress 46 windows (25 real), context-relevance 44 pairs (24 real) | `af4b1a83` `75f9e9bf` |
-| 48-04 | summary-evidence 48 SUMMARYs rebuilt from main's history, 164 items (96 true, 68 false), max 1,745 tokens | `5c1e43ff` `9aec8eea` |
-| 48-05 | trd-quality 54 TRD digests rebuilt from git (14 sent back by the job-checker, 10 clean, 2 real four-task, 28 mutations) | `3a7844a4` `21c28473` `b9d39403` |
-| 48-06 | model-tier 49 and change-size 47 cases, gold from recorded outcomes | `f467683e` `07f42f70` `254f8d2c` |
-| 48-07 | review-triage 50 (CodeQL outcomes) and secret-vs-fixture 51 (values built at run time) | `a81e79f0` `d6dade3b` `78979c35` |
-| 48-08 | interactive-fallback 52 and todo-dedupe 44 | `d2c298bb` `3a681bc7` |
-| 48-09 | Pinned, resumable, chunked sequential runner; report with hybrid rows, flips and the RULE v1 verdict; README | `20c1a469` `e4d5a250` `5ec27757` `36c3142b` |
-| 48-11 | Repeats recompute (model unloaded before each round), replays recorded and left out of latency, token limit measured per question, HOST_ALLOW additions, slice notes, 5 new unit-test files | `c82f8f3a` `3550f212` `4db9a3bd` `ec41051b` `f10639f3` `152894c4` `7e7a899b` `9d638e5a` |
-| 48-10 | 7 privacy fixes, blind audit of 76 cases (75 agree), the real run, REPORT.md | `1db5745b` `145823b8` |
+| 48-01 | Generic harness; routing, bash and diff migrated, baselines reproduce quick 47 exactly | `965f738d` `965f738d` `965f738d` `965f738d` |
+| 48-02 | auto-continue 53 cases (18 true, 35 false, 53% real), override-intent 50 (20 true, 30 false, 60% real) | `965f738d` `965f738d` |
+| 48-03 | no-progress 46 windows (25 real), context-relevance 44 pairs (24 real) | `965f738d` `965f738d` |
+| 48-04 | summary-evidence 48 SUMMARYs rebuilt from main's history, 164 items (96 true, 68 false), max 1,745 tokens | `965f738d` `965f738d` |
+| 48-05 | trd-quality 54 TRD digests rebuilt from git (14 sent back by the job-checker, 10 clean, 2 real four-task, 28 mutations) | `965f738d` `965f738d` `965f738d` |
+| 48-06 | model-tier 49 and change-size 47 cases, gold from recorded outcomes | `965f738d` `965f738d` `965f738d` |
+| 48-07 | review-triage 50 (CodeQL outcomes) and secret-vs-fixture 51 (values built at run time) | `965f738d` `965f738d` `965f738d` |
+| 48-08 | interactive-fallback 52 and todo-dedupe 44 | `965f738d` `965f738d` |
+| 48-09 | Pinned, resumable, chunked sequential runner; report with hybrid rows, flips and the RULE v1 verdict; README | `965f738d` `965f738d` `965f738d` `965f738d` |
+| 48-11 | Repeats recompute (model unloaded before each round), replays recorded and left out of latency, token limit measured per question, HOST_ALLOW additions, slice notes, 5 new unit-test files | `965f738d` `965f738d` `965f738d` `965f738d` `965f738d` `965f738d` `965f738d` `965f738d` |
+| 48-10 | 7 privacy fixes, blind audit of 76 cases (75 agree), the real run, REPORT.md | `965f738d` `965f738d` |
 
 Cases per use case: routing 56, bash 60, diff 26, auto-continue 53, override-intent 50, no-progress 46, context-relevance 44, summary-evidence 48, trd-quality 54, model-tier 49, change-size 47, review-triage 50, todo-dedupe 44, interactive-fallback 52, secret-vs-fixture 51. No floor shortfall.
 
@@ -128,7 +130,7 @@ The fixture TRDs, the real run and the report are measurement work (spike postur
 
 - **Q48-04 says `--repeat 3`; the real run used `--repeat 1`** on the orchestrator's decision after 48-11 showed no per-request cache switch exists and cold recomputes are bit-identical. Flips are therefore not measured; REPORT.md says so and cites the method. The 3.5 to 4.5 h estimate became 45 minutes.
 - **A throwaway Ollama 0.40.23 on 127.0.0.1:11436 with `OLLAMA_KV_CACHE_DISK_SIZE=0`** replaced the default server for the run (0 replays in 3,650 requests); the default server (0.40.21) was not touched.
-- **Seven privacy hits** in real excerpts were fixed after the `--check` scan passed (48-10, `1db5745b`).
+- **Seven privacy hits** in real excerpts were fixed after the `--check` scan passed (48-10, `965f738d`).
 - **48-03's SUMMARY lists no requirement** in `requirements-completed`; its fixtures count toward Q48-02 and Q48-03 here.
 - Other deviations are in each TRD's SUMMARY.
 

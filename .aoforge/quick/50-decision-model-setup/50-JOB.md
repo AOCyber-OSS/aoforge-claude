@@ -309,7 +309,7 @@ Reason codes. Blocking (verdict `insufficient`): `probes-disabled`, `os-unsuppor
 ## Parallel execution on one checkout
 
 The executors share ONE git index on branch `docs/pr-review-proposal`, with no worktrees. The plan-time HEAD is
-`d6a9df17`. Use the base the orchestrator gives you as `<BASE>`. So:
+`1bc4b3ac`. Use the base the orchestrator gives you as `<BASE>`. So:
 - Run `node ~/.claude/aoforge/bin/aof-tools.cjs exec-context check --repo <REPO_ROOT> --base <BASE>` WITHOUT `--id`.
   With `--id` and `--base` it claims the checkout and refuses a sibling on the shared index (SHARED INDEX, issue #98).
 - Commit only your own files: `node ~/.claude/aoforge/bin/aof-tools.cjs commit "<msg>" --files <paths>`. Never run

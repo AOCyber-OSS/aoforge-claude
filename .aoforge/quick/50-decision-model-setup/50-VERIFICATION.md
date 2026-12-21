@@ -40,7 +40,7 @@ score: 7/7 must-haves verified
 
 ## Other checks
 
-- CLAUDE.md, package.json, scripts/eval81, scripts/eval82: `git diff --stat d6a9df17..HEAD` empty. Unchanged.
+- CLAUDE.md, package.json, scripts/eval81, scripts/eval82: `git diff --stat 1bc4b3ac..HEAD` empty. Unchanged.
 - Privacy: added lines contain only generic fixture paths (`/Users/example`, `/home/example`, `/home/linuxbrew`), no real home path, email, personal name or private IP.
 - Docs match behaviour (exit codes 0/1/2, check-only default, never uninstall/restart/re-pull, Linux install.sh unchecksummed) and list the unverified estimates (32-47 GiB Macs, NVIDIA, Linux build, CPU latency).
 

@@ -8,7 +8,7 @@ generated from `results/q48-final` and not edited by hand.
 
 ## Setup
 
-- **Run.** 2026-12-18 (UTC), HEAD `1db5745b` at the start, 730 cases and 3,650 requests (730 cases x 5 models x 1 repeat).
+- **Run.** 2026-12-18 (UTC), HEAD `1db5745b` at the start (since squashed into `965f738d`, whose eval code and fixtures are identical), 730 cases and 3,650 requests (730 cases x 5 models x 1 repeat).
   Seven chunks of at most 7 minutes under `caffeinate -i`, 22:09 to 22:54 UTC: 45 minutes of wall time. After chunk 5 the
   harness projected 1.07 h in total (2,037 of 3,650 records after 0.60 h); the run took 0.76 h, mostly because the last
   chunks held the fast models. The 8 h stop line was never near.
@@ -43,7 +43,7 @@ generated from `results/q48-final` and not edited by hand.
 - **Privacy.** The repository is mirrored publicly. Every case of source `real` (305 excerpts, 203,324 characters) was read
   once by an agent from a scratch dump that was deleted afterwards; seven cases held something private (a private package
   name in two, an internal requirement id, a surname-like name, a personal-use remark, a tenant count, a revenue figure).
-  All seven were rewritten to placeholders and none was dropped (commit `1db5745b`). Only `real` cases were read this way;
+  All seven were rewritten to placeholders and none was dropped (commit `1db5745b`, now part of `965f738d`). Only `real` cases were read this way;
   `adapted` and `written` cases passed the automated scan only. The scan's private-name kind depends on the machine, so a
   green `--check` elsewhere is not the privacy check.
 - **Labels are agent-written.** Every label was written by an agent from the rules and the recorded outcomes of the source
@@ -109,7 +109,7 @@ overlap), so each choice rests on the rule's ordering, on latency and on the err
 ## Run
 
 - Records: 3650; 2026-12-18T22:09:45.197Z to 2026-12-18T22:54:45.983Z (UTC)
-- HEAD at the start of the run: 1db5745bd4a9; Ollama 0.40.23
+- HEAD at the start of the run: 1db5745bd4a9 (squashed into 965f738d, same eval code and fixtures); Ollama 0.40.23
 - Models: clef-flash (present), clef (present), tev1 (present), tev1:0.8b (present), nimble (present)
 - Repeats per case: 1 (flips are not measured with one repeat); diff state cap: 3500 characters
 - Prompt cache: requests the server answered entirely from its prompt cache (replays, a few ms, left out of p50 and p95): clef-flash: 0 of 730 answered requests (0.0%); clef: 0 of 730 answered requests (0.0%); nimble: 0 of 730 answered requests (0.0%); tev1: 0 of 730 answered requests (0.0%); tev1:0.8b: 0 of 730 answered requests (0.0%).

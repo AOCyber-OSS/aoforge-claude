@@ -31,7 +31,7 @@ requirements-completed: [Q49-01, Q49-02, Q49-03, Q49-04, Q49-05, Q49-06, Q49-07]
 
 # Quick 49: local decision model (clef) with a rule-based fallback
 
-13 TRDs in 7 waves, base 52ac45b0, 66 commits through the final record commit. Per-TRD SUMMARYs were kept as drafts
+13 TRDs in 7 waves, base 965f738d, 66 commits through the final record commit. Per-TRD SUMMARYs were kept as drafts
 (`quick summary` has no per-TRD form); this roll-up records them.
 
 ## Result

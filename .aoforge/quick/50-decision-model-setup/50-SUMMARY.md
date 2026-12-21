@@ -39,7 +39,7 @@ requirements-completed: [Q50-01, Q50-02, Q50-03, Q50-04, Q50-05, Q50-06, Q50-07]
 
 # Quick 50: check whether this machine can run the decision model, and set it up
 
-6 TRDs in 4 waves, 23 commits (base d6a9df17, tip 5ea580c1). The per-TRD SUMMARYs were kept as drafts. Verified: passed, 7/7.
+6 TRDs in 4 waves, 23 commits (base 1bc4b3ac, tip 5025b481). The per-TRD SUMMARYs were kept as drafts. Verified: passed, 7/7.
 
 ## Result
 
@@ -64,7 +64,7 @@ requirements-completed: [Q50-01, Q50-02, Q50-03, Q50-04, Q50-05, Q50-06, Q50-07]
   With the user's approval Colima was restarted (`colima restart`); 11 of the 19 running containers had no restart policy and
   were started by hand, and all 19 ran again. The first container run then failed C2 on the script's own assertion (it expected
   `sudo: false` on the prereq step; `sudo: true` means the step needs privilege, and as root the commands carry no prefix);
-  fixed in 5ea580c1.
+  fixed in 5025b481.
 - Container gates, `node scripts/decision-setup-live.cjs --container`: C1, C2, C3, C4, CX and M0 all PASS. clef is insufficient
   (no-gpu) in an arm64 container. tev1:0.8b is installable with the 4-step plan (apt prereqs, verified install.sh, serve-detached,
   pull). `--yes` installs Ollama 0.40.25 and ends ready in about 74 s, with no 30 s wait. `POST /v1/systemone` in the container
