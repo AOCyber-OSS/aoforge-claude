@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "aocyber",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "AO Cyber Systems plugins for Claude Code",
   "owner": {
     "name": "AO Cyber Systems",
@@ -11,7 +11,7 @@
     {
       "name": "aoforge",
       "description": "Meta-prompting, context engineering, and spec-driven development system. 32 skills, 12 agents, stack packs for Flutter and web, wave-based parallelization, atomic commits, design-craft references, and persistent state across context resets.",
-      "version": "3.1.0",
+      "version": "3.1.1",
       "author": {
         "name": "AO Cyber Systems",
         "email": "dev@aocodex.ai"
@@ -22,7 +22,7 @@
     {
       "name": "aoforge-stack-flutter",
       "description": "AOForge stack pack for Flutter and Dart: UI verification gates, the visual-eval judge, the design critic and Flutter-aware planning. Needs aoforge.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": {
         "name": "AO Cyber Systems",
         "email": "dev@aocodex.ai"

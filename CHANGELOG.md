@@ -54,8 +54,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   CPU latency are unverified, and the Linux `install.sh` downloads its own tarball without a
   checksum (setup checks only the script itself). See "Set it up" in `docs/USER-GUIDE.md`.
 
+## [3.1.1] - 2026-12-11
+
+### Added
+
+- **`aof-tools commit --merge [<message>]` finishes a merge in progress.** An ordinary `aof-tools commit` makes a
+  pathspec commit, which git refuses while `MERGE_HEAD` exists, so a catch-up merge could only be finished with
+  `AOFORGE_ALLOW_RAW_COMMIT=1 git commit --no-edit`. `--merge` commits the whole index (no message keeps git's
+  `MERGE_MSG`) through the same store-mode branch gate and `Refs #` trailer as any other commit, and refuses, with
+  nothing committed and the merge left in progress, when no merge is in progress (`no_merge_in_progress`), a path is
+  still conflicted (`unmerged_paths`) or a tracked file has unstaged changes (`unstaged_changes`); each refusal lists
+  the paths. `--merge` with `--files` or `--amend` is a usage error. The flow is `git merge --no-ff --no-commit
+  origin/main`, resolve and stage, then `aof-tools commit --merge`, each as its own call; the commit gate passes both
+  and still blocks a raw `git commit`.
+
 ### Fixed
 
+- **The eval-81 A, B and E fixture proofs follow the plugin version.** The A and B fixture projects are stamped
+  with this checkout's `plugin.json` version instead of a hard-coded 3.1.0, so `upgrade --check` stays current after a
+  release bump, and E's W040 project-behind assertion names the running version (E's 3.0.0 stamp is unchanged).
+- **The `merge_in_progress` refusal names `aof-tools commit --merge`** (then `git merge --abort`) instead of the
+  `AOFORGE_ALLOW_RAW_COMMIT=1 git commit --no-edit` bypass.
 - **The Cloudflare deploy-target diagnostic reads the Pages project directly** (objective 74, OPS-03).
   `scripts/ci-cloudflare-target.cjs` no longer lists the account's Pages projects, which Cloudflare refused with code
   8000024 on `per_page=100`; it reads `pages/projects/<name>` and prints the project's production branch and

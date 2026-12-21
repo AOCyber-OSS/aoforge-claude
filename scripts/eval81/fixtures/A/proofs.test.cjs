@@ -39,6 +39,9 @@ const { LEGACY } = require('../../../../plugins/aoforge/aoforge/bin/lib/legacy-n
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const AOF_TOOLS = path.join(REPO_ROOT, 'plugins', 'aoforge', 'aoforge', 'bin', 'aof-tools.cjs');
+const PLUGIN_VERSION = JSON.parse(
+  fs.readFileSync(path.join(REPO_ROOT, 'plugins', 'aoforge', '.claude-plugin', 'plugin.json'), 'utf8')
+).version;
 const KEY = JSON.parse(fs.readFileSync(path.join(__dirname, 'answer-key.json'), 'utf8'));
 const entryOf = (id) => KEY.fixtures.find((f) => f.id === id);
 
@@ -193,8 +196,8 @@ for (const id of FIXTURES) {
     assert.deepEqual(report.warnings.map((w) => w.code).sort(), [...entryOf(id).health_warnings].sort());
     const up = aof(DIRS[id], 'upgrade', '--check', '--raw');
     assert.equal(up.status, 0, up.stderr);
-    assert.match(up.stdout.trim(), /^up to date \(v3\.1\.0\)$/);
-    assert.equal(JSON.parse(read(id, '.aoforge/config.json')).aoforge.version, '3.1.0');
+    assert.equal(up.stdout.trim(), `up to date (v${PLUGIN_VERSION})`);
+    assert.equal(JSON.parse(read(id, '.aoforge/config.json')).aoforge.version, PLUGIN_VERSION);
   });
 }
 

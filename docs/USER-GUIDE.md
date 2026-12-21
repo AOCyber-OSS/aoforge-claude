@@ -1490,6 +1490,16 @@ claude
 
 An `export AOFORGE_ALLOW_RAW_COMMIT=1` run by the agent inside a Bash command never works: the hook decides before the command runs and reads only its own environment, which it inherits from the terminal that launched Claude Code. The inline prefix is the only form the agent can use. Completing a merge, rebase or cherry-pick (a `git commit` while `MERGE_HEAD`, `REBASE_HEAD`, `rebase-merge/`, `rebase-apply/` or `CHERRY_PICK_HEAD` exists in the repo's git dir) is allowed automatically and needs no escape.
 
+**Catching a branch up with main** needs no escape either. Stop the merge before git commits it, then let aof-tools make the merge commit, each step as its own Bash call:
+
+```bash
+git merge --no-ff --no-commit origin/main
+# resolve any conflicts and `git add` each resolved file
+node ~/.claude/aoforge/bin/aof-tools.cjs commit --merge
+```
+
+`commit --merge` commits the whole index (no message keeps git's merge message), and refuses while a path is still conflicted, while a tracked file has unstaged changes, or when no merge is in progress. An ordinary `aof-tools commit` during a merge stops with `merge_in_progress` and names this command. A clean `git merge` without `--no-commit` commits by itself and is not blocked, but its commit bypasses aof-tools.
+
 To turn off a hook entirely, edit `~/.claude/settings.json` and remove its entry from `hooks.PreToolUse` / `hooks.UserPromptSubmit`. Reinstalling AOForge will re-add it.
 
 ### Skills that need a tool (`requires:`)
