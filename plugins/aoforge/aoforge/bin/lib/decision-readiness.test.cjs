@@ -132,6 +132,11 @@ describe('assess: the eight machine shapes', () => {
     assert.equal(a.reasons[0].blocking, false);
     assert.deepEqual(a.routes, { install: 'linux-script', start: 'serve-detached', upgrade: null });
     assert.deepEqual(codes(a.advice), ['memory-tight']);
+    // Measured on a 24 GB RTX 3090 (quick 51): part of the model runs on the CPU, still fast once loaded.
+    assert.match(a.advice[0].text, /some of its layers run on the CPU/);
+    assert.match(a.advice[0].text, /55 of 65 layers/);
+    assert.match(a.advice[0].text, /0\.4 s/);
+    assert.match(a.advice[0].text, /32 GiB holds it whole/);
     assert.equal(a.requirement.build, 'gguf');
     assert.equal(a.requirement.bytes, 20163365522);
     assert.deepEqual(a.requirement.memory, { kind: 'vram', haveGiB: 23.99, minGiB: 22 });

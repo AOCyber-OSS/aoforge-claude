@@ -380,7 +380,8 @@ function assessHardware(c, requirement) {
     if (have < req.minVramGiB) {
       add('vram-low', `${name} needs at least ${req.minVramGiB} GiB of GPU memory; this machine has ${gibText(have)} across ${usable.length} usable NVIDIA GPU${usable.length === 1 ? '' : 's'}.`, true);
     } else if (req.comfortableVramGiB && have < req.comfortableVramGiB) {
-      tip('memory-tight', `${name} fits in ${gibText(have)} of GPU memory with little to spare; ${req.comfortableVramGiB} GiB is comfortable.`);
+      // Measured once (quick 51): a 24 GB RTX 3090 held 55 of clef's 65 layers, warm p50 380 ms, first answer 15.8 s.
+      tip('memory-tight', `${name} runs in ${gibText(have)} of GPU memory, but some of its layers run on the CPU: on a 24 GB RTX 3090, 55 of 65 layers sat on the GPU and an answer took about 0.4 s once loaded (about 16 s for the first). ${req.comfortableVramGiB} GiB holds it whole.`);
     }
   }
   const driver = usable.map((g) => g.driver).find((dr) => dr !== null);
