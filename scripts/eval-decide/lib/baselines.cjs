@@ -2,7 +2,8 @@
 
 // The heuristics a decision model would replace, run as baselines (quick 47).
 // Each function returns an `answers` object keyed by question name, in the shape systemone.parseResponse gives, with
-// one-hot probabilities and confidence 1. A question the baseline cannot answer is null (reported as n/a).
+// one-hot probabilities and confidence 1 (the builders live in contract.cjs). A question the baseline cannot answer is
+// null (reported as n/a).
 //
 // routing  AOForge's own route-intent matcher (the first match decides).
 // bash     AOForge's own gates: interactive-commands, gate-commits, bash-write-detect. No AOForge heuristic exists for
@@ -13,6 +14,7 @@
 
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { noul, choice, score } = require('./contract.cjs');
 
 const REPO = path.resolve(__dirname, '../../..');
 
@@ -39,22 +41,12 @@ const LABEL_TO_CLASS = {
   pause: 'status',
 };
 
-function oneHotChoice(pred, classes) {
-  const probs = {};
-  for (const c of classes) probs[c] = c === pred ? 1 : 0;
-  return { type: 'choice', pred, probs, confidence: 1 };
-}
-
-function noul(yes) {
-  return { type: 'noul', p: yes ? 1 : 0 };
-}
-
 /** routing(prompt) -> {skill: choice answer}; the first matchIntent hit decides, no hit is `none`. */
 function routing(prompt) {
   const matches = matchIntent(prompt);
   let pred = 'none';
   if (matches.length > 0) pred = LABEL_TO_CLASS[matches[0].label] || 'other';
-  return { skill: oneHotChoice(pred, ROUTING_CLASSES) };
+  return { skill: choice(pred, ROUTING_CLASSES) };
 }
 
 /**
@@ -107,8 +99,7 @@ function changedFiles(sha, repoRoot) {
 /** diff(item, ctx) -> {risk: score answer} from the path-rules floor; ctx = {repoRoot}. */
 function diff(item, ctx) {
   const level = riskFromFiles(changedFiles(item.sha, (ctx && ctx.repoRoot) || REPO));
-  const probs = [0, 1, 2, 3].map((i) => (i === level ? 1 : 0));
-  return { risk: { type: 'score', score: level, pred: level, probs, confidence: 1, legend: {} } };
+  return { risk: score(level, 4) };
 }
 
 const NAMES = {

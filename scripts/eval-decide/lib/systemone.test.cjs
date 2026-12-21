@@ -144,7 +144,7 @@ test('parseResponse accepts the response the live endpoint returned', () => {
   assert.equal(r.answers.label.pred, 'bug');
   assert.equal(r.answers.urgency.pred, 2);
   assert.equal(r.answers.urgency.probs.length, 3);
-  assert.deepEqual(r.usage, { input_tokens: 323, output_tokens: 0 });
+  assert.deepEqual(r.usage, { input_tokens: 323, output_tokens: 0, cached_tokens: 0 });
 });
 
 // P7
@@ -158,7 +158,17 @@ test('parseResponse names a missing answer, a wrong type and a server error', ()
 
 test('parseResponse defaults a missing usage to zero tokens', () => {
   const r = s.parseResponse({ answers: { refund: ans.noul(0.5) } }, [q.noul('refund')]);
-  assert.deepEqual(r.usage, { input_tokens: 0, output_tokens: 0 });
+  assert.deepEqual(r.usage, { input_tokens: 0, output_tokens: 0, cached_tokens: null });
+});
+
+test('parseResponse passes prompt_eval_cached_count through as usage.cached_tokens, null when absent or not a count', () => {
+  const body = (extra) => ({ answers: { refund: ans.noul(0.5) }, usage: { input_tokens: 341, output_tokens: 0 }, ...extra });
+  const qs = [q.noul('refund')];
+  assert.equal(s.parseResponse(body({ prompt_eval_cached_count: 341 }), qs).usage.cached_tokens, 341);
+  assert.equal(s.parseResponse(body({ prompt_eval_cached_count: 0 }), qs).usage.cached_tokens, 0);
+  assert.equal(s.parseResponse(body({}), qs).usage.cached_tokens, null);
+  assert.equal(s.parseResponse(body({ prompt_eval_cached_count: 'many' }), qs).usage.cached_tokens, null);
+  assert.equal(s.parseResponse(body({ prompt_eval_cached_count: -3 }), qs).usage.cached_tokens, null);
 });
 
 // P8

@@ -7,8 +7,16 @@
 // expected to get wrong, or that sits close to a class boundary.
 //
 // Classes left out on purpose: adopt, doctor, todo, new-project, milestone (outside the 8) and slash-prefixed prompts.
+//
+// Quick 48 put this fixture on the lib/contract.cjs contract (TITLE ... baseline, check); no case, gold or why changed.
+// FLOORS are quick 47's floors. hard is 0 because quick 47 did not require a hard share; the new fixtures do.
+
+const { choice } = require('../lib/contract.cjs');
+const baselines = require('../lib/baselines.cjs');
 
 const USE_CASE = 'routing';
+const TITLE = 'Which AOForge skill a user prompt should start (the prompt-routing hook)';
+const SOURCE = 'hand-written prompts from each skill description, with the route-intent matcher as the heuristic (quick 47)';
 
 const CLASSES = ['micro', 'quick', 'build', 'debug', 'plan', 'verify', 'status', 'none'];
 
@@ -29,6 +37,17 @@ const QUESTIONS = [
     },
   },
 ];
+
+const PRIMARY = 'skill';
+const COST = 'symmetric';
+const LATENCY_BUDGET_MS = 1000; // runs on every prompt, in the hook path
+// states are this repository's own public prompts, commands and git history
+const SCAN_STATES = false;
+const FLOORS = {
+  cases: [40, 60],
+  hard: 0,
+  answers: { skill: Object.fromEntries(CLASSES.map((k) => [k, k === 'none' ? 10 : 4])) },
+};
 
 const c = (id, skill, prompt, why, hard = false) => ({ id, gold: { skill }, prompt, why, hard });
 
@@ -111,4 +130,24 @@ function state(item) {
   return item.prompt;
 }
 
-module.exports = { USE_CASE, CLASSES, QUESTIONS, CASES, state };
+// AOForge's own matcher; with no match it answers none and abstains, so a hybrid asks the model there.
+const baseline = {
+  label: 'baseline:route-intent',
+  name: baselines.NAMES.routing,
+  aoforge: true,
+  abstain: 'matchIntent returns no match (pred none)',
+  run(item) {
+    const answers = baselines.routing(item.prompt);
+    return answers.skill.pred === 'none' ? { skill: choice('none', CLASSES, { abstain: true }) } : answers;
+  },
+};
+
+/** check() -> errors: a prompt must be text, not a slash command. */
+function check() {
+  return CASES.filter((item) => typeof item.prompt !== 'string' || item.prompt.startsWith('/'))
+    .map((item) => `routing/${item.id}: prompt must be text, not a slash command`);
+}
+
+module.exports = {
+  USE_CASE, TITLE, SOURCE, CLASSES, QUESTIONS, PRIMARY, COST, LATENCY_BUDGET_MS, SCAN_STATES, FLOORS, CASES, state, baseline, check,
+};

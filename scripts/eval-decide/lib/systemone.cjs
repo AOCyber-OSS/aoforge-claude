@@ -138,7 +138,10 @@ function parseScore(name, a, question) {
 }
 
 /**
- * parseResponse(json, questions) -> {answers: {[name]: normalized}, usage: {input_tokens, output_tokens}}.
+ * parseResponse(json, questions) -> {answers: {[name]: normalized}, usage: {input_tokens, output_tokens, cached_tokens}}.
+ * input_tokens is the SUM over the request's question prompts (each is the state plus one question); cached_tokens is the
+ * response's prompt_eval_cached_count, the part of that sum the server's prompt cache already held (null when the server
+ * does not report a count). A request whose cached_tokens equals input_tokens was a replay, not a computation.
  * Throws ParseError for a server error, a missing or mistyped answer, or an out-of-range value.
  */
 function parseResponse(json, questions) {
@@ -159,9 +162,14 @@ function parseResponse(json, questions) {
     else answers[question.name] = parseScore(question.name, a, question);
   }
   const u = isPlainObject(json.usage) ? json.usage : {};
+  const cached = json.prompt_eval_cached_count;
   return {
     answers,
-    usage: { input_tokens: finite(u.input_tokens) ? u.input_tokens : 0, output_tokens: finite(u.output_tokens) ? u.output_tokens : 0 },
+    usage: {
+      input_tokens: finite(u.input_tokens) ? u.input_tokens : 0,
+      output_tokens: finite(u.output_tokens) ? u.output_tokens : 0,
+      cached_tokens: finite(cached) && cached >= 0 ? cached : null,
+    },
   };
 }
 

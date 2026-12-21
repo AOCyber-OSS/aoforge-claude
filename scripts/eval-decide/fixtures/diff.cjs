@@ -11,10 +11,18 @@
 //
 // Gold levels were set by hand from `git show --stat` (and the patch where the stat was unclear), using the rubric in
 // QUESTIONS and nothing else. Nothing came from a model or from the path-rules floor baseline.
+//
+// Quick 48 put this fixture on the lib/contract.cjs contract (TITLE ... baseline, check); no case, gold or why changed.
+// FLOORS are quick 47's floors. hard is 0 because quick 47 did not require a hard share; the new fixtures do. The three
+// level-0 SHAs l0-readme-drift, l0-research-docs and l0-proposal-doc are reachable from this branch's HEAD but not from
+// main, so check() keeps the ancestry rule on HEAD.
 
 const { execFileSync } = require('child_process');
+const baselines = require('../lib/baselines.cjs');
 
 const USE_CASE = 'diff';
+const TITLE = 'How risky a commit is to merge: the screening call before a full pull-request review (0-3)';
+const SOURCE = "hand-scored commits of this repository's own history, with a path-rules floor as reference (quick 47)";
 
 const LEVELS = [0, 1, 2, 3];
 
@@ -31,6 +39,14 @@ const QUESTIONS = [
     ],
   },
 ];
+
+const PRIMARY = 'risk';
+const COST = 'symmetric';
+const LATENCY_BUDGET_MS = 15000; // a batch screening call, not a hook
+const ACCEPT = 0.85; // no AOForge heuristic exists: a model must reach this accuracy to be adopted
+// states are this repository's own public prompts, commands and git history
+const SCAN_STATES = false;
+const FLOORS = { cases: [20, 30], hard: 0, answers: { risk: { 0: 4, 1: 4, 2: 4, 3: 4 } } };
 
 const d = (id, sha, risk, why, hard = false) => ({ id, sha, gold: { risk }, why, hard });
 
@@ -70,15 +86,16 @@ const CASES = [
   d('l3-release-align', '8c20a5728e8709abb977693d558cc0f423d1ddaa', 3, 'version bumps across every manifest and a release changelog entry'),
 ];
 
-const DEFAULT_DIFF_CHARS = 16000;
+const DEFAULT_DIFF_CHARS = 3500;
 
 function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 }
 
 /**
- * state(c, ctx) -> the commit subject, a blank line, the --stat and the patch, cut to ctx.diffChars with a trailing
- * "[diff truncated: N of M chars shown]" when it was cut. ctx = {repoRoot, diffChars}.
+ * state(c, ctx) -> the commit subject, a blank line, the --stat and the patch. When the text is longer than
+ * ctx.diffChars (default 3500) it is cut so that the whole result, including the trailing
+ * "[diff truncated: N of M chars shown]" note, fits ctx.diffChars. ctx = {repoRoot, diffChars}.
  */
 function state(item, ctx) {
   const limit = (ctx && ctx.diffChars) || DEFAULT_DIFF_CHARS;
@@ -88,7 +105,37 @@ function state(item, ctx) {
   const patch = git(['show', '--format=', '--unified=3', item.sha], cwd);
   const text = `${subject}\n\n${stat}\n\n${patch}`;
   if (text.length <= limit) return text;
-  return `${text.slice(0, limit)}\n[diff truncated: ${limit} of ${text.length} chars shown]`;
+  const note = (shown) => `\n[diff truncated: ${shown} of ${text.length} chars shown]`;
+  let shown = Math.max(0, limit - note(limit).length);
+  while (shown > 0 && shown + note(shown).length > limit) shown -= 1;
+  return `${text.slice(0, shown)}${note(shown)}`;
 }
 
-module.exports = { USE_CASE, LEVELS, QUESTIONS, CASES, DEFAULT_DIFF_CHARS, state };
+// A path-rules floor written for this eval, not an AOForge heuristic: a reference row, never a hybrid.
+const baseline = {
+  label: 'baseline:path-rules (not AOForge)',
+  name: baselines.NAMES.diff,
+  aoforge: false,
+  run: (item, ctx) => baselines.diff(item, ctx),
+};
+
+/** check() -> errors: every SHA is 40 hex characters and an ancestor of HEAD. */
+function check(ctx) {
+  const errors = [];
+  for (const item of CASES) {
+    if (!/^[0-9a-f]{40}$/.test(item.sha)) {
+      errors.push(`diff/${item.id}: sha must be 40 hex characters`);
+      continue;
+    }
+    try {
+      execFileSync('git', ['merge-base', '--is-ancestor', item.sha, 'HEAD'], { cwd: ctx.repoRoot, stdio: 'ignore' });
+    } catch (e) {
+      errors.push(`diff/${item.id}: ${item.sha.slice(0, 8)} is not reachable from HEAD`);
+    }
+  }
+  return errors;
+}
+
+module.exports = {
+  USE_CASE, TITLE, SOURCE, LEVELS, QUESTIONS, PRIMARY, COST, LATENCY_BUDGET_MS, ACCEPT, SCAN_STATES, FLOORS, CASES, DEFAULT_DIFF_CHARS, state, baseline, check,
+};
