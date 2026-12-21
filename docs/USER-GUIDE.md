@@ -727,19 +727,19 @@ Plan: nothing to do.
 | `installable` | The machine can run the model, but Ollama or the model is missing, the server is down, or the server is too old. | The plan lists exactly what `--yes` will do. |
 | `insufficient` | The machine cannot run the model, or a probe failed so it cannot be confirmed. | Nothing: it never installs on a guess. It prints the reasons and, when a smaller model fits, an option. |
 
-**Thresholds.** Each one carries its reason and where it comes from. "Measured" means measured on the one Apple Silicon Mac with 128 GiB that the numbers below were taken from; "estimate" means derived from file sizes or documentation and not tried on that hardware.
+**Thresholds.** Each one carries its reason and where it comes from. "Measured" means measured on the one Apple Silicon Mac with 128 GiB that most numbers below were taken from, or, where the row says so, on one 24 GB RTX 3090; "estimate" means derived from file sizes or documentation and not tried on that hardware.
 
 | Check | clef | clef-flash | Reason and source |
 |---|---|---|---|
 | Apple Silicon unified memory | 32 GiB (tight below 48) | 24 GiB | The MLX weights are 18.1 GB (16.9 GiB, measured), and macOS is reported to let the GPU use only about two thirds of RAM up to 36 GiB, which would refuse a 24 GiB Mac (not measured here). A loaded size of 37.7 GB was seen right after load on the 128 GiB Mac. **Estimate**: no Mac with 32 to 47 GiB was measured. |
-| NVIDIA GPU memory (Linux, Windows), summed over usable GPUs | 22 GiB (tight below 32) | 12 GiB | The GGUF build is 20.2 GB (18.8 GiB, from the registry), and a card sold as 24 GB reports 24,564 MiB, so a 24 GiB floor would refuse it. **Estimate and unverified**: clef was not run on NVIDIA. |
+| NVIDIA GPU memory (Linux, Windows), summed over usable GPUs | 22 GiB (tight below 32) | 12 GiB | The GGUF build is 20.2 GB (18.8 GiB, from the registry), and a card sold as 24 GB reports 24,564 MiB, so a 24 GiB floor would refuse it. **Measured once**, on one 24 GB RTX 3090 (Linux in WSL2, driver 621.14): setup went from no Ollama to ready in 276 s; Ollama held 55 of clef's 65 layers on the GPU (21.0 of 26.8 GB) and ran the rest on the CPU; the first answer after load took 15.8 s and later answers 380 ms (p50, at most 401 ms, 8 calls). Below 32 GiB setup says so as advice. |
 | NVIDIA driver and GPU | driver 550 or later, compute capability 5.0 or later (a card at 6.2 or below needs driver 570) | same | Ollama's GPU documentation (docs.ollama.com/gpu). |
 | macOS | 14 (Sonoma) or later; Intel Macs are refused | same | Ollama's macOS documentation. An Intel Mac runs on the CPU alone. |
 | No usable GPU (Intel Mac, Linux without `nvidia-smi`, AMD not assessed) | insufficient | insufficient | A 27B model on a CPU is expected to miss the 5 s `decision.timeoutMs`, so every call would fall back. **Estimate**: CPU latency was not measured. |
-| Free disk, when the model is not pulled | 22.3 GB | 12.7 GB | The larger known build plus 2 GiB. Which build `ollama pull` receives is unverified, so setup sizes for the larger one (clef: 20.2 GB GGUF against 18.1 GB MLX). |
+| Free disk, when the model is not pulled | 22.3 GB | 12.7 GB | The larger known build plus 2 GiB. Setup sizes for the larger one (clef: 20.2 GB GGUF against 18.1 GB MLX) on every machine; the one Linux run received the GGUF build. |
 | Ollama version | 0.35.1, and 0.40.0 on Apple Silicon (the MLX build); the model's own `requires` wins when it reports one | 0.35.1, 0.40.0 on Apple Silicon | Release notes of Ollama 0.35.1 (clef) and 0.40.0 (MLX by default). System One needs 0.35.0. |
 
-**What is estimated and what is not verified.** Read these as estimates, not guarantees: clef on a Mac with 32 to 47 GiB; clef on any NVIDIA GPU; which build (MLX or GGUF) a Linux machine receives from `ollama pull clef`; how slow the model is on a CPU; and the install script's own download (see below). If your machine is near a threshold, run setup, then `decision probe` and `decision shadow-report` and trust what you measure.
+**What is estimated and what is not verified.** Read these as estimates, not guarantees: clef on a Mac with 32 to 47 GiB; clef on an NVIDIA GPU other than the one 24 GB RTX 3090 measured; how slow the model is on a CPU; and the install script's own download (see below). If your machine is near a threshold, run setup, then `decision probe` and `decision shadow-report` and trust what you measure.
 
 **The plan.** Steps run in this order, and each is shown with its exact commands: prerequisites (Linux script only), install, upgrade, start, pull. Homebrew comes first; without it setup falls back to a verified direct download.
 
@@ -778,7 +778,7 @@ With `--raw` the result is `{model, baseUrl, verdict, reasons, advice, alternati
 
 **The smaller model.** When clef fails only on memory and clef-flash (9.5B, a smaller model that answers more roughly) fits, setup prints it as an option with the command `aof-tools config-set decision.model clef-flash`. Setup never changes `decision.model` for you: you switch, then run setup again. Its memory figures carry the same estimate caveats as the table above.
 
-**NVIDIA before Blackwell.** clef's `nvfp4` tag is the Apple Silicon (MLX) build. For a plain request the registry serves the GGUF build, which runs on any supported NVIDIA GPU, but Linux amd64 also has an MLX (CUDA) runner, so what a Linux client receives is unverified. When a clef that is already pulled reports `nvfp4` on a GPU below compute capability 12.0, setup adds advice (it never blocks) and offers `aof-tools config-set decision.model clef:27b-q4_K_M` as an explicit choice.
+**NVIDIA before Blackwell.** clef's `nvfp4` tag is the Apple Silicon (MLX) build. For a plain request the registry serves the GGUF build, which runs on any supported NVIDIA GPU, but Linux amd64 also has an MLX (CUDA) runner. The one Linux run (amd64, RTX 3090) received the GGUF build (Q4_K_M, 27B), so this advice is not expected there; it stays for a registry that serves otherwise. When a clef that is already pulled reports `nvfp4` on a GPU below compute capability 12.0, setup adds advice (it never blocks) and offers `aof-tools config-set decision.model clef:27b-q4_K_M` as an explicit choice.
 
 Setup does not turn the model on. When the verdict is `ready`, continue with "Turn it on" below.
 

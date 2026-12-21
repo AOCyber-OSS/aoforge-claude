@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`decision setup` and doctor check 34 say what a 24 GB NVIDIA card does with clef** (quick 51). Measured once on an
+  RTX 3090: Linux received the GGUF Q4_K_M build, setup reached ready in 276 s, Ollama held 55 of 65 layers on the GPU
+  and ran the rest on the CPU, and answers took about 0.4 s once loaded (15.8 s for the first). The advice below
+  32 GiB now says that instead of "fits with little to spare"; it is still advice, never a reason.
+
 ### Added
 
 - **A local decision model with a rule-based fallback** (quick 49). Ten sites that a rule decided alone can now ask a
@@ -43,8 +50,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   failed, 2 when a step is yours (sudo without a terminal, a manual step, the restart). It never changes
   `decision.model` or turns the model on, and doctor never installs: the installer is reachable only from
   `decision setup` (`decision-setup-reach.repo.test.cjs`). The thresholds are estimates: a 128 GiB Apple Silicon Mac
-  is the only machine measured, so clef on Macs with 32 to 47 GiB, on NVIDIA GPUs, which build Linux receives from
-  `ollama pull clef` and CPU latency are unverified, and the Linux `install.sh` downloads its own tarball without a
+  and one 24 GB RTX 3090 are the only machines measured, so clef on Macs with 32 to 47 GiB, on other NVIDIA GPUs and
+  CPU latency are unverified, and the Linux `install.sh` downloads its own tarball without a
   checksum (setup checks only the script itself). See "Set it up" in `docs/USER-GUIDE.md`.
 
 ### Fixed
