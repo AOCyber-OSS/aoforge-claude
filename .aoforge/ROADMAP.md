@@ -8,7 +8,7 @@
 - ✅ **v1.4 — GitHub as system of record, stack drafter, doctor, autonomy hardening** — Objectives 42–54 (completed 2026-10-05; plugin v2.13.0 + v2.13.1; 26 killed)
 - ✅ **v1.5 — Gate & Plumbing** — Objectives 55–64 (completed 2026-10-08; 55 in plugin v2.13.2, 56–64 unreleased; EST-08 not met, accepted)
 - ✅ **v1.6 — Hardening & Release** — Objectives 65–82 (completed 2026-10-21; plugin v2.14.0, v3.0.0 and v3.1.0; EST-11 not met and MEF-06 partial, accepted)
-- 🚧 **v1.7 — PR Review** — Objectives 83–91 (in progress; started 2026-10-21)
+- 🚧 **v1.7 — PR Review** — Objectives 83–92 (roadmap approved 2026-12-21; started 2026-10-21; 83 is the shared work ledger, Mark, planned on `plan/shared-ledger`)
 
 Full archived roadmaps: `.aoforge/milestones/v1.2-ROADMAP.md` (v1.1 + v1.2 detail), `.aoforge/milestones/v1.3-ROADMAP.md` (v1.3 detail; audit: `milestones/v1.3-MILESTONE-AUDIT.md`), `.aoforge/milestones/v1.4-ROADMAP.md` (v1.4 detail; audit: `milestones/v1.4-MILESTONE-AUDIT.md`), `.aoforge/milestones/v1.5-ROADMAP.md` (v1.5 detail; audit: `milestones/v1.5-MILESTONE-AUDIT.md`; requirements: `milestones/v1.5-REQUIREMENTS.md`), `.aoforge/milestones/v1.6-ROADMAP.md` (v1.6 detail; requirements: `milestones/v1.6-REQUIREMENTS.md`). Milestone history: `.aoforge/MILESTONES.md`.
 
@@ -141,19 +141,20 @@ Detail: `.aoforge/milestones/v1.6-ROADMAP.md`.
 
 Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64 IDs). Research: `.aoforge/research/SUMMARY.md`. Live steps (runner registration, App creation, secrets, enabling the workflow on real repos) run only after explicit per-action approval; AOForge never enters a secret value. Model servers use port 8091.
 
-- [ ] **Objective 83: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour)
-- [ ] **Objective 84: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested)
-- [ ] **Objective 85: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested)
-- [ ] **Objective 86: Diff-only review pipeline and workflow** - `plan`/`judge`/`report`/`run --local`, the reusable workflow, shadow mode, evidence gating, live smoke and precision measurement
-- [ ] **Objective 87: Plan-aware review, incremental re-review and escalation** - TRD `must_haves` check, stale-thread resolve, since-last-SHA review, opt-in Claude escalation
-- [ ] **Objective 88: Standup and sandbox** - nested-virt/gVisor spike, offline sandboxed builds, pack `standup`, ephemeral runners, provisioning scripts
-- [ ] **Objective 89: Impact and test selection** - pack `impact` hook, `verify` in the web and Flutter packs, affected-tests-first, dynamic matrix, PR tests run inside the Objective 88 sandbox
-- [ ] **Objective 90: Web and mobile UI review** - Playwright and Maestro replay, Android emulator, iOS Simulator, evidence bundles, advisory exploration
-- [ ] **Objective 91: Desktop UI and hardening** - desktop targets, local-agent tool-call suite, loop stop, stuck-check watchdog
+- [ ] **Objective 83: Shared work ledger: aoforge-claude integration** - (Mark, planned 2026-12-10, 12 TRDs) `aof-tools ledger` as a client of the core work ledger: claims, waits, approvals, merge/tag hooks, read views, release orchestration; independent of the PR review objectives below. Detail at the end of this file
+- [ ] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour)
+- [ ] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested)
+- [ ] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested)
+- [ ] **Objective 87: Diff-only review pipeline and workflow** - `plan`/`judge`/`report`/`run --local`, the reusable workflow, shadow mode, evidence gating, live smoke and precision measurement
+- [ ] **Objective 88: Plan-aware review, incremental re-review and escalation** - TRD `must_haves` check, stale-thread resolve, since-last-SHA review, opt-in Claude escalation
+- [ ] **Objective 89: Standup and sandbox** - nested-virt/gVisor spike, offline sandboxed builds, pack `standup`, ephemeral runners, provisioning scripts
+- [ ] **Objective 90: Impact and test selection** - pack `impact` hook, `verify` in the web and Flutter packs, affected-tests-first, dynamic matrix, PR tests run inside the Objective 89 sandbox
+- [ ] **Objective 91: Web and mobile UI review** - Playwright and Maestro replay, Android emulator, iOS Simulator, evidence bundles, advisory exploration
+- [ ] **Objective 92: Desktop UI and hardening** - desktop targets, local-agent tool-call suite, loop stop, stuck-check watchdog
 
 ## Objective Details (v1.7)
 
-### Objective 83: Review foundations
+### Objective 84: Review foundations
 **Goal**: Every guard, contract and schema the review family needs is in place before any behaviour ships, so later objectives never trip a repo test or force a contract change under a published pack.
 **Depends on**: Nothing (first objective of v1.7)
 **Requirements**: FND-01, FND-02, FND-03, FND-04, FND-05, FND-06, FND-07, FND-08
@@ -166,9 +167,9 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 **Plans**: TBD
 **Research flags**: none (mechanical; code already read). Stack-neutrality: grammar filenames and template examples must not name pack-owned stacks in core.
 
-### Objective 84: Model gateway
+### Objective 85: Model gateway
 **Goal**: A reviewer can ask a local model for a schema-valid judgment by role, and every failure mode (host down, malformed output, looping, contention) is explicit, never a silent pass.
-**Depends on**: Objective 83 (runs in parallel with Objective 85)
+**Depends on**: Objective 84 (runs in parallel with Objective 86)
 **Requirements**: GW-01, GW-02, GW-03, GW-04, GW-05, GW-06
 **Success Criteria** (what must be TRUE):
   1. All model calls go through the gateway behind an injectable transport; `npm test` makes no network connection.
@@ -177,11 +178,11 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
   4. An unreachable host fails its health check and marks that role's work `skipped` with the reason, never pass.
   5. Two concurrent calls to one GPU host serialise under a TTL lock, a multi-model PR does at most two model swaps per host, and the report states per-role wall time and token counts.
 **Plans**: TBD
-**Research flags**: none (documented API shapes; fake-tested). The real-host behaviour is measured in Objective 86.
+**Research flags**: none (documented API shapes; fake-tested). The real-host behaviour is measured in Objective 87.
 
-### Objective 85: GitHub review posting
+### Objective 86: GitHub review posting
 **Goal**: Findings reach the PR as exactly one check run and at most one batched review per head SHA, advisory by default, without duplicates or silent degradation.
-**Depends on**: Objective 83 (runs in parallel with Objective 84)
+**Depends on**: Objective 84 (runs in parallel with Objective 85)
 **Requirements**: POST-01, POST-02, POST-03, POST-04, POST-05, POST-06, QUAL-02
 **Success Criteria** (what must be TRUE):
   1. `report` creates one "AOForge Review" check run per head SHA with annotations paged in 50s and capped summary/output; a clean PR gets the check run and no review comments.
@@ -190,11 +191,11 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
   4. Posting works with the workflow `GITHUB_TOKEN` and with an App token; when check runs are unavailable the commit status plus sticky comment fallback is visible in the output.
   5. In a three-push fake-GitHub scenario, a re-push does not duplicate an existing finding comment (fingerprint marker, not line number), and a result whose pinned head SHA is no longer the PR head is discarded with a note.
 **Plans**: TBD
-**Research flags**: none (fake-tested over `gh-client`'s `_setRunGh` seam). GITHUB_TOKEN check runs on EMU are confirmed in Objective 86's smoke.
+**Research flags**: none (fake-tested over `gh-client`'s `_setRunGh` seam). GITHUB_TOKEN check runs on EMU are confirmed in Objective 87's smoke.
 
-### Objective 86: Diff-only review pipeline and workflow
+### Objective 87: Diff-only review pipeline and workflow
 **Goal**: A PR in an opted-in repo gets an evidence-gated, diff-only review from local models on self-hosted runners, starting in shadow mode, with the same pipeline runnable locally.
-**Depends on**: Objectives 83, 84, 85
+**Depends on**: Objectives 84, 85, 86
 **Requirements**: PIPE-01, PIPE-02, PIPE-03, PIPE-04, PIPE-05, PIPE-06, PIPE-07, PIPE-08, QUAL-01, QUAL-05, QUAL-06, QUAL-07, QUAL-08
 **Success Criteria** (what must be TRUE):
   1. Opening, pushing to or marking ready a PR (or a write-permission `/aoforge review` comment) runs plan, then matrix, then report on the `aoforge-review` label; drafts show `skipped: draft`; a new push cancels the in-flight run and the check names the head SHA it reviewed.
@@ -205,9 +206,9 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 **Plans**: TBD
 **Research flags**: live smoke spikes first: GITHUB_TOKEN check-run creation on EMU, `job.workflow_sha` checkout of a private repo, empty-matrix and output-size behaviour. Needs owner approval for runner registration, secrets and enabling on a real repo. Extra care: this objective is the largest; split it at planning if the corpus and smoke work separate cleanly.
 
-### Objective 87: Plan-aware review, incremental re-review and escalation
+### Objective 88: Plan-aware review, incremental re-review and escalation
 **Goal**: The review knows the plan a PR claims to implement, re-reviews only what changed, cleans up its own stale threads, and can hand shortlisted findings to Claude when the owner opts in.
-**Depends on**: Objective 86 (runs in parallel with Objective 88)
+**Depends on**: Objective 87 (runs in parallel with Objective 89)
 **Requirements**: PLAN-01, PLAN-02, QUAL-03, QUAL-04, ESC-01, ESC-02
 **Success Criteria** (what must be TRUE):
   1. A PR with a TRD marker in its body reports "plan linked" and checks the diff against the TRD's `must_haves` (mechanical items in code, prose items by the model); a PR without a marker reports "no plan linked"; neither ever concludes `failure`.
@@ -217,9 +218,9 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 **Plans**: TBD
 **Research flags**: plan-aware depends on a spike of the planning read path in CI (store mode: `.aoforge/` data may not be in the PR checkout); if unresolved, PLAN-01 is the first item deferred.
 
-### Objective 88: Standup and sandbox
+### Objective 89: Standup and sandbox
 **Goal**: PR code builds and runs only inside a per-job sandbox with no LAN or model-endpoint reach, on ephemeral runners provisioned by script.
-**Depends on**: Objective 86 (runs in parallel with Objective 87; Objective 89 runs PR tests inside this sandbox)
+**Depends on**: Objective 87 (runs in parallel with Objective 88; Objective 90 runs PR tests inside this sandbox)
 **Requirements**: SBX-01, SBX-02, SBX-03, SBX-04, SBX-05, SBX-06
 **Success Criteria** (what must be TRUE):
   1. A spike records whether `/dev/kvm` is usable in the Hyper-V Linux VM and gVisor build timings on real Go, Flutter and web builds, and picks the sandbox tier (opens the objective).
@@ -230,22 +231,22 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 **Plans**: TBD
 **Research flags**: SBX-01 spike first (nested virtualization, gVisor on a real Flutter/Gradle build). Needs owner approval for runner provisioning on real hosts.
 
-### Objective 89: Impact and test selection
+### Objective 90: Impact and test selection
 **Goal**: The review finds a change's blast radius without a model and runs the tests that matter first, so a backend-only PR starts no UI job and test evidence backs findings.
-**Depends on**: Objectives 86, 88 (the sandbox)
+**Depends on**: Objectives 87, 89 (the sandbox)
 **Requirements**: IMP-01, IMP-02, IMP-03, IMP-04, IMP-05, IMP-06
 **Success Criteria** (what must be TRUE):
   1. A pack `impact` hook returns changed symbols, dependents, affected tests and affected routes/screens that validate against the impact schema; core merges pack results with the tree-sitter name-match fallback.
   2. `stack verify --changed` runs real steps for both the web and Flutter packs.
-  3. Affected tests run first, then the full suite (configurable); the PR's tests execute inside the Objective 88 sandbox, never on the bare runner host; results appear in one normalised format; flaky tests are labelled and never retried to green.
+  3. Affected tests run first, then the full suite (configurable); the PR's tests execute inside the Objective 89 sandbox, never on the bare runner host; results appear in one normalised format; flaky tests are labelled and never retried to green.
   4. `plan` starts UI and platform jobs only for targets the impact result reaches; a backend-only PR yields an empty matrix.
   5. Replaying historical commits, selected tests catch every failure the full suite catches; the tree-sitter fallback loads on the Node versions and OSes of all three runner classes.
 **Plans**: TBD
-**Research flags**: `Language.load` on Node 22 across all three runner OSes (only Node 24 on macOS arm64 tested); quality of `name-match` dependents. Safety: IMP-03 executes PR code, so it runs only through the Objective 88 sandbox from its first live use.
+**Research flags**: `Language.load` on Node 22 across all three runner OSes (only Node 24 on macOS arm64 tested); quality of `name-match` dependents. Safety: IMP-03 executes PR code, so it runs only through the Objective 89 sandbox from its first live use.
 
-### Objective 90: Web and mobile UI review
+### Objective 91: Web and mobile UI review
 **Goal**: Affected UI is driven on web, Android and iOS, and a UI regression reaches the PR with screenshot evidence, while exploration only suggests.
-**Depends on**: Objectives 88, 89
+**Depends on**: Objectives 89, 90
 **Requirements**: UI-01, UI-02, UI-03, UI-04, UI-05, UI-06, UI-07
 **Success Criteria** (what must be TRUE):
   1. Web targets replay committed Playwright flows for affected routes and gate on ARIA-snapshot diffs, console errors and failed network requests.
@@ -256,9 +257,9 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 **Plans**: TBD
 **Research flags**: decide media hosting for private repos (signed R2 URLs) before UI-04; Android emulator under WHPX on the Windows host (AEHD sunset 2026-12-31).
 
-### Objective 91: Desktop UI and hardening
+### Objective 92: Desktop UI and hardening
 **Goal**: Desktop apps are reviewed on macOS, Windows and Linux, and the local-model harness is proven not to loop, malform calls or leave a check pending.
-**Depends on**: Objective 90
+**Depends on**: Objective 91
 **Requirements**: DESK-01, DESK-02, DESK-03, DESK-04, DESK-05
 **Success Criteria** (what must be TRUE):
   1. Spikes record LM Studio's token-auth behaviour (401 without key), Tart on macOS 27 TCC pre-grant, and Flutter macOS semantics exposure (opens the objective).
@@ -297,12 +298,43 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Review foundations | v1.7 | 0/0 | Not started | - |
-| 84. Model gateway | v1.7 | 0/0 | Not started | - |
-| 85. GitHub review posting | v1.7 | 0/0 | Not started | - |
-| 86. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
-| 87. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
-| 88. Standup and sandbox | v1.7 | 0/0 | Not started | - |
-| 89. Impact and test selection | v1.7 | 0/0 | Not started | - |
-| 90. Web and mobile UI review | v1.7 | 0/0 | Not started | - |
-| 91. Desktop UI and hardening | v1.7 | 0/0 | Not started | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
+| 84. Review foundations | v1.7 | 0/0 | Not started | - |
+| 85. Model gateway | v1.7 | 0/0 | Not started | - |
+| 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
+| 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
+| 88. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
+| 89. Standup and sandbox | v1.7 | 0/0 | Not started | - |
+| 90. Impact and test selection | v1.7 | 0/0 | Not started | - |
+| 91. Web and mobile UI review | v1.7 | 0/0 | Not started | - |
+| 92. Desktop UI and hardening | v1.7 | 0/0 | Not started | - |
+
+### Objective 83: Shared work ledger: aoforge-claude integration
+
+**Goal:** aoforge-claude becomes a client of the AOForge core work ledger (AOCyberAI/aoforge `docs/plan/WORK-LEDGER-PLAN.md`), so Claude Code sessions claim, update, wait on and release shared items (task, batch, release, test-run, wait) through `aof-tools ledger`, which calls the core `aoforge-ledger` CLI rather than re-implementing the contract. The plan covers: hooks that update the ledger on merge and tag and record approval evidence from human-typed prompts; read views (tui panel, awareness section, check-todos lane, the published board); the `aoforge:ledger` skill and the CLAUDE.md protocol block; and a doctor check that the binary and contract versions are compatible. Slice 1 (claims plus batch states replace the hand-kept board) ships first. Release orchestration (core `docs/plan/RELEASE-ORCHESTRATION-PLAN.md`, Mark 2026-12-10) adds thin wrappers for the lane orchestrator in core's v1.1 shapes (its §12): lane claims with a human operator and the background lane heartbeat, queue requests and reads (slice 1), `orchestrate --propose|--confirm`, `decide` and `hold` (slice 2).
+**Requirements**: WLC-01..WLC-10 (in 83-CONTEXT.md)
+**Depends on:** core work ledger WL-04/WL-06/WL-07/WL-08 and WL-15..WL-18 (slice 1 binary), WL-19..WL-22 (slice 2); objective 82
+**Success Criteria** (what must be TRUE):
+  1. `aof-tools ledger claim|update|release|list|show|board` run `aoforge ledger --json` and render the result. When two sessions claim the same item, exactly one wins (shown end to end against the core fake GitHub), and the loser is told the owner.
+  2. Without the binary, or with an incompatible contract version, every `ledger` verb fails with a clear install or upgrade message, and `doctor` reports the problem. Hooks never fail or block in that case.
+  3. A successful `gh pr merge` and a pushed release tag each spool a ledger update through `aoforge ledger hook …` without blocking the tool call. The Stop hook flushes the spool and renews leases at most once every 15 minutes.
+  4. The client never sets `verified`; only an approver's own `/approve` comment does (Mark or Justin), through the core reducer (D-WL-2). `ledger approve --channel session-direct` records the approval as unverified, attaching a prompt-digest as supporting evidence, and opens a wait asking that approver to `/approve`. A relayed approval is refused and turned into a wait. Every session posts as the AOForge bot, never as Mark.
+  5. The tui shows a ledger panel, `awareness show` shows a ledger section, check-todos has a "waiting on you" lane, and SessionStart injects at most 8 lines (your claims, stale claims, waits on you). All of them still render, labeled degraded, when the ledger is unreachable, and an outage never renders as an empty list.
+  6. The `aoforge:ledger` skill and the CLAUDE.md protocol block exist and are routed. The full suite passes.
+  7. A lane claim without `--operator` is refused with the exact command to run once the human confirms; output shows core's canonical lane key; a lane held by another session names holder and operator; the lane heartbeat runs in the background with no timeout; `submit`, `queue` and `footprint` print core's request, queue and footprint (`gates-stale`/`gates-red` explained); stale items show under "Claimable now" (operator only for lane/train takeovers); overlaps print at claim time; an overdue CI run never reads as passed.
+  8. `orchestrate --propose` prints every batch and every warning core sent (more than 5 PRs; security, UX, user risk) and nothing acts until `--confirm P-<n>`, which runs to the end with no client timeout; a non-orchestrator's orchestrate or `decide` is refused (`not-orchestrator`) naming the lane holder; a prod promotion without a verified `/approve` from Mark or Justin is refused (`prod-needs-approval`), nothing is promoted, and the warnings sit next to the ask.
+**TRDs**: 12 plans (7 waves; slice 1 = 83-01..83-04 and 83-11, slice 2 = 83-12; every TRD tests against a fake `aoforge-ledger` until core ships; 12-TRD count waived in OBJECTIVE.md)
+
+TRDs:
+- [ ] 83-01-work-ledger-fixtures-TRD.md — (W1) fake `aoforge-ledger` script + hand-built response/payload builders, sandbox env, real-binary e2e gate
+- [ ] 83-02-client-seam-and-render-TRD.md — (W2) `work-ledger-client.cjs` (discovery, version handshake + cache, identity, exit-code passthrough, snapshot) and `work-ledger-render.cjs`
+- [ ] 83-03-ledger-cli-slice-1-TRD.md — (W3) `aof-tools ledger new|claim|update|release|list|show|board|import` + help/flag-spec; gated real-binary claim race
+- [ ] 83-04-doctor-check-and-cutover-runbook-TRD.md — (W3) doctor check 18-work-ledger, check 17 keeps `~/.aoforge/bin/aoforge-ledger`, docs/work-ledger-migration.md
+- [ ] 83-05-prompt-digest-recorder-TRD.md — (W4) UserPromptSubmit source research, prompt-digest store (no prompt text), recorder hook
+- [ ] 83-06-read-views-tui-awareness-check-todos-TRD.md — (W4) tui Ledger panel, awareness Work ledger section, check-todos Waiting on you lane, honest degraded states
+- [ ] 83-07-waits-approvals-preflight-verbs-TRD.md — (W6) `wait|resolve|heartbeat|flush` passthroughs, session-direct `approve` verification (relay refused), `preflight`
+- [ ] 83-08-merge-and-tag-hooks-TRD.md — (W5) PostToolUse(Bash) merge and release-tag triggers via `aoforge-ledger hook …`, never blocking
+- [ ] 83-09-stop-and-session-start-hooks-TRD.md — (W6) Stop flush + heartbeat (15-minute throttle), SessionStart ≤ 8-line summary
+- [ ] 83-10-skill-protocol-routing-docs-TRD.md — (W7) `/aoforge:ledger` skill, CLAUDE.md protocol block (template v5), route-intent, help, docs, full suite
+- [ ] 83-11-lane-claims-and-queue-requests-TRD.md — (W4) orchestration slice 1: `claim lane:<k> --operator` (canonical keys), `--touches`, streamed `heartbeat`, `submit|withdraw|bump|pair`, `queue`, `footprint`; Claimable now, overlaps, CI overdue
+- [ ] 83-12-orchestrate-propose-and-prod-refusal-TRD.md — (W5) orchestration slice 2: `orchestrate --propose|--confirm P-<n>`, `decide` (8 actions), `hold`, proposal warnings, v1.1 refusals, operator-confirmation evidence
