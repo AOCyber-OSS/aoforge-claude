@@ -26,6 +26,19 @@
  *  9. Not merges (a quoted mention, a heredoc body, gh pr view), a Read payload, a PostToolUse payload → stdout empty,
  *     no gh call, the poisoned AOFORGE_LEDGER_BIN never run; in process, the parser and the client are never loaded.
  * 10. decide units: every row of the TRD's table, pure.
+ *
+ * One overall deadline (83-16 follow-up). Claude Code does not block on a hook that outlives its timeout (pre-bash has
+ * none in hooks.json, so 60 s applies), and the preflight's worst case was about 40 s: past the timeout the merge would
+ * run with no check at all. Stage A must never allow silently, so the whole hook has one deadline (30 s, only ever
+ * lowered by AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS for tests):
+ * 12. gh pr view, then gh api, slower than the deadline (a per-call bound longer than it) → ask `preflight could not
+ *     finish in time`, naming the call cut short; the deadline, not the delay or the per-call bound, ends it.
+ * 13. A deadline already spent when Stage A starts → the same ask, never silent.
+ * 14. Units: the deadline is 30 s, an env value only lowers it, junk keeps 30 s, it is half or less of pre-bash's hook
+ *     timeout; each call's bound is the per-call bound or what is left (halved for a ledger call, which may spawn the
+ *     handshake and the verb), 0 once the deadline has passed.
+ * 15. The work ledger slower than what is left → the Stage B window is cut short with the same reason and nothing is
+ *     called after it; Stage A's ask stands.
  */
 
 const { describe, it, afterEach } = require('node:test');
@@ -83,7 +96,7 @@ function sandbox({ table = mf.ghTable(), scenario = {} } = {}) {
 function hookEnv(box, { ledger = 'fake', extra = {} } = {}) {
   const base = ledger === 'none' ? box.fake.envWithoutBinary() : box.fake.env();
   const env = { ...base, PATH: [box.shim.binDir, base.PATH].join(path.delimiter), CLAUDE_CODE_SESSION_ID: A5, ...extra };
-  for (const k of ['AOFORGE_SKIP_MERGE_PREFLIGHT', 'AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS']) {
+  for (const k of ['AOFORGE_SKIP_MERGE_PREFLIGHT', 'AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS', 'AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS']) {
     if (!(k in extra)) delete env[k];
   }
   return env;
@@ -367,6 +380,72 @@ describe('merge-preflight: dispatched through pre-bash', () => {
     assert.equal(merged.decision, 'deny');
     assert.equal(merged.reason, alone.reason, 'pre-bash passes this hook\'s reason through unchanged');
     assert.match(merged.lines[0], /^merge preflight \(runbook Stage A\) refused AOCyberAI\/eden-biz#1429: the PR's base /);
+  });
+});
+
+describe('merge-preflight: one overall deadline, never a silent allow (83-16 follow-up)', () => {
+  const late = (s, what) => 'merge preflight could not check Stage A: preflight could not finish in time ' +
+    `(${s} s deadline, at ${what}). Check it by hand before merging.`;
+  const deadlineEnv = (box, ms, o = {}) => hookEnv(box, {
+    ...o, extra: { AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS: '30000', AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS: String(ms), ...(o.extra || {}) },
+  });
+
+  it('12. gh slower than the deadline asks "could not finish in time" naming the call, under a longer per-call bound', () => {
+    const slowView = sandbox({ table: mf.ghTable({ view: { code: 0, stdout: JSON.stringify(mf.prFacts()), delay_ms: 60000 } }) });
+    const started = Date.now();
+    const r = runHook(payload(MERGE, slowView.dir), deadlineEnv(slowView, 1500, { ledger: 'none' }), slowView.dir);
+    const took = Date.now() - started;
+    assert.equal(r.status, 0, r.stderr);
+    const d = decisionOf(r);
+    assert.ok(d, 'never silent');
+    assert.equal(d.decision, 'ask', 'never allow, never deny on facts it does not have');
+    assert.equal(d.lines[0], late(1.5, 'gh pr view'));
+    assert.equal(d.lines.at(-1), ACK_LINE);
+    assert.ok(took < 20000, `the deadline, not the 30 s per-call bound or the 60 s delay, ended it (${took} ms)`);
+
+    const slowApi = sandbox({ table: mf.ghTable({ api: { code: 0, stdout: `${mf.BASE_SHA}\n`, delay_ms: 60000 } }) });
+    const d2 = decisionOf(runHook(payload(MERGE, slowApi.dir), deadlineEnv(slowApi, 5000, { ledger: 'none' }), slowApi.dir));
+    assert.equal(d2.decision, 'ask');
+    assert.equal(d2.lines[0], late(5, 'gh api'));
+    assert.deepEqual(ghCalls(slowApi), Object.keys(mf.ghTable()), 'gh pr view answered; gh api was the call cut short');
+  });
+
+  it('13. a deadline already spent when Stage A starts asks the same way, never silent', () => {
+    const box = sandbox();
+    const d = decisionOf(runHook(payload(MERGE, box.dir), deadlineEnv(box, 1, { ledger: 'none' }), box.dir));
+    assert.ok(d, 'never silent');
+    assert.equal(d.decision, 'ask');
+    assert.match(d.lines[0], /^merge preflight could not check Stage A: preflight could not finish in time \(0\.001 s deadline, at gh pr view\)\./);
+    assert.equal(d.lines.at(-1), ACK_LINE);
+  });
+
+  it('14. the deadline is 30 s, only lowered by the env, half of the hook timeout or less; each bound is what is left', () => {
+    const { deadlineMs, startBudget, boundFor, DEFAULT_DEADLINE_MS } = require('./merge-preflight.js');
+    assert.equal(DEFAULT_DEADLINE_MS, 30000);
+    assert.equal(deadlineMs({}), 30000);
+    assert.equal(deadlineMs({ AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS: '1500' }), 1500);
+    for (const junk of ['0', '-5', 'abc', '1e3', '', '90000']) {
+      assert.equal(deadlineMs({ AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS: junk }), 30000, `${junk}: the env only lowers it`);
+    }
+
+    // pre-bash's registration: its own `timeout` (seconds), else Claude Code's 60 s default for a command hook.
+    const hooks = JSON.parse(fs.readFileSync(path.join(__dirname, 'hooks.json'), 'utf8')).hooks;
+    const preBash = (hooks.PreToolUse || []).flatMap((m) => m.hooks || []).find((h) => /pre-bash\.js/.test(h.command));
+    assert.ok(preBash, 'pre-bash is registered for PreToolUse');
+    const hookTimeoutMs = (preBash.timeout || 60) * 1000;
+    assert.ok(DEFAULT_DEADLINE_MS * 2 <= hookTimeoutMs, `deadline ${DEFAULT_DEADLINE_MS} ms is well under the ${hookTimeoutMs} ms hook timeout`);
+
+    const t = { now: 1000 };
+    const fresh = startBudget({}, () => t.now);
+    assert.deepEqual(boundFor(fresh, {}, 1), { bound: 8000, clamped: false }, 'a fresh 30 s budget keeps the 8 s per-call bound');
+    assert.deepEqual(boundFor(fresh, {}, 2), { bound: 8000, clamped: false }, '15 s for a two-spawn ledger call is still above 8 s');
+    const tight = startBudget({ AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS: '5000' }, () => t.now);
+    assert.deepEqual(boundFor(tight, {}, 1), { bound: 5000, clamped: true });
+    t.now = 3000;
+    assert.deepEqual(boundFor(tight, {}, 1), { bound: 3000, clamped: true }, 'what is left');
+    assert.deepEqual(boundFor(tight, {}, 2), { bound: 1500, clamped: true }, 'halved: handshake and verb may both spawn');
+    t.now = 6000;
+    assert.deepEqual(boundFor(tight, {}, 1), { bound: 0, clamped: true }, 'nothing starts after the deadline');
   });
 });
 
