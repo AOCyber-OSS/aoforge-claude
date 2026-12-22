@@ -169,7 +169,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 TRDs:
 - [x] 84-01-review-cli-skeleton-TRD.md — `review plan|run|judge|report` router, help, flag-spec and PROBES (FND-01)
 - [ ] 84-02-pack-contract-2-TRD.md — pack contract 2 (`impact`, `standup`, `ui.targets|replay|explore`) with old/new core compatibility tests (FND-04)
-- [ ] 84-03-result-schemas-and-status-rank-TRD.md — impact and standup result schemas, finding evidence/fingerprint, skipped and missing never rank as pass (FND-05)
+- [x] 84-03-result-schemas-and-status-rank-TRD.md — impact and standup result schemas, finding evidence/fingerprint, skipped and missing never rank as pass (FND-05)
 - [ ] 84-04-review-config-TRD.md — validated `review.*` config, endpoints and keys refused, W070 (FND-08)
 - [ ] 84-05-vendored-tree-sitter-TRD.md — web-tree-sitter 0.27.1 and official grammar WASMs vendored with VENDOR.json, loader (FND-06)
 - [ ] 84-06-self-built-grammar-and-neutral-paths-TRD.md — self-built Dart grammar WASM; stack-neutrality checks core file paths (FND-06)

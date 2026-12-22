@@ -2140,6 +2140,26 @@
       "objective": "84",
       "summary": "The released contract-1 core is a verbatim function over a byte copy of the 3.1.1 schema, and test 9 compares that copy with the tag, so the old-core side of the matrix measures what 3.1.1 really does",
       "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "STATUS_RANK is error 4 > missing 3 > skipped 2 > fail 1 > pass 0",
+      "rationale": "skipped sits with missing (both mean not checked) and above fail, so a check that could not run outranks a finding"
+    },
+    {
+      "objective": "84",
+      "summary": "mergeStatus counts a status with no own STATUS_RANK entry as error (it used to read as pass); the own-property test also refuses inherited names such as toString",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "verify-result's top-level status enum is unchanged (contract 1)",
+      "rationale": "skipped is a step status there and a review-target status in the impact and standup schemas"
+    },
+    {
+      "objective": "84",
+      "summary": "A dependent's via label is a lowercase token pattern, not a closed enum, because engines differ; name-match is the reserved label for recall-only matches",
+      "rationale": null
     }
   ],
   "blockers": [

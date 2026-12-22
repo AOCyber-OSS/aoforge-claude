@@ -31428,6 +31428,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: An unsupported contract returns that one issue before the schema runs — the schema is this core's, and its complaints about keys a newer contract introduced would be noise
 - [Objective 84]: A contract-1 pack declaring a contract-2 key is refused by a rule in validateManifest (CONTRACT_2_KEYS), not by two schemas — the schema accepts the keys for contract 2 and the contract check gates them
 - [Objective 84]: The released contract-1 core is a verbatim function over a byte copy of the 3.1.1 schema, and test 9 compares that copy with the tag, so the old-core side of the matrix measures what 3.1.1 really does
+- [Objective 84]: STATUS_RANK is error 4 > missing 3 > skipped 2 > fail 1 > pass 0 — skipped sits with missing (both mean not checked) and above fail, so a check that could not run outranks a finding
+- [Objective 84]: mergeStatus counts a status with no own STATUS_RANK entry as error (it used to read as pass); the own-property test also refuses inherited names such as toString
+- [Objective 84]: verify-result's top-level status enum is unchanged (contract 1) — skipped is a step status there and a review-target status in the impact and standup schemas
+- [Objective 84]: A dependent's via label is a lowercase token pattern, not a closed enum, because engines differ; name-match is the reserved label for recall-only matches
 
 ## Performance Metrics
 
@@ -31697,3 +31701,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
 | Objective 84 P01 | 32min | 2 tasks | 6 files |
 | Objective 84 P02 | 22min | 2 tasks | 7 files |
+| Objective 84 P03 | 21min | 2 tasks | 7 files |
