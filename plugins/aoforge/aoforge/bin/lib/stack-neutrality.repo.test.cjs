@@ -112,6 +112,16 @@ test('no core file names a pack-owned stack outside ALLOW', () => {
   assert.deepEqual(offenders, [], 'move stack-specific content to a stack pack (plugins/aoforge-stack-*), or add a data-only ALLOW entry with a reason');
 });
 
+test('no core file path names a pack-owned stack outside ALLOW', () => {
+  assert.deepEqual(pathOffenders(files), [], 'rename the file (vendored data is content-addressed), or add a data-only ALLOW entry with a reason');
+});
+
+test('the path rule flags a path that names a stack and passes a content-addressed one', () => {
+  assert.deepEqual(pathOffenders(['aoforge/bin/vendor/tree-sitter/grammars/dart.wasm']), ['aoforge/bin/vendor/tree-sitter/grammars/dart.wasm']);
+  assert.deepEqual(pathOffenders(['aoforge/bin/vendor/tree-sitter/grammars/0123456789abcdef.wasm']), []);
+  assert.deepEqual(pathOffenders(['aoforge/references/design-stack-flutter.md']), [], 'an ALLOW entry is not an offender');
+});
+
 test('PATTERN matches a browser tool call from any MCP server, and not prose or project-MCP grants', () => {
   assert.ok(PATTERN.test('browser_navigate(url="http://localhost:{port}/")'), 'a browser call in a body line');
   assert.ok(PATTERN.test('tools: Read, mcp__chrome__browser_click'), 'a non-Playwright browser grant');
