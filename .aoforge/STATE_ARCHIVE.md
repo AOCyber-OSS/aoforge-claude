@@ -31421,6 +31421,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 82]: 82-10: integrate/3.1.0 re-validated PASS at VALIDATED_SHA 7da7485f (supersedes 9a4b0997); eden-ui-web 1.0.2 for 82-11's changes; objective 82's Requirements line is 'none mapped' so MEF-06 stays objective 76's and Partial; P1/P4 todos completed as evaluated and reverted by rule, P2/P3/P5 as applied; debugger start tier and P1 revisit are pending todos
 - [Objective ?]: main ruleset restored 2026-10-21 (user-approved): id 25541130 'aoforge: default branch' on AOCyberAI/aoforge-claude, replacing 24829006 lost in the org migration; ruleset-check compare matches .github/rulesets/main.json
 - [Objective 79]: OSS mirror re-fetches tag objects; repair_tags is its one forced push (2026-10-21) — A tag-triggered oss-mirror run pushed checkout's lightweight v3.1.0 to AOCyber-OSS/aoforge-claude and every later run failed on it. Template fixed in the migration repo (quick 7, da0e790e), rendered here as PR #139 (872252f7); repair run 39638256663 replaced the mirror's tag with the annotated 648fea48. The other nine mirrored repos still need the new render.
+- [Objective 84]: STATUS_RANK is error 4 > missing 3 > skipped 2 > fail 1 > pass 0 — skipped sits with missing (both mean not checked) and above fail, so a check that could not run outranks a finding
+- [Objective 84]: mergeStatus counts a status with no own STATUS_RANK entry as error (it used to read as pass); the own-property test also refuses inherited names such as toString
+- [Objective 84]: verify-result's top-level status enum is unchanged (contract 1) — skipped is a step status there and a review-target status in the impact and standup schemas
+- [Objective 84]: A dependent's via label is a lowercase token pattern, not a closed enum, because engines differ; name-match is the reserved label for recall-only matches
 
 ## Performance Metrics
 
@@ -31688,3 +31692,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P08 | 43min | 3 tasks | 11 files |
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
+| Objective 84 P03 | 21min | 2 tasks | 7 files |

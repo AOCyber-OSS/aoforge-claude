@@ -13,7 +13,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 - [ ] **FND-02**: A repo test fails if any module under `lib/review/` requires hooks, skills, `compat.runtimeHome` or builds a `~/.claude/aoforge` path; only the CLI framework, `gh-client`, the stack layer, `json-schema-lite`, Node built-ins and an explicit allowlist of pure planning readers are permitted.
 - [ ] **FND-03**: The review path runs with an empty `HOME` and no Claude Code installed: packs load from a checkout via `AOFORGE_STACKS_DIR` plus each pack's `sync-pack.cjs`, proven by a test.
 - [ ] **FND-04**: The pack contract is version 2 (`CONTRACT_VERSIONS=[1,2]`); `stack-pack.schema.json` accepts `impact`, `standup` and `ui.targets|replay|explore`; a contract-1 core refuses a contract-2 pack with a clear message, and contract-1 packs keep loading on the new core (old/new compat tests).
-- [ ] **FND-05**: Result schemas exist for `impact` and `standup`; findings may carry `evidence` and `fingerprint`; `skipped` and `missing` are modelled so they can never rank as pass.
+- [x] **FND-05**: Result schemas exist for `impact` and `standup`; findings may carry `evidence` and `fingerprint`; `skipped` and `missing` are modelled so they can never rank as pass.
 - [ ] **FND-06**: web-tree-sitter 0.27.1 and official grammar WASMs (plus a self-built Dart WASM) are vendored under `bin/vendor/` with provenance and sha256 in `VENDOR.json`; a repo test recomputes the hashes; no npm dependency is added; filenames pass `stack-neutrality`.
 - [ ] **FND-07**: CLAUDE.md stays under the `context-budget` cap after the `review` family is documented (detail lives in `docs/AOF-TOOLS-REFERENCE.md`).
 - [ ] **FND-08**: `review.*` keys in `.aoforge/config.json` (enabled, required, ignore globs, finding cap, model roles, targets, escalation) are validated; endpoints and keys come only from runner env or Actions secrets.
@@ -127,7 +127,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | FND-02 | Objective 84 | Pending |
 | FND-03 | Objective 84 | Pending |
 | FND-04 | Objective 84 | Pending |
-| FND-05 | Objective 84 | Pending |
+| FND-05 | Objective 84 | Complete |
 | FND-06 | Objective 84 | Pending |
 | FND-07 | Objective 84 | Pending |
 | FND-08 | Objective 84 | Pending |
