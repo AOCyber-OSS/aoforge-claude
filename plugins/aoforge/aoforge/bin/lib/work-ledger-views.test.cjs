@@ -141,6 +141,92 @@ describe('work-ledger views: aof-tools tui Ledger panel (spawned)', () => {
   });
 });
 
+/** Seeds a fresh peer and org awareness cache for `fake.root` (fetched in the far future: never stale, so no gh). */
+function seedAwareness(fake) {
+  const store = require('./awareness-store.cjs');
+  const dir = path.join(fake.root, 'awareness');
+  const fresh = '2999-01-01T00:00:00.000Z';
+  const file = store.cacheFile(fake.root, { env: { AOFORGE_AWARENESS_DIR: dir } });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({
+    project: fs.realpathSync(fake.root), updated: fresh,
+    peer: { branches: [], warnings: [], current_branch: null, fetched_at: fresh },
+    org: { items: [], fetched_at: fresh, project_id: null, warnings: ['org warning stays last'] },
+  }));
+  return { AOFORGE_AWARENESS_DIR: dir };
+}
+
+const awareness = (fake, env, extra = []) => tools(fake, ['awareness', 'show', '--no-fetch', ...extra], env);
+
+describe('work-ledger views: aof-tools awareness show Work ledger section (spawned)', () => {
+  it('3. a Work ledger section lists the items and claims as bullets; --raw carries work_ledger', () => {
+    const fake = install({ list: mineList() });
+    const env = fake.env({ AOFORGE_SESSION_ID: A5, ...seedAwareness(fake) });
+    const r = awareness(fake, env);
+    assert.equal(r.status, 0, r.stderr);
+    const md = r.stdout;
+    assert.ok(md.includes('## Work ledger'), md);
+    assert.ok(md.includes('- LG-212 [task in-ci] AOCyberAI/aodex — aodex#1626 paused UI (a5)'), md);
+    assert.ok(md.includes('- LG-198 [task in-ci] AOCyberAI/aodex — eden-biz rc.146 migration (a5, stale)'), md);
+    assert.ok(md.includes(`- ${MIGRATION} (a5) lease until`), md);
+    assert.ok(md.indexOf('## Org progress') < md.indexOf('## Work ledger'), 'after the org section');
+    assert.ok(md.indexOf('## Work ledger') < md.indexOf('## Warnings'), 'before Warnings');
+
+    const raw = awareness(fake, env, ['--raw']);
+    assert.equal(raw.status, 0, raw.stderr);
+    const json = JSON.parse(raw.stdout);
+    assert.equal(json.work_ledger.available, true);
+    assert.deepEqual(json.work_ledger.items.map((it) => it.id), ['LG-212', 'LG-198']);
+    assert.equal(json.work_ledger.claims[0].key, MIGRATION);
+
+    const before = fake.readCalls().length;
+    for (const only of ['--peer-only', '--org-only']) {
+      const o = awareness(fake, env, [only]);
+      assert.equal(o.status, 0, o.stderr);
+      assert.ok(!o.stdout.includes('Work ledger'), `${only}: no section`);
+    }
+    assert.equal(fake.readCalls().length, before, '--peer-only and --org-only never ask the ledger');
+  });
+
+  it('4. a machine that never set up the ledger has no section and runs nothing', () => {
+    const fake = install({ list: mineList() });
+    const r = awareness(fake, fake.envWithoutBinary({ AOFORGE_SESSION_ID: A5, ...seedAwareness(fake) }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes('Work ledger'), r.stdout);
+    assert.ok(r.stdout.includes('## Peer activity'), r.stdout);
+    assert.deepEqual(fake.readCalls(), []);
+    const raw = JSON.parse(awareness(fake, fake.envWithoutBinary({ AOFORGE_SESSION_ID: A5, ...seedAwareness(fake) }), ['--raw']).stdout);
+    assert.ok(!('work_ledger' in raw), '--raw has no work_ledger key either');
+  });
+
+  it('5. configured with no binary, offline or not signed in: the section says why, never an empty list', () => {
+    const missing = install({});
+    makeStateDir(missing);
+    const r1 = awareness(missing, missing.envWithoutBinary({ AOFORGE_SESSION_ID: A5, ...seedAwareness(missing) }));
+    assert.equal(r1.status, 0, r1.stderr);
+    assert.ok(r1.stdout.includes('## Work ledger\n\nwork ledger unavailable: aoforge-ledger not found'), r1.stdout);
+
+    const signedOut = install({ list: fx.failure('no ledger token: run `aoforge-ledger login`') });
+    const r2 = awareness(signedOut, signedOut.env({ AOFORGE_SESSION_ID: A5, ...seedAwareness(signedOut) }));
+    assert.ok(r2.stdout.includes('work ledger unavailable: not signed in'), r2.stdout);
+
+    const offline = install({ list: fx.offline() });
+    const r3 = awareness(offline, offline.env({ AOFORGE_SESSION_ID: A5, ...seedAwareness(offline) }));
+    assert.ok(r3.stdout.includes('work ledger unavailable: offline'), r3.stdout);
+    for (const r of [r1, r2, r3]) assert.ok(!r.stdout.includes('no claims'), 'an outage is not "no claims"');
+  });
+
+  it('6. awareness asks as this session only; another session asks as itself', () => {
+    const fake = install({ list: fx.okList([]) });
+    const r = awareness(fake, fake.env({ AOFORGE_SESSION_ID: B7, ...seedAwareness(fake) }));
+    assert.equal(r.status, 0, r.stderr);
+    const calls = fake.readCalls().filter((c) => c.argv[0] === 'list');
+    assert.deepEqual(calls.map((c) => c.argv), [['list', '--mine', '--json']]);
+    assert.equal(calls[0].env.AOFORGE_SESSION_NAME, 'b7');
+    assert.ok(r.stdout.includes('## Work ledger\n\nno claims'), r.stdout);
+  });
+});
+
 describe('work-ledger views: tui.render (pure)', () => {
   const tui = require('./tui.cjs');
   const a5 = fx.session('a5');
@@ -189,5 +275,27 @@ describe('work-ledger views: tui.render (pure)', () => {
     const unavailable = tui.render({ opts: { cols: 80 }, ledger: { configured: true, available: false, session: 'a5', reason: 'offline' } });
     assert.ok(unavailable.includes('work ledger unavailable: offline'), unavailable);
     assert.ok(!unavailable.includes('no claims'));
+  });
+});
+
+describe('work-ledger views: awareness renderMarkdown (pure)', () => {
+  const { renderMarkdown } = require('./awareness-cli.cjs');
+  const peer = { branches: [], warnings: [] };
+  const org = { items: [], warnings: [] };
+
+  it('9. an unavailable snapshot is the reason under the heading; no work_ledger key renders as before', () => {
+    const md = renderMarkdown({ peer, org, work_ledger: { configured: true, available: false, session: 'a5', reason: 'offline' } });
+    assert.ok(md.includes('## Work ledger\n\nwork ledger unavailable: offline\n'), md);
+    assert.ok(!md.includes('no claims'));
+
+    const before = renderMarkdown({ peer, org });
+    assert.ok(!before.includes('Work ledger'));
+    assert.equal(renderMarkdown({ peer, org, work_ledger: { configured: false } }), before, 'not configured: no section');
+
+    const twelve = Array.from({ length: 12 }, (_, i) => fx.item({ id: `LG-${500 + i}`, owner: fx.session('a5') }));
+    const capped = renderMarkdown({ peer, org, work_ledger: { configured: true, available: true, session: 'a5', items: twelve, claims: [] } });
+    const bullets = capped.split('\n').filter((l) => l.startsWith('- LG-5') || l.startsWith('- … +'));
+    assert.equal(bullets.length, 8, 'at most 8 lines, the last saying how many more');
+    assert.equal(bullets.at(-1), '- … +5 more: aof-tools ledger list --mine');
   });
 });
