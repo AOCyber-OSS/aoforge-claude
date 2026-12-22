@@ -31447,6 +31447,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: createRequire() is a dynamic violation beside require(<non-literal>) and import() — it is the other way to load a module by a path the guard cannot resolve
 - [Objective 84]: A home-builder name is reported once, by the anywhere-scan (a .name member or a destructuring pattern), never twice through the name check
 - [Objective 84]: The guard lexes JavaScript with a 150-line state machine (strings, templates with nested ${ }, regex versus division, comments) instead of stripping comments with a regex, so a URL or a quote inside a regex cannot hide the next violation
+- [Objective 84]: mirrorCheckoutPacks runs each pack's own hooks/sync-pack.cjs (the path the workflow will use), not core's pack-mirror.cjs in place of it.
+- [Objective 84]: A pack is `mirrored` only when its manifest is at <stacksDir>/<name>/ AND the script wrote no 'stack pack mirror skipped' line — pack-mirror fails open (exit 0), so an old copy at the destination must not count as success.
+- [Objective 84]: A plugin dir with a manifest but no hooks/sync-pack.cjs is reported as an error entry, not silently dropped (checkoutPackRoots still lists only dirs with both files).
+- [Objective 84]: The result env carries AOFORGE_CORE_LIB (default — this checkout's bin/lib) because a mirrored pack's lib/core.cjs finds core nowhere else under an empty HOME; a control test proves it.
 
 ## Performance Metrics
 
@@ -31720,3 +31724,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P04 | 30min | 2 tasks | 7 files |
 | Objective 84 P05 | 24min | 3 tasks | 13 files |
 | Objective 84 P07 | 19min | 2 tasks | 1 files |
+| Objective 84 P08 | 16min | 2 tasks | 3 files |
