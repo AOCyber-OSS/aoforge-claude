@@ -29,6 +29,6 @@ completed: 2026-12-22
 # Objective 83 TRD 08: merge and tag hooks Summary
 
 ## Progress
-- [x] Task 1: Merge trigger (rows 1-10) — (this commit)
-- [ ] Task 2: Tag trigger and its config default (rows 11-18) — next step: write rows 11-18 in work-ledger-hook.test.js (repo E tags, gh shim mergeCommit answers), RED, then parseTagPush, globToRegExp and tagTrigger in work-ledger-hook.js
+- [x] Task 1: Merge trigger (rows 1-10) — 10e708f7
+- [x] Task 2: Tag trigger and its config default (rows 11-18) — (this commit)
 - [ ] Task 3: Registration, harness entries and the CLAUDE.md line (row 19)

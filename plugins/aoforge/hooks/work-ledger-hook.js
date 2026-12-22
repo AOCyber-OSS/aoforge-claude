@@ -10,6 +10,13 @@
  *     merge preflight's parser), `list --mine --link <PR URL>`, then `update <LG-n> --state merged` for each listed item
  *     not merged yet, at most 3. `--auto` only queues the merge, and a merge followed by `;`, `||`, `|` or `&` has an
  *     outcome the hook cannot know: neither is recorded.
+ *   PostToolUse(Bash), tag trigger: after a successful `git push` of release tags (`work_ledger.release_tag_patterns` in
+ *     the pushed repo's `.aoforge/config.json`, default `v*` and `ios-v*`; at most 3 tags), per tag `list --mine --repo
+ *     <R>`; for each item on main and not yet in prod (merged, staging, verified) with a `pr` link, at most 3, its merge
+ *     commit (`gh pr view <url> --json mergeCommit`, 5 s) and whether the tag contains it (`git merge-base
+ *     --is-ancestor`, 2 s); then `update <LG-n> --link https://github.com/<R>/releases/tag/<T>`. A tag is a link, never a
+ *     state: where the work runs (staging, verified, prod) is the session's own `update`. Branch pushes, deletions and
+ *     dry runs say nothing.
  *
  * NEVER BLOCKS: exit 0 on every path and no decision key. Its output is one additionalContext, lines `work ledger: ...`:
  * a move, a refusal (core's reason and the owner, then `aof-tools ledger show`), or an outage with the exact command to
@@ -18,7 +25,7 @@
  * are touched (`--mine` and the payload's session id); a refusal is reported, never retried; nothing is ever claimed.
  *
  * Cost: a payload with neither `merge` nor `push` returns before JSON.parse, and a command with no `gh … pr … merge`
- * returns before any require. Each ledger call is bounded (10 s, or AOFORGE_WORK_LEDGER_TIMEOUT_MS) and the whole run
+ * and no `git … push` returns before any require. Each ledger call is bounded (10 s, or AOFORGE_WORK_LEDGER_TIMEOUT_MS) and the whole run
  * by a 35 s deadline, under the 45 s hooks.json gives it: past the deadline an action is a line with its command to run
  * later, never a silent drop.
  *
@@ -32,10 +39,20 @@ const LIB = path.join(__dirname, '..', 'aoforge', 'bin', 'lib');
 
 /** Keep equal to merge-command.js MERGE_PRECHECK (the test checks it); copied so nothing is required first. */
 const MERGE_PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
+/** `git` and `push` on one line, where a backslash-newline continues the line. */
+const PUSH_PRECHECK = /\bgit\b(?:[^\n]|\\\r?\n)*\bpush\b/;
 
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEADLINE_MS = 35000;
+const GH_TIMEOUT_MS = 5000;
+const GIT_TIMEOUT_MS = 2000;
 const MAX_MERGE_UPDATES = 3;
+const MAX_TAGS = 3;
+const MAX_TAG_CANDIDATES = 3;
+const DEFAULT_TAG_PATTERNS = Object.freeze(['v*', 'ios-v*']);
+/** Ledger states between a merge to main and prod (core's task and batch lifecycles). */
+const ON_MAIN = new Set(['merged', 'staging', 'verified']);
+const LATE = `the hook's ${DEADLINE_MS / 1000} s limit was reached`;
 
 function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
@@ -126,7 +143,7 @@ function refusalLine(r, verb, subject) {
  */
 function succeeded(ctx, r, { what, cmd, verb, subject }) {
   if (r === null) {
-    if (ctx.late) ctx.lines.push(`could not record ${what} (the hook's ${DEADLINE_MS / 1000} s limit was reached): run ${cmd} later`);
+    if (ctx.late) ctx.lines.push(`could not record ${what} (${LATE}): run ${cmd} later`);
     return false;
   }
   if (r.code === 0 && r.json && typeof r.json === 'object') return true;
@@ -190,6 +207,243 @@ function mergeTrigger(ctx, command, cwd) {
   }
 }
 
+// ─── Tag push parser ─────────────────────────────────────────────────────────
+
+/** `ios-v*` → /^ios-v.*$/: `*` is any run and `?` one character; everything else is literal; anchored at both ends. */
+function globToRegExp(glob) {
+  const body = [...String(glob)].map((c) => {
+    if (c === '*') return '.*';
+    if (c === '?') return '.';
+    return c.replace(/[.+^${}()|[\]\\/-]/g, '\\$&');
+  }).join('');
+  return new RegExp(`^${body}$`);
+}
+
+/** `git -C <dir> <args>`, bounded (2 s); the spawnSync result, or null when it could not run. */
+function gitIn(dir, args, env, timeoutMs = GIT_TIMEOUT_MS) {
+  try {
+    const { spawnSync } = require('child_process');
+    return spawnSync('git', ['-C', dir, ...args], { env, encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch {
+    return null;
+  }
+}
+
+const gitOk = (r) => Boolean(r && !r.error && r.status === 0);
+
+/** The release tag patterns of the repo `dir` is in: its `work_ledger.release_tag_patterns`, else v* and ios-v*. */
+function releasePatterns(dir, env) {
+  try {
+    const top = gitIn(dir, ['rev-parse', '--show-toplevel'], env);
+    const root = gitOk(top) ? top.stdout.trim() : dir;
+    const { planningRoot } = require(path.join(LIB, 'compat.cjs'));
+    const cfg = JSON.parse(fs.readFileSync(path.join(planningRoot(root), 'config.json'), 'utf8'));
+    const p = cfg && cfg.work_ledger && cfg.work_ledger.release_tag_patterns;
+    if (Array.isArray(p) && p.length && p.every((x) => typeof x === 'string' && x)) return p;
+  } catch {
+    // no config, or no key: the default
+  }
+  return [...DEFAULT_TAG_PATTERNS];
+}
+
+const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const PREFIX_COMMANDS = new Set(['env', 'command', 'exec', 'time', 'nohup']);
+/** git's global options that take the next word as their value. */
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env']);
+/** `git push` options that take a value (the next word unless written `--opt=value`). */
+const PUSH_VALUE_OPTIONS = new Set(['--repo', '-o', '--push-option', '--receive-pack', '--exec']);
+
+/**
+ * The release tags a `git push` in `command` pushes, read without running anything but local git reads:
+ *   {repo, dir, tags}       `repo` from the remote (the first positional, default origin; a URL is read as it is),
+ *                           `dir` where it runs (`cwd`, moved by `cd` and `git -C`), at most 3 tags
+ *   {skip, quiet: true}     nothing to record: not a push, a deletion, a dry run, no release tag (a branch, `:ref`)
+ *   {skip}                  release tags whose push cannot be read: an outcome after `;`, `||`, `|` or `&`, no GitHub
+ *                           remote, a checkout that is not literal
+ * A refspec's destination decides: `refs/tags/T` (also as `src:refs/tags/T`, a leading `+` stripped) is the tag T; a
+ * bare name is a tag only when it matches a pattern and `refs/tags/<name>` exists locally (a branch named `v2-work` is
+ * not one); `--tags` and `--follow-tags` push the tags on HEAD. Only names matching the patterns count.
+ * opts: `cwd`, `env`, `patterns` (default: the pushed repo's, see releasePatterns).
+ */
+function parseTagPush(command, opts = {}) {
+  const env = opts.env || process.env;
+  const quiet = (why) => ({ skip: why, quiet: true });
+  const sw = require(path.join(LIB, 'shell-words.cjs'));
+  const { separatorAfter, parseRemoteUrl } = require(path.join(__dirname, 'lib', 'merge-command.js'));
+  const parsed = sw.parseCommand(String(command == null ? '' : command));
+  if (!parsed.ok) return quiet('the command could not be parsed');
+
+  let cwd = opts.cwd || process.cwd();
+  for (const seg of parsed.segments) {
+    let i = 0;
+    const words = seg.words;
+    while (i < words.length && (ASSIGNMENT_RE.test(words[i].masked) || PREFIX_COMMANDS.has(words[i].masked))) i++;
+    if (i >= words.length) continue;
+    const first = sw.unquoteWord(words[i].raw);
+    if (first === 'cd') {
+      cwd = cwd === null ? null : sw.resolvePathWord(words[i + 1] ? words[i + 1].raw : '~', cwd);
+      continue;
+    }
+    if (first !== 'git' && !first.endsWith('/git')) continue;
+
+    let dir = cwd;
+    let j = i + 1;
+    while (j < words.length) {
+      const w = sw.unquoteWord(words[j].raw);
+      if (w === '-C') {
+        dir = dir === null || !words[j + 1] ? null : sw.resolvePathWord(words[j + 1].raw, dir);
+        j += 2;
+        continue;
+      }
+      if (GIT_VALUE_OPTIONS.has(w)) { j += 2; continue; }
+      if (w.startsWith('-')) { j++; continue; }
+      break;
+    }
+    if (j >= words.length || sw.unquoteWord(words[j].raw) !== 'push') continue;
+    return readPush(words.slice(j + 1), seg, parsed.text, dir, { env, patterns: opts.patterns, sw, separatorAfter, parseRemoteUrl, quiet });
+  }
+  return quiet('no git push in the command');
+}
+
+/** One `git push` segment's result (see parseTagPush). */
+function readPush(args, seg, text, dir, o) {
+  const { env, sw, quiet } = o;
+  let deletion = false;
+  let dryRun = false;
+  let headTags = false;
+  const positional = [];
+  for (let k = 0; k < args.length; k++) {
+    const raw = args[k].raw;
+    const w = sw.unquoteWord(raw);
+    const eq = w.startsWith('--') ? w.indexOf('=') : -1;
+    const name = eq === -1 ? w : w.slice(0, eq);
+    if (PUSH_VALUE_OPTIONS.has(name)) { if (eq === -1) k++; continue; }
+    if (name === '--delete') { deletion = true; continue; }
+    if (name === '--dry-run') { dryRun = true; continue; }
+    if (name === '--tags' || name === '--follow-tags') { headTags = true; continue; }
+    if (w.startsWith('--')) continue;
+    if (/^-[A-Za-z]+$/.test(w)) {
+      if (w.includes('d')) deletion = true;
+      if (w.includes('n')) dryRun = true;
+      continue;
+    }
+    if (/[$`]/.test(raw)) { positional.push(null); continue; }
+    positional.push(w);
+  }
+  if (deletion) return quiet('a deletion pushes no tag');
+  if (dryRun) return quiet('a dry run pushes nothing');
+  if (dir === null) return { skip: 'the checkout it runs in is not literal (a cd or -C through a variable)' };
+
+  const patterns = (o.patterns || releasePatterns(dir, env)).map(globToRegExp);
+  const isRelease = (t) => patterns.some((re) => re.test(t));
+  const tags = [];
+  const add = (t) => { if (t && isRelease(t) && !tags.includes(t)) tags.push(t); };
+  for (const spec of positional.slice(1)) {
+    if (spec === null) continue;
+    const s = spec.replace(/^\+/, '');
+    if (s.startsWith(':')) continue;
+    const colon = s.indexOf(':');
+    const dst = colon === -1 ? s : s.slice(colon + 1);
+    if (dst.startsWith('refs/tags/')) { add(dst.slice('refs/tags/'.length)); continue; }
+    if (!dst || dst === 'HEAD' || dst.startsWith('refs/')) continue;
+    if (isRelease(dst) && gitOk(gitIn(dir, ['show-ref', '--verify', '--quiet', `refs/tags/${dst}`], env))) add(dst);
+  }
+  if (headTags) {
+    const r = gitIn(dir, ['tag', '--points-at', 'HEAD'], env);
+    if (gitOk(r)) for (const t of r.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) add(t);
+  }
+  if (!tags.length) return quiet('no release tag in the push');
+
+  const after = o.separatorAfter(text, seg.end);
+  if (after !== '&&' && after !== 'end') return { skip: `push outcome ambiguous (\`${after}\` after git push): nothing recorded` };
+  const remote = positional[0] === undefined ? 'origin' : positional[0];
+  if (remote === null) return { skip: 'the remote is not literal' };
+  let repo = /[:/]/.test(remote) ? o.parseRemoteUrl(remote) : null;
+  if (!repo && !/[:/]/.test(remote)) {
+    const r = gitIn(dir, ['remote', 'get-url', remote], env);
+    repo = gitOk(r) ? o.parseRemoteUrl(r.stdout) : null;
+  }
+  if (!repo) return { skip: `no GitHub remote ${remote} in ${dir}` };
+  return { repo, dir, tags: tags.slice(0, MAX_TAGS) };
+}
+
+// ─── Tag trigger ─────────────────────────────────────────────────────────────
+
+/** A bounded child (gh or git) inside the deadline: the spawnSync result, or null once the deadline has passed. */
+function boundedSpawn(ctx, bin, args, boundMs) {
+  const left = ctx.left();
+  if (left < 1) { ctx.late = true; return null; }
+  const { spawnSync } = require('child_process');
+  return spawnSync(bin, args, { env: ctx.env, encoding: 'utf8', timeout: Math.min(boundMs, left), stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+const firstLine = (s) => clean(String(s || '').split('\n').find((l) => l.trim()) || '');
+
+/** The PR's merge commit: `{sha}` or `{why}` (gh missing, failing, slow or silent). */
+function mergeCommitOf(ctx, url) {
+  const r = boundedSpawn(ctx, 'gh', ['pr', 'view', url, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], GH_TIMEOUT_MS);
+  if (!r) return { why: LATE };
+  if (r.error) {
+    if (r.error.code === 'ENOENT') return { why: 'gh is not installed or not on PATH' };
+    if (r.error.code === 'ETIMEDOUT') return { why: `gh pr view timed out after ${GH_TIMEOUT_MS / 1000} s` };
+    return { why: `gh pr view could not run: ${clean(r.error.message || r.error.code)}` };
+  }
+  if (r.status !== 0) {
+    const said = firstLine(r.stderr);
+    return { why: `gh pr view failed (exit ${r.status})${said ? `: ${said}` : ''}` };
+  }
+  const sha = String(r.stdout || '').trim();
+  return /^[0-9a-f]{40}$/i.test(sha) ? { sha } : { why: `gh pr view gave no merge commit for ${url}` };
+}
+
+/** Whether tag `tag` contains commit `sha`: `{yes}`, or `{why}` when git cannot tell (the commit not fetched, slow). */
+function tagContains(ctx, dir, sha, tag) {
+  const r = boundedSpawn(ctx, 'git', ['-C', dir, 'merge-base', '--is-ancestor', sha, `refs/tags/${tag}`], GIT_TIMEOUT_MS);
+  if (!r) return { why: LATE };
+  if (!r.error && r.status === 0) return { yes: true };
+  if (!r.error && r.status === 1) return { yes: false };
+  const said = firstLine(r.stderr) || (r.error && clean(r.error.code));
+  return { why: `git merge-base could not compare ${sha.slice(0, 12)} with ${tag}${said ? `: ${said}` : ''}` };
+}
+
+const linksOf = (it) => (Array.isArray(it.links) ? it.links.filter((l) => l && typeof l.url === 'string') : []);
+
+/** After a successful push of release tags: each tag is linked to this session's on-main items it contains. */
+function tagTrigger(ctx, command, cwd) {
+  const t = parseTagPush(command, { cwd, env: ctx.env });
+  if (t.skip) {
+    if (!t.quiet) ctx.errors.push(`work ledger: tag push not recorded: ${clean(t.skip)}`);
+    return;
+  }
+  for (const tag of t.tags) {
+    if (ctx.stopped) return;
+    const url = `https://github.com/${t.repo}/releases/tag/${tag}`;
+    const ls = ledger(ctx, 'list', ['--mine', '--repo', t.repo]);
+    if (!succeeded(ctx, ls, { what: `the ${tag} tag`, cmd: `aof-tools ledger list --mine --repo ${t.repo}`, verb: 'list' })) continue;
+    const candidates = (Array.isArray(ls.json.items) ? ls.json.items : [])
+      .filter((it) => it && typeof it.id === 'string' && ON_MAIN.has(it.state))
+      .filter((it) => linksOf(it).some((l) => l.kind === 'pr') && !linksOf(it).some((l) => l.url === url))
+      .slice(0, MAX_TAG_CANDIDATES);
+    for (const it of candidates) {
+      if (ctx.stopped) return;
+      const id = clean(it.id);
+      const pr = linksOf(it).find((l) => l.kind === 'pr').url;
+      const merge = mergeCommitOf(ctx, pr);
+      if (!merge.sha) { ctx.lines.push(`could not tell whether ${id} is in ${tag}: ${merge.why}`); continue; }
+      const contained = tagContains(ctx, t.dir, merge.sha, tag);
+      if (contained.why) { ctx.lines.push(`could not tell whether ${id} is in ${tag}: ${contained.why}`); continue; }
+      if (!contained.yes) continue;
+      const up = ledger(ctx, 'update', [it.id, '--link', url]);
+      if (succeeded(ctx, up, {
+        what: `${id} in ${tag}`, cmd: `aof-tools ledger update ${id} --link ${url}`, verb: 'update', subject: id,
+      })) {
+        ctx.lines.push(`${id} is in ${tag} (tag linked). Record where it runs with aof-tools ledger update ${id} ` +
+          '--state staging|verified|prod; prod needs a verified approval.');
+      }
+    }
+  }
+}
+
 // ─── Entry ───────────────────────────────────────────────────────────────────
 
 function emit(lines) {
@@ -203,14 +457,15 @@ function main() {
   const env = process.env;
   if (env.AOFORGE_SKIP_WORK_LEDGER_HOOKS === '1' || env.AOFORGE_WORK_LEDGER === 'off') return;
   const stdin = readStdin();
-  if (!stdin.includes('merge')) return;
+  if (!stdin.includes('merge') && !stdin.includes('push')) return;
   const payload = parsePayload(stdin);
   if (!payload || payload.hook_event_name !== 'PostToolUse' || payload.tool_name !== 'Bash') return;
   if (payload.tool_response && payload.tool_response.interrupted === true) return;
   const command = payload.tool_input && payload.tool_input.command;
   if (typeof command !== 'string') return;
   const isMerge = MERGE_PRECHECK.test(command);
-  if (!isMerge) return;
+  const isPush = PUSH_PRECHECK.test(command);
+  if (!isMerge && !isPush) return;
 
   const client = require(path.join(LIB, 'work-ledger-client.cjs'));
   if (!client.isConfigured({ env, home: env.HOME })) return;
@@ -222,6 +477,7 @@ function main() {
 
   const ctx = makeContext(client, env, payload.session_id);
   if (isMerge) mergeTrigger(ctx, command, cwd);
+  if (isPush && !ctx.stopped) tagTrigger(ctx, command, cwd);
   emit(ctx.lines);
   if (ctx.errors.length) process.stderr.write(`${ctx.errors.join('\n')}\n`);
 }
@@ -235,4 +491,4 @@ if (require.main === module) {
   process.exitCode = 0;
 }
 
-module.exports = { main, MERGE_PRECHECK, DEADLINE_MS };
+module.exports = { main, parseTagPush, globToRegExp, MERGE_PRECHECK, PUSH_PRECHECK, DEADLINE_MS, DEFAULT_TAG_PATTERNS };

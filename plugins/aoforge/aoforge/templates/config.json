@@ -101,5 +101,8 @@
       "todo-dedupe": "shadow",
       "secret-vs-fixture": "shadow"
     }
+  },
+  "work_ledger": {
+    "release_tag_patterns": ["v*", "ios-v*"]
   }
 }
