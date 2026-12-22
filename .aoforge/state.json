@@ -2125,6 +2125,21 @@
       "objective": "84",
       "summary": "review is mutates",
       "rationale": "true in help.cjs (report will post to GitHub, --out writes files), so the unknown-flag guard runs before any subcommand; legacyLayoutGuard needs no exemption because it only fires for a legacy-only project."
+    },
+    {
+      "objective": "84",
+      "summary": "An unsupported contract returns that one issue before the schema runs",
+      "rationale": "the schema is this core's, and its complaints about keys a newer contract introduced would be noise"
+    },
+    {
+      "objective": "84",
+      "summary": "A contract-1 pack declaring a contract-2 key is refused by a rule in validateManifest (CONTRACT_2_KEYS), not by two schemas",
+      "rationale": "the schema accepts the keys for contract 2 and the contract check gates them"
+    },
+    {
+      "objective": "84",
+      "summary": "The released contract-1 core is a verbatim function over a byte copy of the 3.1.1 schema, and test 9 compares that copy with the tag, so the old-core side of the matrix measures what 3.1.1 really does",
+      "rationale": null
     }
   ],
   "blockers": [

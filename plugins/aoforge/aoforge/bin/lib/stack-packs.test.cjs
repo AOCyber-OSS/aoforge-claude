@@ -663,10 +663,10 @@ describe('soft dependencies: Flutter web selects the web pack (quick 38)', () =>
     assert.equal(d.json.ok, true);
     assert.deepEqual((d.json.warnings || []).map((w) => [w.pack, w.wants, w.platform, w.reason]), [['h', 'w', 'web', 'not_installed']]);
 
-    // `w` mirrored with a contract core does not support: broken, still exit 0.
+    // `w` mirrored with a contract core does not support (core supports 1 and 2): broken, still exit 0.
     d = run(['stack', 'doctor'], {
       cwd: hostProject('platform: [mobile, web]'),
-      stacksDir: hostStacks({ name: 'w', plugin: 'aoforge-stack-w', contract: 2 }),
+      stacksDir: hostStacks({ name: 'w', plugin: 'aoforge-stack-w', contract: 3 }),
     });
     assert.equal(d.status, 0, d.stdout + d.stderr);
     assert.equal(d.json.ok, true);

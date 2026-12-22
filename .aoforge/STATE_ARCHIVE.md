@@ -31425,6 +31425,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: --out is refused when it resolves equal to or inside <cwd>/.aoforge, compared case-insensitively (the default macOS volume is), and review state never goes under .aoforge/.
 - [Objective 84]: SUBCOMMANDS is the single source of the flag table; a parity test fails when FLAG_SPEC.review drifts from it, so the dispatcher guard and the parser cannot disagree.
 - [Objective 84]: review is mutates — true in help.cjs (report will post to GitHub, --out writes files), so the unknown-flag guard runs before any subcommand; legacyLayoutGuard needs no exemption because it only fires for a legacy-only project.
+- [Objective 84]: An unsupported contract returns that one issue before the schema runs — the schema is this core's, and its complaints about keys a newer contract introduced would be noise
+- [Objective 84]: A contract-1 pack declaring a contract-2 key is refused by a rule in validateManifest (CONTRACT_2_KEYS), not by two schemas — the schema accepts the keys for contract 2 and the contract check gates them
+- [Objective 84]: The released contract-1 core is a verbatim function over a byte copy of the 3.1.1 schema, and test 9 compares that copy with the tag, so the old-core side of the matrix measures what 3.1.1 really does
 
 ## Performance Metrics
 
@@ -31693,3 +31696,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
 | Objective 84 P01 | 32min | 2 tasks | 6 files |
+| Objective 84 P02 | 22min | 2 tasks | 7 files |
