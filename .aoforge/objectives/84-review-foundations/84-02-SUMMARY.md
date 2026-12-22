@@ -29,5 +29,5 @@ completed: 2026-12-22
 **In progress.**
 
 ## Progress
-- [x] Task 1: fixture builders, the contract-1 core fixture and the failing compat tests — (this commit)
-- [ ] Task 2: schema and validateManifest for contract 2 — next step: edit stack-pack.schema.json (contract enum [1,2], $defs.hook, impact, standup, ui.targets|replay|explore) then stack-packs.cjs CONTRACT_VERSIONS and CONTRACT_2_KEYS
+- [x] Task 1: fixture builders, the contract-1 core fixture and the failing compat tests — f770f079
+- [x] Task 2: schema and validateManifest for contract 2 — (this commit)
