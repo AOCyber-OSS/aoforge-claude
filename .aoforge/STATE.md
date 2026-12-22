@@ -70,7 +70,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 82 — 3.1.0 follow-ups (completed 2026-10-18, 11/11 TRDs)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
-**Status:** Executing objective 84 — 6/9 TRDs complete
+**Status:** Executing objective 84 — 8/9 TRDs complete
 Last activity: 2026-12-21 - Completed quick task 51: NVIDIA 24 GB advice and docs from the measured RTX 3090 run
 **Progress:** [██████████] 98%
 
