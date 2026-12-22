@@ -25,11 +25,18 @@
 // only (a hit from a longer line says `line_truncated`; the result counts `lines_capped`), and no
 // PATTERNS alternative has two `.*` (the sql-injection and debug-defaults rows are tempered with
 // negated classes, which match exactly the lines the `.*` forms matched).
+//
+// Local decision model (quick 49, TRD 49-09): `cmdSecuritySweep` runs `triage()` after the pure `sweep()`.
+// In mode `on` of the `secret-vs-fixture` use case, each Secrets-category hit (the first MAX_TRIAGE of a run)
+// gains `triage: 'likely-fixture' | 'likely-real'` and `triage_p`. It orders the auditor's reading and removes
+// nothing. The model reads the raw line from the file itself and the request goes to loopback only: the line
+// never reaches the result, a job file or the shadow log. With decision off, in shadow or unavailable the
+// output is exactly what it was.
 
 const fs = require('fs');
 const path = require('path');
 const { output, error } = require('./helpers.cjs');
-const { PLANNING_DIR_NAMES } = require('./compat.cjs');
+const { PLANNING_DIR_NAMES, planningRoot } = require('./compat.cjs');
 const { escapeRegExp } = require('./text-escape.cjs');
 
 const FOCI = Object.freeze(['secrets-and-code', 'auth-and-access', 'config-and-deps']);
@@ -297,10 +304,68 @@ function sweep({ root, focus, limitScale } = {}) {
   };
 }
 
+// The most Secrets hits one run asks the model about (the eval measured secrets screening; a sweep stays bounded).
+const MAX_TRIAGE = 40;
+// A batch screening: a cold model may take its time to load (decision-client opts).
+const TRIAGE_CALL = Object.freeze({ coldWaitMs: 60000 });
+
+function realDecideOnce() {
+  try { return require('./decision-client.cjs').decideOnce; } catch { return null; }
+}
+
+// A call that cannot be answered now will not be answered for the next hit either: stop asking for this run.
+const stopAsking = (reason) => reason === 'off' || reason === 'timeout' || (typeof reason === 'string' && reason.startsWith('unavailable'));
+
+/**
+ * triage(result, cwd, {decideOnce}) -> result. Mutates `result` and returns it: on a model answer (source 'model') a
+ * Secrets hit gains `triage` ('likely-fixture' when the model says no real credential, else 'likely-real') and
+ * `triage_p` (P(real)); more than MAX_TRIAGE hits add `triage_skipped: <n>`. A hit is never removed or reordered,
+ * a non-Secrets hit is never asked about, and a project with no planning directory gets no triage. Never throws.
+ */
+function triage(result, cwd, opts = {}) {
+  try {
+    const planningDir = planningRoot(cwd);
+    if (!fs.existsSync(planningDir)) return result;
+    const hits = [];
+    for (const c of result.checks) {
+      if (c.category === 'Secrets') hits.push(...c.hits);
+    }
+    if (hits.length === 0) return result;
+    const decide = typeof opts.decideOnce === 'function' ? opts.decideOnce : realDecideOnce();
+    if (typeof decide !== 'function') return result;
+    let asked = 0;
+    let answered = false;
+    let stopped = false;
+    for (const h of hits) {
+      if (asked >= MAX_TRIAGE) break;
+      asked++;
+      let res = null;
+      try {
+        res = decide(planningDir, 'secret-vs-fixture', { root: result.root, file: h.file, line: h.line }, true, TRIAGE_CALL);
+      } catch { stopped = true; break; }
+      if (res && res.source === 'model' && typeof res.value === 'boolean' && Number.isFinite(res.p)) {
+        h.triage = res.value ? 'likely-real' : 'likely-fixture';
+        h.triage_p = res.p;
+        answered = true;
+      } else if (!res || stopAsking(res.reason)) {
+        stopped = true;
+        break;
+      }
+    }
+    if (answered && !stopped && hits.length > MAX_TRIAGE) result.triage_skipped = hits.length - MAX_TRIAGE;
+  } catch { /* the sweep's own result stands */ }
+  return result;
+}
+
+function triageSuffix(h) {
+  if (!h.triage) return '';
+  return ` (triage: ${h.triage === 'likely-fixture' ? 'likely fixture' : 'likely real'}, p=${Number(h.triage_p).toFixed(2)})`;
+}
+
 function formatRaw(result) {
   const out = [`security sweep: focus ${result.focus}, ${result.files_scanned} files scanned`];
   for (const c of result.checks) {
-    for (const h of c.hits) out.push(`[${c.category}] ${h.file}:${h.line} ${h.text}${h.line_truncated ? ' (line truncated)' : ''}`);
+    for (const h of c.hits) out.push(`[${c.category}] ${h.file}:${h.line} ${h.text}${h.line_truncated ? ' (line truncated)' : ''}${triageSuffix(h)}`);
     if (c.truncated) out.push(`[${c.category}] (${c.id}: more hits than the limit, narrow with Grep)`);
   }
   for (const e of result.existence) {
@@ -312,6 +377,7 @@ function formatRaw(result) {
       ? `1 line longer than ${MAX_LINE_CHARS} chars was scanned only in its first ${MAX_LINE_CHARS} chars`
       : `${n} lines longer than ${MAX_LINE_CHARS} chars were scanned only in their first ${MAX_LINE_CHARS} chars`);
   }
+  if (result.triage_skipped > 0) out.push(`${result.triage_skipped} Secrets hits were not triaged (only the first ${MAX_TRIAGE} are)`);
   const total = result.checks.reduce((n, c) => n + c.hits.length, 0);
   out.push(`${total} hits, ${result.existence.reduce((n, e) => n + e.found.length, 0)} existence entries`);
   return out.join('\n') + '\n';
@@ -340,7 +406,8 @@ function cmdSecuritySweep(cwd, args, raw) {
   } catch (e) {
     error(e.message);
   }
+  triage(result, cwd);
   output(result, raw, formatRaw(result));
 }
 
-module.exports = { PATTERNS, FOCI, EXISTENCE, MAX_LINE_CHARS, sweep, redactSecrets, cmdSecuritySweep };
+module.exports = { PATTERNS, FOCI, EXISTENCE, MAX_LINE_CHARS, MAX_TRIAGE, sweep, triage, redactSecrets, cmdSecuritySweep };

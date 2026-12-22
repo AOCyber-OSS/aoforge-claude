@@ -41,6 +41,12 @@ const FLAT_TO_NESTED = Object.freeze({
 // template never adds them to an existing config.
 const NEVER_FILL = new Set(['workflow.verifier_checkpoints', 'workflow.decision_queue']);
 
+// Template sections an existing project does not need: an opt-in feature that is off by default, so adding it alone is
+// not worth an upgrade commit (quick 49). `missingSections` ignores them and `buildConfig(existing)` does not fill
+// them in, and a section the user wrote is left exactly as written. `buildConfig(null)` still returns the whole
+// template, so a new project carries them.
+const OPTIONAL_SECTIONS = new Set(['decision']);
+
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
@@ -67,7 +73,7 @@ function flatKeysIn(cfg) {
 }
 
 function missingSections(cfg, tpl) {
-  return Object.keys(tpl).filter((k) => isPlainObject(tpl[k]) && cfg[k] === undefined);
+  return Object.keys(tpl).filter((k) => isPlainObject(tpl[k]) && cfg[k] === undefined && !OPTIONAL_SECTIONS.has(k));
 }
 
 // Fill keys missing from `target` with the template's values. Never overwrites a present key.
@@ -108,7 +114,7 @@ function buildConfig(existing) {
     out.parallelization = { ...structuredClone(tpl.parallelization), enabled: out.parallelization };
   }
 
-  const skip = new Set(NEVER_FILL);
+  const skip = new Set([...NEVER_FILL, ...OPTIONAL_SECTIONS]);
   // A nested `workflow.mode` is read only when there is no top-level `mode`; adding the template's
   // top-level `mode` would shadow it.
   if (isPlainObject(out.workflow) && out.workflow.mode !== undefined) skip.add('mode');

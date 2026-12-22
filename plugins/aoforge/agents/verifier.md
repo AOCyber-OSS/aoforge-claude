@@ -144,6 +144,10 @@ closer look. Your judgment starts there: whether each truth holds, whether a pas
 stub, whether a link is real wiring. In an older runtime where the command is unknown, list the
 TRD and SUMMARY files with `ls` and run the per-TRD commands in Steps 4, 5 and 7.
 
+`model_evidence` (present only when the local decision model is on) is a first judgement per truth from
+SUMMARY text alone (quick 48: 91.5%, false "evidenced" 1.5%): start your checks at
+`rollup.model_unevidenced`, and never mark a truth verified on it alone.
+
 Extract objective goal from ROADMAP.md — this is the outcome to verify, not the tasks.
 
 ## Step 2: Establish Must-Haves (Initial Mode Only)

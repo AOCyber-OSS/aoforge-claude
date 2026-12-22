@@ -608,6 +608,13 @@ function cmdMicro(cwd, args, raw) {
       error(result.message || result.reason);
       return;
     }
+    // Quick 49 change-size: an advisory size when the local decision model answers. Micro is the fast path, so a cold
+    // model is not waited for (coldWaitMs 0); nothing re-routes and the marker above stays.
+    try {
+      const { decideOnce } = require('./decision-client.cjs');
+      const r = decideOnce(planningDir, 'change-size', { description }, 'micro', { coldWaitMs: 0 });
+      if (r && r.source === 'model' && ['micro', 'quick', 'build'].includes(r.value)) result.size_suggestion = { size: r.value, p: r.p };
+    } catch { /* fail open: no suggestion */ }
     output(result, raw, JSON.stringify(result));
     return;
   }

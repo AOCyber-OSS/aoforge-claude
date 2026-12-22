@@ -26,7 +26,8 @@
  *   state rekey --from <old> [--to <new>] [--dry-run]
  *                                      Copy repo-keyed runtime state from a moved
  *                                      checkout's old key to its new key
- *   resolve-model <agent-type> [--focus f] [--escalate-from t]  Get model for agent based on profile
+ *   resolve-model <agent-type> [--focus f] [--escalate-from t] [--task <text|@file>]
+ *                                      Get model for agent based on profile (--task: the local decision model may pick the tier)
  *   find-objective <objective>                 Find objective directory by number
  *   commit <message> [--files f1 f2]   Commit planning docs. A message starting
  *                                      with `--` is refused; with no --files the
@@ -82,6 +83,18 @@
  * Todos:
  *   todo complete <filename>           Move todo from pending to completed
  *   todo sync --session <id>           Merge a session's todos into the archive
+ *   todo dedupe --from <path|->        Ask the local decision model whether a draft duplicates a pending todo (read-only)
+ *
+ * Local decision model (quick 49):
+ *   decision status                    The decision.* config, each use case's mode and the cached health (no request)
+ *   decision probe                     Check the loopback endpoint once and cache the health (at most one probe per 60 s)
+ *   decision shadow-report [--since D] [--use-case U]
+ *                                      Per use case: records, model answers, agreement with the rule, latency (from the log)
+ *                                      (prose by default, JSON with --raw; `decision open|answer` is the decision queue)
+ *   decision setup [--yes]             Can this machine run the model? The verdict (as doctor check 34) and the exact plan.
+ *                                      Check-only by default; --yes installs Ollama (Homebrew, else a verified download),
+ *                                      starts it and pulls the model; never restarts or removes anything. Exit 0 ready,
+ *                                      1 not ready or a step failed, 2 a step is yours to run
  *
  * Scaffolding:
  *   scaffold context --objective <N>       Create CONTEXT.md template
@@ -460,9 +473,11 @@ async function main() {
       const objIdx = args.indexOf('--objective');
       const focusIdx = args.indexOf('--focus');
       const escIdx = args.indexOf('--escalate-from');
+      const taskIdx = args.indexOf('--task');
       cmdResolveModel(cwd, args[1], raw, objIdx !== -1 ? args[objIdx + 1] : undefined,
         focusIdx !== -1 ? args[focusIdx + 1] : undefined,
-        escIdx !== -1 ? (args[escIdx + 1] || '') : undefined);
+        escIdx !== -1 ? (args[escIdx + 1] || '') : undefined,
+        taskIdx !== -1 ? (args[taskIdx + 1] || '') : undefined);
       break;
     }
 
@@ -861,7 +876,12 @@ async function main() {
     }
 
     case 'decision': {
-      require('./lib/planning-verbs-cli.cjs').cmdDecision(cwd, args.slice(1), raw);
+      // status|probe|shadow-report|setup are the local decision model's commands (quick 49, quick 50); open|answer are the decision queue.
+      if (['status', 'probe', 'shadow-report', 'setup'].includes(args[1])) {
+        require('./lib/decision-cli.cjs').cmdDecisionModel(cwd, args.slice(1), raw);
+      } else {
+        require('./lib/planning-verbs-cli.cjs').cmdDecision(cwd, args.slice(1), raw);
+      }
       break;
     }
 

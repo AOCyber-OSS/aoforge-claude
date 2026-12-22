@@ -82,5 +82,24 @@
     "multi_project": false,
     "cross_shell": [],
     "status_line": false
+  },
+  "decision": {
+    "enabled": false,
+    "model": "clef",
+    "baseUrl": "http://127.0.0.1:11434",
+    "timeoutMs": 5000,
+    "keepAlive": "30m",
+    "useCases": {
+      "routing": "shadow",
+      "override-intent": "shadow",
+      "auto-continue": "shadow",
+      "no-progress": "shadow",
+      "interactive-fallback": "shadow",
+      "model-tier": "shadow",
+      "change-size": "shadow",
+      "summary-evidence": "shadow",
+      "todo-dedupe": "shadow",
+      "secret-vs-fixture": "shadow"
+    }
   }
 }

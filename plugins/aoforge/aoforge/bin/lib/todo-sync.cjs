@@ -320,14 +320,60 @@ function summaryProse(added, completed, pendingCommit) {
   return lines.join('\n');
 }
 
+/** Todos checked for a possible duplicate per sync, the pairs a notice lists, and the time the whole check may take. */
+const DUPLICATE_CHECK_MAX = 8;
+const DUPLICATE_NOTICE_PAIRS = 10;
+const DUPLICATE_CHECK_BUDGET_MS = 10000;
+
 /**
- * syncTodos(cwd, {transcripts?, sessionId?, now?, dryRun?, noFlush?, noWait?})
+ * Ask the local decision model (todo-dedupe, quick 49) whether a todo this run added duplicates a pending one, and queue
+ * ONE project notice listing the pairs. Advisory: every todo is already written and none is touched here. The sync runs
+ * from the Stop hook, so no cold model is waited for (coldWaitMs 0), the check is capped in todos and in time, and it
+ * stops at the first outage. Nothing in here can change the sync's result: any failure gives [].
+ * `decision` is {env, home, now, deps} for the decision client (tests only).
+ */
+function flagPossibleDuplicates(main, addedTodos, decision) {
+  const found = [];
+  try {
+    if (addedTodos.length === 0) return found;
+    const dedupe = require('./todo-dedupe.cjs');
+    const d = isObject(decision) ? decision : {};
+    const skipStem = addedTodos.map((t) => t.stem);
+    const started = Date.now();
+    for (const todo of addedTodos.slice(0, DUPLICATE_CHECK_MAX)) {
+      if (Date.now() - started > DUPLICATE_CHECK_BUDGET_MS) break;
+      const res = dedupe.possibleDuplicates(main, todo.text, { env: d.env, home: d.home, now: d.now, deps: d.deps, coldWaitMs: 0, skipStem });
+      for (const dup of res.duplicates) found.push({ stem: todo.stem, of: dup.stem, title: dup.title, p: dup.p });
+      if (dedupe.isOutageReason(res.reason)) break;
+    }
+    if (found.length === 0) return found;
+    const notices = require('./notices.cjs');
+    const pairs = found.slice(0, DUPLICATE_NOTICE_PAIRS).map((f) => `${f.stem} may duplicate ${f.of} (p=${Number(f.p).toFixed(2)})`);
+    const more = found.length > pairs.length ? `; and ${found.length - pairs.length} more` : '';
+    notices.appendNotice(notices.projectNoticesPath(main), {
+      level: 'info',
+      source: 'todo-sync',
+      key: 'todo-sync-duplicates',
+      message: `todo sync: possible duplicate todo${found.length === 1 ? '' : 's'} (all were still added): ${pairs.join('; ')}${more}`,
+    });
+  } catch {
+    return found;
+  }
+  return found;
+}
+
+/**
+ * syncTodos(cwd, {transcripts?, sessionId?, now?, dryRun?, noFlush?, noWait?, decision?})
  *
  * Replays each transcript, plans against the archive of the MAIN checkout and applies the plan through the todo verbs.
  * A failed op is a warning and the next op still runs. With nothing to merge it writes nothing and queues nothing.
+ * With the `todo-dedupe` decision use case on, each todo it added is then checked against the pending ones and one
+ * project notice lists the possible duplicates (flagPossibleDuplicates); with it off, or on a dry run, nothing is asked.
+ * `decision` is {env, home, now, deps} for the decision client (tests only).
  *
  * -> { ok, exit, mode, dry_run, transcripts, todo_items, added, completed, skipped, changed_paths, pending_commit,
- *      queued, warnings, prose }
+ *      queued, warnings, prose, possible_duplicates? }
+ *    `possible_duplicates` ([{stem, of, title, p}]) is present only when the model flagged one.
  *    `skipped` is the planner's list of todos left alone, or the string 'no session todos' when no transcript held one.
  *    `queued` counts the GitHub writes queued (store mode; zeros locally). `pending_commit` is, in local mode with
  *    commit_docs on and git present, every changed todo file left to commit; it is [] otherwise and on a dry run.
@@ -362,13 +408,18 @@ function syncTodos(cwd, opts = {}) {
   const changed = [];
   const queued = noQueued();
   let failed = 0;
+  const addedTodos = []; // {stem, text} of every todo this run wrote, for the possible-duplicate check
   for (const op of plan.ops) {
     const flags = { now: o.now, noFlush: o.noFlush === true, noWait: o.noWait === true };
     let r;
+    let addText = null;
     try {
-      r = op.op === 'add'
-        ? entity.todoAdd(main, { text: buildTodoText(op.item, { sessionId: o.sessionId, now: o.now }), stem: op.stem, ...flags })
-        : entity.todoComplete(main, { stem: op.stem, ...flags });
+      if (op.op === 'add') {
+        addText = buildTodoText(op.item, { sessionId: o.sessionId, now: o.now });
+        r = entity.todoAdd(main, { text: addText, stem: op.stem, ...flags });
+      } else {
+        r = entity.todoComplete(main, { stem: op.stem, ...flags });
+      }
     } catch (e) {
       r = { ok: false, error: e && e.message ? e.message : String(e) };
     }
@@ -379,6 +430,7 @@ function syncTodos(cwd, opts = {}) {
     // A write that reached its flush happened even when the flush then failed: the file is in the archive.
     if (r.ok === false && r.flush === undefined) continue;
     (op.op === 'add' ? added : completed).push(op.stem);
+    if (op.op === 'add' && addText !== null) addedTodos.push({ stem: op.stem, text: addText });
     if (r.rel) changed.push(planningRel(main, r.rel));
     if (r.from) changed.push(planningRel(main, r.from));
     if (r.queued) {
@@ -386,6 +438,8 @@ function syncTodos(cwd, opts = {}) {
       queued.coalesced += Array.isArray(r.queued.coalesced) ? r.queued.coalesced.length : 0;
     }
   }
+
+  const possibleDuplicates = flagPossibleDuplicates(main, addedTodos, o.decision);
 
   let pendingCommit = [];
   if (mode === 'local' && loadConfig(main).commit_docs !== false) pendingCommit = uncommittedTodos(main, warnings);
@@ -402,6 +456,7 @@ function syncTodos(cwd, opts = {}) {
     queued,
     prose: summaryProse(added, completed, pendingCommit),
   };
+  if (possibleDuplicates.length > 0) result.possible_duplicates = possibleDuplicates;
   if (failed > 0) result.error = `${failed} of ${plan.ops.length} todo write(s) failed (see the warnings)`;
   return result;
 }

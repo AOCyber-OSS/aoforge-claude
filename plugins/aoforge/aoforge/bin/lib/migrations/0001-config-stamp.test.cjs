@@ -244,4 +244,41 @@ describe('migration 0001 config-stamp', () => {
     a.workflow.research = false;
     assert.equal(m.buildConfig(null).workflow.research, true);
   });
+
+  // quick 49: `decision` is an optional template section. An opt-in feature that is off by default is not worth an
+  // upgrade commit on every existing project, so its absence neither fires the migration nor gets filled in.
+  test('11. a current nested config that lacks only the optional decision section -> detect does not apply', () => {
+    const m = m0001();
+    const { decision, ...withoutDecision } = template();
+    assert.equal(typeof decision, 'object', 'the template carries a decision section');
+    const root = makeConfigProject(withoutDecision);
+    const det = m.detect(ctxFor(root));
+    assert.equal(det.applies, false, det.reason);
+    // The runner's check, narrowed to 0001, has nothing pending for it.
+    const report = upgrade.check({ projectRoot: root, userHome: ctxFor(root).userHome, pluginVersion: '2.11.0', only: '0001' });
+    assert.deepEqual(report.pending, []);
+    assert.deepEqual(report.pending_confirm, []);
+    assert.deepEqual(report.failed, []);
+  });
+
+  test('12. buildConfig(existing) never adds decision, keeps a decision the user set untouched; buildConfig(null) includes it', () => {
+    const m = m0001();
+    const { decision, ...withoutDecision } = template();
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig(withoutDecision), 'decision'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig({ mode: 'yolo' }), 'decision'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig({}), 'decision'), false);
+    assert.equal(typeof m.buildConfig(null).decision, 'object', 'a fresh template config carries decision');
+    assert.deepEqual(m.buildConfig(null).decision, decision);
+    // The user's own decision section stays exactly as written: no template key is filled under it.
+    const mine = { enabled: true, useCases: { routing: 'on' } };
+    assert.deepEqual(m.buildConfig({ ...withoutDecision, decision: mine }).decision, mine);
+    // Sections other than decision are still filled: a config missing `daemon` fires the migration and gets it back.
+    const { daemon, ...withoutDaemon } = withoutDecision;
+    const root = makeConfigProject(withoutDaemon);
+    const det = m.detect(ctxFor(root));
+    assert.equal(det.applies, true);
+    assert.match(det.reason, /daemon/);
+    assert.doesNotMatch(det.reason, /decision/);
+    assert.deepEqual(m.buildConfig(withoutDaemon).daemon, daemon);
+  });
 });
