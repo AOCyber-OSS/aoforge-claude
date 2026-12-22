@@ -31439,6 +31439,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: A draft, a PR that is not OPEN and any unrecognized mergeStateStatus ask (not safe); only CLEAN and HAS_HOOKS pass Stage A
 - [Objective 83]: Stage B reads the repo's window (list --repo, no --mine) so another session's merged item shows; matching it against the PR's subsystems is left to the person and to core
 - [Objective 83]: CLAUDE.md stays under its 20000-char cap by shortening the dispatched-hook bullets; the per-hook detail cut is already in docs/HOOKS-REFERENCE.md
+- [Objective 83]: isConfigured and readSnapshot get {env — process.env, home: env.HOME} explicitly: isConfigured() with no argument reads an empty env and would always answer false
+- [Objective 83]: tui.test.cjs sets process.env.AOFORGE_WORK_LEDGER=off at the top — Group I calls _loadData in process and Group J spawns aof-tools tui with that env, and on Mark's machine aoforge-ledger is on PATH (~/.local/bin), so without it those tests would run the real binary
+- [Objective 83]: A tui input whose ledger key is {configured — false} draws no panel, the same as no key
+- [Objective 83]: The awareness body drops renderSnapshotLines' header (the heading names it) — unavailable is the one reason line, nothing held is 'no claims', else bullets, at most 8
+- [Objective 83]: --peer-only and --org-only never ask the ledger (the TRD's gotcha), asserted by row 3
 
 ## Performance Metrics
 
@@ -31710,3 +31715,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P02 | 37min | 2 tasks | 4 files |
 | Objective 83 P03 | 18min | 2 tasks | 9 files |
 | Objective 83 P16 | 37min | 3 tasks | 12 files |
+| Objective 83 P06 | 6min | 2 tasks | 5 files |

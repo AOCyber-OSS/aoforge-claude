@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 4/17 | In Progress | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 5/17 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -331,7 +331,7 @@ TRDs:
 - [x] 83-03-ledger-cli-slice-1-TRD.md — (W3) `aof-tools ledger new|claim|update|release|list|show|board|import` + help/flag-spec; claim race against the test ledger
 - [ ] 83-04-doctor-check-and-cutover-runbook-TRD.md — (W6, waits on core 01-16) doctor check 18-work-ledger via `setup --no-login --json`, report-only; docs/work-ledger-migration.md
 - [ ] ~~83-05-prompt-digest-recorder-TRD.md~~ — CUT (replaced by GitHub-verified approvals, R7)
-- [ ] 83-06-read-views-tui-awareness-check-todos-TRD.md — (W4) tui Ledger panel, awareness Work ledger section, honest degraded states
+- [x] 83-06-read-views-tui-awareness-check-todos-TRD.md — (W4) tui Ledger panel, awareness Work ledger section, honest degraded states
 - [ ] 83-07-waits-TRD.md — (W6, waits on core 04-01, 04-02) `wait`, `resolve`, `list --on`, wait rendering
 - [ ] 83-08-merge-and-tag-hooks-TRD.md — (W4) PostToolUse(Bash) merge trigger (`merged`) and tag trigger (tag link), never blocking
 - [ ] 83-09-stop-and-session-start-hooks-TRD.md — (W5) Stop heartbeat (15-minute throttle), SessionStart ≤ 8-line summary
