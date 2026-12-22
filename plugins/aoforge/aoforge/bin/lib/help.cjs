@@ -417,6 +417,21 @@ const COMMANDS = {
     ],
     mutates: true,
   },
+  'review': {
+    usage: 'aof-tools review <plan [--pr <n>] [--out <dir>] | run (--job <id> | --local) [--out <dir>] | judge [--out <dir>] | report [--out <dir>]> [--raw]',
+    summary: 'PR review family (plan, run, judge, report); a registered skeleton, each subcommand exits 2 until it is built.',
+    // `report` will post to GitHub and `--out` writes files; the skeleton itself writes nothing.
+    mutates: true,
+    details: [
+      '  Exit codes: 0 done, 1 usage error (unknown subcommand or flag, bad value), 2 not implemented.',
+      '  review plan       --pr <n> is a positive integer; --out <dir> is where plan output will go.',
+      '  review run        needs exactly one of --job <id> (lowercase letters, digits, . _ -; up to 64 characters) or --local.',
+      '  review judge      reads --out <dir> only.',
+      '  review report     reads --out <dir> only.',
+      '  --out <dir> is resolved against --cwd and is refused when it is the project\'s .aoforge/ or inside it:',
+      '  review state never lives under .aoforge/; use the runner workspace or a temp dir.',
+    ],
+  },
   'awareness': {
     usage: 'aof-tools awareness [args] [--raw]',
     summary: 'Peer view — who else is working in this repo.',
