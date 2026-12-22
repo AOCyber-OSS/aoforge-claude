@@ -261,6 +261,18 @@ describe('migration 0001 config-stamp', () => {
     assert.deepEqual(report.failed, []);
   });
 
+  test('11b. a config from before TRD 83-08 (no decision, no work_ledger section) -> detect does not apply', () => {
+    // TRD 83-08: work_ledger.release_tag_patterns has a default the hook applies itself, so an existing project needs no
+    // upgrade commit for it; a new project still gets the section from the template.
+    const m = m0001();
+    const { decision, work_ledger: workLedger, ...older } = template();
+    assert.equal(typeof workLedger, 'object', 'the template carries a work_ledger section');
+    const det = m.detect(ctxFor(makeConfigProject(older)));
+    assert.equal(det.applies, false, det.reason);
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig(older), 'work_ledger'), false);
+    assert.deepEqual(m.buildConfig(null).work_ledger, workLedger);
+  });
+
   test('12. buildConfig(existing) never adds decision, keeps a decision the user set untouched; buildConfig(null) includes it', () => {
     const m = m0001();
     const { decision, ...withoutDecision } = template();
