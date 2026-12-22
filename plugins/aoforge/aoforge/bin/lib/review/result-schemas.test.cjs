@@ -166,6 +166,70 @@ describe('result schema text', () => {
   });
 });
 
+/** Every `status` enum declared anywhere in a schema: top level, steps items, readiness items. */
+function statusEnums(node, ptr = '') {
+  const out = [];
+  if (node === null || typeof node !== 'object') return out;
+  if (node.properties && node.properties.status && Array.isArray(node.properties.status.enum)) {
+    out.push({ path: ptr || '(root)', values: node.properties.status.enum });
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'enum' || key === 'required') continue;
+    out.push(...statusEnums(value, ptr ? `${ptr}.${key}` : key));
+  }
+  return out;
+}
+
+describe('status rank', () => {
+  const { STATUS_RANK, mergeStatus } = require('../stack-packs-cli.cjs');
+
+  // Every status any result schema allows, with where it was declared.
+  const declared = RESULT_KINDS.flatMap((kind) => statusEnums(schemaFor(kind)).map((e) => ({ kind, ...e })));
+  const allStatuses = [...new Set(declared.flatMap((e) => e.values))];
+
+  test('the schemas declare status enums at the places the rank must cover', () => {
+    const where = declared.map((e) => `${e.kind}:${e.path}`);
+    for (const expected of [
+      'verify:(root)', 'verify:properties.steps.items',
+      'impact:(root)', 'standup:(root)', 'standup:properties.readiness.items',
+    ]) {
+      assert.ok(where.includes(expected), `${expected} in ${where.join(', ')}`);
+    }
+  });
+
+  test('every status a result schema allows has its own rank, and only pass ranks 0', () => {
+    for (const status of allStatuses) {
+      assert.ok(Object.prototype.hasOwnProperty.call(STATUS_RANK, status), `${status} has a rank`);
+      if (status === 'pass') assert.equal(STATUS_RANK[status], 0);
+      else assert.ok(STATUS_RANK[status] > 0, `${status} ranks above pass`);
+    }
+    assert.deepEqual(Object.keys(STATUS_RANK).filter((s) => STATUS_RANK[s] === 0), ['pass']);
+  });
+
+  test('merging pass with any other status never yields pass', () => {
+    for (const status of allStatuses.filter((s) => s !== 'pass')) {
+      assert.equal(mergeStatus(['pass', status]), status, `pass then ${status}`);
+      assert.equal(mergeStatus([status, 'pass']), status, `${status} then pass`);
+    }
+  });
+
+  test('the order is error > missing > skipped > fail > pass', () => {
+    assert.equal(mergeStatus(['fail', 'skipped']), 'skipped');
+    assert.equal(mergeStatus(['skipped', 'missing']), 'missing');
+    assert.equal(mergeStatus(['missing', 'error']), 'error');
+    assert.equal(mergeStatus(['skipped', 'pass', 'fail']), 'skipped');
+  });
+
+  test('an unknown status merges as error, never as pass; an empty list is pass', () => {
+    assert.equal(mergeStatus(['pass', 'bogus']), 'error');
+    assert.equal(mergeStatus(['bogus']), 'error');
+    assert.equal(mergeStatus(['fail', 'bogus']), 'error');
+    assert.equal(mergeStatus([undefined]), 'error');
+    assert.equal(mergeStatus(['toString']), 'error', 'an inherited property name is not a status');
+    assert.equal(mergeStatus([]), 'pass');
+  });
+});
+
 // What json-schema-lite enforces (json-schema-lite.cjs header). A keyword outside this set is silently ignored, so a
 // constraint written with it would be a lie.
 const SUPPORTED = new Set([
