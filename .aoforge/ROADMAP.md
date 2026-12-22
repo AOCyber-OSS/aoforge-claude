@@ -142,7 +142,7 @@ Detail: `.aoforge/milestones/v1.6-ROADMAP.md`.
 Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64 IDs). Research: `.aoforge/research/SUMMARY.md`. Live steps (runner registration, App creation, secrets, enabling the workflow on real repos) run only after explicit per-action approval; AOForge never enters a secret value. Model servers use port 8091.
 
 - [ ] **Objective 83: Shared work ledger: aoforge-claude integration** - (Mark, planned 2026-12-10, 12 TRDs) `aof-tools ledger` as a client of the core work ledger: claims, waits, approvals, merge/tag hooks, read views, release orchestration; independent of the PR review objectives below. Detail at the end of this file
-- [ ] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour)
+- [x] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour) (completed 2026-12-22)
 - [ ] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested)
 - [ ] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested)
 - [ ] **Objective 87: Diff-only review pipeline and workflow** - `plan`/`judge`/`report`/`run --local`, the reusable workflow, shadow mode, evidence gating, live smoke and precision measurement
@@ -175,7 +175,7 @@ TRDs:
 - [x] 84-06-self-built-grammar-and-neutral-paths-TRD.md — self-built Dart grammar WASM; stack-neutrality checks core file paths (FND-06)
 - [x] 84-07-review-boundary-guard-TRD.md — `lib/review/` boundary repo test with the pure planning-reader allowlist (FND-02)
 - [x] 84-08-ci-pack-loading-TRD.md — checkout packs mirrored through each `sync-pack.cjs`, empty-HOME proof (FND-03)
-- [ ] 84-09-docs-and-claude-md-budget-TRD.md — CLAUDE.md within its budget, reference docs, FLOOR, CHANGELOG, full suite (FND-07)
+- [x] 84-09-docs-and-claude-md-budget-TRD.md — CLAUDE.md within its budget, reference docs, FLOOR, CHANGELOG, full suite (FND-07)
 **Research flags**: none (mechanical; code already read). Stack-neutrality: grammar filenames and template examples must not name pack-owned stacks in core.
 
 ### Objective 85: Model gateway
@@ -310,7 +310,7 @@ TRDs:
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
-| 84. Review foundations | v1.7 | 8/9 | In Progress | - |
+| 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |

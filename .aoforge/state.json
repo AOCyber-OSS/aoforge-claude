@@ -1,9 +1,9 @@
 {
   "current_objective": "84",
-  "current_job": 8,
+  "current_job": 9,
   "total_jobs": 9,
   "progress_pct": 98,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-22",
   "metrics": {
     "jobs_completed": 0,
@@ -2280,6 +2280,26 @@
       "objective": "84",
       "summary": "The neutrality path rule exempts nothing wholesale",
       "rationale": "two ALLOW entries (VENDOR.json and the one WASM whose bytes embed the language name), each a data reason the stale-entry test keeps honest; the tags query and licence do not match and have no entry"
+    },
+    {
+      "objective": "84",
+      "summary": "The Review bullet says each subcommand exits 2 until its objective lands, so CLAUDE.md documents the family without describing behaviour objectives 85-92 have not built",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "The status-rank text in the Stack packs bullet is extended, not replaced",
+      "rationale": "verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`"
+    },
+    {
+      "objective": "84",
+      "summary": "The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'",
+      "rationale": null
     }
   ],
   "blockers": [
