@@ -530,3 +530,32 @@ describe('work-ledger-hook: parsers (units)', () => {
     assert.equal(MERGE_PRECHECK.source, shared.source, 'the hook keeps the parser\'s pre-check');
   });
 });
+
+describe('work-ledger-hook: registration', () => {
+  it('19. hooks.json runs it after gh-flush on PostToolUse Bash (timeout 45, over the deadline); the config default; no claim', () => {
+    const hooks = JSON.parse(fs.readFileSync(path.join(__dirname, 'hooks.json'), 'utf8')).hooks;
+    const bash = (hooks.PostToolUse || []).find((m) => m.matcher === 'Bash');
+    assert.ok(bash, 'a PostToolUse Bash block');
+    const commands = bash.hooks.map((h) => h.command);
+    const at = commands.findIndex((c) => /\/hooks\/work-ledger-hook\.js$/.test(c));
+    assert.ok(at !== -1, 'registered in the PostToolUse Bash block');
+    assert.ok(at > commands.findIndex((c) => /\/hooks\/gh-flush\.js$/.test(c)), 'after gh-flush.js');
+    // eslint-disable-next-line no-template-curly-in-string
+    assert.deepEqual(bash.hooks[at], { type: 'command', command: 'node ${CLAUDE_PLUGIN_ROOT}/hooks/work-ledger-hook.js', timeout: 45 });
+    const everywhere = Object.entries(hooks).flatMap(([event, blocks]) => blocks.flatMap((b) => (b.hooks || [])
+      .filter((h) => /work-ledger-hook\.js/.test(h.command)).map(() => event)));
+    assert.deepEqual(everywhere, ['PostToolUse'], 'one registration in 83-08 (83-09 adds Stop and SessionStart)');
+
+    const { DEADLINE_MS, DEFAULT_TAG_PATTERNS } = require('./work-ledger-hook.js');
+    assert.ok(DEADLINE_MS + 5000 <= bash.hooks[at].timeout * 1000, 'the hook reports before Claude Code drops it');
+
+    const template = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'aoforge', 'templates', 'config.json'), 'utf8'));
+    assert.deepEqual(template.work_ledger, { release_tag_patterns: ['v*', 'ios-v*'] });
+    assert.deepEqual([...DEFAULT_TAG_PATTERNS], template.work_ledger.release_tag_patterns, 'the hook\'s default is the template\'s');
+
+    const source = fs.readFileSync(path.join(__dirname, 'work-ledger-hook.js'), 'utf8');
+    for (const forbidden of ["'claim'", "'hook'", "'flush'", "'--state', 'staging'", "'--state', 'prod'", 'permissionDecision', "decision:"]) {
+      assert.ok(!source.includes(forbidden), `the hook never uses ${forbidden}`);
+    }
+  });
+});
