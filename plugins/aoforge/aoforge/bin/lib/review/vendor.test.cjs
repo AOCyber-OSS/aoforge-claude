@@ -14,7 +14,7 @@
 // The fixtures are hand-built: small byte buffers under content-addressed names (computed here with crypto, not
 // with the module under test) and a matching VENDOR.json.
 
-const { describe, test } = require('node:test');
+const { after, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -78,8 +78,14 @@ function defaultFiles() {
  * Write `files` (id -> { rel? | dir+ext, bytes, entry }) into a fresh temp dir with a matching VENDOR.json.
  * `vendor(manifest)` may edit the manifest before it is written. Returns { dir, rel: id -> rel path, manifest }.
  */
+const made = [];
+after(() => {
+  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function makeVendorDir({ files = defaultFiles(), vendor } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vendor-test-'));
+  made.push(dir);
   const rel = {};
   for (const [id, f] of Object.entries(files)) {
     const buf = Buffer.from(f.bytes);
