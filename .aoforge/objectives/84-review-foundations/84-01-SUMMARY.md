@@ -147,7 +147,7 @@ None - TRD executed exactly as written. Small additions inside the TRD's scope: 
 
 The full run's 15 failures are all outside review and none was caused by this change:
 
-- 13 tests in `aoforge-watch.test.cjs` and `handoff-e2e.test.cjs` (daemon start, PID file, handoff pipeline): the fresh worktree has no `node_modules`, so `node-pty` is missing and the daemon exits before writing its PID file (daemon log: `Cannot find module 'node-pty'`). With the main checkout's `node_modules` linked in temporarily, both files pass 48 of 48; the link was removed afterwards. The same applies to `watcher-shell.test.cjs` (fish), which I left out of the second full run because its test waits out a 600 s timeout.
+- 13 tests in `aoforge-watch.test.cjs` and `handoff-e2e.test.cjs` (daemon start, PID file, handoff pipeline): the fresh worktree has no `node_modules`, so `node-pty` is missing and the daemon exits before writing its PID file (daemon log: `Cannot find module 'node-pty'`). With the main checkout's `node_modules` linked in temporarily, both files pass 48 of 48; the link was removed afterwards. `watcher-shell.test.cjs` W-3 (fish) was left out of the second full run because it waits out a 600 s timeout; it fails the same way in the main checkout at the wave base, independent of `node-pty`.
 - `stack-drafter-fleet.test.cjs` "trades: draft has no unaccepted conflict with the committed STACK.md" (and its parent suite): fails identically in the main checkout at the wave base (committed `npx vitest --run` vs draft `npm test`).
 - `roadmap-reconcile.test.cjs` E2E1 (zero drift against this repo's ROADMAP): the checkpoint SUMMARY exists while ROADMAP still shows 84-01 unticked. It is the same drift the roadmap update step clears; see Next Objective Readiness.
 
