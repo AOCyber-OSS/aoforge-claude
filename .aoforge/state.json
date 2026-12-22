@@ -1,6 +1,6 @@
 {
   "current_objective": "84",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 9,
   "progress_pct": 98,
   "status": "executing",
@@ -2210,6 +2210,31 @@
       "objective": "84",
       "summary": "main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code",
       "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "Only the WASM carries built",
+      "rationale": "true and the build record; the licence and tags query are verbatim copies from the same commit (source git:<repo>@<commit>, from the path in the repo), so the 84-05 meaning of built (a file built here, scanned for local paths) stays true"
+    },
+    {
+      "objective": "84",
+      "summary": "The git-build env is an allowlist (PATH, HOME, npm_config_cache, GIT_TERMINAL_PROMPT=0), not the real environment minus a few keys, so nothing about the build machine can reach the bytes by an unlisted variable",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "An extra `git rev-parse HEAD` step after checkout makes the pin an explicit check (the plan has clone, checkout, rev-parse, generate, build)",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "The upstream LICENSE text is the MIT licence while its package.json declares ISC",
+      "rationale": "VENDOR.json records license MIT (the text) with a license_note on every entry from that source"
+    },
+    {
+      "objective": "84",
+      "summary": "The neutrality path rule exempts nothing wholesale",
+      "rationale": "two ALLOW entries (VENDOR.json and the one WASM whose bytes embed the language name), each a data reason the stale-entry test keeps honest; the tags query and licence do not match and have no entry"
     }
   ],
   "blockers": [

@@ -31442,6 +31442,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence
 - [Objective 84]: The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note — upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball
 - [Objective 84]: main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code
+- [Objective 84]: Only the WASM carries built — true and the build record; the licence and tags query are verbatim copies from the same commit (source git:<repo>@<commit>, from the path in the repo), so the 84-05 meaning of built (a file built here, scanned for local paths) stays true
+- [Objective 84]: The git-build env is an allowlist (PATH, HOME, npm_config_cache, GIT_TERMINAL_PROMPT=0), not the real environment minus a few keys, so nothing about the build machine can reach the bytes by an unlisted variable
+- [Objective 84]: An extra `git rev-parse HEAD` step after checkout makes the pin an explicit check (the plan has clone, checkout, rev-parse, generate, build)
+- [Objective 84]: The upstream LICENSE text is the MIT licence while its package.json declares ISC — VENDOR.json records license MIT (the text) with a license_note on every entry from that source
+- [Objective 84]: The neutrality path rule exempts nothing wholesale — two ALLOW entries (VENDOR.json and the one WASM whose bytes embed the language name), each a data reason the stale-entry test keeps honest; the tags query and licence do not match and have no entry
 
 ## Performance Metrics
 
@@ -31714,3 +31719,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P03 | 21min | 2 tasks | 7 files |
 | Objective 84 P04 | 30min | 2 tasks | 7 files |
 | Objective 84 P05 | 24min | 3 tasks | 13 files |
+| Objective 84 P06 | 22min | 2 tasks | 8 files |
