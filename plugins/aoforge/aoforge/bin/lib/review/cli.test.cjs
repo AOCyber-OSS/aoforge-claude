@@ -9,17 +9,36 @@
 //   14. --out resolves against cwd; equal to or inside <cwd>/.aoforge is refused; elsewhere is accepted
 //   15. a positional token (and any unknown flag) is an error naming it
 // plus the module's own contract: its exports, and that it requires nothing but path, ../helpers.cjs and ../compat.cjs.
+//
+// Spawned `aof-tools` (a temp project dir, a temp HOME; never this repository's .aoforge/):
+//   1.  review plan --pr 7 exits 2, JSON status not_implemented, command "review plan", options.pr 7
+//   2.  review plan --pr 7 --raw exits 2 and prints one line starting `review plan: not implemented`
+//   3.  review run --local and review run --job tests exit 2 (options.job "tests")
+//   4.  review run with neither or both of --job/--local exits 1 naming both flags
+//   5.  review judge and review report exit 2
+//   6.  review with no subcommand, or an unknown one, exits 1 naming plan, run, judge and report
+//   7.  an unknown flag exits 1 from the dispatcher's guard, before the subcommand runs
+//   8.  review report --out .aoforge/review exits 1 naming .aoforge/ and leaves the project tree byte-identical
+//   9.  review plan in a directory with no .aoforge/ exits 2 (the legacy-layout guard does not refuse it); HOME stays empty
+//   10. --help lists review with the writing mark; review --help and review plan --help print the usage and exit 0
+// and one parity assertion: FLAG_SPEC.review.subcommands equals SUBCOMMANDS (values and bools), so the tables cannot drift.
 
-const { test, describe } = require('node:test');
+const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const review = require('./cli.cjs');
 
 const { parseReviewArgs, SUBCOMMANDS, NOT_IMPLEMENTED_EXIT, cmdReviewRoute } = review;
 
+const { FLAG_SPEC } = require('../flag-spec.cjs');
+
 const CWD = path.resolve('/Users/example/project');
+const TOOLS = path.join(__dirname, '..', '..', 'aof-tools.cjs');
 
 describe('review module contract', () => {
   test('exports the router, the parser, the subcommand table and the exit code', () => {
@@ -203,5 +222,174 @@ describe('parseReviewArgs', () => {
       const parsed = parseReviewArgs('plan', ['--out', '--pr'], { cwd: CWD });
       assert.deepEqual(parsed, { ok: true, options: { out: path.resolve(CWD, '--pr') } });
     });
+  });
+});
+
+// ─── Spawned aof-tools ────────────────────────────────────────────────────────
+
+/** Every entry under `dir` (relative, posix) with the sha256 of each file: a byte-level snapshot of a tree. */
+function tree(dir) {
+  const entries = [];
+  const walk = (current) => {
+    for (const name of fs.readdirSync(current).sort()) {
+      const full = path.join(current, name);
+      const rel = path.relative(dir, full).split(path.sep).join('/');
+      if (fs.statSync(full).isDirectory()) {
+        entries.push(`${rel}/`);
+        walk(full);
+      } else {
+        entries.push(`${rel} ${crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex')}`);
+      }
+    }
+  };
+  walk(dir);
+  return entries;
+}
+
+function run(args, { cwd, home }) {
+  const result = spawnSync(process.execPath, [TOOLS, '--cwd', cwd, ...args], {
+    cwd,
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+    encoding: 'utf8',
+    timeout: 60000,
+  });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+describe('aof-tools review (spawned)', () => {
+  let root;
+  let home;
+  let project; // has an empty .aoforge/
+  let bare; // has no .aoforge/ at all
+
+  before(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'review-cli-'));
+    home = path.join(root, 'home');
+    project = path.join(root, 'project');
+    bare = path.join(root, 'bare');
+    fs.mkdirSync(home);
+    fs.mkdirSync(path.join(project, '.aoforge'), { recursive: true });
+    fs.mkdirSync(bare);
+  });
+
+  after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test('1. review plan --pr 7 reports not_implemented as JSON and exits 2', () => {
+    const r = run(['review', 'plan', '--pr', '7'], { cwd: project, home });
+    assert.equal(r.status, 2, r.stderr);
+    const json = JSON.parse(r.stdout);
+    assert.equal(json.status, 'not_implemented');
+    assert.equal(json.command, 'review plan');
+    assert.equal(json.options.pr, 7);
+    assert.equal(typeof json.message, 'string');
+  });
+
+  test('2. --raw prints one text line and exits 2', () => {
+    const r = run(['review', 'plan', '--pr', '7', '--raw'], { cwd: project, home });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stdout, /^review plan: not implemented/);
+    assert.equal(r.stdout.trim().split('\n').length, 1);
+  });
+
+  test('3. review run --local and --job tests exit 2', () => {
+    const local = run(['review', 'run', '--local'], { cwd: project, home });
+    assert.equal(local.status, 2, local.stderr);
+    assert.equal(JSON.parse(local.stdout).options.local, true);
+    const job = run(['review', 'run', '--job', 'tests'], { cwd: project, home });
+    assert.equal(job.status, 2, job.stderr);
+    assert.equal(JSON.parse(job.stdout).options.job, 'tests');
+  });
+
+  test('4. review run needs exactly one of --job and --local', () => {
+    for (const args of [['review', 'run'], ['review', 'run', '--job', 'a', '--local']]) {
+      const r = run(args, { cwd: project, home });
+      assert.equal(r.status, 1, args.join(' '));
+      assert.match(r.stderr, /--job/);
+      assert.match(r.stderr, /--local/);
+    }
+  });
+
+  test('5. review judge and review report exit 2', () => {
+    for (const sub of ['judge', 'report']) {
+      const r = run(['review', sub], { cwd: project, home });
+      assert.equal(r.status, 2, `${sub}: ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).command, `review ${sub}`);
+    }
+  });
+
+  test('6. review with no or an unknown subcommand exits 1 naming the four', () => {
+    for (const args of [['review'], ['review', 'bogus']]) {
+      const r = run(args, { cwd: project, home });
+      assert.equal(r.status, 1, args.join(' '));
+      for (const name of ['plan', 'run', 'judge', 'report']) assert.match(r.stderr, new RegExp(name), `${args.join(' ')}: ${name}`);
+    }
+  });
+
+  test('7. an unknown flag exits 1 before the subcommand runs', () => {
+    const judge = run(['review', 'judge', '--zz-unknown'], { cwd: project, home });
+    assert.equal(judge.status, 1);
+    assert.match(judge.stderr, /^Error: unknown flag --zz-unknown for `review judge`/);
+    assert.equal(judge.stdout, '');
+    const family = run(['review', '--zz'], { cwd: project, home });
+    assert.equal(family.status, 1);
+    assert.match(family.stderr, /^Error: unknown flag --zz for `review`/);
+  });
+
+  test('8. --out inside .aoforge/ is refused and the project tree is unchanged', () => {
+    const before = tree(project);
+    const r = run(['review', 'report', '--out', '.aoforge/review'], { cwd: project, home });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /\.aoforge\//);
+    assert.deepEqual(tree(project), before);
+  });
+
+  test('9. review plan works in a directory with no .aoforge/ and writes nothing', () => {
+    const before = tree(bare);
+    const r = run(['review', 'plan', '--pr', '1'], { cwd: bare, home });
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(JSON.parse(r.stdout).status, 'not_implemented');
+    assert.deepEqual(tree(bare), before);
+    assert.deepEqual(fs.readdirSync(home), []);
+    assert.equal(fs.existsSync(path.join(bare, '.aoforge')), false);
+  });
+
+  test('10. --help lists review as a writing command; review --help and review plan --help print the usage', () => {
+    const top = run(['--help'], { cwd: project, home });
+    assert.equal(top.status, 0);
+    assert.match(top.stdout + top.stderr, /^\s+review\s+\*\s+\S/m);
+    for (const args of [['review', '--help'], ['review', 'plan', '--help']]) {
+      const r = run(args, { cwd: project, home });
+      assert.equal(r.status, 0, args.join(' '));
+      assert.match(r.stdout + r.stderr, /Usage: aof-tools review /, args.join(' '));
+    }
+  });
+
+  test('no subcommand reads or writes the temp HOME or either project', () => {
+    const before = [tree(project), tree(bare)];
+    for (const args of [['review', 'plan'], ['review', 'run', '--local'], ['review', 'judge'], ['review', 'report']]) {
+      run(args, { cwd: project, home });
+      run(args, { cwd: bare, home });
+    }
+    assert.deepEqual([tree(project), tree(bare)], before);
+    assert.deepEqual(fs.readdirSync(home), []);
+  });
+});
+
+describe('FLAG_SPEC parity', () => {
+  const normalise = (rule) => ({
+    values: [...(rule.values || [])].sort(),
+    bools: [...(rule.bools || [])].sort(),
+  });
+
+  test('FLAG_SPEC.review lists exactly the flags of cli.cjs SUBCOMMANDS, with no default rule', () => {
+    const entry = FLAG_SPEC.review;
+    assert.ok(entry && entry.subcommands, 'FLAG_SPEC.review.subcommands is missing');
+    assert.equal(entry.default, undefined, 'a default rule would let `review --x` through');
+    assert.deepEqual(Object.keys(entry.subcommands).sort(), Object.keys(SUBCOMMANDS).sort());
+    for (const sub of Object.keys(SUBCOMMANDS)) {
+      assert.deepEqual(normalise(entry.subcommands[sub]), normalise(SUBCOMMANDS[sub]), sub);
+    }
   });
 });
