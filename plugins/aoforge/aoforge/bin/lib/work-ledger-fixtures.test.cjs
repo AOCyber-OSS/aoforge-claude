@@ -32,9 +32,14 @@
  * 11. item() twice is deepEqual; item({state: 'staging'}) overrides one key; times derive from FIXED_NOW;
  *     the keys are core's ItemView keys.
  * 12. session('7e') is {name, session_id (fixed UUID starting 7e), harness: 'claude', host, human: 'mark'}.
+ * 12b. claimView(), batch(), showEvent() are core's ClaimView, batch ItemView and ShowEvent; waitItem() and
+ *     approval() are the slice-3 assumptions.
+ * 12c. okItem (new), okClaim, okRelease, okUpdate, okList, okShow, okBoard: exit 0, ok: true, each
+ *     command's real success shape.
  * 13. refusal(reason, o) is {code: 3, json: {ok: false, reason, message, session, ...extras}, stderr} with the
  *     real stderr line; every contract 1.1 reason builds with its extras; a reserved reason builds as a
  *     generic refusal; human-token-in-session carries token_kind.
+ * 13b. The fake replays builder output: a won claim, then the race lost to b7 (row 2 with builders).
  * 14. offline() is code 4 {ok: false, reason: 'offline', spooled: false, error}; failure('boom') is code 1
  *     {ok: false, error: 'boom'}; usage(msg) is code 2.
  * 15. versionOk() is core's {binary, contract: {min: '1.0', max: '1.1'}} with no ok, and what the fake answers by
@@ -316,5 +321,408 @@ describe('installFakeLedger: the fake aoforge-ledger', () => {
     }
     assert.doesNotMatch(source, /\bfetch\s*\(/);
     assert.doesNotMatch(source, /\bimport\s*\(/);
+  });
+});
+
+const ISO_SECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const minutes = (n) => n * 60 * 1000;
+
+describe('item builders', () => {
+  it('11. item() is deterministic, takes overrides, derives its times from FIXED_NOW and has core\'s ItemView keys', () => {
+    assert.equal(fx.FIXED_NOW, '2026-12-10T17:00:00Z');
+    assert.equal(fx.fixedTime(-30), '2026-12-10T16:30:00Z');
+    assert.equal(fx.fixedTime(90), '2026-12-10T18:30:00Z');
+
+    const a = fx.item();
+    assert.deepEqual(a, fx.item(), 'two calls build equal items');
+    assert.notEqual(a.links, fx.item().links, 'and never share an array');
+    assert.deepEqual(Object.keys(a).sort(), [
+      'batch', 'heartbeat_at', 'id', 'lease_until', 'links', 'owner', 'repo', 'stale', 'state', 'title', 'type', 'v',
+    ], 'service/views.go ItemView, without its omitempty fields');
+    assert.equal(a.id, 'LG-212');
+    assert.equal(a.type, 'task');
+    assert.equal(a.title, 'aodex#1626 paused UI');
+    assert.equal(a.repo, 'AOCyberAI/aodex');
+    assert.equal(a.state, 'in-ci');
+    assert.equal(a.owner.name, 'b7');
+    assert.equal(a.batch, null);
+    assert.deepEqual(a.links, [{ kind: 'pr', url: 'https://github.com/AOCyberAI/aodex/pull/1626' }]);
+    assert.deepEqual(fx.prLink('AOCyberAI/eden-biz', 1429), { kind: 'pr', url: 'https://github.com/AOCyberAI/eden-biz/pull/1429' });
+    assert.equal(a.stale, false);
+    assert.equal(a.v, 1);
+
+    assert.match(a.heartbeat_at, ISO_SECONDS);
+    assert.match(a.lease_until, ISO_SECONDS);
+    assert.equal(Date.parse(a.heartbeat_at), Date.parse(fx.FIXED_NOW) - minutes(30));
+    assert.equal(Date.parse(a.lease_until), Date.parse(a.heartbeat_at) + minutes(120), 'a task lease is 120 minutes');
+
+    const staged = fx.item({ state: 'staging' });
+    assert.equal(staged.state, 'staging');
+    assert.deepEqual({ ...staged, state: a.state }, a, 'only the overridden key changes');
+  });
+
+  it('12. session(name) is a fixed SessionRef whose id starts with the handle', () => {
+    assert.deepEqual(fx.session('7e'), {
+      name: '7e',
+      session_id: '7e2a4c6e-8b13-4d5c-9e7f-4a6b8c0d2e37',
+      harness: 'claude',
+      host: 'mark-mbp',
+      human: 'mark',
+    });
+    const ids = new Set();
+    for (const name of ['a5', 'b7', '7e', '3f', 'c1']) {
+      const s = fx.session(name);
+      assert.deepEqual(s, fx.session(name), `${name} is deterministic`);
+      assert.match(s.session_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, `${name}: a v4-shaped UUID`);
+      assert.equal(s.session_id.slice(0, 2), name, `${name}: the first two hex characters are the handle`);
+      ids.add(s.session_id);
+    }
+    assert.equal(ids.size, 5, 'every handle has its own id');
+    assert.equal(fx.session('b7', { harness: 'oc' }).harness, 'oc', 'overrides apply');
+    assert.throws(() => fx.session('zz'), /no fixed session id for "zz"/);
+    assert.equal(fx.session('zz', { session_id: '00000000-0000-4000-8000-000000000000' }).name, 'zz');
+  });
+
+  it('12b. claimView(), batch(), showEvent(), waitItem() and approval() are deterministic and shaped as core prints them', () => {
+    for (const build of [fx.claimView, fx.batch, fx.showEvent, fx.waitItem, fx.approval]) {
+      assert.deepEqual(build(), build(), `${build.name} is deterministic`);
+    }
+
+    const claim = fx.claimView();
+    assert.deepEqual(claim, {
+      key: 'LG-212',
+      owner: fx.session('b7'),
+      claimed_at: '2026-12-10T15:00:00Z',
+      lease_until: '2026-12-10T18:30:00Z',
+      heartbeat_at: '2026-12-10T16:30:00Z',
+      stale: false,
+    }, 'service/views.go ClaimView without its omitempty takeover, operator and run');
+    assert.equal(fx.claimView({ key: 'eden-biz:migration:0412' }).key, 'eden-biz:migration:0412');
+
+    const b = fx.batch();
+    assert.equal(b.type, 'batch');
+    assert.equal(b.title, 'eden-biz rc.146');
+    assert.equal(b.repo, 'AOCyberAI/eden-biz');
+    assert.equal(b.members_min_state, 'local-green', 'core adds members_min_state for batches');
+    assert.deepEqual(Object.keys(b).sort(), [...Object.keys(fx.item()), 'members_min_state'].sort());
+    assert.notEqual(b.id, fx.item().id);
+
+    const ev = fx.showEvent();
+    assert.deepEqual(Object.keys(ev).sort(), ['author', 'event', 'observed_at', 'seq'], 'service/views.go ShowEvent');
+    assert.equal(ev.author, 'aoforge-ledger[bot]');
+    assert.deepEqual(Object.keys(ev.event).sort(), ['at', 'by', 'from', 'id', 'item', 'kind', 'to', 'v'], 'a state event: envelope plus from, to');
+    assert.match(ev.event.id, /^[0-9A-HJKMNP-TV-Z]{26}$/, 'a ULID');
+    assert.equal(fx.showEvent({ seq: 2, event: { kind: 'note', text: 'x' } }).event.kind, 'note', 'event overrides merge into the default event');
+    assert.equal(fx.showEvent({ event: { kind: 'note' } }).event.item, 'LG-212');
+
+    const w = fx.waitItem();
+    assert.equal(w.type, 'wait');
+    assert.equal(w.on, 'mark');
+    assert.equal(typeof w.decision, 'string');
+    assert.ok(Array.isArray(w.options) && w.options.length > 0);
+
+    assert.deepEqual(fx.approval(), {
+      approver: 'mark',
+      scope: 'AOCyberAI/eden-biz rc.146 prod',
+      channel: 'session-direct',
+      evidence: 'prompt-digest:none',
+      verified: false,
+      recorded_by: fx.session('a5'),
+      at: fx.FIXED_NOW,
+    });
+  });
+});
+
+describe('response builders', () => {
+  it('12c. success responses are exit 0 with ok: true and each command\'s real shape (protocol.md §4)', () => {
+    const it212 = fx.item();
+    assert.deepEqual(fx.okItem(), { code: 0, json: { ok: true, item: it212 } }, 'new: {ok, item}');
+    assert.deepEqual(fx.okItem(fx.item({ id: 'LG-213' })).json.item.id, 'LG-213');
+
+    assert.deepEqual(fx.okClaim(), { code: 0, json: { ok: true, key: 'LG-212', claim: fx.claimView() } }, 'claim: {ok, key, claim}');
+    const mine = fx.okClaim(fx.claimView({ key: 'eden-biz:migration:0412' }), { already_mine: true });
+    assert.equal(mine.json.key, 'eden-biz:migration:0412', 'key follows the claim');
+    assert.equal(mine.json.already_mine, true, 'optional fields come through o');
+
+    assert.deepEqual(fx.okRelease(), { code: 0, json: { ok: true, key: 'LG-212', released: true, to: null } }, 'release: {ok, key, released, to}');
+    assert.deepEqual(fx.okRelease('LG-212', { to: fx.session('c1') }).json.to, fx.session('c1'));
+
+    assert.deepEqual(fx.okUpdate(), {
+      code: 0,
+      json: { ok: true, item: it212, events: ['state'], changes: ['LG-212: local-green → in-ci'], unchanged: [] },
+    }, 'update: {ok, item, events (kinds written), changes, unchanged}');
+
+    assert.deepEqual(fx.okList(), { code: 0, json: { ok: true, items: [it212], resource_claims: [] } }, 'list: {ok, items, resource_claims}');
+    assert.deepEqual(fx.okList([]).json.items, []);
+
+    assert.deepEqual(fx.okShow(), {
+      code: 0,
+      json: { ok: true, item: it212, events: [fx.showEvent()], dropped: [], info: [] },
+    }, 'show: {ok, item, events, dropped, info}');
+
+    const board = fx.okBoard();
+    assert.equal(board.code, 0);
+    assert.deepEqual(Object.keys(board.json).sort(), ['issue', 'markdown', 'ok', 'published'], 'board: {ok, markdown, published, issue}');
+    assert.equal(board.json.published, false);
+    assert.equal(board.json.issue, null);
+    assert.match(board.json.markdown, /LG-212/);
+    assert.equal(fx.okBoard('# Board\n', { published: true, issue: 7 }).json.issue, 7);
+
+    for (const resp of [fx.okItem(), fx.okClaim(), fx.okRelease(), fx.okUpdate(), fx.okList(), fx.okShow(), fx.okBoard()]) {
+      assert.equal(resp.stderr, undefined, 'a success writes nothing on stderr');
+    }
+  });
+
+  it('13. refusal() is core\'s exit-3 object and stderr line, for every contract 1.1 reason with its extras', () => {
+    assert.deepEqual(fx.refusal('not-owner', { owner: fx.session('b7'), key: 'LG-212' }), {
+      code: 3,
+      json: {
+        ok: false,
+        reason: 'not-owner',
+        message: 'LG-212 is held by b7',
+        owner: fx.session('b7'),
+        session: { name: 'a5', human: 'mark' },
+      },
+      stderr: 'aoforge-ledger: refused (not-owner) [session a5, human mark]: LG-212 is held by b7\n',
+    }, 'output.go: flat fields, the caller\'s session, the refusal line on stderr');
+
+    const nobody = fx.refusal('not-owner', { owner: null });
+    assert.equal(nobody.json.owner, null, 'owner is present and null when nobody holds the key');
+    assert.equal(nobody.json.message, 'nobody holds LG-212');
+    const race = fx.refusal('already-owned', { owner: fx.session('b7') });
+    assert.equal(race.json.owner.name, 'b7');
+    assert.equal(race.json.message, 'LG-212 is claimed by b7');
+
+    // protocol.md §5 and service/errors.go Fields(): the extra fields each reason carries.
+    const extras = {
+      'already-owned': ['owner'],
+      'not-owner': ['owner'],
+      'bad-transition': ['need'],
+      'invalid-reference': ['key'],
+      'not-stale': ['owner', 'lease_until'],
+      'contract-too-new': ['manifest', 'min_writer', 'max'],
+      'human-token-in-session': ['token_kind'],
+      'operator-required': [],
+      'not-orchestrator': ['owner'],
+      'gates-stale': ['head', 'gates_sha'],
+      'gates-red': ['failed'],
+      'barrier-not-alone': ['barriers'],
+      'session-name-required': [],
+    };
+    assert.deepEqual([...fx.REFUSAL_REASONS], Object.keys(extras));
+    for (const reason of fx.REFUSAL_REASONS) {
+      const r = fx.refusal(reason);
+      assert.deepEqual(r, fx.refusal(reason), `${reason} is deterministic`);
+      assert.equal(r.code, 3, reason);
+      assert.deepEqual(Object.keys(r.json).sort(), ['message', 'ok', 'reason', 'session', ...extras[reason]].sort(), reason);
+      assert.equal(r.json.ok, false);
+      assert.equal(r.json.reason, reason);
+      assert.ok(r.json.message.length > 0, `${reason} has a message`);
+      assert.equal(r.stderr, `aoforge-ledger: refused (${reason}) [session a5, human mark]: ${r.json.message}\n`);
+    }
+    assert.equal(fx.refusal('contract-too-new').json.message,
+      'contract-too-new: the ledger is contract 1.2 (min_writer 1.2) but this writer supports at most 1.1; upgrade to write');
+    assert.equal(fx.refusal('not-orchestrator').json.message,
+      'lane:AOCyberAI/eden-biz@main is held by b7: only the lane\'s orchestrator decides on its queue', 'lane reasons default to a canonical lane key');
+
+    const token = fx.refusal('human-token-in-session', { token_kind: 'classic-pat' });
+    assert.equal(token.json.token_kind, 'classic-pat');
+    assert.match(token.json.message, /^the classic-pat token was not issued through the aoforge-ledger app/);
+    assert.equal(fx.refusal('human-token-in-session').json.token_kind, 'oauth', 'gh auth token is the usual culprit');
+    assert.equal('login' in token.json, false, 'decided from the token prefix, not a login');
+
+    const signedIn = fx.refusal('not-owner', { login: 'mark-aocyber' });
+    assert.deepEqual(signedIn.json.session, { name: 'a5', human: 'mark', login: 'mark-aocyber' });
+    assert.match(signedIn.stderr, /\[session a5, human mark, login mark-aocyber\]/);
+    assert.deepEqual(fx.refusal('not-owner', { caller: { name: '', human: '' } }).json.session, { name: '', human: '' });
+    assert.match(fx.refusal('not-owner', { caller: { name: '', human: '' } }).stderr, /\[session \?, human \?\]/);
+
+    for (const reason of fx.RESERVED_REFUSAL_REASONS) {
+      const r = fx.refusal(reason);
+      assert.equal(r.code, 3, `${reason} (reserved) builds as a generic refusal`);
+      assert.deepEqual(Object.keys(r.json).sort(), ['message', 'ok', 'reason', 'session']);
+    }
+    assert.deepEqual([...fx.RESERVED_REFUSAL_REASONS], ['relay-refused', 'proposal-stale', 'prod-needs-approval']);
+
+    const withdrawal = fx.refusal('bad-transition', { need: 'edge', requests: [{ id: '01JEZ5K8Q3M7T2V9W4X6Y0A1B3', op: 'withdraw' }], message: 'say which' });
+    assert.deepEqual(withdrawal.json.requests, [{ id: '01JEZ5K8Q3M7T2V9W4X6Y0A1B3', op: 'withdraw' }], 'other fields pass through');
+    assert.equal(withdrawal.json.message, 'say which');
+  });
+
+  it('13b. the fake replays builder output: a won claim, then the race lost to b7 (TRD row 2 with builders)', () => {
+    const lost = fx.refusal('already-owned', { owner: fx.session('b7') });
+    const fake = install({ scenario: { claim: [fx.okClaim(fx.claimView({ owner: fx.session('a5') })), lost] } });
+
+    const won = run(fake, ['claim', 'LG-212', '--json']);
+    assert.equal(won.status, 0, won.stderr);
+    assert.equal(JSON.parse(won.stdout).claim.owner.name, 'a5');
+    assert.equal(won.stderr, '');
+
+    for (let i = 0; i < 2; i++) {
+      const r = run(fake, ['claim', 'LG-212', '--json']);
+      assert.equal(r.status, 3);
+      const json = JSON.parse(r.stdout);
+      assert.equal(json.reason, 'already-owned');
+      assert.equal(json.owner.name, 'b7');
+      assert.equal(r.stderr, lost.stderr, 'core\'s refusal line reaches stderr');
+    }
+  });
+
+  it('14. offline() is exit 4, failure() exit 1 and usage() exit 2, each with core\'s JSON and stderr line', () => {
+    const off = fx.offline();
+    assert.equal(off.code, 4);
+    assert.deepEqual(Object.keys(off.json).sort(), ['error', 'ok', 'reason', 'spooled']);
+    assert.equal(off.json.ok, false);
+    assert.equal(off.json.reason, 'offline');
+    assert.equal(off.json.spooled, false, 'slice 1 has no spool');
+    assert.match(off.json.error, /: offline: /, 'store/github wraps store.ErrOffline');
+    assert.equal(off.stderr, `aoforge-ledger: ${off.json.error}\n`);
+    assert.equal(fx.offline({ spooled: true }).json.spooled, true);
+    assert.equal(fx.offline({ spooled: true }).code, 4);
+    assert.equal(fx.offline({ error: 'github: GET /x: offline: timeout' }).stderr, 'aoforge-ledger: github: GET /x: offline: timeout\n');
+
+    assert.deepEqual(fx.failure('boom'), { code: 1, json: { ok: false, error: 'boom' }, stderr: 'aoforge-ledger: boom\n' });
+
+    assert.deepEqual(fx.usage(), {
+      code: 2,
+      json: { ok: false, error: 'AOFORGE_SESSION_ID is required to write' },
+      stderr: 'aoforge-ledger: AOFORGE_SESSION_ID is required to write\n',
+    }, 'a write without a session id is a usage error');
+    assert.equal(fx.usage('unknown command "hook" (run aoforge-ledger help)').json.error, 'unknown command "hook" (run aoforge-ledger help)');
+  });
+
+  it('15. versionOk() is core\'s exact version object and the fake\'s default; too-new and too-old leave 1.x', () => {
+    const ok = fx.versionOk();
+    assert.deepEqual(ok, { code: 0, json: { binary: '0.1.0+aab8199da30c', contract: { min: '1.0', max: '1.1' } } });
+    assert.equal('ok' in ok.json, false, 'version --json has no ok field (cmd_version.go)');
+    assert.notEqual(ok.json.contract, fx.versionOk().json.contract, 'a fresh object every call');
+
+    const fake = install();
+    assert.deepEqual(JSON.parse(run(fake, ['version', '--json']).stdout), ok.json, 'what the fake answers when the scenario has no version');
+    fake.setScenario({ version: [fx.versionTooNew()] });
+    assert.equal(JSON.parse(run(fake, ['version', '--json']).stdout).contract.max, '2.0', 'a scenario version wins');
+
+    assert.deepEqual(fx.versionTooNew().json.contract, { min: '2.0', max: '2.0' });
+    assert.equal(fx.versionTooNew().code, 0);
+    assert.deepEqual(fx.versionTooOld().json.contract, { min: '0.9', max: '0.9' });
+    assert.equal(fx.versionOk({ binary: '0.2.0' }).json.binary, '0.2.0');
+  });
+});
+
+describe('realBinaryEnv, hook payloads and CONTRACT_ASSUMPTIONS', () => {
+  it('16. realBinaryEnv() says whether the real-binary e2e may run, and why not', () => {
+    const none = fx.realBinaryEnv({});
+    assert.equal(none.run, false);
+    assert.match(none.reason, /AOFORGE_LEDGER_BIN not set/);
+
+    const fake = install();
+    const missing = path.join(fake.root, 'no-such-aoforge-ledger');
+    const gone = fx.realBinaryEnv({ AOFORGE_LEDGER_BIN: missing });
+    assert.equal(gone.run, false);
+    assert.match(gone.reason, /does not exist/);
+    assert.ok(gone.reason.includes(missing), 'names the path');
+
+    const unconfirmed = fx.realBinaryEnv({ AOFORGE_LEDGER_BIN: fake.binPath });
+    assert.equal(unconfirmed.run, false);
+    assert.match(unconfirmed.reason, /AOFORGE_LEDGER_E2E_OK/);
+    assert.equal(fx.realBinaryEnv({ AOFORGE_LEDGER_BIN: fake.binPath, AOFORGE_LEDGER_E2E_OK: '0' }).run, false, 'only 1 opts in');
+
+    assert.deepEqual(fx.realBinaryEnv({ AOFORGE_LEDGER_BIN: fake.binPath, AOFORGE_LEDGER_E2E_OK: '1' }), { run: true, bin: fake.binPath });
+    assert.equal(typeof fx.realBinaryEnv().run, 'boolean', 'defaults to process.env');
+  });
+
+  it('17. hook payload builders carry the Claude Code envelope and their event fields', () => {
+    const a5 = fx.session('a5').session_id;
+    const envelope = (event, cwd) => ({
+      session_id: a5,
+      transcript_path: '/nonexistent/transcript.jsonl',
+      cwd,
+      permission_mode: 'default',
+      hook_event_name: event,
+    });
+    const cwd = '/work/aodex';
+
+    const merge = fx.postBashPayload({ command: 'gh pr merge 1626 --repo AOCyberAI/aodex --squash', cwd });
+    assert.deepEqual(merge, {
+      ...envelope('PostToolUse', cwd),
+      tool_name: 'Bash',
+      tool_input: { command: 'gh pr merge 1626 --repo AOCyberAI/aodex --squash' },
+      tool_response: { stdout: '', stderr: '', interrupted: false },
+    });
+    assert.equal(fx.postBashPayload({ command: 'true' }).cwd, process.cwd(), 'cwd defaults to process.cwd()');
+    const out = fx.postBashPayload({ command: 'git push --tags', cwd, stdout: 'ok', stderr: 'To github.com', agent_id: 'agent-1' });
+    assert.deepEqual(out.tool_response, { stdout: 'ok', stderr: 'To github.com', interrupted: false });
+    assert.equal(out.agent_id, 'agent-1', 'agent_id only inside a subagent');
+    assert.equal('agent_id' in merge, false);
+
+    assert.deepEqual(fx.stopPayload({ cwd }), {
+      ...envelope('Stop', cwd),
+      stop_hook_active: false,
+      last_assistant_message: '',
+      background_tasks: [],
+      session_crons: [],
+    });
+    assert.equal(fx.stopPayload({ cwd, stop_hook_active: true }).stop_hook_active, true);
+
+    assert.deepEqual(fx.sessionStartPayload({ cwd }), { ...envelope('SessionStart', cwd), source: 'startup' });
+    assert.equal(fx.sessionStartPayload({ source: 'resume', cwd }).source, 'resume');
+
+    assert.deepEqual(fx.promptPayload({ prompt: 'yes, promote rc.146', cwd }), {
+      ...envelope('UserPromptSubmit', cwd),
+      prompt: 'yes, promote rc.146',
+    });
+    assert.equal(fx.promptPayload({ prompt: 'x', cwd, agent_id: 'agent-2' }).agent_id, 'agent-2');
+    assert.equal(fx.promptPayload({ prompt: 'x', cwd, session_id: fx.session('c1').session_id }).session_id, fx.session('c1').session_id);
+  });
+
+  it('18. CONTRACT_ASSUMPTIONS records every shape with its source and status, and matches the builders', () => {
+    const list = fx.CONTRACT_ASSUMPTIONS;
+    assert.ok(Array.isArray(list) && Object.isFrozen(list));
+    const shapes = list.map((a) => a.shape);
+    assert.equal(new Set(shapes).size, shapes.length, 'one entry per shape');
+    for (const a of list) {
+      assert.deepEqual(Object.keys(a).sort(), ['keys', 'shape', 'source', 'status'], a.shape);
+      assert.ok(Array.isArray(a.keys) && a.keys.length > 0 && a.keys.every((k) => typeof k === 'string' && k), `${a.shape}: keys`);
+      assert.ok(typeof a.source === 'string' && a.source.length > 0, `${a.shape}: source`);
+      assert.ok(['confirmed', 'unconfirmed'].includes(a.status), `${a.shape}: status`);
+    }
+    const entry = (shape) => {
+      const found = list.find((a) => a.shape === shape);
+      assert.ok(found, `an entry for ${shape}`);
+      return found;
+    };
+
+    assert.deepEqual(entry('binary name').keys, ['aoforge-ledger']);
+    assert.equal(entry('binary name').status, 'confirmed');
+    assert.deepEqual(entry('lane key').keys, ['lane:<owner>/<repo>@<base>']);
+    assert.equal(entry('lane key').status, 'confirmed');
+    assert.deepEqual(entry('refusal human-token-in-session').keys, ['token_kind']);
+    assert.match(entry('refusal human-token-in-session').source, /protocol\.md §5/);
+    for (const shape of ['hook verbs', 'wait item', 'approval', 'operator evidence flag', 'binary discovery fallback']) {
+      assert.equal(entry(shape).status, 'unconfirmed', `${shape} is not in core contract 1.1`);
+    }
+
+    // The builders and the recorded keys cannot drift apart.
+    const sorted = (keys) => [...keys].sort();
+    assert.deepEqual(sorted(entry('item').keys), sorted(Object.keys(fx.item())));
+    assert.deepEqual(sorted(entry('SessionRef').keys), sorted(Object.keys(fx.session('a5'))));
+    assert.deepEqual(sorted(entry('claim view').keys), sorted(Object.keys(fx.claimView())));
+    assert.deepEqual(sorted(entry('show event').keys), sorted(Object.keys(fx.showEvent())));
+    assert.deepEqual(sorted(entry('approval').keys), sorted(Object.keys(fx.approval())));
+    const responses = {
+      new: fx.okItem(), claim: fx.okClaim(), release: fx.okRelease(), update: fx.okUpdate(),
+      list: fx.okList(), show: fx.okShow(), board: fx.okBoard(), offline: fx.offline(), error: fx.failure('x'),
+    };
+    for (const [shape, resp] of Object.entries(responses)) {
+      assert.deepEqual(sorted(entry(shape).keys), sorted(Object.keys(resp.json)), shape);
+    }
+    assert.deepEqual(sorted(entry('refusal').keys), sorted(Object.keys(fx.refusal('operator-required').json)));
+    assert.deepEqual(entry('refusal reasons').keys, [...fx.REFUSAL_REASONS]);
+    assert.deepEqual(entry('reserved refusal reasons').keys, [...fx.RESERVED_REFUSAL_REASONS]);
+    assert.deepEqual(entry('refusal contract-too-new').keys, ['manifest', 'min_writer', 'max']);
+    const v = fx.versionOk().json;
+    assert.deepEqual(entry('version').keys, [...Object.keys(v).filter((k) => k !== 'contract'), ...Object.keys(v.contract).map((k) => `contract.${k}`)]);
+    assert.deepEqual(entry('identity env').keys, ['AOFORGE_HARNESS', 'AOFORGE_SESSION_ID', 'AOFORGE_SESSION_NAME', 'AOFORGE_HUMAN']);
+    assert.deepEqual(entry('exit codes').keys, ['0 ok', '1 error', '2 usage', '3 refused', '4 offline']);
   });
 });
