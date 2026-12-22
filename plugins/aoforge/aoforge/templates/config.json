@@ -101,5 +101,27 @@
       "todo-dedupe": "shadow",
       "secret-vs-fixture": "shadow"
     }
+  },
+  "review": {
+    "enabled": false,
+    "required": false,
+    "ignore": [],
+    "max_findings": 10,
+    "models": {
+      "triage": { "host": "ui", "model": "" },
+      "reviewer": { "host": "review", "model": "" },
+      "refuter": { "host": "review", "model": "" },
+      "ui-loop": { "host": "ui", "model": "" },
+      "grounding": { "host": "ui", "model": "" }
+    },
+    "targets": {
+      "include": [],
+      "exclude": []
+    },
+    "escalation": {
+      "enabled": false,
+      "triggers": ["high-severity", "disagreement", "failed-postcondition", "security-path"],
+      "max_hunks": 5
+    }
   }
 }

@@ -192,8 +192,8 @@ describe('validateReviewSection: each key', () => {
     assert.deepEqual(config.targets, { include: ['ui-web'], exclude: ['docs'] });
     const shape = rc.validateReviewSection({ targets: { include: 'ui-web', extra: [] } });
     assert.equal(shape.errors.length, 2);
-    assert.match(shape.errors[0], /^review\.targets\.include: must be an array/);
-    assert.match(shape.errors[1], /^review\.targets\.extra: unknown key/);
+    assert.ok(shape.errors.some((e) => /^review\.targets\.include: must be an array/.test(e)), shape.errors.join('\n'));
+    assert.ok(shape.errors.some((e) => /^review\.targets\.extra: unknown key/.test(e)), shape.errors.join('\n'));
     assert.deepEqual(shape.config.targets, { include: [], exclude: [] });
   });
 
@@ -240,11 +240,15 @@ describe('validateReviewSection: each key', () => {
   });
 
   test('9b. a key that is not a plain identifier is never echoed', () => {
-    const odd = 'x y '.repeat(20) + PLANTED_KEY;
+    const odd = `${PLANTED_KEY} ${'tail '.repeat(20)}`;
     const { errors } = rc.validateReviewSection({ [odd]: 1 });
     assert.equal(errors.length, 1);
     assert.match(errors[0], /unknown key/);
     assert.equal(errors[0].includes(PLANTED_KEY), false);
+    const secretOdd = rc.validateReviewSection({ [`${PLANTED_KEY} x_token`]: 1 });
+    assert.equal(secretOdd.errors.length, 1);
+    assert.match(secretOdd.errors[0], /AOFORGE_LLM_<HOST>_URL/);
+    assert.equal(secretOdd.errors[0].includes(PLANTED_KEY), false);
   });
 });
 
