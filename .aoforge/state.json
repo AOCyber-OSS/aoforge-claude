@@ -1,6 +1,6 @@
 {
   "current_objective": "83",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 17,
   "progress_pct": 98,
   "status": "executing",
@@ -2145,6 +2145,31 @@
       "objective": "83",
       "summary": "WLC-01 is not marked complete by this TRD",
       "rationale": "Revision 2 maps it to 83-02, 83-03 and 83-15, and it is not in REQUIREMENTS.md"
+    },
+    {
+      "objective": "83",
+      "summary": "Core's answers (exit 0, 3 refused, 4 offline) print on stdout; errors and usage (exit 1, 2), the client's own included, on stderr",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "The import counts and the board --publish line are rendered in work-ledger-render.cjs (renderImport, publishedLine)",
+      "rationale": "the renderer had only a generic line for import and printed no publish result"
+    },
+    {
+      "objective": "83",
+      "summary": "A refusal's subject is the verb's positional key only (claim LG-212), never a flag (new --type ...)",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "ledger is not in legacy-layout-guard EXEMPT_COMMANDS",
+      "rationale": "in a legacy-only project it is refused with the one legacy message (safe default, TRD gotcha)"
+    },
+    {
+      "objective": "83",
+      "summary": "83-01's fixtures row 7 now uses a 5 s caller timeout against a 120 s delay, with explicit checks that the timeout ended the child, so node's start-up under load cannot race it",
+      "rationale": null
     }
   ],
   "blockers": [

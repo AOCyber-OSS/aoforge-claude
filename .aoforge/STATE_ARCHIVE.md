@@ -31429,6 +31429,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: human-token-in-session renders the client's own line naming the token kind and the person's own sign-in, not core 1.1's message, which names the App's installation token
 - [Objective 83]: toClientCommand rewrites core's instructions (messages, errors, warnings, repair and change lines), never ids, titles or names
 - [Objective 83]: WLC-01 is not marked complete by this TRD — Revision 2 maps it to 83-02, 83-03 and 83-15, and it is not in REQUIREMENTS.md
+- [Objective 83]: Core's answers (exit 0, 3 refused, 4 offline) print on stdout; errors and usage (exit 1, 2), the client's own included, on stderr
+- [Objective 83]: The import counts and the board --publish line are rendered in work-ledger-render.cjs (renderImport, publishedLine) — the renderer had only a generic line for import and printed no publish result
+- [Objective 83]: A refusal's subject is the verb's positional key only (claim LG-212), never a flag (new --type ...)
+- [Objective 83]: ledger is not in legacy-layout-guard EXEMPT_COMMANDS — in a legacy-only project it is refused with the one legacy message (safe default, TRD gotcha)
+- [Objective 83]: 83-01's fixtures row 7 now uses a 5 s caller timeout against a 120 s delay, with explicit checks that the timeout ended the child, so node's start-up under load cannot race it
 
 ## Performance Metrics
 
@@ -31698,3 +31703,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
 | Objective 83 P01 | 44min | 2 tasks | 2 files |
 | Objective 83 P02 | 37min | 2 tasks | 4 files |
+| Objective 83 P03 | 18min | 2 tasks | 9 files |
