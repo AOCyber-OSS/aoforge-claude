@@ -31421,6 +31421,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 82]: 82-10: integrate/3.1.0 re-validated PASS at VALIDATED_SHA 7da7485f (supersedes 9a4b0997); eden-ui-web 1.0.2 for 82-11's changes; objective 82's Requirements line is 'none mapped' so MEF-06 stays objective 76's and Partial; P1/P4 todos completed as evaluated and reverted by rule, P2/P3/P5 as applied; debugger start tier and P1 revisit are pending todos
 - [Objective ?]: main ruleset restored 2026-10-21 (user-approved): id 25541130 'aoforge: default branch' on AOCyberAI/aoforge-claude, replacing 24829006 lost in the org migration; ruleset-check compare matches .github/rulesets/main.json
 - [Objective 79]: OSS mirror re-fetches tag objects; repair_tags is its one forced push (2026-10-21) — A tag-triggered oss-mirror run pushed checkout's lightweight v3.1.0 to AOCyber-OSS/aoforge-claude and every later run failed on it. Template fixed in the migration repo (quick 7, da0e790e), rendered here as PR #139 (872252f7); repair run 39638256663 replaced the mirror's tag with the annotated 648fea48. The other nine mirrored repos still need the new render.
+- [Objective 84]: A licence text shared by several packages (tree-sitter-go and tree-sitter-javascript ship the same LICENSE) is one content-addressed file whose source, integrity and from are parallel arrays; verifyVendor checks the arrays line up
+- [Objective 84]: verifyVendor checks a content-addressed name against the LISTED sha256 and the bytes against it separately, so a one-byte change is exactly one problem (sha mismatch), not two; it also requires npm sources to be pinned to x.y.z and to carry integrity and from
+- [Objective 84]: The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence
+- [Objective 84]: The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note — upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball
+- [Objective 84]: main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code
 
 ## Performance Metrics
 
@@ -31688,3 +31693,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P08 | 43min | 3 tasks | 11 files |
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
+| Objective 84 P05 | 24min | 3 tasks | 13 files |
