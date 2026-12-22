@@ -28,5 +28,5 @@ completed: 2026-12-22
 
 ## Progress
 - [x] Task 1: vendor integrity rules (lib/review/vendor.cjs) — 16dd1161
-- [x] Task 2: the re-vendoring script, then vendor the runtime and official grammars — (this commit)
-- [ ] Task 3: the loader (lib/review/tree-sitter.cjs) — next step: write tree-sitter.test.cjs cases 12-16 with SAMPLES for go, javascript, python, typescript, tsx; run red; commit
+- [x] Task 2: the re-vendoring script, then vendor the runtime and official grammars — 936984d4
+- [x] Task 3: the loader (lib/review/tree-sitter.cjs) — (this commit)
