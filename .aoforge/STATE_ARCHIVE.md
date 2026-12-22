@@ -31442,6 +31442,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence
 - [Objective 84]: The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note — upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball
 - [Objective 84]: main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code
+- [Objective 84]: home-builder is the one rule for compat's home-dir builders AND its Claude Code agent-identity helpers (isOwnAgentType, isOwnExecutor); helpers' pluginVersion, installedPlugin, marketplaceCheckout stay not-a-reader with a detail saying they read the Claude Code home, because the TRD pins control 9 to not-a-reader
+- [Objective 84]: compat.cjs is allowed seven pure exports (the four the TRD table lists plus PLANNING_DIR_NAMES, isPlanningDirName, planningDirLabel, which the codebase notes mark allowed) — all are pure and the stale-entry test checks they are exported
+- [Objective 84]: createRequire() is a dynamic violation beside require(<non-literal>) and import() — it is the other way to load a module by a path the guard cannot resolve
+- [Objective 84]: A home-builder name is reported once, by the anywhere-scan (a .name member or a destructuring pattern), never twice through the name check
+- [Objective 84]: The guard lexes JavaScript with a 150-line state machine (strings, templates with nested ${ }, regex versus division, comments) instead of stripping comments with a regex, so a URL or a quote inside a regex cannot hide the next violation
 
 ## Performance Metrics
 
@@ -31714,3 +31719,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P03 | 21min | 2 tasks | 7 files |
 | Objective 84 P04 | 30min | 2 tasks | 7 files |
 | Objective 84 P05 | 24min | 3 tasks | 13 files |
+| Objective 84 P07 | 19min | 2 tasks | 1 files |
