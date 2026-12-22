@@ -27,5 +27,5 @@ completed: 2026-12-22
 # Objective 83 TRD 01: Fake aoforge-ledger and fixture builders Summary
 
 ## Progress
-- [x] Task 1: Fake binary installer (rows 1-10) — (this commit)
-- [ ] Task 2: Response, item and payload builders; realBinaryEnv; CONTRACT_ASSUMPTIONS (rows 11-18) — next step: write row 11 (item() deterministic, core ItemView keys) in work-ledger-fixtures.test.cjs, run it RED, then add FIXED_NOW, session, prLink and item to __fixtures__/work-ledger-fixtures.cjs
+- [x] Task 1: Fake binary installer (rows 1-10) — 82850600 (test), e741ebb2 (feat)
+- [x] Task 2: Response, item and payload builders; realBinaryEnv; CONTRACT_ASSUMPTIONS (rows 11-18) — e8173245 (test), (this commit) (feat)
