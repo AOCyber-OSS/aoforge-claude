@@ -16,6 +16,11 @@ const cp = require('node:child_process');
 const f = require('./__fixtures__/tui-fixtures.cjs');
 const tui = require('./tui.cjs');
 
+// TRD 83-06: _loadData (Group I, in process) and `aof-tools tui` (Group J, spawned with this env) read the work ledger
+// when one is set up on the machine; these tests must never run a real aoforge-ledger. work-ledger-views.test.cjs
+// covers the Ledger panel against the fake.
+process.env.AOFORGE_WORK_LEDGER = 'off';
+
 const SNAP_DIR = path.join(__dirname, '__fixtures__/tui-snapshots');
 const snap = (name) => fs.readFileSync(path.join(SNAP_DIR, name + '.txt'), 'utf8');
 
