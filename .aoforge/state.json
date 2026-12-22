@@ -1,6 +1,6 @@
 {
   "current_objective": "84",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 9,
   "progress_pct": 98,
   "status": "executing",
@@ -2210,6 +2210,26 @@
       "objective": "84",
       "summary": "main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code",
       "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "mirrorCheckoutPacks runs each pack's own hooks/sync-pack.cjs (the path the workflow will use), not core's pack-mirror.cjs in place of it.",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "A pack is `mirrored` only when its manifest is at <stacksDir>/<name>/ AND the script wrote no 'stack pack mirror skipped' line",
+      "rationale": "pack-mirror fails open (exit 0), so an old copy at the destination must not count as success."
+    },
+    {
+      "objective": "84",
+      "summary": "A plugin dir with a manifest but no hooks/sync-pack.cjs is reported as an error entry, not silently dropped (checkoutPackRoots still lists only dirs with both files).",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "The result env carries AOFORGE_CORE_LIB (default",
+      "rationale": "this checkout's bin/lib) because a mirrored pack's lib/core.cjs finds core nowhere else under an empty HOME; a control test proves it."
     }
   ],
   "blockers": [

@@ -31442,6 +31442,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence
 - [Objective 84]: The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note — upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball
 - [Objective 84]: main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code
+- [Objective 84]: mirrorCheckoutPacks runs each pack's own hooks/sync-pack.cjs (the path the workflow will use), not core's pack-mirror.cjs in place of it.
+- [Objective 84]: A pack is `mirrored` only when its manifest is at <stacksDir>/<name>/ AND the script wrote no 'stack pack mirror skipped' line — pack-mirror fails open (exit 0), so an old copy at the destination must not count as success.
+- [Objective 84]: A plugin dir with a manifest but no hooks/sync-pack.cjs is reported as an error entry, not silently dropped (checkoutPackRoots still lists only dirs with both files).
+- [Objective 84]: The result env carries AOFORGE_CORE_LIB (default — this checkout's bin/lib) because a mirrored pack's lib/core.cjs finds core nowhere else under an empty HOME; a control test proves it.
 
 ## Performance Metrics
 
@@ -31714,3 +31718,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P03 | 21min | 2 tasks | 7 files |
 | Objective 84 P04 | 30min | 2 tasks | 7 files |
 | Objective 84 P05 | 24min | 3 tasks | 13 files |
+| Objective 84 P08 | 16min | 2 tasks | 3 files |

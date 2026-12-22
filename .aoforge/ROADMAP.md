@@ -174,7 +174,7 @@ TRDs:
 - [x] 84-05-vendored-tree-sitter-TRD.md — web-tree-sitter 0.27.1 and official grammar WASMs vendored with VENDOR.json, loader (FND-06)
 - [ ] 84-06-self-built-grammar-and-neutral-paths-TRD.md — self-built Dart grammar WASM; stack-neutrality checks core file paths (FND-06)
 - [ ] 84-07-review-boundary-guard-TRD.md — `lib/review/` boundary repo test with the pure planning-reader allowlist (FND-02)
-- [ ] 84-08-ci-pack-loading-TRD.md — checkout packs mirrored through each `sync-pack.cjs`, empty-HOME proof (FND-03)
+- [x] 84-08-ci-pack-loading-TRD.md — checkout packs mirrored through each `sync-pack.cjs`, empty-HOME proof (FND-03)
 - [ ] 84-09-docs-and-claude-md-budget-TRD.md — CLAUDE.md within its budget, reference docs, FLOOR, CHANGELOG, full suite (FND-07)
 **Research flags**: none (mechanical; code already read). Stack-neutrality: grammar filenames and template examples must not name pack-owned stacks in core.
 
@@ -310,7 +310,7 @@ TRDs:
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
-| 84. Review foundations | v1.7 | 5/9 | In Progress | - |
+| 84. Review foundations | v1.7 | 6/9 | In Progress | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
