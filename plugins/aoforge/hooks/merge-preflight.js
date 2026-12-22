@@ -234,19 +234,32 @@ function footprintLine(fp) {
 
 /**
  * Stage B's window: the PR's subsystems (core `footprint <url> --dir <dir>`) and the repo's items on main and not yet
- * in prod (core `list --repo <R>`), each bounded. When the work ledger is not set up here, one line says so.
+ * in prod (core `list --repo <R>`), each bounded by the per-call bound and the deadline. When the work ledger is not
+ * set up here, one line says so; when the deadline cuts a call short (or passes before one starts), one line says so
+ * and nothing after it is called.
  */
-function stageBLines(merge, env) {
+function stageBLines(merge, env, budget) {
   const client = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'work-ledger-client.cjs'));
   if (!client.isConfigured({ env, home: env.HOME })) return ['no work ledger on this machine: no Stage B window'];
   const render = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'work-ledger-render.cjs'));
-  const bound = timeoutMs(env);
   const lines = [];
+  // A ledger call may spawn twice (the handshake, then the verb), each with the bound: it gets half of what is left.
+  const call = (verb, args) => {
+    const { bound, clamped } = boundFor(budget, env, 2);
+    if (bound === 0) return null;
+    const r = client.run(verb, args, { env, timeoutMs: bound });
+    if (clamped && (r.timed_out || /timed out after/.test(String(r.message || '')))) return null;
+    return r;
+  };
+  const cutShort = (verb) => [...lines, `work ledger window cut short: ${lateWhy(budget, verb)}`];
   if (merge.url && merge.dir) {
-    lines.push(footprintLine(client.run('footprint', [merge.url, '--dir', merge.dir], { env, timeoutMs: bound })));
+    const fp = call('footprint', [merge.url, '--dir', merge.dir]);
+    if (!fp) return cutShort('footprint');
+    lines.push(footprintLine(fp));
   }
   if (!merge.repo) return lines;
-  const ls = client.run('list', ['--repo', merge.repo], { env, timeoutMs: bound });
+  const ls = call('list', ['--repo', merge.repo]);
+  if (!ls) return cutShort('list');
   if (ls.code !== 0 || !ls.json || !Array.isArray(ls.json.items)) {
     lines.push(render.renderUnavailable(ledgerReason(ls)));
     return lines;
@@ -298,7 +311,7 @@ function run() {
   let ledger = null;
   if (a.decision === 'ask') {
     // Stage B only informs: a failure in it is one line, and Stage A's ask still reaches the person.
-    try { ledger = stageBLines(merge, env); } catch (err) { ledger = [`work ledger unavailable: ${clean(err && err.message)}`]; }
+    try { ledger = stageBLines(merge, env, budget); } catch (err) { ledger = [`work ledger unavailable: ${clean(err && err.message)}`]; }
   }
   const out = decide(facts, ledger);
   emit(out.decision, out.reason);
