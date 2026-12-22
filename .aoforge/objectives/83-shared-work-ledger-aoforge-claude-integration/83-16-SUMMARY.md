@@ -29,6 +29,6 @@ completed: 2026-12-22
 # Objective 83 TRD 16: merge preflight hook Summary
 
 ## Progress
-- [x] Task 1: Fixtures and the shared merge-command parser (rows F1, P1-P2) — (this commit)
-- [ ] Task 2: merge-preflight.js: Stage A and Stage B (rows 1-10) — next step: write row 1 in plugins/aoforge/hooks/merge-preflight.test.js (spawned hook, gh shim first on PATH, the 83-01 fake ledger answering footprint and list), run it RED, then create plugins/aoforge/hooks/merge-preflight.js
-- [ ] Task 3: Dispatch through pre-bash, corpus cases, CLAUDE.md (rows 11-13)
+- [x] Task 1: Fixtures and the shared merge-command parser (rows F1, P1-P2) — 1503d864, b4bdc711
+- [x] Task 2: merge-preflight.js: Stage A and Stage B (rows 1-10) — (this commit)
+- [ ] Task 3: Dispatch through pre-bash, corpus cases, CLAUDE.md (rows 11-13) — next step: add merge-preflight.js last in DISPATCHED_HOOKS in plugins/aoforge/hooks/pre-bash.js, then the deny/ask/ACK corpus cases in hooks/__fixtures__/bash-corpus.js with the gh shim on the case PATH

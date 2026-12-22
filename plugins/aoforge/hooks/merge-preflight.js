@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+// DISPATCHED-BY: pre-bash.js — registered through hooks/pre-bash.js for PreToolUse(Bash); still runs standalone.
+'use strict';
+
+/**
+ * AOForge merge preflight (PreToolUse, Bash; TRD 83-16, WLC-04, re-plan R8)
+ *
+ * Before a Bash call that runs `gh pr merge`, it walks the merge runbook (the user's global CLAUDE.md, "Merge
+ * Runbook") for a hand merge, and replaces the user-level `merge-preflight.sh` that no longer exists:
+ *
+ *   Stage A (mechanical) DENIES when the PR's baseRefOid is not the base branch's current tip (CI ran against an old
+ *     base) or mergeStateStatus is BEHIND, DIRTY or BLOCKED; the reason names the runbook's one remedy. UNSTABLE or
+ *     UNKNOWN (checks pending or failing), a draft, a PR that is not open, or facts it cannot read (no gh, gh failing
+ *     or slow, no PR number, no origin remote) ASK: it never allows silently.
+ *   Stage B (judgment) is shown on every ask: the PR's subsystems from core's `footprint`, the work ledger's items in
+ *     that repository that are on main and not yet in prod (merged, staging, verified), and the two composition
+ *     questions. Matching the PR's subsystems against those items is core's job, never this hook's.
+ *   Stage C (approval) is one line here; 83-14 adds the verified approvals.
+ *
+ * It denies, asks or says nothing. It never allows, and it never writes: gh is read with `pr view` and `api` GETs
+ * only, and the work ledger with `footprint` and `list` (through work-ledger-client.cjs, 8 s each).
+ *
+ * Runs inside pre-bash.js, so `main()` is synchronous (spawnSync only) and returns before any require or spawn when
+ * the command has no `gh … pr … merge`. Escapes: `MERGE_PREFLIGHT_ACK` anywhere in the command (the runbook's own
+ * escape, for a merge already walked by hand) and AOFORGE_SKIP_MERGE_PREFLIGHT=1. Fails open (no output) on a bug.
+ * AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS bounds each gh and ledger call (default 8000).
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+/**
+ * Keep equal to merge-command.js MERGE_PRECHECK (merge-preflight.test.js checks it); copied so no require runs first.
+ * `gh`, `pr` and `merge` on one line, where a backslash-newline continues the line as the shell does.
+ */
+const PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
+const ACK = 'MERGE_PREFLIGHT_ACK';
+const DEFAULT_TIMEOUT_MS = 8000;
+const PR_VIEW_FIELDS = 'number,url,state,isDraft,baseRefName,baseRefOid,headRefOid,mergeStateStatus';
+/** Stage A's deny statuses (the runbook); the statuses that pass it; any other one (UNSTABLE, UNKNOWN, ...) asks. */
+const DENY_STATUSES = new Set(['BEHIND', 'DIRTY', 'BLOCKED']);
+const PASS_STATUSES = new Set(['CLEAN', 'HAS_HOOKS']);
+/** Ledger states between a merge to main and prod (core's task and batch lifecycles). */
+const ON_MAIN = new Set(['merged', 'staging', 'verified']);
+const MAX_WINDOW_LINES = 8;
+
+const STAGE_B_QUESTION = 'Stage B: does this PR change who writes a value someone else reads (ownership transfer), or ' +
+  'remove the last path that sets a field (last writer)? Justify against the composed behavior.';
+const STAGE_C_LINE = 'Stage C: ask before merging unless durably authorized for this run.';
+const ACK_LINE = `After walking the runbook by hand, add ${ACK} to the command to skip this check.`;
+
+function readStdin() {
+  try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
+}
+
+const short = (sha) => String(sha || '').slice(0, 12);
+
+/** Text from gh or core on one line: ESC bytes become `?`, line breaks a space (no blank line, no ANSI). */
+const clean = (s) => String(s == null ? '' : s).replace(/\x1b/g, '?').replace(/[\r\n]+/g, ' ').trim();
+
+/** The first non-blank line of `s`, cleaned. */
+const firstLine = (s) => clean(String(s || '').split('\n').find((l) => l.trim()) || '');
+
+/**
+ * Stage A from the facts, pure: `{decision: 'deny'|'ask', line}`. `facts` is `{ok: true, repo, number, auto, pr: <gh pr
+ * view JSON>, tip}` or `{ok: false, why, repo?, number?}`.
+ */
+function stageA(facts) {
+  const f = facts || {};
+  if (f.ok !== true) {
+    const why = clean(f.why || 'no facts').replace(/\.+$/, '');
+    return { decision: 'ask', line: `merge preflight could not check Stage A: ${why}. Check it by hand before merging.` };
+  }
+  const pr = f.pr || {};
+  const subject = `${f.repo}#${f.number}`;
+  const status = clean(pr.mergeStateStatus);
+  if (pr.state !== 'OPEN') {
+    return { decision: 'ask', line: `merge preflight: ${subject} is ${clean(pr.state) || 'in no state gh reports'}, not OPEN: check it by hand before merging.` };
+  }
+  const base = clean(pr.baseRefName) || 'the base';
+  const remedy = `Merge ${base} into the branch, re-run the gates locally on the merged tree, push, let CI re-run, then ` +
+    'merge. Nothing was merged.';
+  if (pr.baseRefOid !== f.tip) {
+    return {
+      decision: 'deny',
+      line: `merge preflight (runbook Stage A) refused ${subject}: the PR's base ${short(pr.baseRefOid)} is not ${base}'s tip ` +
+        `${short(f.tip)}, so CI ran against an old base. ${remedy}`,
+    };
+  }
+  if (DENY_STATUSES.has(status)) {
+    if (f.auto === true) {
+      return {
+        decision: 'ask',
+        line: `merge preflight: ${subject} mergeStateStatus is ${status} and --auto is set: auto-merge fires on required ` +
+          `checks only, so it would merge without the runbook. ${remedy.replace(/ Nothing was merged\.$/, '')}`,
+      };
+    }
+    return { decision: 'deny', line: `merge preflight (runbook Stage A) refused ${subject}: mergeStateStatus is ${status}. ${remedy}` };
+  }
+  if (pr.isDraft === true || status === 'DRAFT') {
+    return { decision: 'ask', line: `merge preflight: ${subject} is a draft (${status || 'isDraft'}): not safe.` };
+  }
+  if (!PASS_STATUSES.has(status)) {
+    return { decision: 'ask', line: `merge preflight: ${subject} checks pending or failing (${status || 'no status'}): not safe.` };
+  }
+  return { decision: 'ask', line: `merge preflight: ${subject} Stage A passed (base current at ${short(f.tip)}, ${status}).` };
+}
+
+/**
+ * The hook's answer, pure: `{decision: 'deny'|'ask', reason}`. Stage A's line; on an ask, `ledger` (Stage B's window
+ * lines, or none), the Stage B question and the Stage C line; always the ACK line last. One newline between lines,
+ * never a blank one (pre-bash splits reasons on blank lines).
+ */
+function decide(facts, ledger) {
+  const a = stageA(facts);
+  const lines = [a.line];
+  if (a.decision === 'ask') {
+    if (Array.isArray(ledger)) lines.push(...ledger);
+    lines.push(STAGE_B_QUESTION, STAGE_C_LINE);
+  }
+  lines.push(ACK_LINE);
+  return { decision: a.decision, reason: lines.join('\n') };
+}
+
+/** The bound for one gh or ledger call. */
+function timeoutMs(env) {
+  const v = env.AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS;
+  return v && /^\d+$/.test(v) && Number(v) > 0 ? Number(v) : DEFAULT_TIMEOUT_MS;
+}
+
+/** One read-only gh call, bounded: `{ok: true, stdout}` or `{ok: false, why}`. `what` names it in a reason. */
+function gh(args, env, what) {
+  const { spawnSync } = require('child_process');
+  const bound = timeoutMs(env);
+  const r = spawnSync('gh', args, { env, encoding: 'utf8', timeout: bound, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (r.error) {
+    if (r.error.code === 'ENOENT') return { ok: false, why: 'gh is not installed or not on PATH' };
+    if (r.error.code === 'ETIMEDOUT') return { ok: false, why: `${what} timed out after ${bound / 1000} s` };
+    return { ok: false, why: `${what} could not run: ${clean(r.error.message || r.error.code)}` };
+  }
+  if (r.status === null) return { ok: false, why: `${what} was killed${r.signal ? ` by ${r.signal}` : ''}` };
+  if (r.status !== 0) {
+    const said = firstLine(r.stderr);
+    return { ok: false, why: `${what} failed (exit ${r.status})${said ? `: ${said}` : ''}` };
+  }
+  return { ok: true, stdout: r.stdout || '' };
+}
+
+/**
+ * Stage A's facts for a parsed merge: the PR (`gh pr view --json`) and its base branch's tip (`gh api .../git/ref/heads/
+ * <base>`). `{ok: true, repo, number, auto, pr, tip}` or `{ok: false, why, repo, number, auto}`.
+ */
+function readFacts(merge, env) {
+  const base = { repo: merge.repo, number: merge.pr, auto: merge.auto === true };
+  const view = gh(['pr', 'view', String(merge.pr), '--repo', merge.repo, '--json', PR_VIEW_FIELDS], env, 'gh pr view');
+  if (!view.ok) return { ...base, ok: false, why: view.why };
+  let pr = null;
+  try { pr = JSON.parse(view.stdout); } catch { pr = null; }
+  if (!pr || typeof pr !== 'object' || typeof pr.baseRefName !== 'string' || !pr.baseRefName) {
+    return { ...base, ok: false, why: 'gh pr view gave no readable PR (no base branch)' };
+  }
+  const tip = gh(['api', `repos/${merge.repo}/git/ref/heads/${pr.baseRefName}`, '--jq', '.object.sha'], env, 'gh api');
+  if (!tip.ok) return { ...base, ok: false, why: tip.why };
+  const sha = tip.stdout.trim();
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return { ...base, ok: false, why: `gh api gave no tip for ${clean(pr.baseRefName)}` };
+  return { ...base, ok: true, pr, tip: sha };
+}
+
+/** Why core could not answer, in a few words (an outage is never an empty answer). */
+function ledgerReason(r) {
+  if (r.code === 4) return 'offline';
+  if (r.timed_out) return `timed out after ${r.timeoutMs / 1000} s`;
+  if (r.signin) return 'not signed in';
+  return clean((r.json && (r.json.error || r.json.message)) || r.message || `exit ${r.code}`);
+}
+
+/** `footprint`'s line: the subsystems as core gave them, or why there are none to show. */
+function footprintLine(fp) {
+  const view = fp.code === 0 && fp.json && fp.json.footprint && typeof fp.json.footprint === 'object' ? fp.json : null;
+  if (!view || !Array.isArray(view.footprint.subsystems)) return `footprint unknown: ${ledgerReason(fp)}`;
+  const subsystems = view.footprint.subsystems.map(clean).filter(Boolean);
+  let note = '';
+  if (view.value_map === false) {
+    const map = clean(view.footprint.map);
+    note = map === 'default' ? " (no footprint map: core's default map)" : ` (no value map in ${map || 'the map'}: data overlaps are not checked)`;
+  }
+  return `this PR touches: ${subsystems.length ? subsystems.join(', ') : 'no subsystem'}${note}`;
+}
+
+/**
+ * Stage B's window: the PR's subsystems (core `footprint <url> --dir <dir>`) and the repo's items on main and not yet
+ * in prod (core `list --repo <R>`), each bounded. When the work ledger is not set up here, one line says so.
+ */
+function stageBLines(merge, env) {
+  const client = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'work-ledger-client.cjs'));
+  if (!client.isConfigured({ env, home: env.HOME })) return ['no work ledger on this machine: no Stage B window'];
+  const render = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'work-ledger-render.cjs'));
+  const bound = timeoutMs(env);
+  const lines = [];
+  if (merge.url && merge.dir) {
+    lines.push(footprintLine(client.run('footprint', [merge.url, '--dir', merge.dir], { env, timeoutMs: bound })));
+  }
+  if (!merge.repo) return lines;
+  const ls = client.run('list', ['--repo', merge.repo], { env, timeoutMs: bound });
+  if (ls.code !== 0 || !ls.json || !Array.isArray(ls.json.items)) {
+    lines.push(render.renderUnavailable(ledgerReason(ls)));
+    return lines;
+  }
+  const onMain = ls.json.items.filter((it) => it && ON_MAIN.has(it.state));
+  if (!onMain.length) {
+    lines.push('on main, not yet in prod (work ledger): none');
+  } else {
+    lines.push('on main, not yet in prod (work ledger):',
+      ...onMain.slice(0, MAX_WINDOW_LINES).map((it) => `  ${render.renderItemLine(it)}`));
+    if (onMain.length > MAX_WINDOW_LINES) lines.push(`  … +${onMain.length - MAX_WINDOW_LINES} more`);
+  }
+  return lines;
+}
+
+function emit(decision, reason) {
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason },
+  }));
+}
+
+function run() {
+  if (process.env.AOFORGE_SKIP_MERGE_PREFLIGHT === '1') return;
+  const stdin = readStdin();
+  // Only a substring test on the raw payload: in JSON a newline is the two characters `\n`, so a word test here would
+  // read `\ngh` as `ngh` and miss a merge on a command's second line. PRECHECK runs on the decoded command below.
+  if (!stdin.includes('merge')) return;
+  let input;
+  try { input = JSON.parse(stdin); } catch { return; }
+  if (!input || input.tool_name !== 'Bash') return;
+  if (input.hook_event_name !== undefined && input.hook_event_name !== 'PreToolUse') return;
+  const command = input.tool_input && input.tool_input.command;
+  if (typeof command !== 'string' || !PRECHECK.test(command)) return;
+  if (command.includes(ACK)) return;
+
+  const env = process.env;
+  const cwd = typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : process.cwd();
+  const { parseMergeCommand } = require(path.join(__dirname, 'lib', 'merge-command.js'));
+  const merge = parseMergeCommand(command, { cwd, env });
+  if (merge.skip && !merge.merge) return;
+
+  // A merge whose facts cannot be read (no number, no origin, ...) still asks: never a silent allow.
+  const facts = merge.skip
+    ? { ok: false, why: merge.skip, repo: merge.repo, number: merge.pr, auto: merge.auto === true }
+    : readFacts(merge, env);
+  const a = stageA(facts);
+  let ledger = null;
+  if (a.decision === 'ask') {
+    // Stage B only informs: a failure in it is one line, and Stage A's ask still reaches the person.
+    try { ledger = stageBLines(merge, env); } catch (err) { ledger = [`work ledger unavailable: ${clean(err && err.message)}`]; }
+  }
+  const out = decide(facts, ledger);
+  emit(out.decision, out.reason);
+}
+
+function main() {
+  try {
+    run();
+  } catch {
+    // Fail open: a bug in this hook must never block the user's command.
+  }
+}
+
+if (require.main === module) main();
+
+module.exports = { main, decide, stageA, PRECHECK, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE };

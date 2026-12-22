@@ -26,8 +26,11 @@
 
 const path = require('path');
 
-/** The cheap pre-check every caller runs on the raw command before parsing (merge-preflight.js keeps a copy). */
-const MERGE_PRECHECK = /\bgh\b[^\n]*\bpr\b[^\n]*\bmerge\b/;
+/**
+ * The cheap pre-check every caller runs on the raw command before parsing (merge-preflight.js keeps a copy): `gh`,
+ * `pr` and `merge` on one line, where a backslash-newline continues the line as the shell does.
+ */
+const MERGE_PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
 
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
