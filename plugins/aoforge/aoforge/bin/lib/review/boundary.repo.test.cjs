@@ -533,3 +533,87 @@ for (const [file, entry] of Object.entries(ALLOWED)) {
     });
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The real scan: every non-test .cjs under bin/lib/review/ (any depth) plus the review siblings that exist.
+
+function walk(dir) {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === '__fixtures__') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...walk(full));
+    else if (entry.name.endsWith('.cjs') && !entry.name.endsWith('.test.cjs')) files.push(full);
+  }
+  return files;
+}
+
+function scanned() {
+  const files = walk(REVIEW_DIR);
+  for (const sibling of REVIEW_SIBLINGS) {
+    const full = path.join(LIB, sibling);
+    if (fs.existsSync(full)) files.push(full);
+  }
+  return files.sort().map((full) => ({ full, rel: path.relative(LIB, full).split(path.sep).join('/') }));
+}
+
+test('scan: no module under lib/review/ breaks the boundary', () => {
+  const offenders = [];
+  for (const { full, rel } of scanned()) {
+    for (const v of checkModule(fs.readFileSync(full, 'utf8'), rel)) offenders.push(`${rel}:${v.line}: ${v.rule} ${v.detail}`);
+  }
+  assert.deepEqual(offenders, [], `lib/review/ may use Node built-ins, lib/review/, bin/vendor/ and the ALLOWED table only (FND-02):\n${offenders.join('\n')}`);
+});
+
+test('scan: covers the 84-0x review modules and skips tests and fixtures', () => {
+  const rels = scanned().map((f) => f.rel);
+  for (const required of ['review/cli.cjs', 'review/config.cjs', 'review/result-schemas.cjs', 'review/vendor.cjs', 'review/tree-sitter.cjs']) {
+    assert.ok(rels.includes(required), `${required} is not scanned: ${rels.join(', ')}`);
+  }
+  assert.deepEqual(rels.filter((r) => r.endsWith('.test.cjs') || r.includes('__fixtures__')), []);
+  assert.ok(rels.every((r) => r.endsWith('.cjs')));
+});
+
+test('scan: the lexer reaches the end of every scanned file (a violation appended to it is found)', () => {
+  for (const { full, rel } of scanned()) {
+    const source = `${fs.readFileSync(full, 'utf8')}\nrequire('../state.cjs');\n`;
+    const last = source.split('\n').length - 1;
+    const hits = checkModule(source, rel).filter((v) => v.rule === 'not-allowed' && v.line === last);
+    assert.equal(hits.length, 1, `${rel}: an appended require of a core module outside the table was not reported`);
+  }
+});
+
+test('scan: the scanned modules really contain require() calls (the check is not vacuous)', () => {
+  const withRequire = scanned().filter(({ full }) => /\brequire\(/.test(fs.readFileSync(full, 'utf8')));
+  assert.ok(withRequire.length >= 5, `only ${withRequire.length} scanned files call require()`);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Table hygiene: the allowlist cannot drift from the modules it names.
+
+test('allowlist: every entry exists, has one of the five classes and a reason, and exports its names', () => {
+  for (const [file, entry] of Object.entries(ALLOWED)) {
+    const full = path.join(LIB, file);
+    assert.ok(fs.existsSync(full), `${file} is in ALLOWED but not under bin/lib/`);
+    assert.ok(CLASSES.includes(entry.class), `${file}: class ${entry.class} is not one of ${CLASSES.join(', ')}`);
+    assert.ok(typeof entry.reason === 'string' && entry.reason.length >= 20, `${file}: reason must be at least 20 characters`);
+    if (entry.class === 'planning-reader') assert.ok(Array.isArray(entry.names) && entry.names.length > 0, `${file}: a planning reader is restricted to named exports`);
+    if (entry.names === null) continue;
+    assert.ok(Array.isArray(entry.names) && entry.names.length > 0, `${file}: names is null or a non-empty list`);
+    const exported = require(full);
+    for (const name of entry.names) assert.notEqual(typeof exported[name], 'undefined', `${file} does not export ${name}`);
+    for (const name of FORBIDDEN_NAMES[file] || []) assert.ok(!entry.names.includes(name), `${file}: ${name} is both allowed and forbidden`);
+  }
+});
+
+test('allowlist: FORBIDDEN_NAMES are really exported (the rule is not checking ghosts)', () => {
+  for (const [file, names] of Object.entries(FORBIDDEN_NAMES)) {
+    assert.ok(ALLOWED[file], `${file} has forbidden names but no ALLOWED entry`);
+    const exported = require(path.join(LIB, file));
+    for (const name of names) assert.notEqual(typeof exported[name], 'undefined', `${file} does not export ${name}`);
+  }
+});
+
+test('allowlist: REVIEW_SIBLINGS name files directly under bin/lib/', () => {
+  for (const sibling of REVIEW_SIBLINGS) assert.match(sibling, /^[a-z][a-z0-9-]*\.cjs$/);
+});
