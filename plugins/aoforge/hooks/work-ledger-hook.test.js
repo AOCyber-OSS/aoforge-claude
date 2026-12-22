@@ -253,7 +253,8 @@ describe('work-ledger-hook: the merge trigger (spawned)', () => {
     const lines = contextOf(runHook(payload('gh pr merge 1626 --repo AOCyberAI/aodex', os.tmpdir()), hookEnv(box)));
     assert.equal(lines.length, 2, lines.join('\n'));
     assert.match(lines[0], /^work ledger: refused \(not-owner\): LG-212 is held by b7/);
-    assert.match(lines[0], /this session is a5\./);
+    assert.match(lines[0], /this session is a5\b/);
+    assert.match(lines[0], /Your change was not written/);
     assert.match(lines[0], /aof-tools ledger show LG-212/);
     assert.equal(lines[1], 'work ledger: LG-213 → merged (AOCyberAI/aodex#1626)');
     assert.deepEqual(argvs(box).map((a) => a.slice(0, 2).join(' ')),
