@@ -614,6 +614,14 @@ const RUNS = {
       command: 'node ~/.claude/aoforge/bin/aof-tools.cjs commit "feat(50-05): x" --files a.js',
     }),
   },
+  // work-ledger-hook.js (TRD 83-08): no aoforge-ledger in this world (PATH without one, no state dir under HOME), so
+  // the merge trigger is silent and never reaches a real binary; work-ledger-hook.test.js covers it against the fake.
+  'work-ledger-hook.js@PostToolUse': {
+    label: 'gh pr merge 12, no work-ledger binary in the world',
+    expect: 'silent',
+    env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+    payload: fx.postTool('Bash', { command: 'gh pr merge 12 --repo AOCyberAI/aodex' }),
+  },
   'inject-handoff-results.js@PostToolUse': {
     label: 'completed handoff addressed to this session, after its next tool call',
     // TRD 73-06. The world holds one completed handoff, so the hook reaches its delivery branch and the matrix is not

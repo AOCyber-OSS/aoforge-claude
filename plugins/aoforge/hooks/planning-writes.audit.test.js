@@ -84,6 +84,7 @@ const NOT_UNDER_PLANNING = {
   '.plugin-version': 'runtime-mirror marker under ~/.claude/aoforge',
   '.plugin-digest': 'runtime-mirror content digest marker under ~/.claude/aoforge (45-03)',
   '.object.sha': 'a gh --jq expression, not a file: merge-preflight reads the base branch tip with it (83-16)',
+  '.mergeCommit.oid': 'a gh --jq expression, not a file: work-ledger-hook reads a PR\'s merge commit with it (83-08)',
 };
 
 /** Bare file-name suffixes, not dotfiles. */
@@ -496,6 +497,15 @@ const RUNS = {
     },
     { label: 'session stop', payload: stop() },
   ],
+  // work-ledger-hook.js (TRD 83-08): with no aoforge-ledger in the world (PATH without one, no state dir under HOME) the
+  // merge trigger returns before any ledger call; its own state (version.json) lives under HOME, never `.aoforge/`.
+  'work-ledger-hook.js': [
+    {
+      label: 'gh pr merge 12, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: postTool('Bash', { command: 'gh pr merge 12 --repo AOCyberAI/aodex' }),
+    },
+  ],
   // todo-sync.js (TRD 63-03): at Stop it merges the session's todos into `.aoforge/todos/` through the todo verbs, so
   // this run DOES write files under `.aoforge/`: todo files (`pending/<stem>.md`, then `completed/<stem>.md`), never a
   // dotfile. It keeps no state of its own, which is what this entry pins; there is deliberately no `expectChanged`.
@@ -596,7 +606,7 @@ function runHookOnce(script, run, cwdRel) {
       result = spawnSync(process.execPath, [path.join(HOOKS_DIR, script)], {
         cwd,
         input: JSON.stringify(payload),
-        env: hookEnv(world),
+        env: { ...hookEnv(world), ...(run.env ? run.env(world) : {}) },
         encoding: 'utf8',
         timeout: 60000,
       });

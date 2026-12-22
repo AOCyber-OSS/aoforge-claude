@@ -87,14 +87,14 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 ### Hooks
 
 **Session:**
-- `sync-runtime.js` — SessionStart; mirrors the runtime, then runs the global upgrade (the v1 install's prefixed skills and agents move to a backup; a pre-rename `~/.claude/CLAUDE.md` block gets one notice, never a move). No runtime-state migration since 3.1.0.
+- `sync-runtime.js` — SessionStart; mirrors the runtime, then runs the global upgrade (v1 skills and agents to a backup). No runtime-state migration since 3.1.0.
 - `upgrade-project.js` — SessionStart; backup prune (24h), background transcript export (24h), in-place project upgrade with a background commit, one notice for a legacy-only project. Fast path when the stamp matches. Escapes `AOFORGE_SKIP_UPGRADE|PRUNE|TRANSCRIPT_EXPORT=1`.
 - `awareness-cache-populate.js` — SessionStart; warms the cross-repo awareness cache under `~/.claude/aoforge/state/awareness/`.
 - `classify-session.js` — SessionStart; routing directive for an AOForge project.
 - `coexistence-guard.js` — SessionStart; one notice listing every rename leftover 3.1 no longer reads; reports only. Escape `AOFORGE_SKIP_COEXISTENCE=1`.
 - `route-intent.js` — UserPromptSubmit; routing reminder when a prompt matches a skill.
 - `route-results.js` — UserPromptSubmit; queued notices, and the catch-all for handoff results no other hook took (each delivered once).
-- `inject-handoff-results.js` — PostToolUse + Stop; delivers handoff results to the session and agent that queued them, holding the stop while one is running (objective 73).
+- `inject-handoff-results.js` — PostToolUse + Stop; delivers handoff results to the session and agent that queued them, holding the stop while one is running.
 
 **Observability (warn-only):**
 - `statusline.js` — StatusLine (plugin.json); model, task, context use, estimated time remaining.
@@ -102,10 +102,11 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `verify-commits.js` — SubagentStop; warns on no recent commits, blocks an `aoforge:executor` stop once in autonomous mode.
 - `gh-flush.js` — PostToolUse(Bash) + Stop; store mode only, flushes the outbox. Escape `AOFORGE_SKIP_GH_FLUSH_HOOK=1`.
 - `todo-sync.js` — Stop; merges session todos into the archive. Escape `AOFORGE_SKIP_TODO_SYNC=1`.
-- Retry and resume markers live under `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI if a hook writes a runtime dotfile into `.aoforge/` beyond `.skill-active`, `.edit-override`, `.aoforge-notices.json`.
+- `work-ledger-hook.js` — PostToolUse(Bash); after `gh pr merge` moves this session's linked items to merged, after a release-tag push links the tag to the items it contains; never blocks. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`.
+- Hook markers live in `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI on any runtime dotfile a hook writes into `.aoforge/` outside its allowlist.
 
 **Enforcement (active gates):**
-- `pre-bash.js` — PreToolUse(Bash), its one registration: runs the six Bash hooks below in one process, deny over ask. Each carries `DISPATCHED-BY: pre-bash.js`; `hooks/pre-bash-equivalence.test.js` proves it equals six processes (TRD 79-03).
+- `pre-bash.js` — PreToolUse(Bash), its one registration: runs the six Bash hooks below in one process, deny over ask. Each carries `DISPATCHED-BY: pre-bash.js`; `hooks/pre-bash-equivalence.test.js` proves it equals six processes.
 - `gate-commits.js` — Bash via pre-bash; blocks raw commits (invocation-aware; merge/rebase completion and the inline `AOFORGE_ALLOW_RAW_COMMIT=1` prefix pass).
 - `gate-edits.js` — PreToolUse(Edit/Write/MultiEdit); strict deny in ambient mode unless a live `.aoforge/.skill-active` marker (local or main checkout), an `aoforge:` agent, an override phrase or `AOFORGE_SKIP_EDIT_GATE=1`. Severity `gates.editGate`: strict | warn | off. Store mode denies cache paths for everyone.
 - `gate-bash-writes.js` — Bash via pre-bash; the same gate for Bash writes to tracked source files; default `warn` (`gates.bashEditGate`).

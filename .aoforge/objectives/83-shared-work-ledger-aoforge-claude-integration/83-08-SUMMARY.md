@@ -30,5 +30,5 @@ completed: 2026-12-22
 
 ## Progress
 - [x] Task 1: Merge trigger (rows 1-10) — 10e708f7
-- [x] Task 2: Tag trigger and its config default (rows 11-18) — (this commit)
-- [ ] Task 3: Registration, harness entries and the CLAUDE.md line (row 19)
+- [x] Task 2: Tag trigger and its config default (rows 11-18) — 1d2f00a4
+- [x] Task 3: Registration, harness entries and the CLAUDE.md line (row 19) — (this commit)
