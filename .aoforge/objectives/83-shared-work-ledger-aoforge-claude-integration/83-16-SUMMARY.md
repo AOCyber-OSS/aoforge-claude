@@ -280,6 +280,29 @@ None. The hook is live once the plugin carrying it is installed. There is no `me
 - **83-14:** replace `STAGE_C_LINE` in `decide` with the verified approvals.
 - **83-10:** can reuse the `merge-preflight-fixtures.js` builders.
 
+## Addendum (2026-12-22): one overall deadline, fail-closed
+
+The time-budget note under Issues Encountered is resolved. The worst case was about 40 s, and pre-bash has no `timeout` in hooks.json, so Claude Code's 60 s default applies; past it the hook is dropped and the merge runs with no check at all. The runbook says Stage A never allows silently, so the hook now has one deadline for the whole run.
+
+- **Deadline:** `DEFAULT_DEADLINE_MS` is 30 s, half the hook timeout, counted from the start of `run()` (parsing and the origin lookup spend it too). `AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS` can only lower it (for tests). Zero, junk and anything at or above 30 s keep 30 s.
+- **Bounds:** each gh call is bounded by the per-call bound (8 s, `AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS`) or what is left, whichever is less. A ledger call gets half of what is left, because the client may spawn the handshake and then the verb with the same bound. Nothing starts once the deadline has passed.
+- **Stage A cut short:** asks with `merge preflight could not check Stage A: preflight could not finish in time (<N> s deadline, at <gh pr view|gh api>). Check it by hand before merging.` A per-call timeout that the deadline did not clamp keeps the old `<call> timed out after <N> s`.
+- **Stage B cut short:** Stage A's line and decision stand. The window ends with `work ledger window cut short: preflight could not finish in time (<N> s deadline, at <footprint|list>)` and nothing after it is called. A cut-short window is never shown as an empty one.
+- **It never allows.** A deny stays a deny; every deadline path asks.
+- **Exports added:** `deadlineMs`, `startBudget(env, now)`, `boundFor(budget, env, spawns)`, `DEFAULT_DEADLINE_MS`.
+- **For 83-08 and 83-14:** a call added on the merge path should take its bound from `boundFor(budget, env, spawns)`, not from `timeoutMs(env)` alone.
+
+| Row | Phase | Evidence | Expected |
+|---|---|---|---|
+| 12 | RED | `gh pr view timed out after 30 s` where `preflight could not finish in time (1.5 s deadline, at gh pr view)` was expected; it ran the full 30 s | FAIL (correct) |
+| 13 | RED | `Stage A passed` with a 1 ms deadline | FAIL (correct) |
+| 14 | RED | `DEFAULT_DEADLINE_MS` undefined | FAIL (correct) |
+| 12-14 | GREEN | 14/14, exit 0 | PASS |
+| 15 | RED | `footprint unknown: timed out after 30 s` and a 30.5 s run with a 6 s deadline | FAIL (correct) |
+| 15 | GREEN | 18/18 with merge-command.test.js, exit 0; planning-writes audit and pre-bash equivalence 128/128 | PASS |
+
+Commits: 262d3f88 (test, rows 12-14), 76c68253 (feat, Stage A), bde734d0 (test, row 15), 0c74154f (feat, Stage B and docs). The docs (HOOKS-REFERENCE.md, USER-GUIDE.md, gen-docs-data.cjs) name the 30 s deadline. CLAUDE.md is unchanged.
+
 ## Self-Check: PASSED
 
 - Files: all five created files exist: merge-command.js, merge-command.test.js, merge-preflight-fixtures.js, merge-preflight.js and merge-preflight.test.js.
