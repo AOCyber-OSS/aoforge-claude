@@ -2,8 +2,9 @@
 
 **Gathered:** 2026-12-10, from Mark's requests and the a5 coordinator's scope correction
 **Revised:** 2026-12-10, for Mark's release-orchestration layer (core `RELEASE-ORCHESTRATION-PLAN.md`), then for
-its §12 Resolutions (core commit 015cf55)
-**Status:** Ready for planning
+its §12 Resolutions (core commit 015cf55); 2026-12-22, against the real core CLI (last section, "Revision
+2026-12-22: against the real CLI"; where it differs from anything above, it wins)
+**Status:** Ready for execution (83-01 done; 83-12 and 83-13 wait on core objective 3)
 
 ## Where the primary plan lives
 
@@ -208,6 +209,9 @@ These override any older text below or in the TRDs. Decisions 5, 7 and 11 and TR
 
 ## Slicing (LOCKED order; orchestration plan §12.6, the complete order)
 
+Superseded on 2026-12-22 for the client TRDs: see "Revision 2026-12-22" (83-05 and 83-07 cut, 83-13 added, new waves).
+The core slice order below is unchanged.
+
 Core: 1 = claims, tasks, batches, lane claim, queue requests, footprint, overlap (WL-00 to WL-08, WL-15 to WL-18);
 2 = composer, orchestrate propose/confirm, base delta, out-of-band, merge-queue adapter (WL-19 to WL-22); 3 = waits
 and approvals (WL-09); 4 = automatic updates: spool, hooks, heartbeat injection, doctor (WL-10, WL-11); 5 = views,
@@ -284,3 +288,117 @@ release-orchestration decisions:
 
 Still open (default stands until Mark decides, core plan §12.2):
 - **Q6.** Cut-over enforcement. The default is that a5 enforces "no ledger item, no coordination".
+
+## Revision 2026-12-22: against the real CLI
+
+**Why.** The TRDs were planned on 2026-12-10 from core's plan. Core is now built: AOCyberAI/aoforge branch
+`feat/workledger-obj1` (core objectives 1 and 2 done, objective 3 in progress), contract 1.1, installed binary
+`aoforge-ledger 0.1.0+aab8199da30c (contract 1.0 to 1.1)` in `~/.local/bin`. 83-01's executor checked the real CLI and
+listed the differences ("Contract differences" in 83-01-SUMMARY.md); this revision was checked again, read only,
+against core's `contract/protocol.md`, `cmd/aoforge-ledger/*.go` (every command's `Usage`), `service/*.go` (the view
+structs), `scripts/ledger`, `scripts/install.sh`, `docs/ledger/USING.md`, `docs/ledger/GO-LIVE.md` and core
+objective 3's OBJECTIVE.md and TRDs 03-01, 03-08 to 03-11 and 03-22. Core wins everywhere; nothing here asks core for
+a feature.
+
+### Corrections applied to every TRD
+
+| # | What the 2026-12-10 plan said | What core does | Where it lands |
+|---|---|---|---|
+| 1 | Exit codes 0, 1, 3, 4 | Five: 0 ok, 1 error, **2 usage**, 3 refused, 4 offline; 2 passes through | 83-02, 83-03 |
+| 2 | Nested JSON (`{item}`, `{refused: {…}}`, `{offline: {…}}`, `{error: {message}}`) | Flat `{ok: true, …}`; refusal `{ok: false, reason, message, …extras, session}`; offline `{ok: false, reason: 'offline', spooled: false, error}`; error `{ok: false, error}` | 83-02 and every renderer |
+| 3 | `claim`, `release`, `update` return an item | `claim` → `{ok, key, claim: ClaimView, already_mine?, pinged?, overlaps?, warnings?}`; `release` → `{ok, key, released, to}`; `update` → `{ok, item, events, changes, unchanged}` | 83-02 |
+| 4 | Items carry `approvals`, `waits`, `state_since` | ItemView `{id, type, title, repo, state, owner, batch, links, lease_until, heartbeat_at, stale, v}` plus `run`, `expected_end`, `overdue`, `mismatch`, … when set | 83-02, 83-06, 83-11 |
+| 5 | 13 refusal reasons incl. `relay-refused`, `proposal-stale`, `prod-needs-approval` | Contract 1.1 sends 13 others (83-01 SUMMARY difference 7); those three are reserved; an unknown reason renders as a generic refusal; contract 1.2 (core objective 3) adds eight | 83-02, 83-11, 83-12 |
+| 6 | `human-token-in-session` names the approver's login | Carries `token_kind` only (decided from the token prefix) | 83-02 |
+| 7 | `--session <name>` after the verb | Global flags only before the command; identity goes in the child env (`AOFORGE_SESSION_ID`, `AOFORGE_SESSION_NAME`, `AOFORGE_HARNESS`, `AOFORGE_HUMAN`); argv never carries `--session` or `--ledger` | 83-02, 83-03 |
+| 8 | Session id from a messaging-socket pointer file written by hooks | Claude Code 2.1.346 exports `CLAUDE_CODE_SESSION_ID` to Bash, and core's `scripts/ledger` uses it; the pointer is dropped | 83-02, 83-08, 83-09 |
+| 9 | Three identity variables | Four: `AOFORGE_HUMAN` too, from the env or `~/.config/aoforge-ledger/human` (as `scripts/ledger`) | 83-02 |
+| 10 | Binary fallback `~/.aoforge/bin/aoforge-ledger`; check 17 carve-out | Core installs to `~/.local/bin` (`install.sh`), which PATH finds; fallback and carve-out dropped | 83-02, 83-04 |
+| 11 | Version `0.1.0`, contract max 1.0 | `0.1.0+aab8199da30c` (build metadata), contract 1.0 to 1.1; the client reads only `contract` | 83-02 |
+| 12 | The client strips `GH_TOKEN`/`GITHUB_TOKEN` from the child | Core reads `gh` only for PR facts (`gh pr view`) and, in 1.2, the operator's own pushes; the ledger token never comes from gh in a session (protocol.md §6-§7). The client passes gh variables through and never copies one into `AOFORGE_LEDGER_TOKEN` (supersedes Decision 1's second bullet) | 83-02 |
+| 13 | `AOFORGE_LEDGER_REPO` not discussed | Defaults to the **production** ledger `AOCyberAI/aoforge-ledger`. The client never sets it or passes `--ledger`; every real-binary test forces `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test` in its child env | every TRD; e2e in 83-03 |
+| 14 | `hold` and `decide accept|reject|remove|reorder` are slice 2 (83-12) | They exist in 1.1; they move to 83-11 | 83-11 |
+| 15 | The client checks the `decide` action word (Decision 11) | Core's exit 2 names the ops of its contract (1.1: four; 1.2: ten); the client forwards the op and passes exit 2 through | 83-11, 83-12 |
+| 16 | Long verbs stream JSON Lines through `runStream` | With `--json` core prints one object (JSON Lines only for `heartbeat --every`); long verbs (`import`, `orchestrate`, 1.2 `decide`) run with no client timeout and core's stderr shown; `runStream` dropped | 83-02, 83-11, 83-12 |
+| 17 | Lane refusals name the operator | `already-owned` and `not-orchestrator` carry `owner` only; the client names the holder and points at `aof-tools ledger queue --lane <key>`, where core shows the operator (no extra call) | 83-11 |
+| 18 | `list --waiting-on`, `new --type wait`, `import --harvest` | Not in 1.1 (`list`: --mine --stale --type --state --repo --link; `new --type task|batch|test-run`; `import --from FILE [--dry-run]`) | 83-02, 83-03, 83-06 (and the table below) |
+
+### Behaviors that need a core command or field that does not exist yet
+
+(a) the client does it itself; (b) it waits for a named core objective/TRD; (c) cut from 83 to a follow-up, with a
+todo. Todos: **T1** `.aoforge/todos/pending/2026-12-22-work-ledger-client-slice-3-waits-approvals.md`, **T2**
+`.aoforge/todos/pending/2026-12-22-work-ledger-client-slice-4-hooks-spool-harvest.md`.
+
+| # | Behavior (old TRD) | Needs in core | Decision | Now in | Reason |
+|---|---|---|---|---|---|
+| 1 | Merge hook `aoforge-ledger hook merged` (83-08) | `hook` verb, spool (slice 4, WL-10/11; no core objective yet) | (a) | 83-08 | `list --mine --link <PR URL>` and `update <LG-n> --state merged` exist in 1.1; core still checks owner and transition. No spool: an outage is one line with the command to run later |
+| 2 | Release-tag hook `hook tagged` (83-08) | `hook` verb and a release item type (slices 4-5) | (c) T2 | — | 1.1 has no release item, so there is nothing to update |
+| 3 | `flush` verb and the Stop flush (83-07, 83-09) | Spool (slice 4) | (c) T2 | — | Core 1.1 never spools (`spooled` is always false) |
+| 4 | Doctor: spool backlog and dropped-event count (83-04) | `doctor` command, spool (slice 4) | (c) T2 | — | No core `doctor`; `show` reports drops per item only. The check keeps binary, contract, ledger repo, token source, reachability |
+| 5 | `import --harvest` (83-03, WLC-08) | `--harvest` (planned WL-08, not built) | (c) T2 | — | `import --from FILE [--dry-run]` stays; items.yaml is collected by hand (core GO-LIVE step 4) |
+| 6 | `wait`, `resolve`, wait items (83-07) | Waits (slice 3, WL-09; no core objective yet) | (c) T1 | — | No wait type or verb in 1.1 |
+| 7 | `approve` session-direct, relay refusal (83-07) | Approvals (slice 3, APPR-01) | (c) T1 | — | No approve verb; verified `/approve` is slice 3 |
+| 8 | Prompt-digest recorder and UserPromptSubmit research (83-05) | An evidence field to send it to (slice 3) | (c) T1 | — | Its only consumers were approve (7) and operator evidence (11); nothing in 1.1 or 1.2 accepts it |
+| 9 | `preflight` (83-07) | Approvals and `state_since` | (c) T1 | — | Neither exists; the useful part is `aof-tools ledger list --link <PR URL>` (83-03), and core's `decide land` runs Stage A inside the binary (core 03-22) |
+| 10 | "Waiting on you": snapshot waits, check-todos lane, SessionStart waits (83-02, 83-06, 83-09) | `list --waiting-on`, waits | (c) T1 | — | No waits in 1.1; the views show `list --mine` (items and claims) |
+| 11 | Operator evidence `claim … --quote`/`--operator-evidence` (83-12) | An evidence field on a lane claim | (c) T1 | — | Core records the operator as `{human, channel: session-direct, verified: false, confirmed_at}` with no evidence field |
+| 12 | `prod-needs-approval` rendering (83-12) | Prod promotion records (slice 3, PROM-01) | (c) T1 | — | Reserved; core objective 3 performs no prod promotion. 83-02 renders it generically if it ever arrives |
+| 13 | Streamed `heartbeat --every` with no timeout (83-11) | — (exists, but keeps one token for the whole run) | (a) | 83-11 | A ledger token lasts an hour; the client loops itself, one process and one fresh token per beat, and stops when the Claude session (`CLAUDE_PID`) ends, as core's `scripts/ledger` does |
+| 14 | Ledger token for a Claude session | `aoforge-ledger login` (core 01-10, open) | (a) | 83-02 | Core's binary reads `AOFORGE_LEDGER_TOKEN` or the App key; on a laptop `scripts/ledger` gets the token from `aoforge-ledger-token` when it can answer without a prompt and says the client will take this over. The client does the same, passes the token only in the child env, never from gh |
+| 15 | `orchestrate --propose`, `decide batch|unhold|unpair` (83-12) | Contract 1.2 | (b) core 03-08 | 83-12 | Core objective 3, wave 3 |
+| 16 | `orchestrate --confirm P-<n>`; `proposal-stale`, `batch-not-ready`, `lane-busy`, `withdrawal-pending` | Contract 1.2 | (b) core 03-09 (03-08 for lane-busy, withdrawal-pending) | 83-12 | Wave 4 |
+| 17 | `orchestrate --check`, `landing-ok`, `relay-refused` (new to 83) | Contract 1.2 | (b) core 03-10 | 83-12 | Wave 5; needed before anything can land |
+| 18 | `decide land`; `landing-ok-required`, `pr-changed`, `preflight-failed` | Contract 1.2 | (b) core 03-22 | 83-12 | Wave 6 |
+| 19 | `decide eject`, `decide yield` | Contract 1.2 | (b) core 03-11 | 83-12 | Wave 7 |
+| 20 | The 1.2 shapes in protocol.md; the path end to end | Contract 1.2 | (b) core 03-01 (records), 03-13 (exit test) | 83-12, 83-13 | 83-12 starts once core 03-13 is complete; its Task 1 checks protocol.md and the binary's `help --json` and stops BLOCKED otherwise |
+
+Not wrapped, by design: core `init` (a5 runs it once, GO-LIVE step 3), `version`, `help`, and core objective 3's
+`affected`, `template` and `landing-check` (CI templates and a merge-queue job, not session verbs).
+
+### Locked decisions as revised
+
+- Decision 1: thin client unchanged; the child env no longer drops gh variables (correction 12); identity in env only.
+- Decision 3: discovery is AOFORGE_LEDGER_BIN, then PATH; contract range 1.x (1.1 today, 1.2 after core objective 3).
+- Decision 4: exit codes 0-4; refusal reasons as core sends them; unknown reasons generic.
+- Decision 5: hooks call `list`/`update`/`heartbeat` (no `hook`, no `flush`); never block; never claim.
+- Decision 6: merge trigger only; the tag trigger and `preflight` are cut (table rows 2, 9).
+- Decision 7: approval evidence is cut to slice 3 (rows 7, 8, 11); the client still never sets `verified`.
+- Decision 8: views degrade honestly; the check-todos lane is cut (row 10).
+- Decision 9: skill triggers "claim", "who owns", "what's in flight", "release board", "release queue",
+  "orchestrate" ("waiting on" and "record approval" return with slice 3); protocol line 3 is about lanes, line 4 says
+  never record or pass on an approval for someone else.
+- Decision 10: session id from `--session-id`, `AOFORGE_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`; name rule unchanged.
+- Decision 11: verbs in core's real shapes; heartbeat loop (row 13); `hold` and the 1.1 decide ops in 83-11; no
+  client-side action check; slice 2 per rows 15-20.
+
+### Requirements after the revision
+
+| Req | TRDs | Deferred part (todo) |
+|---|---|---|
+| WLC-01 | 83-02, 83-03 | — |
+| WLC-02 | 83-03 (slice-1 verbs, import) | wait, resolve, approve, flush, preflight (T1, T2) |
+| WLC-03 | 83-04 | spool backlog, dropped events (T2) |
+| WLC-04 | 83-08 (merge), 83-09 (Stop heartbeat) | tag trigger, flush (T2) |
+| WLC-05 | none | all of it: digest recorder, session-direct approval (T1) |
+| WLC-06 | 83-06 (tui, awareness), 83-09 (SessionStart) | check-todos lane, waits (T1) |
+| WLC-07 | 83-10 (slice 1), 83-13 (slice 2) | — |
+| WLC-08 | 83-03 (import), 83-04 (runbook) | `--harvest` (T2) |
+| WLC-09 | 83-11 | — |
+| WLC-10 | 83-12, 83-13 | prod-needs-approval, operator evidence (T1) |
+
+### Waves and what can be built now
+
+| Wave | TRDs | Can build now? |
+|---|---|---|
+| 1 | 83-01 (done) | done |
+| 2 | 83-02 | yes |
+| 3 | 83-03, 83-04 | yes |
+| 4 | 83-06, 83-08, 83-11 | yes |
+| 5 | 83-09 | yes |
+| 6 | 83-10 | yes |
+| 7 | 83-12 | no: waits on core objective 3 through 03-13 |
+| 8 | 83-13 | no: after 83-12 |
+
+No two TRDs in one wave share a file (wave 3: client CLI files vs doctor check and runbook; wave 4: tui/awareness vs
+the hook vs the lane verbs). Cut: 83-05 and 83-07 (their TRD files are removed; the 2026-12-10 text stays in git at
+commit d60f9655 for the follow-up).

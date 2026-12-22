@@ -13,20 +13,20 @@ autonomous: true
 requirements: [WLC-01]
 must_haves:
   truths:
-    - "The client finds the binary in the locked order: AOFORGE_LEDGER_BIN, then PATH, then ~/.aoforge/bin/aoforge-ledger; an AOFORGE_LEDGER_BIN that points nowhere is an error naming it, never a silent fallback"
-    - "A missing binary gives exit 1 with the install message; a binary whose contract range does not include 1.x gives exit 1 with an upgrade message that says which side to upgrade"
+    - "The client finds the binary through AOFORGE_LEDGER_BIN, then PATH (core's install.sh puts it in ~/.local/bin); an AOFORGE_LEDGER_BIN that points nowhere is an error naming it, never a silent fallback"
+    - "A missing binary gives exit 1 with the install message; a contract range without 1.x gives exit 1 naming which side to upgrade; a binary string with build metadata (0.1.0+aab8199da30c) is accepted"
     - "`aoforge-ledger version --json` runs once per session per binary build; the result is cached out of tree under ~/.claude/aoforge/state/work-ledger/"
-    - "Core exit codes 0, 1, 3 and 4 pass through unchanged; any other exit, a timeout or unreadable JSON becomes exit 1 with a reason"
-    - "Every spawn carries --session <name>, AOFORGE_HARNESS=claude, AOFORGE_SESSION_ID and AOFORGE_SESSION_NAME; the name is AOFORGE_SESSION_NAME or the first two hex characters of the session id"
-    - "The child env passes AOFORGE_LEDGER_TOKEN through unchanged and never carries GH_TOKEN or GITHUB_TOKEN (the child runs as AOFORGE_HARNESS=claude; core §6.3 D-WL-2); core's `human-token-in-session` refusal renders bot-token instructions"
-    - "Refusals render the reason and the owner (already-owned, not-owner) and never just 'error'; an outage renders 'work ledger unavailable: <reason>', never an empty list"
+    - "Core exit codes 0, 1, 2, 3 and 4 pass through unchanged; any other exit, a timeout or unreadable JSON becomes exit 1 with a reason"
+    - "Identity travels in the child env only (AOFORGE_SESSION_ID, AOFORGE_SESSION_NAME, AOFORGE_HARNESS=claude, AOFORGE_HUMAN); argv never carries --session or --ledger, and AOFORGE_LEDGER_REPO is passed through untouched"
+    - "The ledger token comes from AOFORGE_LEDGER_TOKEN or AOFORGE_LEDGER_APP_KEY, else from aoforge-ledger-token only when it can answer without a prompt; it is never taken from gh, never put in argv, a log or a file"
+    - "Refusals print core's reason and message (owner named), the fix for this client and what was not written; an outage renders 'work ledger unavailable: <reason>', never an empty list"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-client.cjs
-      provides: "the one seam that spawns aoforge-ledger: discovery, handshake, identity, exit-code passthrough, snapshot, session pointer"
-      exports: [discoverBinary, isConfigured, stateDir, resolveIdentity, writeSessionPointer, readSessionPointer, handshake, run, readSnapshot, SUPPORTED_CONTRACT_MAJOR, INSTALL_HINT, _setRunner, _resetClient]
+      provides: "the one seam that spawns aoforge-ledger: discovery, handshake, identity, token, exit-code passthrough, snapshot"
+      exports: [discoverBinary, isConfigured, stateDir, resolveIdentity, tokenEnv, handshake, run, readSnapshot, SUPPORTED_CONTRACT_MAJOR, INSTALL_HINT, TOKEN_HINT, _setRunner, _resetClient]
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs
-      provides: "pure text rendering of core JSON results and of the degraded state"
-      exports: [renderResult, renderItemLine, renderList, renderShow, renderBoard, renderRefusal, renderOffline, renderUnavailable, renderSnapshotLines]
+      provides: "pure text rendering of core's flat JSON and of the degraded state"
+      exports: [renderResult, renderItemLine, renderList, renderShow, renderBoard, renderRefusal, renderOffline, renderUnavailable, renderSnapshotLines, toClientCommand]
   key_links:
     - from: "work-ledger-client.run"
       to: "aoforge-ledger <verb> ... --json"
@@ -37,20 +37,20 @@ must_haves:
       via: "cache keyed by binary realpath+mtime+size and session id"
       pattern: "version.json"
     - from: "work-ledger-render.renderRefusal"
-      to: "refused.owner"
-      via: "owner name, harness, human in the message"
-      pattern: "owned by"
+      to: "json.reason + json.message + json.owner"
+      via: "flat refusal object (protocol.md §4, §5)"
+      pattern: "Nothing was written"
 ---
 
 # TRD 83-02: The work-ledger client seam and its renderer
 
 <objective>
 Create `lib/work-ledger-client.cjs`, the only place aoforge-claude spawns the core `aoforge-ledger` CLI, and
-`lib/work-ledger-render.cjs`, the pure renderer for its JSON. The client discovers the binary, checks the contract
-version once per session, resolves the session identity, passes exit codes through and adds nothing else. The renderer
-turns results into terse text and names owners and reasons on refusals.
+`lib/work-ledger-render.cjs`, the pure renderer for its JSON. The client discovers the binary, checks the contract once
+per session, resolves the session identity and the ledger token the way core's own `workledger/scripts/ledger` wrapper
+does, passes exit codes through and adds nothing else. The renderer turns core's flat JSON into terse text.
 
-Purpose: WLC-01 (the seam, handshake, exit-code passthrough and rendering for claim, update, release, list, show,
+Purpose: WLC-01 (the seam, handshake, exit-code passthrough, rendering for new, claim, update, release, list, show,
 board). Every later TRD calls this module; none spawns the binary itself.
 Output: two modules and their tests.
 </objective>
@@ -69,21 +69,27 @@ plugins/aoforge/aoforge/bin/lib/
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 1-4, 8, 10)
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-01-SUMMARY.md (fixture exports, CONTRACT_ASSUMPTIONS)
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 1-4, 8, 10; "Revision 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-01-SUMMARY.md (fixture exports; "Contract differences" 1-17)
+@plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs (builders, CONTRACT_ASSUMPTIONS)
 @plugins/aoforge/aoforge/bin/lib/gh-client.cjs (lines 1-135: runner seam, spawnOptions, never-throw default runner)
-@plugins/aoforge/aoforge/bin/lib/awareness-store.cjs (lines 1-80: out-of-tree state dir, env override, atomic writes, never throws)
+@plugins/aoforge/aoforge/bin/lib/awareness-store.cjs (lines 1-80: out-of-tree state dir, env override, atomic writes)
 @plugins/aoforge/aoforge/bin/lib/tui.cjs (lines 15-38: _sanitize/_truncate, the ANSI-injection guard to copy)
-Core plan §5.2 (CLI, exit codes), §6.2 (versioning): /Users/markemerson/Source/.df-worktrees/aoforge/ledger-plan/docs/plan/WORK-LEDGER-PLAN.md
+Core, READ ONLY (`/Users/markemerson/Source/.df-worktrees/aoforge/ledger-plan`, branch `feat/workledger-obj1`):
+`workledger/contract/protocol.md` §4 (exit codes, success shapes), §5 (refusals), §6 (identity, token sources), §7
+(token kinds); `workledger/scripts/ledger` (session id, human, token: what this client takes over);
+`workledger/scripts/install.sh`.
 
-Cross-repo dependency: shippable against a real binary once core WL-04 (claim/update/release/list/show), WL-06
-(board) and WL-07 (`version --json`, contract-too-new) exist. Until then every test runs against the 83-01 fake.
+Core contract 1.1 exists (installed `aoforge-ledger 0.1.0+aab8199da30c`, contract 1.0 to 1.1). Every test runs against
+the 83-01 fake; nothing here touches a real binary or GitHub.
 
 Objective-wide rules (every task):
 - Repo CLI `node plugins/aoforge/aoforge/bin/aof-tools.cjs`; commit only with
   `node plugins/aoforge/aoforge/bin/aof-tools.cjs commit "<type>(83-02): <desc>" --files <paths>`.
-- Tests: `mkdir -p $SP/83-02/tmp $SP/83-02/home && TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test <files>` ($SP = your session scratchpad); never the real
-  `~/.claude`, real GitHub or a real `aoforge-ledger`; responses come from 83-01 builders, never literal JSON.
+- Tests: `mkdir -p $SP/83-02/tmp $SP/83-02/home && TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test <files>`
+  ($SP = your session scratchpad); never the real `~/.claude`, real GitHub or a real `aoforge-ledger`; responses come
+  from 83-01 builders, never literal JSON. A real-binary test, if any, sets `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test`
+  itself: core's default ledger is production.
 - TDD cadence (LOCKED): one Test-list row at a time, RED (record exit code) then GREEN; `test(83-02)` then
   `feat(83-02)` per task, `refactor(83-02)` only if needed. Never push, tag or open a PR. US English.
 - No `/aoforge:ledger` token in these files (doc-refs scans bin/**/*.cjs until the skill lands in 83-10).
@@ -104,129 +110,165 @@ function _setRunGh(fn) { runGhImpl = (fn != null) ? fn : defaultRunGh; }
 module.exports = { _runGh: (...a) => runGhImpl(...a), _setRunGh, ... };
 ```
 
-awareness-store state dir pattern:
+State dir: `AOFORGE_WORK_LEDGER_DIR`, else `<home>/.claude/aoforge/state/work-ledger` (awareness-store pattern). Writes
+are tmp + rename.
 
-```js
-function stateDir(env = process.env, home) {
-  const override = env && env.AOFORGE_AWARENESS_DIR;
-  if (override) return override;
-  return path.join(home || os.homedir(), '.claude', 'aoforge', 'state', 'awareness');
-}
+Core's wrapper, which this client replaces for Claude sessions (`workledger/scripts/ledger`, abridged):
+
+```sh
+[ -z "$AOFORGE_SESSION_ID" ] && [ -n "$CLAUDE_CODE_SESSION_ID" ] && AOFORGE_SESSION_ID="$CLAUDE_CODE_SESSION_ID"
+human_file="${XDG_CONFIG_HOME:-$HOME/.config}/aoforge-ledger/human"   # AOFORGE_HUMAN: first line
+quiet_token: OP_SERVICE_ACCOUNT_TOKEN set, or ~/Library/Caches/aoforge-ledger/installation-token's first line
+  (an epoch) > now+300, or `security find-generic-password -s aoforge-ledger-op-sa -a $USER` (no -w) succeeds
+with_token: AOFORGE_LEDGER_TOKEN or AOFORGE_LEDGER_APP_KEY set → run as is; else quiet_token → $(aoforge-ledger-token)
 ```
-Here: `AOFORGE_WORK_LEDGER_DIR`, else `<home>/.claude/aoforge/state/work-ledger`. Writes are tmp + rename.
 </codebase_examples>
 
 <anti_patterns>
-- Reading `process.env` or `os.homedir()` inside functions: every function takes `{env, home}` (doctor checks and
-  hooks inject them; tests pass a fake home). Defaults only at the CLI entry.
+- Reading `process.env` or `os.homedir()` inside functions: every function takes `{env, home}`. Defaults only at the
+  entry of `run` and `readSnapshot`.
 - Falling back to PATH when AOFORGE_LEDGER_BIN is set but wrong (hides a misconfiguration).
-- Computing `stale` from `lease_until` or filtering by state client-side: that is core's reducer.
-- Re-rendering core's board: print `board.markdown` (ESC-sanitized) verbatim.
-- Throwing from `run`, `readSnapshot`, `writeSessionPointer` or `handshake`: they return values; hooks rely on it.
+- Passing `--session` or `--ledger` in argv (core accepts them only before the command; env is enough), or setting
+  AOFORGE_LEDGER_REPO (the caller's value, or core's production default, stands).
+- Taking a token from `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, or running `security … -w`.
+- Computing `stale` from `lease_until`, or re-rendering core's board: print `markdown` (ESC-sanitized) verbatim.
+- Throwing from `run`, `readSnapshot`, `tokenEnv` or `handshake`: they return values; hooks rely on it.
 </anti_patterns>
 
 <error_recovery>
-- A real `aoforge-ledger` on the dev PATH leaks into a test: every test uses `fake.env()` (AOFORGE_LEDGER_BIN wins) or
-  `fake.envWithoutBinary()` (PATH stripped). Never `process.env` directly.
-- Version cache read fails (corrupt JSON): treat as a miss, re-handshake, overwrite atomically.
+- A real `aoforge-ledger` or `aoforge-ledger-token` on the dev PATH leaks into a test: use `fake.env()` (it drops
+  PATH entries holding aoforge-ledger, and ~/.local/bin holds both) or `fake.envWithoutBinary()`; never `process.env`.
+- Version cache unreadable: a miss, re-handshake, overwrite atomically.
 </error_recovery>
 
 </embedded_context>
 
 <gotchas>
-- Session id comes from: `flags.sessionId` (the skill passes `--session-id ${CLAUDE_SESSION_ID}`), then
-  `AOFORGE_SESSION_ID`, then the session pointer for `CLAUDE_CODE_MESSAGING_SOCKET` (Claude Code exports that
-  per-session socket path to hooks AND Bash commands; hooks from 83-05/83-09 write the pointer). Claude Code exports
-  no session-id variable to Bash. A value that is not a UUID (including a literal unsubstituted `${CLAUDE_SESSION_ID}`)
-  is ignored, with `identity.warnings` saying so.
-- Name: `flags.session`, else `AOFORGE_SESSION_NAME`, else the session id's first two hex characters, lowercased.
-- Contract check: compatible when `major(contract.min) <= 1 <= major(contract.max)`. `max` major below 1 → "upgrade
-  aoforge-ledger"; `min` major above 1 → "this aoforge-claude speaks contract 1.x: update the plugin
-  (`/plugin update aoforge@aocyber`)". `contract-too-new` (the ledger REPO newer than the binary) is core's exit 3,
-  passed through, not decided here.
-- Version cache valid when binary realpath, mtimeMs and size match AND (the cached session_id equals the current one,
-  or no session id is known). Different session → re-handshake ("first use per session", Decision 3).
-- INSTALL_HINT (one constant, Q1/Q3 may change it):
-  `aoforge-ledger not found (looked in: $AOFORGE_LEDGER_BIN, PATH, ~/.aoforge/bin/aoforge-ledger). Install a release
-  binary with gh release download --repo AOCyberAI/aoforge --pattern 'aoforge-ledger_*' --dir ~/.aoforge/bin, or
-  GOPRIVATE=go.aocyber.ai go install go.aocyber.ai/aoforge/workledger/cmd/aoforge-ledger@latest`.
-- Kill switch: `AOFORGE_WORK_LEDGER=off` → `isConfigured` false, `run` returns code 1 "work ledger disabled
-  (AOFORGE_WORK_LEDGER=off)", `readSnapshot` `{configured: false}`. 83-06 uses it to keep pre-existing spawned tests
-  hermetic.
-- `isConfigured` = not off AND (binary found OR AOFORGE_LEDGER_BIN set OR stateDir exists). Views and SessionStart
-  stay silent when not configured (aoforge-claude is public; most users never install the private binary).
-- Timeouts: `opts.timeoutMs`, else `AOFORGE_WORK_LEDGER_TIMEOUT_MS`, else 60000 for CLI verbs. Callers pass their own
-  (views 8000, SessionStart 4000, hooks 10000, doctor 10000).
+- Session id: `flags.sessionId` (the CLI's `--session-id`), then `AOFORGE_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`
+  (Claude Code 2.1.346 exports it to Bash commands, and core's wrapper relies on it). A value that is not a UUID
+  (including a literal `${CLAUDE_SESSION_ID}`) is ignored with `identity.warnings` saying so. No session pointer file.
+- Name: `flags.session`, else `AOFORGE_SESSION_NAME`, else the id's first two hex characters, lowercased (Decision 10).
+  Human: `AOFORGE_HUMAN`, else the first line of `<XDG_CONFIG_HOME or home/.config>/aoforge-ledger/human`, trimmed;
+  else unset. Tests set `XDG_CONFIG_HOME` under the fake home.
+- Child env = the caller's env plus `AOFORGE_HARNESS: 'claude'` and the identity keys that are known, plus the token
+  from `tokenEnv`. Nothing else is added or removed: GH_TOKEN stays, because core's own `gh pr view` (submit,
+  footprint) and, from contract 1.2, the operator's pushes use the caller's gh login; core never takes the ledger
+  token from gh in a session (protocol.md §6, §7).
+- `tokenEnv({env, home, now, findHelper, probeKeychain, runHelper})` → `{env, source, warning?}`, `source` one of
+  `env` (AOFORGE_LEDGER_TOKEN set), `app-key` (AOFORGE_LEDGER_APP_KEY set), `helper`, `none`. Helper path: an
+  executable `aoforge-ledger-token` on env.PATH; quiet check in the wrapper's order (an injected `probeKeychain` in
+  tests; the default spawns `security find-generic-password -s aoforge-ledger-op-sa -a <env.USER>`, never `-w`, and
+  runs only after the helper is found and the first two checks failed); then run it (stdin ignored, timeout 20 s) and
+  take its first stdout line. Not quiet → `none` with warning `aoforge-ledger-token would prompt, so it was not run`.
+  Helper exit ≠ 0 → `none` with `aoforge-ledger-token failed (exit N)`: never its output. `none` adds nothing: core then
+  tries its own sources and answers `no ledger token` (exit 1), which renders with TOKEN_HINT.
+- Contract check: compatible when `major(contract.min) <= 1 <= major(contract.max)` (1.1 today, 1.2 after core
+  objective 3). `max` major below 1 → "upgrade aoforge-ledger"; `min` major above 1 → "this aoforge-claude speaks
+  contract 1.x: update the plugin (`/plugin update aoforge@aocyber`)". Parse only `contract`; print `binary` verbatim.
+  `contract-too-new` (the ledger newer than the binary) is core's exit 3, passed through.
+- Version cache valid when binary realpath, mtimeMs and size match AND (the cached session id equals the current
+  one, or none is known). The `version` spawn needs no token: run the handshake before `tokenEnv`.
+- INSTALL_HINT (one constant): `aoforge-ledger not found (looked in: $AOFORGE_LEDGER_BIN, PATH). Build and install it
+  from a checkout of AOCyberAI/aoforge: workledger/scripts/install.sh (puts aoforge-ledger in ~/.local/bin), or point
+  AOFORGE_LEDGER_BIN at a build.` TOKEN_HINT: `no ledger access for this session: set AOFORGE_LEDGER_TOKEN, or set up
+  the service account so aoforge-ledger-token answers without a prompt (core docs/ledger/GO-LIVE.md, step 1).`
+- Kill switch: `AOFORGE_WORK_LEDGER=off` → `isConfigured` false, `run` code 1 "work ledger disabled
+  (AOFORGE_WORK_LEDGER=off)", `readSnapshot` `{configured: false}`. `isConfigured` = not off AND (binary found OR
+  AOFORGE_LEDGER_BIN set OR stateDir exists). Views stay silent when not configured.
+- Timeouts: `opts.timeoutMs` (0 = none: long verbs such as `import`, run with stderr inherited so core's progress
+  lines show), else `AOFORGE_WORK_LEDGER_TIMEOUT_MS`, else 60000. Callers pass their own (views 8000, SessionStart
+  4000, hooks 10000, doctor 10000).
+- Core's messages name commands as `aoforge-ledger <verb> …`. `toClientCommand(text, verbs)` rewrites
+  `aoforge-ledger <verb>` to `aof-tools ledger <verb>` only for verbs in `verbs` (the CLI passes its VERBS keys), so
+  the session runs them through this client; anything else stays as core wrote it.
 </gotchas>
 
 ## Test list
 
-Client (`work-ledger-client.test.cjs`). Outermost first: the real default runner spawning the 83-01 fake, then the
-injected runner, then pure helpers.
+Client (`work-ledger-client.test.cjs`). Outermost first: the default runner spawning the 83-01 fake, then the injected
+runner, then pure helpers. A5 = `session('a5').session_id`.
 
 Spawned fake (default runner):
-1. `run('claim', ['LG-212'], {env: fake.env(), home: fake.home, flags: {sessionId: A5}, mutating: true})` → code 0,
-   `json.item.id === 'LG-212'`; the fake log shows `version` then `claim LG-212 --json --session a5`, with
-   AOFORGE_HARNESS=claude, AOFORGE_SESSION_ID=A5, AOFORGE_SESSION_NAME=a5.
-2. Exit passthrough: fake answers 3 (`refusal('already-owned', {owner: session('b7')})`) → code 3, json.refused.owner.name
-   `b7`; 4 (`offline`) → 4; 1 (`failure`) → 1 with `message`; exit 2 → code 1, message `unexpected exit 2`.
+1. `run('claim', ['LG-212'], {env: fake.env({XDG_CONFIG_HOME}), home: fake.home, flags: {sessionId: A5}, mutating:
+   true})` answered `okClaim()` → code 0, `json.ok === true`, `json.claim.key === 'LG-212'`; the log shows `version
+   --json` then `claim LG-212 --json` with AOFORGE_HARNESS=claude, AOFORGE_SESSION_ID=A5, AOFORGE_SESSION_NAME=a5;
+   no argv entry is `--session` or `--ledger`.
+2. Exit passthrough: `refusal('already-owned', {owner: session('b7')})` → code 3, `json.reason`, `json.owner.name ===
+   'b7'`; `offline()` → 4, `json.spooled === false`; `failure('repo not found')` → 1, `json.error`; `usage()` → 2,
+   `json.error`.
 3. Wrong-owner isolation: `update LG-212` answered `refusal('not-owner', {owner: session('b7')})` → code 3; the log
-   holds exactly one `update` call (no retry, no second verb) and the state dir gained only `version.json`.
-4. Timeout: `slow(okItem(item()), 2000)` with `timeoutMs: 300` → code 1, `timed_out: true`, message names 0.3 s.
+   holds exactly one `update` call and the state dir gained only `version.json`.
+4. Timeout: `slow(okItem(), 2000)` with `timeoutMs: 300` → code 1, `timed_out: true`, message names 0.3 s;
+   `timeoutMs: 0` with `slow(okItem(), 500)` → code 0 (no timeout).
 5. Garbled stdout on exit 0 → code 1, message `unreadable JSON from aoforge-ledger claim`.
-6. Handshake once per session: two `run` calls with the same session id → one `version` call; a different session
-   id → a second; touching the binary (new mtime) → a third. Cache file under `<stateDir>/version.json`.
-7. Incompatible: `versionTooNew()` → code 1, message says update the plugin, no verb call logged;
-   `versionTooOld()` → code 1, message says upgrade aoforge-ledger; garbled version → code 1, unreadable.
+6. Handshake once per session: two runs with one session id → one `version` call; another session id → a second;
+   a new binary mtime → a third. Cache under `<stateDir>/version.json`. `versionOk()` (binary
+   `0.1.0+aab8199da30c`) is compatible.
+7. Incompatible: `versionTooNew()` → code 1, "update the plugin", no verb call logged; `versionTooOld()` → code 1,
+   "upgrade aoforge-ledger"; garbled version → code 1, unreadable.
+8. Core's production default stays the caller's: with `AOFORGE_LEDGER_REPO` unset in the input env the captured
+   child env has none; with `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test` it is passed unchanged
+   (`_setRunner(capture)`).
 
-Discovery and identity (injected env/home, no spawn):
-8. Order: env set+valid → `{source: 'env'}`; env unset, binary on PATH → `'path'`; neither, `<home>/.aoforge/bin/
-   aoforge-ledger` exists → `'home'`; none → `{found: false, looked: [3 entries]}`.
-9. AOFORGE_LEDGER_BIN set to a missing file while PATH has one → `{found: false}`, reason names the env value.
-10. `run` with no binary → code 1, message === INSTALL_HINT text; nothing spawned.
-11. Identity: flags beat env beat pointer; name from AOFORGE_SESSION_NAME; else first two hex of the id; a literal
-    `${CLAUDE_SESSION_ID}` → ignored with a warning; `needsIdentity` with none → code 1 "no session identity: run
-    through the work-ledger skill or set AOFORGE_SESSION_NAME", nothing spawned.
-12. Session pointer: `writeSessionPointer({socket, sessionId})` then `readSessionPointer({socket})` returns the id;
-    a different socket → null; corrupt file → null; never throws on an unwritable dir.
-13. `isConfigured`: off switch → false; nothing found and no state dir → false; state dir exists → true.
-14. `readSnapshot` (injected runner): mine `[item(), item({id: 'LG-198', stale: true})]`, waiting
-    `[waitItem({id: 'LG-230'})]` → `{configured: true, available: true, session: 'a5', mine: 2, stale: [LG-198],
-    waiting: [LG-230]}`; runner exit 4 → `{available: false, reason: 'offline'}`; timeout → reason `timed out after
-    8 s`; no identity → reason `no session identity`; not configured → `{configured: false}`.
-15. `_setRunner(fn)` is used by `run`; `_setRunner(null)` restores the default; `_resetClient()` clears both.
-16. Token env (B9): `_setRunner(capture)`; `run('list', [], {env: {...fake.env(), AOFORGE_LEDGER_TOKEN:
-    'test-ledger-token', GH_TOKEN: 'gh-x', GITHUB_TOKEN: 'gh-y'}, home: fake.home})` → every captured spawn (`version`
-    and `list`) has `AOFORGE_LEDGER_TOKEN === 'test-ledger-token'` and `AOFORGE_HARNESS === 'claude'`, and neither
-    `GH_TOKEN` nor `GITHUB_TOKEN`; without AOFORGE_LEDGER_TOKEN in the input env the child has none (never derived from
-    `gh auth token`).
+Discovery, identity, token (injected env/home, no spawn of core):
+9. Order: AOFORGE_LEDGER_BIN set and valid → `{source: 'env'}`; unset, binary on PATH → `'path'`; neither →
+   `{found: false, looked: ['$AOFORGE_LEDGER_BIN', 'PATH']}`; AOFORGE_LEDGER_BIN set to a missing file while PATH has
+   one → `{found: false}`, reason names the value.
+10. `run` with no binary → code 1, message === INSTALL_HINT; nothing spawned.
+11. Identity: flags beat AOFORGE_SESSION_ID beat CLAUDE_CODE_SESSION_ID; name from AOFORGE_SESSION_NAME, else the first
+    two hex; a literal `${CLAUDE_SESSION_ID}` → ignored with a warning; human from AOFORGE_HUMAN, else the `human`
+    file's first line (`mark\n` → `mark`), else none; `needsIdentity` with no id → code 1 "no session identity: run
+    through the work-ledger skill or set AOFORGE_SESSION_ID", nothing spawned (not even `version`).
+12. `tokenEnv`: AOFORGE_LEDGER_TOKEN set → source `env`, helper never looked up; APP_KEY set → `app-key`; a fake
+    `aoforge-ledger-token` (prints `ghs_testtoken`) with `OP_SERVICE_ACCOUNT_TOKEN` set → `helper`, env token
+    `ghs_testtoken`; cache file first line `now+600` → quiet; `probeKeychain` true → quiet; none of the three → `none`,
+    warning `would prompt`, the helper was not run (it writes a marker file when run); helper exit 1 → `none`, warning
+    names exit 1 and not its output; no helper on PATH → `none`, no warning; `probeKeychain` never called when the
+    first two checks decide.
+13. Token reaches only the child env: `_setRunner(capture)` with a quiet fake helper → the `list` spawn's env has
+    AOFORGE_LEDGER_TOKEN `ghs_testtoken`, the `version` spawn's has none; argv never contains it; the fake's call log
+    and the state dir never contain it; GH_TOKEN in the input env is passed unchanged and never copied into
+    AOFORGE_LEDGER_TOKEN.
+14. `isConfigured`: off switch → false; nothing found and no state dir → false; state dir exists → true.
+15. `readSnapshot` (injected runner): `list --mine` answered `okList([item(), item({id: 'LG-198', stale: true})], {resource_claims:
+    [claimView({key: 'eden-biz:migration:0412'})]})` → `{configured: true, available: true, session: 'a5', items: [2],
+    claims: [1]}`; exit 4 → `{available: false, reason: 'offline'}`; timeout → `timed out after 8 s`; exit 1 with
+    `no ledger token` → reason `no ledger access`; no identity → `no session identity`; not configured →
+    `{configured: false}`. One `list` call only (no `--waiting-on`: contract 1.1 has none).
+16. `_setRunner(fn)` is used by `run`; `_setRunner(null)` restores the default; `_resetClient()` clears both.
 
 Renderer (`work-ledger-render.test.cjs`, pure):
-17. `renderItemLine(item())` → `LG-212 [task in-ci] AOCyberAI/aodex — aodex#1626 paused UI (b7)`; stale →
-    `(b7, stale)`; no owner → `(unclaimed)`.
-18. `renderResult('claim', {code: 0, json: {item}})` → `claimed LG-212 (lease until 2026-12-11T17:00:00Z)`;
-    update → `LG-212 → staging`; release → `released LG-212`, with `to` → `handed LG-212 to b7`; new → `created LG-…`.
-19. Refusals: already-owned → names owner `b7 (claude, mark)` and the `--takeover --reason` hint; not-owner → owner,
-    "this session is a5", "Nothing was written."; bad-transition → `cannot move LG-212 building → prod`;
-    relay-refused → the `aof-tools ledger wait LG-212 --on mark --scope '<scope>'` alternative; contract-too-new →
-    "upgrade aoforge-ledger (reads still work)"; unknown reason → `refused (<reason>): <message>`.
-20. Offline: spooled → `offline: update queued in the spool; aof-tools ledger flush sends it`; not spooled →
-    `offline: claims need GitHub; nothing was written`.
-21. `renderList({items: []})` → `no items match.` (explicit); `renderBoard({markdown})` → markdown verbatim;
-    `renderShow` lists owner, state (+state_since), lease (+stale), batch, links, approvals with `verified` /
-    `UNVERIFIED`.
-22. `renderUnavailable('offline')` → `work ledger unavailable: offline`.
-23. `renderSnapshotLines(snapshot, {max: 8})`: header + items + waits ≤ 8 lines, overflow line
-    `… +N more: aof-tools ledger list --mine`; available+empty → one explicit line `no claims; nothing waiting on
-    you`; unavailable → one line; not configured → `[]`.
-24. ESC bytes and newlines in titles/messages are replaced (`?` / space) in every renderer.
-25. `renderRefusal(refusal('human-token-in-session', {login: 'mark_aocyber'}).json.refused)` → `refused
-    (human-token-in-session): this session's ledger token belongs to approver mark_aocyber. Sessions post as the GitHub
-    App aoforge-ledger: set AOFORGE_LEDGER_TOKEN to an installation token (or configure the App key), never a personal
-    gh token.` then `Nothing was written.`
-26. Composite refusal JSON with unknown keys (a nested object, an array): a known reason (`not-owner`) prints its usual
-    line and ignores them; an unknown reason prints `refused (<reason>): <message>`; output never contains `[object
-    Object]` and nothing throws.
+17. `renderItemLine(item())` → `LG-212 [task in-ci] AOCyberAI/aodex — aodex#1626 paused UI (b7)`; stale → `(b7,
+    stale)`; owner null → `(unclaimed)`; `mismatch: {holder: null, repair: 'aoforge-ledger release LG-212'}` → suffix
+    ` · record behind: nobody holds it`.
+18. `renderResult('claim', okClaim())` → `claimed LG-212 (lease until 2026-12-10T18:30:00Z)`; `already_mine: true` →
+    `already yours: LG-212 (lease until …)`; `warnings: ['w1']` → a `warning: w1` line; update (`okUpdate()`) → the
+    `changes` line `LG-212: local-green → in-ci`, empty changes → `LG-212: nothing changed`; release → `released
+    LG-212`, `to: session('b7')` → `handed LG-212 to b7`; new → `created LG-212 [task] AOCyberAI/aodex — aodex#1626 paused UI`.
+19. Refusals from `refusal(reason, …).json`: already-owned → `refused (already-owned): LG-212 is claimed by b7`, then
+    `take it over only once it is stale: aof-tools ledger claim LG-212 --takeover --reason "<why>"`, then `Nothing was
+    written.`; not-owner → message, `this session is a5.`, `Nothing was written.`; bad-transition with `need: 'reason'`
+    → adds `add --reason "<why>"`; contract-too-new → `upgrade aoforge-ledger to write (reads still work)`;
+    session-name-required → `set AOFORGE_SESSION_NAME`; an `update` refusal ends `Your change was not written.`.
+20. human-token-in-session `{token_kind: 'oauth'}` → names `oauth`, says sessions write with the aoforge-ledger
+    App's installation token or a developer's app sign-in, points at GO-LIVE step 1; never says "approver".
+21. Unknown and reserved reasons (`proposal-stale`, `prod-needs-approval`, `relay-refused`, `made-up`) → `refused
+    (<reason>): <message>` and `Nothing was written.`; unknown nested keys never print `[object Object]`; nothing
+    throws.
+22. Exit 4 → `work ledger offline: <error>. The ledger is unknown, not empty; nothing was written.`; exit 2 →
+    `usage: <error>`; exit 1 → `error: <error>`, and with `no ledger token` in it, TOKEN_HINT after.
+23. `renderList({items: [], resource_claims: []})` → `no items match.`; items then `claims:` lines `<key> (<owner>[,
+    stale]) lease until <t>`; `warnings` → `warning:` lines; `renderBoard({markdown})` → markdown verbatim;
+    `renderShow(okShow().json)` → item line, `owner: b7 (claude, mark)`, `lease until …`, `links:`, `events (1):` with
+    `#1 … aoforge-ledger[bot] state local-green → in-ci`, `dropped: 0`.
+24. `renderUnavailable('offline')` → `work ledger unavailable: offline`; `renderSnapshotLines(s, {max: 8})`: header
+    `Work ledger (session a5):`, item and claim lines ≤ 8 total, overflow `… +N more: aof-tools ledger list --mine`;
+    available and empty → one line `Work ledger (session a5): no claims`; unavailable → one line; not configured →
+    `[]`.
+25. `toClientCommand('claim it with aoforge-ledger claim lane:x --operator <human>', ['claim'])` → `… aof-tools
+    ledger claim lane:x …`; a verb not in the list (`aoforge-ledger init`) and the stderr prefix `aoforge-ledger:
+    refused` stay unchanged.
+26. ESC bytes and newlines in titles, messages and markdown are replaced (`?` / space) in every renderer.
 
 <tasks>
 
@@ -234,46 +276,47 @@ Renderer (`work-ledger-render.test.cjs`, pure):
   <name>Task 1: work-ledger-client.cjs (rows 1-16)</name>
   <files>plugins/aoforge/aoforge/bin/lib/work-ledger-client.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-client.test.cjs</files>
   <action>
-Rows 1-16 one at a time. Module uses node builtins plus `crypto`; no helpers.cjs (hooks load it).
+Rows 1-16 one at a time. Node builtins only (child_process, fs, os, path, crypto); no helpers.cjs (hooks load it).
 
 Approach for `run(verb, args, opts)`:
 1. `opts.env`/`opts.home` default to process.env/os.homedir() only here and in readSnapshot.
-2. Off switch → code 1. Identity via `resolveIdentity({flags, env, home})`; `opts.needsIdentity` and none → code 1.
+2. Off switch → code 1. `resolveIdentity({flags, env, home})`; `opts.needsIdentity` and no id → code 1.
 3. `discoverBinary` → missing → `{code: 1, message: INSTALL_HINT, missing: true}`.
-4. `handshake({bin, env, home, sessionId})` → incompatible/unreadable → `{code: 1, message}`.
-5. argv = `[...verb.split(' '), ...args, '--json']`, plus `['--session', name]` when a name is known. Child env =
-   env + `AOFORGE_HARNESS: 'claude'`, `AOFORGE_SESSION_ID`, `AOFORGE_SESSION_NAME` (only set keys), minus `GH_TOKEN`
-   and `GITHUB_TOKEN`; `AOFORGE_LEDGER_TOKEN` passes through unchanged (row 16). The handshake's `version` spawn uses
-   the same child env.
-6. `runnerImpl(bin, argv, {env, timeout, maxBuffer: 64 MiB, encoding: 'utf8'})` → map: error ETIMEDOUT →
-   `{code: 1, timed_out: true}`; ENOENT → missing; status in {0,1,3,4} → that; else code 1 `unexpected exit N`.
-7. Parse stdout JSON; empty stdout with code 0 → `json: {}`; unreadable → code 1. Return
-   `{code, json, stdout, stderr, message}`.
+4. `handshake({bin, env, home, sessionId})` → incompatible or unreadable → `{code: 1, message}`.
+5. `tokenEnv(...)`; child env = env + AOFORGE_HARNESS + known identity keys + token. argv = `[...verb.split(' '),
+   ...args, '--json']`.
+6. `runnerImpl(bin, argv, {env, timeout, maxBuffer: 64 MiB, encoding: 'utf8', stdio})`, stdio `['ignore', 'pipe',
+   timeoutMs === 0 ? 'inherit' : 'pipe']` → ETIMEDOUT → `{code: 1, timed_out: true}`; ENOENT → missing; status in
+   {0,1,2,3,4} → that; else code 1 `unexpected exit N`.
+7. Parse stdout JSON; empty stdout → code 1 naming core's stderr; unreadable → code 1. Return `{code, json, stdout,
+   stderr, message, identity}`.
 
-`readSnapshot({env, home, flags, timeoutMs = 8000})`: not configured → `{configured: false}`; else two `run('list',
-…)` calls: `['--mine']` and `['--waiting-on', name]`; the first failure decides `{available: false, reason}`
-(`offline` for 4, `timed out after N s`, `aoforge-ledger not found`, the message otherwise).
+`readSnapshot({env, home, flags, timeoutMs = 8000})`: not configured → `{configured: false}`; else one `run('list',
+['--mine'], …)`; failure → `{available: false, reason}` (`offline` for 4, `timed out after N s`, `aoforge-ledger not
+found`, `no ledger access` for `no ledger token`, else core's error).
 
-# CRITICAL: never throws; every branch returns.
+# CRITICAL: never throws; the token never reaches argv, stdout, stderr, a log or a file.
 # PATTERN: gh-client runner seam; awareness-store state dir + atomic write.
   </action>
   <verify>mkdir -p $SP/83-02/tmp $SP/83-02/home && TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-client.test.cjs → RED per row before code, then exit 0 with rows 1-16 passing</verify>
-  <done>Rows 1-16 pass; exit codes pass through; handshake cached per session; identity and pointer behave as listed; commits test/feat (83-02).</done>
-  <recovery>If row 6's mtime change is too coarse on the file system, write the binary again with fs.utimesSync to a time 10 s later instead of touching it.</recovery>
+  <done>Rows 1-16 pass; exit codes 0-4 pass through; handshake cached per session; identity and token behave as listed; commits test/feat (83-02).</done>
+  <recovery>If row 6's mtime change is too coarse on the file system, set it with fs.utimesSync 10 s later. If a test finds a real aoforge-ledger-token, it built its env from process.env: use fake.env().</recovery>
 </task>
 
 <task type="auto" tdd="true">
   <name>Task 2: work-ledger-render.cjs (rows 17-26)</name>
   <files>plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs</files>
   <action>
-Rows 17-26 one at a time. Pure functions, no I/O, no clock (timestamps are printed as given). `renderResult(verb,
-result)` dispatches on `result.code`: 0 → per-verb success line (list/show/board use their renderers), 3 →
-`renderRefusal(result.json.refused, {session})`, 4 → `renderOffline(result.json.offline, {verb})`, 1 →
-`error: <message>`. `renderOffline` decides spooled vs not from `offline.spooled`. Copy tui.cjs `_sanitize` (ESC →
-`?`, newlines → space) and apply it to every string taken from JSON. Never print a bare "error" for code 3.
+Rows 17-26 one at a time. Pure functions, no I/O, no clock (times printed as given). `renderResult(verb, result, opts)`
+dispatches on `result.code`: 0 → per-verb success (list, show, board use their renderers; `warnings` become `warning:`
+lines), 2 → `usage: <error>`, 3 → `renderRefusal(result.json, {verb, subject, session, verbs})`, 4 →
+`renderOffline(result.json)`, 1 → `error: <message or json.error>` (+ TOKEN_HINT for `no ledger token`). `opts.subject`
+is the key the CLI forwarded (refusals carry no item field). Copy tui.cjs `_sanitize` (ESC → `?`, newlines → space)
+and apply it to every string taken from JSON, then `toClientCommand` with `opts.verbs`. Never a bare "error" for code 3.
+TOKEN_HINT is imported from the client module (a constant; no I/O at load).
   </action>
   <verify>mkdir -p $SP/83-02/tmp $SP/83-02/home && TMPDIR=$SP/83-02/tmp HOME=$SP/83-02/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs → rows 17-26 pass (exit 0)</verify>
-  <done>Rows 17-26 pass; refusals name owner/reason; outage renders as unavailable; commits test/feat (83-02).</done>
+  <done>Rows 17-26 pass; refusals show core's reason and message and what was not written; an outage renders as unavailable; commits test/feat (83-02).</done>
 </task>
 
 </tasks>
@@ -284,14 +327,15 @@ result)` dispatches on `result.code`: 0 → per-verb success line (list/show/boa
 
 <verification>
 - `node --test plugins/aoforge/aoforge/bin/lib/work-ledger-client.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs` exits 0.
-- `grep -n "spawnSync\|spawn(" plugins/aoforge/aoforge/bin/lib/work-ledger-*.cjs` shows the single default runner in work-ledger-client.cjs only.
-- `grep -n "lease_until\s*<\|Date.now() >" plugins/aoforge/aoforge/bin/lib/work-ledger-client.cjs` prints nothing (no client-side stale).
+- `rg -n -e 'spawnSync' -e 'spawn\(' plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs` prints nothing; the client holds the only core spawn.
+- `rg -n -e "'--session'" -e "'--ledger'" -e 'GH_TOKEN' plugins/aoforge/aoforge/bin/lib/work-ledger-client.cjs` shows no argv use and no token copy.
+- `rg -n -e 'lease_until\s*<' -e 'Date\.now\(\) >' plugins/aoforge/aoforge/bin/lib/work-ledger-client.cjs` prints nothing (no client-side stale).
 - Full suite green (doc-refs and rename-guard included).
 </verification>
 
 <success_criteria>
-- One seam, swappable in tests, that every later TRD uses; exit codes 0/1/3/4 preserved; install and upgrade
-  messages exact; refusals name owners.
+- One seam, swappable in tests, that every later TRD uses; exit codes 0-4 preserved; install, upgrade and token
+  messages exact; refusals show core's words and the owner; the production ledger is never chosen by this client.
 </success_criteria>
 
 <output>
