@@ -44,8 +44,8 @@ const NEVER_FILL = new Set(['workflow.verifier_checkpoints', 'workflow.decision_
 // Template sections an existing project does not need: an opt-in feature that is off by default, so adding it alone is
 // not worth an upgrade commit (quick 49). `missingSections` ignores them and `buildConfig(existing)` does not fill
 // them in, and a section the user wrote is left exactly as written. `buildConfig(null)` still returns the whole
-// template, so a new project carries them.
-const OPTIONAL_SECTIONS = new Set(['decision']);
+// template, so a new project carries them. `review` (objective 84, PR review) is the second such section.
+const OPTIONAL_SECTIONS = new Set(['decision', 'review']);
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);

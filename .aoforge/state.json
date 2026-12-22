@@ -2160,6 +2160,31 @@
       "objective": "84",
       "summary": "A dependent's via label is a lowercase token pattern, not a closed enum, because engines differ; name-match is the reserved label for recall-only matches",
       "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "Endpoints and keys are refused anywhere under review (a secret-named key, camelCase split, or a URL-shaped string value); the error names AOFORGE_LLM_<HOST>_URL and AOFORGE_LLM_<HOST>_API_KEY and never repeats the value",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "config.cjs never reads the process environment; endpointEnv only names the two variables for a host",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "A refused value falls back to its default, so a bad section can never switch review on",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "review is an OPTIONAL_SECTIONS entry in migration 0001, like decision",
+      "rationale": "existing projects get no upgrade commit and no W040"
+    },
+    {
+      "objective": "84",
+      "summary": "Error paths echo only plain-identifier keys; any other key reads as <invalid key>; JSON parse failures are never quoted",
+      "rationale": null
     }
   ],
   "blockers": [

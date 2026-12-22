@@ -31432,6 +31432,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: mergeStatus counts a status with no own STATUS_RANK entry as error (it used to read as pass); the own-property test also refuses inherited names such as toString
 - [Objective 84]: verify-result's top-level status enum is unchanged (contract 1) — skipped is a step status there and a review-target status in the impact and standup schemas
 - [Objective 84]: A dependent's via label is a lowercase token pattern, not a closed enum, because engines differ; name-match is the reserved label for recall-only matches
+- [Objective 84]: Endpoints and keys are refused anywhere under review (a secret-named key, camelCase split, or a URL-shaped string value); the error names AOFORGE_LLM_<HOST>_URL and AOFORGE_LLM_<HOST>_API_KEY and never repeats the value
+- [Objective 84]: config.cjs never reads the process environment; endpointEnv only names the two variables for a host
+- [Objective 84]: A refused value falls back to its default, so a bad section can never switch review on
+- [Objective 84]: review is an OPTIONAL_SECTIONS entry in migration 0001, like decision — existing projects get no upgrade commit and no W040
+- [Objective 84]: Error paths echo only plain-identifier keys; any other key reads as <invalid key>; JSON parse failures are never quoted
 
 ## Performance Metrics
 
@@ -31702,3 +31707,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P01 | 32min | 2 tasks | 6 files |
 | Objective 84 P02 | 22min | 2 tasks | 7 files |
 | Objective 84 P03 | 21min | 2 tasks | 7 files |
+| Objective 84 P04 | 30min | 2 tasks | 7 files |
