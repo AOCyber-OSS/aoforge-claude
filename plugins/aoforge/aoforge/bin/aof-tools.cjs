@@ -96,6 +96,12 @@
  *                                      starts it and pulls the model; never restarts or removes anything. Exit 0 ready,
  *                                      1 not ready or a step failed, 2 a step is yours to run
  *
+ * PR review (objective 84, a registered skeleton):
+ *   review plan [--pr <n>] [--out <dir>]            Each subcommand validates its flags, reports not_implemented and
+ *   review run (--job <id> | --local) [--out <dir>] exits 2 until its pipeline is built (1 is a usage error);
+ *   review judge [--out <dir>]                      --out never resolves inside .aoforge/
+ *   review report [--out <dir>]
+ *
  * Scaffolding:
  *   scaffold context --objective <N>       Create CONTEXT.md template
  *   scaffold uat --objective <N>           Create UAT.md template
@@ -305,6 +311,7 @@ const { cmdInitiativesRoute } = lazy('./lib/initiatives-cli.cjs', ['cmdInitiativ
 const { cmdCheckTodosRoute } = lazy('./lib/check-todos-cli.cjs', ['cmdCheckTodosRoute']);
 const { cmdSyncRoadmapRoute } = lazy('./lib/roadmap-reconcile-cli.cjs', ['cmdSyncRoadmapRoute']);
 const { cmdTuiRoute } = lazy('./lib/tui-cli.cjs', ['cmdTuiRoute']);
+const { cmdReviewRoute } = lazy('./lib/review/cli.cjs', ['cmdReviewRoute']);
 const { cmdSurveyDecimalObjectives } = lazy('./lib/decimal-survey.cjs', ['cmdSurveyDecimalObjectives']);
 const { cmdGenerateSlug, cmdCurrentTimestamp, cmdListTodos, cmdVerifyPathExists, cmdHistoryDigest, cmdObjectiveJobIndex, cmdSummaryExtract, cmdWebsearch, cmdCommit, cmdCommitMerge, cmdTodoComplete, cmdScaffold, cmdRequirementsMarkComplete } = lazy('./lib/misc.cjs', ['cmdGenerateSlug', 'cmdCurrentTimestamp', 'cmdListTodos', 'cmdVerifyPathExists', 'cmdHistoryDigest', 'cmdObjectiveJobIndex', 'cmdSummaryExtract', 'cmdWebsearch', 'cmdCommit', 'cmdCommitMerge', 'cmdTodoComplete', 'cmdScaffold', 'cmdRequirementsMarkComplete']);
 const { cmdHandoffCreate, cmdHandoffComplete, cmdHandoffList, cmdHandoffGet } = lazy('./lib/handoff.cjs', ['cmdHandoffCreate', 'cmdHandoffComplete', 'cmdHandoffList', 'cmdHandoffGet']);
@@ -1225,6 +1232,13 @@ async function main() {
     case 'stack': {
       const { cmdStack } = require('./lib/stack-profile.cjs');
       cmdStack(cwd, args.slice(1), raw);
+      break;
+    }
+
+    case 'review': {
+      // plan|run|judge|report: the PR review family (objective 84). A registered skeleton: each subcommand validates its
+      // flags, reports not_implemented and exits 2 (lib/review/cli.cjs).
+      cmdReviewRoute(cwd, args.slice(1), raw);
       break;
     }
 

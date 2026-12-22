@@ -29,5 +29,5 @@ completed: 2026-12-22
 **In progress.**
 
 ## Progress
-- [x] Task 1: review router and argument parser (lib/review/cli.cjs) — (this commit)
-- [ ] Task 2: register the family (dispatcher, help, FLAG_SPEC, PROBES) with spawned CLI tests — next step: add spawned cases 1-10 to lib/review/cli.test.cjs and see them fail with `Unknown command: review`
+- [x] Task 1: review router and argument parser (lib/review/cli.cjs) — bbd8e403
+- [x] Task 2: register the family (dispatcher, help, FLAG_SPEC, PROBES) with spawned CLI tests — (this commit)
