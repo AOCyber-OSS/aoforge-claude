@@ -2,9 +2,11 @@
 
 **Gathered:** 2026-12-10, from Mark's requests and the a5 coordinator's scope correction
 **Revised:** 2026-12-10, for Mark's release-orchestration layer (core `RELEASE-ORCHESTRATION-PLAN.md`), then for
-its §12 Resolutions (core commit 015cf55); 2026-12-22, against the real core CLI (last section, "Revision
-2026-12-22: against the real CLI"; where it differs from anything above, it wins)
-**Status:** Ready for execution (83-01 done; 83-12 and 83-13 wait on core objective 3)
+its §12 Resolutions (core commit 015cf55); 2026-12-22, against the real core CLI ("Revision 2026-12-22: against the
+real CLI"), then the same day against Mark's approved core re-plan (last section, "Revision 2: against the re-plan of
+2026-12-22"; where it differs from anything above, it wins)
+**Status:** Ready for execution (83-01 done; 83-02, 83-03, 83-16, 83-06, 83-08, 83-11 and 83-09 buildable now; the
+rest wait on named core TRDs, see "Revision 2")
 
 ## Where the primary plan lives
 
@@ -402,3 +404,140 @@ Not wrapped, by design: core `init` (a5 runs it once, GO-LIVE step 3), `version`
 No two TRDs in one wave share a file (wave 3: client CLI files vs doctor check and runbook; wave 4: tui/awareness vs
 the hook vs the lane verbs). Cut: 83-05 and 83-07 (their TRD files are removed; the 2026-12-10 text stays in git at
 commit d60f9655 for the follow-up).
+
+## Revision 2: against the re-plan of 2026-12-22
+
+**Why.** Mark approved core's re-plan the same day (`docs/plan/LEDGER-REPLAN-2026-12-22.md` in AOCyberAI/aoforge,
+R1-R10). It changes what this client is. R9: "The client never holds a token; it calls the binary and renders its
+JSON." R1: the plugin installs the core release binary it needs. R4: doctor runs the binary's `setup`. 01-14 moves the
+fresh-token heartbeat loop into the binary. R5 and R7 bring waits and GitHub-verified approvals (core objective 4). R6
+moves the orchestrator into a second binary, `aoforge-orchestrate` (core objective 3). R8 puts the merge runbook's
+Stage A, B and C in a plugin hook. Checked read only against the re-plan, core objective 1's 01-10 and 01-13 to 01-16,
+objective 4's 04-01 to 04-05 and objective 3's 03-CONTEXT and 03-24. Where this section differs from anything above,
+it wins.
+
+**Nothing built is redone.** 83-01 stays as built: its `waitItem` and `approval` builders were 2026-12-10 guesses; they
+stay in the module, untouched and unused, and 83-07 and 83-14 add builders in core's real shapes in their own fixture
+modules. No other TRD had committed work (core's re-plan notes 83-02's uncommitted start was parked in scratch; its
+executor restarts from the revised TRD). TRD file names are kept for history even where the scope moved (83-06 still
+says check-todos, 83-12 still says prod-refusal).
+
+### Changes per TRD
+
+| TRD | Wave | Change in Revision 2 | Core TRDs it waits on | Build now? |
+|---|---|---|---|---|
+| 83-01 | 1 | None (done) | — | done |
+| 83-02 | 2 | All token code removed (no `AOFORGE_LEDGER_TOKEN`, `aoforge-ledger-token`, human file or token env); two binaries (`aoforge-ledger`, `aoforge-orchestrate`), each found by its env variable, then the plugin's install dir, then PATH; a passthrough mode for long-running verbs; sign-in errors say "run `<path> setup` in your own terminal"; offline says "run it again later" | — | yes |
+| 83-03 | 3 | The e2e lets the binary sign itself in; the sign-in error row | — | yes |
+| 83-16 | 3 | **New.** `merge-preflight.js` (PreToolUse(Bash) through pre-bash): Stage A denies on a stale base or BEHIND/DIRTY/BLOCKED and asks when facts are missing; Stage B shows the PR's subsystems (`footprint`) and the ledger's on-main items; replaces the missing `merge-preflight.sh` | — (core 1.1 `footprint`, `list`) | yes |
+| 83-06 | 4 | Sign-in wording; the check-todos lane moves to 83-17 | — | yes |
+| 83-08 | 4 | The tag trigger is back beside the merge trigger (a pushed release tag is linked to this session's on-main items it contains); the merge parser is shared with 83-16 | — | yes |
+| 83-11 | 4 | `heartbeat --every` is the binary's own loop, run in passthrough (no client loop, no client timeout); `--while-pid` forwarded | 01-14 (rows L12-L14 only) | yes, except L12-L14 |
+| 83-09 | 5 | Sign-in wording; the lane heartbeat is the binary's | — | yes |
+| 83-15 | 5 | **New.** `aof-tools ledger install [--orchestrator] [--version] [--force]`: the release archive and SHA256SUMS from `workledger/<v>`, checked, into the plugin's install dir; and `aof-tools ledger whoami` | 01-15 (and 01-10) | no |
+| 83-04 | 6 | Doctor runs `setup --no-login --json` and renders its checks, report-only, fix names `aof-tools ledger install`; setup fixtures; the runbook drops the token helper, human file and `install.sh` | 01-16 (01-15 through 83-15) | no |
+| 83-07 | 6 | **Back** (cut 2026-12-22 morning): `wait`, `resolve`, `list --on`, wait rendering, approval-missing; wait fixtures | 04-01, 04-02 | no |
+| 83-10 | 7 | Docs describe install and the person's own `setup` instead of tokens; the merge preflight and the tag hook are documented; `whoami` routed | via 83-04, 83-15 | no |
+| 83-14 | 7 | **New.** `approvals LG-n|--pr`, the prod gate and approval refusals, no client `approve`, Stage C in the merge preflight; approval fixtures | 04-03, 04-04 | no |
+| 83-17 | 7 | **Back**: check-todos "Waiting on people" lane | 04-02 (through 83-07) | no |
+| 83-12 | 8 | Rewritten for `aoforge-orchestrate`: `aof-tools ledger orchestrate status|propose|batch|confirm|check|land|eject|yield`; `landing-ok` and `decide unhold|unpair` stay on `aoforge-ledger`; the person gate; orchestrate fixtures with a second fake | 03-24, 03-08, 03-09, 03-10, 03-22, 03-11, 03-12, 03-13 | no |
+| 83-18 | 8 | **New.** Skill, protocol line 4 (template v6), routing and docs for waits and approvals | objective 4 through 04-04 (through 83-07, 83-14, 83-17) | no |
+| 83-13 | 9 | Skill and docs use the `orchestrate <sub>` commands and `orchestrate status` first; after 83-18 | objective 3 (through 83-12) | no |
+| 83-05 | — | Stays cut: the prompt digest is replaced by approvals verified on GitHub (R7) | — | — |
+
+Core's build order (re-plan): objective 1 (01-13, 01-14, then 01-10, 01-16, 01-15), then objective 4, then objective
+3. So the client unblocks in that order: 83-11's L12-L14 after 01-14; 83-15 after 01-15, then 83-04 and 83-10; 83-07,
+83-14, 83-17 and 83-18 after objective 4; 83-12 and 83-13 after objective 3. Each waiting TRD's first task checks its
+core SUMMARYs and the binary's `help --json` and stops BLOCKED, writing nothing, when they are missing.
+
+### The 2026-12-22 behavior table, superseded rows
+
+| # | Behavior | Now |
+|---|---|---|
+| 2 | Release-tag hook | (a) 83-08: links the tag (`/releases/tag/<t>` is a 1.1 link kind); moving state from a tag still needs core release items (T2) |
+| 3, 4 | `flush`, Stop flush, doctor spool backlog | Dropped, not deferred: R9 has no spool; exit 4 means run it again later |
+| 6 | `wait`, `resolve` | (b) core 04-02 → 83-07 |
+| 7 | `approve` | No client verb: the client always runs as a session, and core refuses `approve` in sessions (relay-refused). The approver approves on GitHub or with `aoforge-ledger approve` in their own terminal; 83-14 shows approvals |
+| 8 | Prompt-digest recorder | Closed: replaced by approvals verified on GitHub (R7) |
+| 9 | `preflight` | (a) 83-16 (Stage A, B) and 83-14 (Stage C) |
+| 10 | "Waiting on you" | (b) 04-02 → 83-17 (check-todos lane); 83-06 and 83-09 show this session's own waits as items |
+| 11 | Operator evidence | Closed: each person signs in as themselves (R2, R3), the orchestrator refuses a bot identity (03-24), and a landing OK counts only from the named human's login (03-04) |
+| 12 | `prod-needs-approval` | (b) 04-04 → 83-14 |
+| 13 | Client heartbeat loop | Superseded: the binary loops with a fresh token each beat (01-14); 83-11 runs it in passthrough |
+| 14 | Ledger token for a session | Superseded: the binary signs itself in (`setup`/`login`, 01-10, 01-16); the client holds none (R9) |
+| 15-20 | Slice-2 verbs | Renamed for `aoforge-orchestrate` (R6, core 03-CONTEXT "Command names") → 83-12 |
+| 5 | `import --harvest` | Still deferred (T2) |
+
+### Locked decisions as revised (Revision 2)
+
+- Decision 1: thin client. It never holds, mints, reads or passes a token (R9). The child env is the caller's env plus
+  `AOFORGE_HARNESS=claude`, `AOFORGE_SESSION_ID` and `AOFORGE_SESSION_NAME`; the client never sets `AOFORGE_HUMAN`
+  (core takes the human from the GitHub login, and a wrong `AOFORGE_HUMAN` is core's exit 2).
+- Decision 3: discovery is the binary's env variable, then the plugin's install dir (`aof-tools ledger install`,
+  R1), then PATH. Doctor runs `setup --no-login --json` (R4) and is report-only; an install is never a doctor repair.
+- Decision 5: the ledger hooks never block. The merge preflight (83-16) is a gate by design: it denies on runbook Stage
+  A facts and asks otherwise; it never allows and never writes.
+- Decision 6: merge trigger, tag trigger (a link, not a state), and the merge preflight (Stage A, B; C from 83-14).
+- Decision 7: approvals are verified by core from GitHub (R7); sessions never record or give one; a relayed yes
+  becomes a wait on the approver.
+- Decision 8: views degrade honestly; the "Waiting on people" lane is 83-17.
+- Decision 9: triggers gain "waiting on" and "record approval" (83-18); protocol line 4 says a relayed yes becomes a
+  wait (template v6).
+- Decision 11: orchestrator commands go to `aoforge-orchestrate` (R6); `landing-ok` and `decide unhold|unpair` stay on
+  `aoforge-ledger`; the lane heartbeat loop is the binary's.
+- Offline (R9): exit 4 means the ledger is unknown; run the printed command again later. No spool, no flush.
+
+### Requirements after Revision 2
+
+WLC-05 is rewritten: **approvals are shown from GitHub through core and never recorded by a session; a relayed yes
+becomes a wait on the approver; approving is the approver's own act (GitHub, or `aoforge-ledger approve` in their own
+terminal).** WLC-02 drops `approve`, `flush` and `preflight` as verbs (no client approve by design; no spool; the
+preflight is a hook). WLC-03 drops the spool backlog. WLC-04 adds the merge preflight.
+
+| Req | TRDs | Still deferred |
+|---|---|---|
+| WLC-01 | 83-02, 83-03, 83-15 | — |
+| WLC-02 | 83-03, 83-07, 83-14 | — |
+| WLC-03 | 83-04 | — |
+| WLC-04 | 83-08 (merge, tag), 83-09 (Stop), 83-16 (Stage A, B), 83-14 (Stage C) | tag moves state (T2: core release items) |
+| WLC-05 | 83-14, 83-18 | — |
+| WLC-06 | 83-06, 83-09, 83-17 | — |
+| WLC-07 | 83-10, 83-18, 83-13 | — |
+| WLC-08 | 83-03 (import), 83-04 (runbook) | `--harvest` (T2) |
+| WLC-09 | 83-11 | — |
+| WLC-10 | 83-12, 83-13 | — |
+
+### Waves and file ownership (Revision 2)
+
+| Wave | TRDs | Can build now? |
+|---|---|---|
+| 1 | 83-01 | done |
+| 2 | 83-02 | yes |
+| 3 | 83-03, 83-16 | yes |
+| 4 | 83-06, 83-08, 83-11 | yes (83-11 rows L12-L14 wait on 01-14) |
+| 5 | 83-09, 83-15 | 83-09 yes; 83-15 waits on 01-15 |
+| 6 | 83-04, 83-07 | no (01-16; 04-01, 04-02) |
+| 7 | 83-10, 83-14, 83-17 | no (via 83-04/83-15; 04-03, 04-04; 04-02) |
+| 8 | 83-12, 83-18 | no (objective 3; objective 4) |
+| 9 | 83-13 | no (objective 3) |
+
+No two TRDs in a wave share a file. The client CLI files (`work-ledger-cli.cjs`, `work-ledger-render.cjs`, `help.cjs`,
+`flag-spec.cjs`, PROBES) pass in a chain, one TRD per wave: 83-03 (3), 83-11 (4), 83-15 (5), 83-07 (6), 83-14 (7),
+83-12 (8). The hook files: 83-16 (3: merge-preflight, pre-bash, CLAUDE.md), 83-08 (4: work-ledger-hook, hooks.json,
+CLAUDE.md), 83-09 (5), 83-14 (7: merge-preflight). Docs: 83-04 (6: runbook), 83-10 (7), 83-18 (8), 83-13 (9).
+
+### Todos
+
+- **T1** (`2026-12-22-work-ledger-client-slice-3-waits-approvals.md`): closed by this revision. Waits → 83-07, 83-17,
+  83-18; approvals and the prod refusal → 83-14, 83-18; preflight → 83-16, 83-14; the prompt digest is replaced by
+  approvals verified on GitHub (R7); operator evidence is replaced by each person's own sign-in, the orchestrator's
+  person gate and the author-checked landing OK.
+- **T2** (`2026-12-22-work-ledger-client-slice-4-hooks-spool-harvest.md`): kept for `import --harvest` (core WL-08)
+  and tag-moves-state (core release items); spool, flush and the doctor backlog are dropped (R9); the tag link is
+  back in 83-08.
+
+### Follow-ups noticed while re-planning (not in 83)
+
+- A `post-bash.js` dispatcher that folds gh-flush and work-ledger-hook into one process per Bash call (83-08 notes it).
+- Stage B shows the PR's subsystems and the ledger's on-main items side by side; matching them is core's job if it
+  ever wants to (`footprint` per item), never the client's.

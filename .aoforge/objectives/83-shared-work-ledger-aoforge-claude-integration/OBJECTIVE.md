@@ -15,54 +15,64 @@ doctor check for the binary, contract, ledger repo and ledger access. Slice 1 (c
 hand-kept board) ships first.
 
 Release orchestration (core `docs/plan/RELEASE-ORCHESTRATION-PLAN.md`, Mark 2026-12-10, with its §12 Resolutions):
-slice 1 wraps what core 1.1 has now: `claim lane:<repo> --operator <human>`, a lane heartbeat the client loops itself,
-the `submit`, `withdraw`, `bump`, `pair` and `hold` requests, `decide accept|reject|remove|reorder`, and the `queue` and
-`footprint` reads. Slice 2 wraps core objective 3 (contract 1.2) once it ships: `orchestrate --propose|--confirm
-P-<n>|--check`, `landing-ok`, and `decide batch|eject|land|yield|unhold|unpair`. The client renders core's decisions:
-operator refusals, "Claimable now", overlaps, gates refusals, CI overdue, proposal warnings, landing refusals.
+slice 1 wraps what core 1.1 has now: `claim lane:<repo> --operator <human>`, the lane heartbeat, the `submit`,
+`withdraw`, `bump`, `pair` and `hold` requests, `decide accept|reject|remove|reorder`, and the `queue` and `footprint`
+reads. Slice 2 wraps core objective 3's second binary, `aoforge-orchestrate` (`status`, `propose`, `batch`, `confirm`,
+`check`, `land`, `eject`, `yield`), plus `landing-ok`. The client renders core's decisions: operator refusals,
+"Claimable now", overlaps, gates refusals, CI overdue, proposal warnings, landing refusals.
 
-Revised 2026-12-22 against the real core CLI (83-CONTEXT.md, "Revision 2026-12-22: against the real CLI"): waits,
-approvals, the prompt-digest recorder, preflight, flush, the tag hook and `import --harvest` are cut to follow-ups
-(todos T1 and T2), because core does not have them yet.
+Revision 2 (2026-12-22, Mark's approved core re-plan R1-R10; 83-CONTEXT.md, "Revision 2: against the re-plan of
+2026-12-22"): the client never holds a token (R9): the binary signs itself in and the person runs `aoforge-ledger
+setup` in their own terminal. The plugin installs the core release binary (R1, 83-15); doctor runs the binary's
+`setup` (R4); the lane heartbeat is the binary's own loop. The merge runbook's Stage A, B and C move into a plugin
+hook (R8, 83-16, 83-14), and the tag hook is back. Waits and GitHub-verified approvals come back as TRDs on core
+objective 4 (83-07, 83-14, 83-17, 83-18). The prompt-digest recorder (83-05) stays cut: R7's verified approvals replace
+it.
 
 ## TRDs
 
-11 TRDs in 8 waves (83-05 and 83-07 cut). Every TRD is `type: tdd`, tests against the fake `aoforge-ledger` from
-83-01, and any real-binary run sets `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test`.
+17 TRDs in 9 waves (83-05 cut). Every TRD is `type: tdd`, tests against hand-built fakes (83-01's fake
+`aoforge-ledger`, plus a fake gh for install and a second fake for `aoforge-orchestrate`), and any real-binary run sets
+`AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test`.
 
 | Wave | TRD | Scope | Depends on | Status |
 |---|---|---|---|---|
 | 1 | 83-01 | Fake `aoforge-ledger` and hand-built fixture builders | — | done |
-| 2 | 83-02 | `work-ledger-client.cjs` seam (discovery, handshake, identity and token env, run, snapshot) and `work-ledger-render.cjs` (exit codes 0-4, 1.1 refusals) | 83-01 | ready |
-| 3 | 83-03 | `aof-tools ledger` slice-1 verbs (new, claim with --operator/--touches, update, release, list, show, board, import) and the test-ledger e2e | 83-02 | ready |
-| 3 | 83-04 | Doctor check 18-work-ledger (binary, contract, ledger repo, token source, reachability) and the cut-over runbook | 83-02 | ready |
+| 2 | 83-02 | Client seam (two binaries: env variable, install dir, PATH; handshake; identity env, no token; passthrough; snapshot) and renderer | 83-01 | ready |
+| 3 | 83-03 | `aof-tools ledger` slice-1 verbs and the test-ledger e2e | 83-02 | ready |
+| 3 | 83-16 | Merge preflight hook: runbook Stage A (deny/ask) and Stage B (ledger window) before `gh pr merge` | 83-02 | ready |
 | 4 | 83-06 | Read views: tui panel and awareness section from `list --mine` | 83-02, 83-03 | ready |
-| 4 | 83-08 | Merge PostToolUse hook: `list --mine --link <PR>` then `update --state merged` | 83-02, 83-03 | ready |
-| 4 | 83-11 | Orchestration slice 1: lane claims with operator, the client heartbeat loop, submit/withdraw/bump/pair/hold, decide accept/reject/remove/reorder, queue, footprint, Claimable now, overlaps, CI overdue | 83-03 | ready |
+| 4 | 83-08 | PostToolUse merge trigger (`merged`) and tag trigger (tag link) | 83-02, 83-03, 83-16 | ready |
+| 4 | 83-11 | Orchestration slice 1: lane claims, the binary's heartbeat in passthrough, requests, 1.1 decide ops, queue, footprint | 83-03; core 01-14 for rows L12-L14 | ready (L12-L14 wait) |
 | 5 | 83-09 | Stop heartbeat and SessionStart summary | 83-08 | ready |
-| 6 | 83-10 | `/aoforge:ledger` skill (slice 1), protocol block, routing, help, docs, full suite | 83-04, 83-06, 83-09, 83-11 | ready |
-| 7 | 83-12 | Orchestration slice 2: `orchestrate --propose/--confirm/--check`, `landing-ok`, decide batch/eject/land/yield/unhold/unpair, the 1.2 refusals | 83-10, 83-11, core objective 3 (03-01, 03-08, 03-09, 03-10, 03-22, 03-11; starts after 03-13) | waits on core |
-| 8 | 83-13 | Skill lines and docs for slice 2 | 83-10, 83-12 | waits on core |
-| — | 83-05 | Prompt-digest recorder | — | CUT (todo T1) |
-| — | 83-07 | wait, resolve, approve, flush, preflight | — | CUT (todos T1, T2) |
+| 5 | 83-15 | `aof-tools ledger install [--orchestrator]` (release + SHA256SUMS) and `whoami` | 83-02, 83-11; core 01-15 | waits on core |
+| 6 | 83-04 | Doctor check (`setup --no-login --json`) and the cut-over runbook | 83-02, 83-15; core 01-16 | waits on core |
+| 6 | 83-07 | Waits: `wait`, `resolve`, `list --on` | 83-02, 83-03, 83-15; core 04-01, 04-02 | waits on core |
+| 7 | 83-10 | `/aoforge:ledger` skill (slice 1), protocol block, routing, help, docs, full suite | 83-04, 83-06, 83-08, 83-09, 83-11, 83-15, 83-16 | waits (via 83-04, 83-15) |
+| 7 | 83-14 | Approvals from GitHub, the prod gate's refusals, Stage C in the merge preflight | 83-07, 83-16; core 04-03, 04-04 | waits on core |
+| 7 | 83-17 | check-todos "Waiting on people" lane | 83-07 | waits (via 83-07) |
+| 8 | 83-12 | Orchestrator client over `aoforge-orchestrate`, and `landing-ok` | 83-11, 83-14, 83-15; core objective 3 (03-24, 03-08 to 03-13, 03-22) | waits on core |
+| 8 | 83-18 | Skill and docs for waits and approvals (template v6) | 83-10, 83-14, 83-17 | waits (via 83-14, 83-17) |
+| 9 | 83-13 | Skill and docs for the orchestrator | 83-12, 83-18 | waits (via 83-12) |
+| — | 83-05 | Prompt-digest recorder | — | CUT (replaced by R7) |
 
-No two TRDs in a wave share a file. 83-12 follows 83-10 because both reach the same help, flag-spec and PROBES files
-through 83-11, and 83-10's full-suite run is the slice-1 finish line; 83-12's first step checks that core has the 1.2
-commands and stops BLOCKED, writing nothing, if not.
+No two TRDs in a wave share a file; the client CLI files pass through 83-03, 83-11, 83-15, 83-07, 83-14 and 83-12, one
+per wave. Each TRD that waits on core starts by checking core's SUMMARYs and the binary's `help --json` and stops
+BLOCKED, writing nothing, if they are missing.
 
-Follow-ups: `.aoforge/todos/pending/2026-12-22-work-ledger-client-slice-3-waits-approvals.md` (T1) and
-`.aoforge/todos/pending/2026-12-22-work-ledger-client-slice-4-hooks-spool-harvest.md` (T2).
+Follow-up: `.aoforge/todos/pending/2026-12-22-work-ledger-client-slice-4-hooks-spool-harvest.md` (T2: `import
+--harvest`, tag-moves-state). T1 is closed by Revision 2.
 
-## Waiver: 11 TRDs in one objective
+## Waiver: 17 TRDs in one objective
 
 `verify trd-pre 83` fails `scope_sanity` on the TRD count alone (above the 10 of comprehensive depth; no oversized TRD).
-Waived by the job-checker, 2026-12-10, at 12 TRDs, keeping one objective; the 2026-12-22 revision cut two and added
-83-13, so the count is now 11. The rationale stands:
+Waived by the job-checker, 2026-12-10, at 12 TRDs, keeping one objective; the 2026-12-22 revisions cut 83-05, added
+83-13 to 83-18 and brought 83-07 back, so the count is now 17 (count-only finding waived again by the orchestrator for
+Revision 2). The rationale stands:
 - Every TRD has at most 3 tasks and stays under the 40,000-character budget.
-- 83-11 and 83-12 edit the same seam, fixtures, `work-ledger-cli.cjs`, help, flag-spec and PROBES files as 83-03, and
-  83-10 and 83-13 document them.
-- A split would add cross-objective ordering on the same files.
+- The CLI TRDs edit the same seam, `work-ledger-cli.cjs`, render, help, flag-spec and PROBES files in a chain, and the
+  docs TRDs document them; a split would add cross-objective ordering on the same files.
 - WLC-09 is Mark's slice-1 priority, so it stays beside the slice-1 TRDs.
 
 ---
-*Created: 2026-12-10 (auto-scaffold via bootstrapObjectiveMd). Revised 2026-12-10 for release orchestration (TRDs 83-11, 83-12) and for its §12 Resolutions (core commit 015cf55). Revised 2026-12-22 against the real core CLI (83-05 and 83-07 cut, 83-13 added).*
+*Created: 2026-12-10 (auto-scaffold via bootstrapObjectiveMd). Revised 2026-12-10 for release orchestration (TRDs 83-11, 83-12) and for its §12 Resolutions (core commit 015cf55). Revised 2026-12-22 against the real core CLI (83-05 and 83-07 cut, 83-13 added), then against Mark's approved core re-plan (Revision 2: 83-07 back, 83-14 to 83-18 added, 83-12 retargeted to aoforge-orchestrate).*

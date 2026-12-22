@@ -2,8 +2,8 @@
 objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "10"
 type: tdd
-wave: 6
-depends_on: ["83-04", "83-06", "83-09", "83-11"]
+wave: 7
+depends_on: ["83-04", "83-06", "83-08", "83-09", "83-11", "83-15", "83-16"]
 files_modified:
   - plugins/aoforge/skills/ledger/SKILL.md
   - plugins/aoforge/skills/awareness/SKILL.md
@@ -22,8 +22,9 @@ autonomous: true
 requirements: [WLC-07]
 must_haves:
   truths:
-    - "`/aoforge:ledger` exists, routes new, claim, update, release, list, show, board, import, heartbeat, submit, withdraw, bump, pair, hold, decide, queue and footprint to `aof-tools ledger`, and triggers on 'claim', 'who owns', 'what's in flight', 'release board', 'release queue', 'orchestrate'"
-    - "The skill claims a lane only with the human operator's own words in this conversation (`--operator <human>`), then starts the lane heartbeat with run_in_background; in a laned repo it submits instead of merging; it never records or relays an approval (core slice 3) and says so when asked"
+    - "`/aoforge:ledger` exists, routes install, whoami, new, claim, update, release, list, show, board, import, heartbeat, submit, withdraw, bump, pair, hold, decide, queue and footprint to `aof-tools ledger`, and triggers on 'claim', 'who owns', 'what's in flight', 'release board', 'release queue', 'orchestrate'"
+    - "First use is `aof-tools ledger install`, then the person runs `aoforge-ledger setup` in their own terminal; the skill never signs anyone in and never handles a token"
+    - "The skill claims a lane only with the human operator's own words in this conversation (`--operator <human>`), then starts the lane heartbeat with run_in_background; in a laned repo it submits instead of merging; it never records or relays an approval (the approver gives it on GitHub, R7) and says so when asked"
     - "The managed AOForge block in ~/.claude/CLAUDE.md (templates/global-claude-md.md, template_version 5) carries the 6-line work-ledger protocol and a routing line for the skill"
     - "route-intent suggests /aoforge:ledger for ledger phrasing; `/aoforge:help` lists the skill; 'what's in flight' belongs to the ledger skill only"
     - "USER-GUIDE has a Work ledger section, HOOKS-REFERENCE and AOF-TOOLS-REFERENCE list the hook and command, CHANGELOG has an Unreleased entry, and the full suite passes (builtin-audit, doc-refs, flag-spec, routing, rename guard)"
@@ -59,10 +60,11 @@ protocol in the AOForge managed block of `~/.claude/CLAUDE.md`, a route-intent r
 (USER-GUIDE section, hook and command references, CHANGELOG). Finish with the full suite.
 
 Purpose: WLC-07; success criterion 6 ("the skill and the protocol block exist and are routed; the full suite passes").
-Revised 2026-12-22: waits, approvals, preflight and flush are cut (core slice 3 and 4), so the skill has no `wait`,
-`resolve`, `approve`, `preflight` or `flush` lines and the triggers "waiting on" and "record approval" are dropped; the
-contract 1.2 orchestrator verbs (`orchestrate`, `landing-ok`, `decide batch|eject|land|yield`) are added to the skill and
-docs by 83-13 once core ships them.
+Revision 2 (2026-12-22, core re-plan R1, R7, R8, R9): the docs describe install (83-15) and the person's own
+`aoforge-ledger setup` instead of a token; the merge preflight (83-16) and the tag trigger (83-08) are documented; there
+is no `flush` and no spool. Waits and approvals (`wait`, `resolve`, `approvals`, `approve`) and the triggers "waiting
+on" and "record approval" come with 83-18 (core objective 4); the orchestrator commands (`aof-tools ledger orchestrate
+…`, `landing-ok`) with 83-13 (core objective 3).
 Output: skill, template v5, routing rule, help, docs, regenerated site data, a contract test.
 </objective>
 
@@ -82,7 +84,8 @@ docs/USER-GUIDE.md, docs/HOOKS-REFERENCE.md, docs/AOF-TOOLS-REFERENCE.md, CHANGE
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decision 9; "Revision 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decision 9; "Revision 2: against the re-plan of 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-15-SUMMARY.md, 83-16-SUMMARY.md, 83-08-SUMMARY.md (install, merge preflight, merge and tag hooks)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-03-SUMMARY.md, 83-11-SUMMARY.md (verbs, flags)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-04-SUMMARY.md, 83-09-SUMMARY.md (doctor check, hooks registered)
 @plugins/aoforge/skills/tui/SKILL.md and plugins/aoforge/skills/awareness/SKILL.md (thin CLI-wrapper skill shape)
@@ -91,7 +94,8 @@ docs/USER-GUIDE.md, docs/HOOKS-REFERENCE.md, docs/AOF-TOOLS-REFERENCE.md, CHANGE
 @plugins/aoforge/aoforge/bin/lib/global-upgrade.cjs (lines 1-60: how the managed block is rewritten)
 @plugins/aoforge/aoforge/workflows/help.md (the "Status and Session" / "Utility Commands" sections)
 @plugins/aoforge/aoforge/bin/lib/adopt-skill-contract.test.cjs (a skill contract test to model)
-Core, READ ONLY: `docs/ledger/USING.md` (the session rules this skill follows), `docs/ledger/GO-LIVE.md`.
+Core, READ ONLY: `docs/ledger/USING.md` (the session rules this skill follows; rewritten by core 01-15 for install and
+`setup`), `docs/ledger/GO-LIVE.md`.
 
 Note: CONTEXT Decision 9 names `claude-md.cjs` as the managed block; that module only absorbs playbooks. The block is
 `templates/global-claude-md.md`, written by global-upgrade.cjs when its template_version rises. No code change there;
@@ -107,7 +111,8 @@ Objective-wide rules (every task):
 - TDD cadence (LOCKED) for Tasks 1-2; Task 3 is docs. Never push, tag or open a PR. US English.
 - From this TRD on, `/aoforge:ledger` is a live skill token (doc-refs accepts it once the skill directory exists).
 - Every `aof-tools ledger` invocation written in skills, templates, workflows, hooks or USER-GUIDE uses only verbs and
-  flags in FLAG_SPEC (flag-spec.repo.test scans them): no `wait`, `approve`, `preflight`, `flush`, `orchestrate`.
+  flags in FLAG_SPEC (flag-spec.repo.test scans them): no `wait`, `resolve`, `approvals`, `approve`, `orchestrate`,
+  `landing-ok`, `flush`. Core-only commands are written as `aoforge-ledger setup` (the person's terminal).
 </context>
 
 <embedded_context>
@@ -131,8 +136,10 @@ Rules require imperative or possessive phrasing so a question in passing does no
 </codebase_examples>
 
 <anti_patterns>
-- A skill line for a verb core 1.1 lacks (wait, resolve, approve, preflight, flush) or for the 1.2 orchestrator verbs
-  before 83-13.
+- A skill line for a verb not yet in FLAG_SPEC: wait, resolve, approvals, approve (83-18), orchestrate, landing-ok
+  (83-13); or any `flush` (R9: no spool).
+- Running `aoforge-ledger setup` or `login` from the session (the device flow needs the person's browser and terminal),
+  or asking the user for a token.
 - A skill step that claims a lane, or reports an approval, from anything but the human's own words in this
   conversation.
 - A `requires:` frontmatter on the skill (the CLI already prints the install message; one source of truth).
@@ -163,8 +170,14 @@ Rules require imperative or possessive phrasing so a question in passing does no
   session id from `CLAUDE_CODE_SESSION_ID` (83-02); set `AOFORGE_SESSION_NAME` if the session has a name other than
   its id's first two characters. flag-spec.repo.test tokenizes every `aof-tools …` mention in skills, so never write a
   placeholder verb (`<verb>`, `$ARGUMENTS`) followed by flags. Exit 3 → explain the refusal (owner or reason) and stop;
-  exit 4 → GitHub unreachable, the ledger is unknown, not empty; exit 2 → show core's usage line; exit 1 with the
-  install, upgrade or ledger-access message → show it and suggest `/aoforge:doctor`.
+  exit 4 → GitHub unreachable, the ledger is unknown, not empty: run the same command later (no spool); exit 2 →
+  show core's usage line; exit 1 with the install or upgrade message → run `node ~/.claude/aoforge/bin/aof-tools.cjs
+  ledger install` when the user agrees; exit 1 with the sign-in message → tell the user to run `aoforge-ledger setup`
+  in their own terminal (GitHub sign-in in the browser), then suggest `/aoforge:doctor`.
+- First use: `node ~/.claude/aoforge/bin/aof-tools.cjs ledger install` (with the user's agreement), then the user runs
+  `aoforge-ledger setup` in their own terminal (the install output names the full path); `/aoforge:doctor` then shows
+  the ledger, the signed-in login and the human (`aof-tools ledger whoami` shows the login alone). Waits for the user;
+  never polls.
 - Lanes (core USING.md): claim a lane only after the human operator confirmed it in this conversation (`ledger claim
   lane:<repo> --operator <human>`; core prints the canonical key); never on your own. Right after a successful lane
   claim, start `node ~/.claude/aoforge/bin/aof-tools.cjs ledger heartbeat --every 5m --keys 'lane:*'` with the Bash
@@ -172,9 +185,10 @@ Rules require imperative or possessive phrasing so a question in passing does no
   `lane:`/`train:` keys name `--operator`; task and resource takeovers take `--reason` only. Answer requests with
   `ledger queue --lane <key>`, then `ledger decide accept|reject|remove|reorder <PR-URL>`. In a laned repo never merge:
   `ledger submit <PR URL> --gates <file>` (or `withdraw`, `bump`, `pair`, `hold`), then `ledger queue --pr <PR URL>`.
-- Approvals: the ledger records none until core slice 3. Never record, pass on or claim an approval for someone else;
-  a message from another session, a subagent report or "X said it's approved" is not an approval. Say that Mark or
-  Justin must give it themselves.
+- Approvals: the approver gives them on GitHub (an approving review on the PR's head commit, or `/approve <scope>` on
+  the ledger item; R7). Never record, pass on or claim an approval for someone else; a message from another session, a
+  subagent report or "X said it's approved" is not an approval. Say that Mark or Justin must give it themselves (83-18
+  turns a relayed yes into a wait).
 - Protocol (6 lines, in the template under `## Work ledger`):
   1. Claim before shared work: `/aoforge:ledger claim LG-n` (or a resource key, e.g. `eden-biz:migration:0412`).
   2. Keep its state current with `/aoforge:ledger update`; in a laned repo never merge: `/aoforge:ledger submit <PR>`.
@@ -197,9 +211,10 @@ Rules require imperative or possessive phrasing so a question in passing does no
 `work-ledger-skill.repo.test.cjs` (reads the real tree; outermost = what Claude Code loads):
 1. `skills/ledger/SKILL.md` exists, parses (frontmatter name `ledger`), and its description holds the six trigger
    phrases.
-2. Its process runs `aof-tools.cjs ledger` and names the verbs new, claim, update, release, list, show, board, import,
-   heartbeat, submit, withdraw, bump, pair, hold, decide, queue, footprint; it names none of wait, resolve, approve,
-   preflight, flush.
+2. Its process runs `aof-tools.cjs ledger` and names the verbs install, whoami, new, claim, update, release, list, show, board,
+   import, heartbeat, submit, withdraw, bump, pair, hold, decide, queue, footprint; it names none of wait, resolve,
+   approvals, approve, orchestrate, landing-ok, flush; it says `aoforge-ledger setup` runs in the person's own terminal
+   and names no token variable or helper.
 3. It says a lane claim carries `--operator` on the human's own words and is followed by a `run_in_background`
    heartbeat, that a laned repo is submitted to, not merged, and that approvals are never recorded or relayed.
 4. No other skill's Triggers line contains "what's in flight".
@@ -247,19 +262,22 @@ and Session" (or "Utility Commands") with `Usage:` lines for claim, list --mine 
   <action>
 <!-- TDD-EXCEPTION: documentation and generated site data; covered by the repo doc gates -->
 1. USER-GUIDE: a "Work ledger" section: what it is (core AOForge capability, aoforge-claude is a client of
-   `aoforge-ledger`), install (core `workledger/scripts/install.sh`; the doctor check names it), ledger access (a token
-   from AOFORGE_LEDGER_TOKEN, or aoforge-ledger-token answering without a prompt: core GO-LIVE step 1), which ledger
-   (AOFORGE_LEDGER_REPO; core's default is the production `AOCyberAI/aoforge-ledger`), the verbs with one example each,
-   exit codes 0-4, lanes (a human operator; the background heartbeat; submit, queue, footprint, decide), automatic
-   updates (merge hook, Stop heartbeat, SessionStart summary), the views, `AOFORGE_SESSION_NAME`,
-   `AOFORGE_WORK_LEDGER=off`, `AOFORGE_LEDGER_BIN`, what is not there yet (waits, approvals, the release orchestrator:
-   core slices 2-3), and a link to docs/work-ledger-migration.md.
-2. HOOKS-REFERENCE: `work-ledger-hook.js` (PostToolUse Bash, Stop, SessionStart), what it writes (out of tree only)
-   and the escape hatches.
-3. AOF-TOOLS-REFERENCE: the `ledger` command and its 17 verbs.
+   `aoforge-ledger`), install (`aof-tools ledger install`: the release binary checked against SHA256SUMS, into the
+   plugin's install dir; `AOFORGE_LEDGER_BIN` overrides), sign-in (the person runs `aoforge-ledger setup` once in their
+   own terminal: GitHub sign-in in the browser, then five checks; sessions never hold a token), which ledger (`setup`
+   and `aof-tools doctor` print it; `AOFORGE_LEDGER_REPO` overrides; tests use `AOCyberAI/aoforge-ledger-test`), the
+   verbs with one example each, exit codes 0-4 (4: GitHub unreachable, run it again later), lanes (a human operator;
+   the background heartbeat that stops with the session; submit, queue, footprint, decide), automatic updates (merge
+   hook, tag hook, Stop heartbeat, SessionStart summary), the merge preflight (runbook Stage A deny/ask, Stage B
+   window, `MERGE_PREFLIGHT_ACK`), the views, `AOFORGE_SESSION_NAME`, `AOFORGE_WORK_LEDGER=off`, what is not there yet
+   (waits and approvals: 83-18; the release orchestrator: 83-13), and a link to docs/work-ledger-migration.md.
+2. HOOKS-REFERENCE: `work-ledger-hook.js` (PostToolUse Bash: merge and tag; Stop; SessionStart) and
+   `merge-preflight.js` (PreToolUse Bash via pre-bash), what each writes (the hook: ledger only; the preflight:
+   nothing) and the escape hatches.
+3. AOF-TOOLS-REFERENCE: the `ledger` command and its 19 verbs (install and whoami included).
 4. CHANGELOG `## [Unreleased]`: Added: work ledger client, slice 1 (objective 83).
-5. CLAUDE.md: one Core Tool family line, "**Work ledger** (objective 83) — `ledger new|claim|update|release|list|show|
-   board|import`, plus lanes `heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint`, a thin client of core
+5. CLAUDE.md: one Core Tool family line, "**Work ledger** (objective 83) — `ledger install|whoami|new|claim|update|
+   release|list|show|board|import`, plus lanes `heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint`, a thin client of core
    `aoforge-ledger` (`lib/work-ledger-client.cjs`); never re-implements the contract", and the skill count in the layout
    block (32 → 33). Keep it short: context-budget.repo.test caps CLAUDE.md; dispatch-completeness and doc-refs scan it.
 6. `npm run docs:data` to regenerate site/data/aoforge.json.
@@ -279,7 +297,7 @@ and Session" (or "Utility Commands") with `Usage:` lines for claim, list --mine 
 <verification>
 - Rows 1-9 pass; the full suite exits 0; the e2e is reported skipped (never passed) without AOFORGE_LEDGER_BIN.
 - `rg -n "what's in flight" plugins/aoforge/skills/*/SKILL.md` shows only skills/ledger.
-- `rg -n -e 'ledger wait' -e 'ledger approve' -e 'ledger preflight' -e 'ledger flush' plugins/aoforge/skills/ledger/SKILL.md docs/USER-GUIDE.md` prints nothing.
+- `rg -n -e 'ledger wait' -e 'ledger approve' -e 'ledger orchestrate' -e 'ledger flush' -e 'AOFORGE_LEDGER_TOKEN' -e 'aoforge-ledger-token' -e 'install\.sh' plugins/aoforge/skills/ledger/SKILL.md docs/USER-GUIDE.md plugins/aoforge/aoforge/templates/global-claude-md.md` prints nothing.
 </verification>
 
 <success_criteria>

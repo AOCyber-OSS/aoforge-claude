@@ -18,7 +18,7 @@ must_haves:
     - "At Stop the hook runs `aoforge-ledger heartbeat` for this session, at most once every 15 minutes per session, through an out-of-tree stamp file"
     - "A claim the heartbeat could not renew or found in another session's hands is reported in one systemMessage naming the key and the new owner; a clean heartbeat is silent"
     - "At SessionStart the hook injects at most 8 lines: this session's items and claims (stale marked), or one explicit 'no claims' line"
-    - "When the ledger is configured but unreachable, missing, slow or without ledger access, SessionStart injects one line 'work ledger unavailable: <reason>'; on a machine that never configured it, both events are silent"
+    - "When the ledger is configured but unreachable, missing, slow or not signed in, SessionStart injects one line 'work ledger unavailable: <reason>'; on a machine that never configured it, both events are silent"
     - "Neither event ever blocks or fails: exit 0, no decision key, bounded waits (Stop 10 s heartbeat, SessionStart 4 s)"
   artifacts:
     - path: plugins/aoforge/hooks/work-ledger-hook.js
@@ -48,10 +48,14 @@ Extend `hooks/work-ledger-hook.js` with two events: Stop renews this session's l
 minutes, and says when a claim was lost; SessionStart tells the new session, in at most 8 lines, what it holds and what
 is stale. Both degrade honestly and never block.
 
-Purpose: WLC-04 (Stop heartbeat) and WLC-06 (SessionStart injection). Revised 2026-12-22: core 1.1 has no spool, so the
-Stop `flush` is cut (todo T2), and no waits, so SessionStart lists claims only (todo T1). `heartbeat` exists in 1.1:
-`{ok, renewed, skipped, failed?, warnings?}`, exit 4 or 1 with those fields beside `error` when a claim was not renewed.
+Purpose: WLC-04 (Stop heartbeat) and WLC-06 (SessionStart injection). There is no spool and no `flush` (R9: on exit 4
+the next Stop is the retry). `heartbeat` exists in 1.1: `{ok, renewed, skipped, failed?, warnings?}`, exit 4 or 1 with
+those fields beside `error` when a claim was not renewed. The Stop call is one run of the binary's own `heartbeat`,
+which signs itself in with a fresh token each time (R2, R3, 01-14); the client adds no token and no loop.
+SessionStart lists `list --mine`: a wait this session owns is one of its items (83-07 renders its fields).
 Output: the two branches, a lifecycle test file, Stop and SessionStart registrations, harness RUNS entries.
+
+Revision 2 (2026-12-22, R9): buildable now; only the not-signed-in rows change (6, 12).
 </objective>
 
 <execution_context>
@@ -60,7 +64,7 @@ Output: the two branches, a lifecycle test file, Stop and SessionStart registrat
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 5, 8; "Revision 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 5, 8; "Revision 2026-12-22", then "Revision 2: against the re-plan of 2026-12-22")
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-08-SUMMARY.md (hook structure, emit)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-02-SUMMARY.md (readSnapshot, renderSnapshotLines, stateDir)
 @plugins/aoforge/hooks/work-ledger-hook.js
@@ -114,11 +118,12 @@ block; this hook never emits `decision`.
 - Stop output: silent on exit 0 with empty `failed` and no `lost` skips. Otherwise one `systemMessage`, lines prefixed
   `work ledger:`: each `skipped` entry with reason `lost` → `<key> is no longer yours (now <owner.name or nobody>)`;
   each `failed` entry → `could not renew <key>: <error>`; exit 4 with no fields → `heartbeat could not reach GitHub
-  (offline); the next Stop tries again`; exit 3 → the 83-02 refusal line; exit 1 `no ledger token` → stderr TOKEN_HINT
-  only; other 1/timeout → `heartbeat failed: <reason>`.
+  (offline); the next Stop tries again`; exit 3 → the 83-02 refusal line; not signed in (83-02 `isSignInError`) →
+  stderr sign-in hint only; other 1/timeout → `heartbeat failed: <reason>`.
 - The Stop heartbeat renews every lease this session holds (tasks 2 h). It is not the lane heartbeat: a lane claim
-  (30 min) stays live through the background `aof-tools ledger heartbeat --every 5m --keys 'lane:*'` the claiming
-  session starts (83-11).
+  (30 min) stays live through the binary's own `heartbeat --every 5m --keys 'lane:*'` loop, which the claiming session
+  starts in the background through `aof-tools ledger heartbeat --every 5m --keys 'lane:*'` and which stops when
+  CLAUDE_PID ends (83-11, core 01-14). No hook starts or stops it.
 - SessionStart: run for every `source` (startup, resume, clear, compact). Not configured → silent. Configured →
   `readSnapshot({timeoutMs: 4000, flags: {sessionId: payload.session_id}})` → `renderSnapshotLines(snapshot, {max:
   8})` → one additionalContext. Unavailable → `work ledger unavailable: <reason>`.
@@ -146,7 +151,7 @@ Stop:
 5. Exit 4 with `failed: [{key: 'LG-212', error: 'offline'}]` → `could not renew LG-212: offline`; exit 4 bare
    (`offline()`) → `heartbeat could not reach GitHub (offline) …`.
 6. `slow(…, 30000)` → exit 0 within the bound (use `AOFORGE_WORK_LEDGER_TIMEOUT_MS`), `heartbeat failed: timed out …`;
-   `failure('no ledger token')` → stdout empty, one stderr line.
+   `failure('no ledger token: run \`aoforge-ledger login\`')` → stdout empty, one stderr line with the sign-in hint.
 7. No binary → silent, no stamp, no state dir.
 8. Two different sessions → separate stamps; one's throttle does not suppress the other.
 
@@ -157,7 +162,7 @@ SessionStart:
 10. 12 items → exactly 8 lines, the last `… +N more: aof-tools ledger list --mine`.
 11. Available and empty → one line `Work ledger (session a5): no claims`.
 12. list answered `offline()` → `work ledger unavailable: offline`; `slow()` beyond 4 s → `unavailable: timed out
-    after 4 s` and exit 0 within ~5 s; `failure('no ledger token')` → `work ledger unavailable: no ledger access`.
+    after 4 s` and exit 0 within ~5 s; the sign-in failure → `work ledger unavailable: not signed in`.
 13. Not configured (`envWithoutBinary()`, no state dir) → stdout empty; configured but missing (state dir exists) →
     `work ledger unavailable: aoforge-ledger not found …`.
 14. `source: 'compact'` and `'resume'` → injects as for startup.

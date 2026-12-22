@@ -15,7 +15,7 @@ must_haves:
   truths:
     - "`aof-tools tui` shows a fourth panel, 'Ledger', with this session's items and claims (stale marked); tui.cjs render stays pure and gets the data through its input"
     - "`aof-tools awareness show` has a 'Work ledger' section; `--raw` carries a work_ledger key"
-    - "When the ledger is configured but the binary is missing, incompatible, offline, slow or without ledger access, both views say 'work ledger unavailable: <reason>' and never render an empty list as if nothing were in flight"
+    - "When the ledger is configured but the binary is missing, incompatible, offline, slow or not signed in, both views say 'work ledger unavailable: <reason>' and never render an empty list as if nothing were in flight"
     - "On a machine that never configured the ledger both views look exactly as before (no panel, no section), and the existing tui goldens and export-surface locks stay green"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/tui.cjs
@@ -42,10 +42,14 @@ Show the work ledger where people already look: a Ledger panel in the TUI and a 
 show`. Both degrade honestly: unavailable says so with the reason, and an outage never renders as an empty list.
 Machines that never set up the ledger see no change.
 
-Purpose: WLC-06 (the in-CLI views; the SessionStart injection is 83-09). Revised 2026-12-22: contract 1.1 has no waits
-and no `list --waiting-on`, so the check-todos "Waiting on you" lane and the wait lines are cut to the slice-3
-follow-up (83-CONTEXT "Revision 2026-12-22", todo T1). The views show `list --mine`: items and resource claims.
+Purpose: WLC-06 (the in-CLI views; the SessionStart injection is 83-09). The views show `list --mine`: items and
+resource claims. A wait this session created is one of its items (core 04-02 creates and claims it in one command), so
+it shows here through `renderItemLine` once 83-07 teaches it the wait fields; the check-todos "Waiting on people"
+lane is 83-17 (core objective 4).
 Output: changes to the tui and awareness modules and one new view test file.
+
+Revision 2 (2026-12-22, R9): buildable now. Only the not-signed-in row changes (core's own sign-in replaces "no ledger
+access"); the file name still says check-todos for history.
 </objective>
 
 <execution_context>
@@ -54,7 +58,7 @@ Output: changes to the tui and awareness modules and one new view test file.
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decision 8; "Revision 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decision 8; "Revision 2026-12-22", then "Revision 2: against the re-plan of 2026-12-22")
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-02-SUMMARY.md (readSnapshot, isConfigured, renderSnapshotLines, renderItemLine)
 @plugins/aoforge/aoforge/bin/lib/tui.cjs (lines 1-60 helpers; 165-305 _layoutPanels, render, the LOCKED export block)
 @plugins/aoforge/aoforge/bin/lib/tui-cli.cjs (lines 45-115 _loadData, _runOneShot)
@@ -125,7 +129,8 @@ Spawned:
    items; `--raw` JSON has `work_ledger.available === true`.
 4. Unconfigured (`envWithoutBinary()`, no state dir): tui has no `Ledger`, awareness no `Work ledger`.
 5. Configured but missing binary (state dir exists, `envWithoutBinary()`) → each view says `work ledger unavailable:
-   aoforge-ledger not found`; list answered `failure('no ledger token')` → `work ledger unavailable: no ledger access`.
+   aoforge-ledger not found`; list answered `failure('no ledger token: run \`aoforge-ledger login\`')` → `work ledger
+   unavailable: not signed in`.
 6. Wrong-session isolation (display): the views pass the session's own identity, so the single `list` call carries
    `--mine` and AOFORGE_SESSION_NAME `a5`; with `AOFORGE_SESSION_ID=B7` the call carries `b7` (the fake log shows
    which session asked; the client never filters items itself).
@@ -182,7 +187,7 @@ configured.
 
 <success_criteria>
 - Success criterion 5 (views half, revised): the panel and section exist, render degraded with a reason, and never show
-  an outage as an empty list. The check-todos lane follows with core slice 3.
+  an outage as an empty list. The check-todos "Waiting on people" lane is 83-17.
 </success_criteria>
 
 <output>

@@ -2,14 +2,15 @@
 objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "13"
 type: tdd
-wave: 8
-depends_on: ["83-10", "83-12"]
+wave: 9
+depends_on: ["83-12", "83-18"]
 core_depends_on: ["AOCyberAI/aoforge objective 3 through 03-13 (via 83-12)"]
 files_modified:
   - plugins/aoforge/skills/ledger/SKILL.md
   - plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs
   - docs/USER-GUIDE.md
   - docs/AOF-TOOLS-REFERENCE.md
+  - docs/HOOKS-REFERENCE.md
   - CHANGELOG.md
   - CLAUDE.md
   - site/data/aoforge.json
@@ -17,9 +18,9 @@ autonomous: true
 requirements: [WLC-07, WLC-10]
 must_haves:
   truths:
-    - "`/aoforge:ledger` routes `orchestrate --propose|--confirm|--check`, `landing-ok` and `decide batch|eject|land|yield|unhold|unpair` to `aof-tools ledger`"
-    - "The skill runs `orchestrate --confirm P-<n>` only when the human asked for it in this conversation, with run_in_background, and shows the proposal and its warnings verbatim before that"
-    - "The skill records a landing OK (`landing-ok … --human <h>`) only when that human typed the OK in this conversation; an OK relayed from another session or a subagent is never recorded, and the skill says the OK is recorded unverified"
+    - "`/aoforge:ledger` routes `orchestrate status|propose|batch|confirm|check|land|eject|yield` (aoforge-orchestrate), `landing-ok` and `decide unhold|unpair` to `aof-tools ledger`, and checks `orchestrate status` before acting on a lane"
+    - "The skill runs `orchestrate confirm P-<n>` and `orchestrate land` only when the human asked for it in this conversation, with run_in_background, and shows the proposal and its warnings verbatim before that"
+    - "The skill records a landing OK (`landing-ok … --human <h>`) only when that human typed the OK in this conversation and the session is signed in as that human; an OK relayed from another session or a subagent is never recorded (core checks the author: relay-refused)"
     - "USER-GUIDE, AOF-TOOLS-REFERENCE, CLAUDE.md and CHANGELOG describe the release orchestrator verbs; the full suite passes"
   artifacts:
     - path: plugins/aoforge/skills/ledger/SKILL.md
@@ -29,21 +30,22 @@ must_haves:
       provides: "contract rows for the slice-2 verbs and rules"
   key_links:
     - from: "skills/ledger/SKILL.md process"
-      to: "node ~/.claude/aoforge/bin/aof-tools.cjs ledger orchestrate --lane lane:eden-biz --propose"
-      via: "one concrete line per verb; flag-spec.repo.test scans it"
-      pattern: "orchestrate --lane"
+      to: "node ~/.claude/aoforge/bin/aof-tools.cjs ledger orchestrate propose --lane lane:eden-biz"
+      via: "one concrete line per sub-command; flag-spec.repo.test scans it"
+      pattern: "orchestrate propose"
 ---
 
 # TRD 83-13: The `/aoforge:ledger` skill and docs for the release orchestrator (slice 2)
 
 <objective>
-Extend the `/aoforge:ledger` skill and the docs with the contract 1.2 orchestrator verbs that 83-12 wrapped:
-`orchestrate --propose|--confirm|--check`, `landing-ok` and `decide batch|eject|land|yield|unhold|unpair`, with the
-human-in-the-loop rules that go with them. Finish with the full suite.
+Extend the `/aoforge:ledger` skill and the docs with the orchestrator commands 83-12 wrapped: `orchestrate
+status|propose|batch|confirm|check|land|eject|yield` (the `aoforge-orchestrate` binary), `landing-ok` and `decide
+unhold|unpair`, with the human-in-the-loop rules that go with them. Finish with the full suite.
 
-Purpose: WLC-07 and WLC-10 for slice 2. Added 2026-12-22 (83-CONTEXT "Revision 2026-12-22"): 83-12 waits on core
-objective 3, so its skill and doc lines are split out of 83-10 and land here, after 83-12; 83-10 ships the slice-1
-skill now.
+Purpose: WLC-07 and WLC-10 for slice 2. 83-12 waits on core objective 3, so its skill and doc lines land here, after
+83-12 and after the waits and approvals skill (83-18). Revision 2 (2026-12-22, R6): the commands are
+`aof-tools ledger orchestrate <sub>` over the second binary, installed with `aof-tools ledger install --orchestrator`;
+the operator signs in as themselves (core's person gate).
 Output: skill lines, contract rows, docs, regenerated site data.
 </objective>
 
@@ -53,13 +55,14 @@ Output: skill lines, contract rows, docs, regenerated site data.
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 9, 11; D-RO-4, D-RO-5; "Revision 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 9, 11; D-RO-4, D-RO-5; "Revision 2: against the re-plan of 2026-12-22")
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-12-SUMMARY.md (verbs, flags, refusal strings)
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-10-SUMMARY.md (skill layout, contract test)
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-10-SUMMARY.md, 83-18-SUMMARY.md (skill layout, contract test)
 @plugins/aoforge/skills/ledger/SKILL.md
 @plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs
-Core, READ ONLY: `workledger/contract/protocol.md` (contract 1.2 §4: orchestrate, landing-ok, decide), core objective 3
-`OBJECTIVE.md` ("Decisions from Mark": landing needs Mark's OK per batch; the OK is recorded `verified: false`).
+Core, READ ONLY: `workledger/contract/orchestrate.md` (the aoforge-orchestrate CLI), `protocol.md` (landing-ok, decide),
+core objective 3 `OBJECTIVE.md` and `03-CONTEXT.md` ("Decisions": landing needs Mark's OK per batch; the OK counts only
+when its comment's author is the named human's login).
 
 Objective-wide rules (every task):
 - Repo CLI `node plugins/aoforge/aoforge/bin/aof-tools.cjs`; commit only with
@@ -78,9 +81,9 @@ exit 3 → explain and stop. Add rows the same way; keep the skill short (contex
 </codebase_examples>
 
 <anti_patterns>
-- Running `--confirm` or `decide land` on the session's own initiative, or with a client timeout.
-- Recording a landing OK for a human who did not type it here, or calling it an approval (it is an OK, unverified
-  until core slice 3).
+- Running `orchestrate confirm` or `orchestrate land` on the session's own initiative, or with a client timeout.
+- Recording a landing OK for a human who did not type it here, or calling it an approval (it is a landing OK; prod
+  approvals are 83-18's, verified on GitHub).
 - Listing `--auto` or any flag that skips the OK.
 </anti_patterns>
 
@@ -92,27 +95,31 @@ exit 3 → explain and stop. Add rows the same way; keep the skill short (contex
 </embedded_context>
 
 <gotchas>
-- Skill lines (concrete, one per verb): `ledger orchestrate --lane <key> --propose` (show the proposal, its warnings
-  and core's confirm command verbatim); `ledger orchestrate --lane <key> --confirm P-<n>` only when the human asked for
-  it here, with `run_in_background` (it builds, runs the gates and opens the batch PR, then stops; report its lines);
-  `ledger orchestrate --lane <key> --check` (CI state and the next command); `ledger landing-ok <LG-n> --human <h>
-  --head <sha>` only when `<h>` typed the OK in this conversation and is this session's own human (core refuses any
-  other: `relay-refused`); `ledger decide land <LG-n>` after the OK, only when the human asked; `ledger decide
-  batch|eject|yield|unhold|unpair …` as core's help gives them. A `landing-ok-required` refusal is reported as is: the
-  named human gives the OK from their own session.
-- USER-GUIDE: extend the Work ledger section's lane part with the propose → confirm → check → OK → land path, the
-  warnings (more than 5 PRs; security, UX, user risk) printed as core sent them, and "never prod without a human" (prod
-  promotion is core slice 3).
+- Skill lines (concrete, one per sub-command): `ledger orchestrate status --lane <key>` first (who holds the lane;
+  whether this session can orchestrate); `ledger orchestrate propose --lane <key>` (show the proposal, its warnings and
+  core's confirm command verbatim); `ledger orchestrate confirm P-<n>` only when the human asked for it here, with
+  `run_in_background` (it builds, runs the gates and opens the batch PR, then stops; report its lines); `ledger
+  orchestrate check --lane <key>` (CI state and the next command); `ledger landing-ok <LG-n> --human <h> --head <sha>`
+  only when `<h>` typed the OK in this conversation and this session is signed in as `<h>` (core refuses any other:
+  `relay-refused`); `ledger orchestrate land <LG-n>` after the OK, only when the human asked, with `run_in_background`;
+  `ledger orchestrate batch|eject|yield …` and `ledger decide unhold|unpair …` as core's help gives them. A
+  `landing-ok-required` refusal is reported as is. Missing orchestrator → `ledger install --orchestrator` with the
+  user's agreement; the person gate → the user runs `aoforge-ledger setup` in their own terminal.
+- USER-GUIDE: extend the Work ledger section's lane part with install `--orchestrator`, the status → propose → confirm
+  → check → OK → land path, the warnings (more than 5 PRs; security, UX, user risk) printed as core sent them, and
+  "never prod without a human" (prod needs a verified approval: 83-18).
 </gotchas>
 
 ## Test list
 
 `work-ledger-skill.repo.test.cjs` additions:
-1. The skill names orchestrate (with `--propose`, `--confirm`, `--check`), landing-ok, and decide batch, eject, land,
-   yield, unhold, unpair.
-2. It says `--confirm` runs only on the human's request and with `run_in_background`.
-3. It says a landing OK is recorded only from the named human's own words in this conversation, never relayed, and is
-   unverified.
+1. The skill names `orchestrate` with status, propose, batch, confirm, check, land, eject and yield, plus landing-ok
+   and decide unhold, unpair; it names no `orchestrate --propose|--confirm|--check` form and no `decide
+   batch|eject|land|yield`.
+2. It says `orchestrate confirm` and `orchestrate land` run only on the human's request and with `run_in_background`,
+   and that `orchestrate status` comes first.
+3. It says a landing OK is recorded only from the named human's own words in this conversation by a session signed in
+   as that human, never relayed.
 4. It names no `--auto`, `--approved`, `--verified` or `--force`.
 5. Every `aof-tools ledger` line in the skill passes FLAG_SPEC (the 83-10 delegation still covers the skill file).
 
@@ -131,13 +138,15 @@ lines need a heading.
 
 <task type="auto" tdd="false">
   <name>Task 2: Docs, site data and the full suite</name>
-  <files>docs/USER-GUIDE.md, docs/AOF-TOOLS-REFERENCE.md, CHANGELOG.md, CLAUDE.md, site/data/aoforge.json</files>
+  <files>docs/USER-GUIDE.md, docs/AOF-TOOLS-REFERENCE.md, docs/HOOKS-REFERENCE.md, CHANGELOG.md, CLAUDE.md, site/data/aoforge.json</files>
   <action>
 <!-- TDD-EXCEPTION: documentation and generated site data; covered by the repo doc gates -->
-1. USER-GUIDE per the gotchas. 2. AOF-TOOLS-REFERENCE: `orchestrate`, `landing-ok` and the 1.2 decide ops. 3.
-CHANGELOG `## [Unreleased]`: Added: work ledger client, slice 2 (release orchestrator). 4. CLAUDE.md: the Work ledger
-family line gains `orchestrate|landing-ok` (same line). 5. `npm run docs:data`. 6. The full suite with HOME/TMPDIR
-under `$SP/83-13/`; record pass/skip counts; the real-binary e2e shows as skipped with its reason.
+1. USER-GUIDE per the gotchas. 2. AOF-TOOLS-REFERENCE: `orchestrate <sub>` (aoforge-orchestrate), `landing-ok`,
+`decide unhold|unpair`. 3. HOOKS-REFERENCE: one line that a batch's merge is the orchestrator's `land` (core runs
+Stage A itself), not a hand `gh pr merge`. 4. CHANGELOG `## [Unreleased]`: Added: work ledger client, release
+orchestrator. 5. CLAUDE.md: the Work ledger family line gains `orchestrate|landing-ok` (same line). 6. `npm run
+docs:data`. 7. The full suite with HOME/TMPDIR under `$SP/83-13/`; record pass/skip counts; every e2e shows as skipped
+with its reason.
   </action>
   <verify>npm run docs:data exits 0; mkdir -p $SP/83-13/tmp $SP/83-13/home && TMPDIR=$SP/83-13/tmp HOME=$SP/83-13/home npm test exits 0 with the e2e reported as `# skip`</verify>
   <done>Docs updated, site data regenerated, the full suite green; commit `docs(83-13): release orchestrator in the work ledger guide`.</done>

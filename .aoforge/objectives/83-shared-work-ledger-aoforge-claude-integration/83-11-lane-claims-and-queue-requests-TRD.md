@@ -4,6 +4,7 @@ trd: "11"
 type: tdd
 wave: 4
 depends_on: ["83-03"]
+core_depends_on: ["AOCyberAI/aoforge 01-14 (`heartbeat --every D [--while-pid PID] [--keys GLOB]` inside the binary: a fresh token each beat, stops when CLAUDE_PID ends)"]
 files_modified:
   - plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs
@@ -23,14 +24,14 @@ must_haves:
     - "`submit <PR> --gates <file>`, `withdraw`, `bump`, `pair`, `hold` forward one request each in core 1.1's flags and print the request id and who decides it; `gates-stale`, `gates-red` and `barrier-not-alone` show core's message and the fix; the client never opens the gates file"
     - "`decide accept|reject|remove|reorder <PR> …` forwards the op unchecked (core's exit 2 names the ops of its contract) and prints the decision; `queue [--lane K] [--pr URL]` and `footprint <PR>` print core's view without computing anything; an incomplete queue is never shown as empty"
     - "Stale items print first under `Claimable now`; the takeover hint names `--operator <human>` only for `lane:` and `train:` keys; a CI run past its expected end reads OVERDUE, never passed; staleness and overdue come from core"
-    - "`heartbeat --every D [--keys K]` is a client loop: one `aoforge-ledger heartbeat` process per beat (a fresh token each time), no client timeout on the loop, a line per beat, stopping on SIGINT/SIGTERM or when the Claude session (CLAUDE_PID) is gone; `--every` is never forwarded"
+    - "`heartbeat --every D [--keys K] [--while-pid P]` runs the binary's own loop through 83-02's passthrough mode (flags forwarded as typed, stdio inherited, no client loop, no client timeout): the binary renews with a fresh token each beat and stops when CLAUDE_PID (or --while-pid) ends (core 01-14); without `--every` it is one heartbeat rendered by the client"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs
       provides: "contract 1.1 orchestration builders (lane claim view, run, overlap, heartbeat, request, decision, candidate, queue lane, footprint, gates file) and their CONTRACT_ASSUMPTIONS entries"
       exports: [operator, laneClaimView, runView, overlapView, okHeartbeat, request, okRequest, okDecide, candidate, laneRow, queueLane, okQueue, footprintObj, okFootprint, gatesFile]
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
-      provides: "VERBS rows for heartbeat, submit, withdraw, bump, pair, hold, queue, footprint, decide; the heartbeat loop"
-      exports: [cmdLedgerRoute, VERBS, parseLedgerArgs, parseEvery]
+      provides: "VERBS rows for heartbeat, submit, withdraw, bump, pair, hold, queue, footprint, decide; heartbeat passthrough"
+      exports: [cmdLedgerRoute, VERBS, parseLedgerArgs]
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs
       provides: "lane claim, Claimable now, CI, overlap, request, decision, queue, footprint and beat rendering; 1.1 orchestration refusals"
       exports: [renderQueue, renderFootprint, renderOverlaps, renderClaimable, renderRequest, renderDecision, renderBeat]
@@ -42,9 +43,9 @@ must_haves:
       via: "the 83-03 route (cmdLedgerRoute); no new spawn site"
       pattern: "submit"
     - from: "work-ledger-cli heartbeat --every"
-      to: "work-ledger-client.run('heartbeat', ['--keys', K]) once per beat"
-      via: "async loop with an injectable sleep; process.exitCode on stop"
-      pattern: "parseEvery"
+      to: "work-ledger-client.run('heartbeat', ['--every', D, '--keys', K], {passthrough: true})"
+      via: "one long-running binary process; its exit code becomes process.exitCode"
+      pattern: "passthrough"
     - from: "help.cjs COMMANDS.ledger details"
       to: "flag-spec.cjs FLAG_SPEC.ledger.subcommands + flag-guard-fixtures PROBES"
       via: "flag-guard-cli.test / flag-spec.repo.test parity"
@@ -61,9 +62,11 @@ the operator-required refusal, "Claimable now", overlaps, gates refusals, CI run
 
 Purpose: WLC-09, Mark's slice-1 priority. D-RO-2: a human operator is recorded on a lane claim. A lane goes stale 30
 min after its last heartbeat, so the claiming session runs the heartbeat in the background. Revised 2026-12-22 against
-the real CLI: `hold` and the 1.1 `decide` ops exist today and move here from 83-12; the heartbeat is a client loop
-because a ledger token lasts an hour (core's `scripts/ledger` does the same); there is no streamed reply to read.
-Output: fixture builders, VERBS rows, the heartbeat loop, render functions, registrations, two new test files.
+the real CLI: `hold` and the 1.1 `decide` ops exist today and move here from 83-12. Revision 2 (2026-12-22, R9): the
+lane heartbeat is the binary's own `heartbeat --every` (core 01-14 moved the wrapper's loop and its fresh token per
+beat into the binary), run in passthrough; the client loop is gone. **Waits on core 01-14** for that; every other verb
+here is core 1.1, built.
+Output: fixture builders, VERBS rows, the heartbeat passthrough, render functions, registrations, two new test files.
 </objective>
 
 <file_tree>
@@ -71,7 +74,7 @@ plugins/aoforge/aoforge/bin/lib/
 ├── __fixtures__/work-ledger-fixtures.cjs   ← MODIFY (orchestration builders)
 ├── __fixtures__/flag-guard-fixtures.cjs    ← MODIFY (PROBES)
 ├── work-ledger-fixtures.test.cjs           ← MODIFY (rows F1-F6)
-├── work-ledger-cli.cjs                     ← MODIFY (VERBS rows, heartbeat loop)
+├── work-ledger-cli.cjs                     ← MODIFY (VERBS rows, heartbeat passthrough)
 ├── work-ledger-cli.lanes.test.cjs          ← CREATE
 ├── work-ledger-render.cjs                  ← MODIFY
 ├── work-ledger-render.lanes.test.cjs       ← CREATE
@@ -85,7 +88,7 @@ plugins/aoforge/aoforge/bin/lib/
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 1, 4, 5, 10, 11; D-RO-2, D-RO-7; "Revision 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 1, 4, 5, 10, 11; D-RO-2, D-RO-7; "Revision 2026-12-22", then "Revision 2: against the re-plan of 2026-12-22")
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-01-SUMMARY.md (builders, CONTRACT_ASSUMPTIONS, differences 17-18)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-02-SUMMARY.md (run, child env, renderResult, toClientCommand)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-03-SUMMARY.md (VERBS shape, cmdLedgerRoute)
@@ -96,7 +99,7 @@ Core, READ ONLY (`/Users/markemerson/Source/.df-worktrees/aoforge/ledger-plan`):
 §4 ("Contract 1.1 commands", "Queue requests", "Queue decisions", "Queue view", "Heartbeat") and §5;
 `workledger/service/{views,request,decide,queueview,board,overlap,heartbeat}.go` (the view structs);
 `workledger/cmd/aoforge-ledger/cmd_{claim,heartbeat,submit,request,decide,queue,footprint}.go` (Usage);
-`workledger/scripts/ledger` (`heartbeat_loop`); `docs/ledger/USING.md`.
+`.aoforge/objectives/01-work-ledger-core-slice-1/01-14-TRD.md` (`heartbeat --every`, `--while-pid`); `docs/ledger/USING.md`.
 
 Objective-wide rules (every task):
 - Repo CLI `node plugins/aoforge/aoforge/bin/aof-tools.cjs`; commit only with
@@ -117,9 +120,11 @@ VERBS row shape (83-03): `claim: { positional: 1, forwardValues: ['--operator', 
 '--dir'], forwardBools: ['--takeover'], needsIdentity: true }`. A new verb adds its VERBS row, FLAG_SPEC entry, PROBES
 row and help `details` line in one commit.
 
-Core's wrapper loop this client takes over (`workledger/scripts/ledger`, abridged): parse `--every D` (`90s`, `5m`,
-`1h`), drop it from the args, then forever: run one `aoforge-ledger heartbeat …` with a fresh token, print a line on
-failure and go on; sleep D in naps of at most 15 s; stop when `kill -0 $CLAUDE_PID` fails.
+Core's heartbeat after 01-14: `aoforge-ledger heartbeat --every D [--while-pid N] [--keys GLOB]` beats with a fresh
+token each time; `--while-pid` (default CLAUDE_PID, which Claude Code exports to Bash) is checked every 15 s and at
+each beat; when the process is gone it prints "the session that started this heartbeat has ended; stopping" and exits
+0. With `--json` it prints JSON Lines; through passthrough the client forwards no `--json`, so the binary's own lines
+reach the background output as printed.
 </codebase_examples>
 
 <anti_patterns>
@@ -127,8 +132,8 @@ failure and go on; sleep D in naps of at most 15 s; stop when `kill -0 $CLAUDE_P
   all three (exit 3 `operator-required`, the canonical key in its reply, exit 2 for an op its contract lacks).
 - Computing claimability from `lease_until`, overdue from `expected_end`, overlap from `--touches`, or blast.
 - Opening, parsing or validating the `--gates` file: forward the path; core compares it with the PR head.
-- Forwarding `--every` to core (core's own loop keeps one token, which runs out after an hour), or a client timeout on
-  the loop itself.
+- A client loop around `heartbeat`, a client timeout on `--every`, or a client check of the duration (core's exit 2
+  names a bad one): the binary loops, renews its token and stops with the session (01-14).
 - `--operator` in a task or resource-key takeover hint, or listing `--auto` anywhere (D-RO-5).
 - `process.exit(code)` after a write: set `process.exitCode` and return (the route is async from here on).
 </anti_patterns>
@@ -137,8 +142,8 @@ failure and go on; sleep D in naps of at most 15 s; stop when `kill -0 $CLAUDE_P
 - 83-03's help row asserts an exact verb count: change it to inclusion in the same commit; name it in the SUMMARY.
 - `renderList` now prints stale items first: an 83-02/83-03 row expecting a stale item in flat order moves into the
   section; live items keep their 83-02 line format exactly.
-- The loop never ends in a test: every heartbeat test sets `AOFORGE_WORK_LEDGER_BEAT_MS` small and either a dead
-  `CLAUDE_PID` or sends SIGTERM.
+- No test waits on a loop: the fake answers `heartbeat --every …` at once with canned lines; the real loop is core's to
+  test (01-14).
 </error_recovery>
 
 </embedded_context>
@@ -165,7 +170,7 @@ failure and go on; sleep D in naps of at most 15 s; stop when `kill -0 $CLAUDE_P
 
   | verb | positional | forwarded values | needs identity |
   |---|---|---|---|
-  | heartbeat | – | --keys; client-only --every | yes |
+  | heartbeat | – | --keys --every --while-pid | yes |
   | submit | `<PR URL>` | --gates --priority --reason --depends-on (repeatable) --lane --map --dir | yes |
   | withdraw | `<PR URL>` | – | yes |
   | bump | `<PR URL>` | --priority --reason | yes |
@@ -174,13 +179,11 @@ failure and go on; sleep D in naps of at most 15 s; stop when `kill -0 $CLAUDE_P
   | decide | `<op> <PR URL>…` | --reason --to --request (repeatable) --lane | yes |
   | queue | – | --lane --pr | no |
   | footprint | `<PR URL>` | --map --dir | no |
-- **Heartbeat loop** (`work-ledger-cli.cjs`): without `--every`, one `run('heartbeat', keysArgs)` and its exit code.
-  With `--every D`: `parseEvery(D)` accepts `^[1-9][0-9]*[smh]$`, else exit 2 `--every needs a duration such as 5m`.
-  Loop: beat, print `renderBeat(result)`, then sleep D (or `AOFORGE_WORK_LEDGER_BEAT_MS`, for tests) in naps of at
-  most 15 s; before each nap, if `CLAUDE_PID` is set and `process.kill(pid, 0)` throws, print `heartbeat: the session
-  that started this has ended; stopping` and exit 0. SIGINT/SIGTERM → finish the current beat, exit 0. A beat with exit
-  2 stops the loop with exit 2; exits 1, 3 and 4 print and go on (the next beat is the retry). Each beat is a fresh
-  `run`, so 83-02's token lookup runs each time; per-beat timeout 60 s.
+- **Heartbeat** (`work-ledger-cli.cjs`): without `--every`, one `run('heartbeat', forward)` rendered by `renderBeat`,
+  and its exit code. With `--every`: `run('heartbeat', forward, {passthrough: true, needsIdentity: true})` (83-02):
+  `--every`, `--keys` and `--while-pid` forwarded as typed, no `--json`, stdio inherited, no client timeout; the
+  process exit code is the binary's. The binary checks the duration (exit 2), signs in afresh each beat and stops when
+  CLAUDE_PID or `--while-pid` ends (01-14). The client never loops, sleeps or installs signal handlers.
 - **Exact strings** (`<pr>` = a PR URL shown as `owner/repo#N`; keys as core printed them; commands through
   `toClientCommand`):
   - lane claim: `claimed <key> (operator <claim.operator.human>; lease until <claim.lease_until>)`; with
@@ -279,14 +282,16 @@ Lane claims, Claimable now, CI, heartbeat (Task 2; `work-ledger-cli.lanes.test.c
   overlap line; `--touches billing,dashboard` forwarded as one value; overlaps absent → no overlap line.
 - L11. `heartbeat --session-id A5` (no `--every`) answered `okHeartbeat([laneClaimView()])` → exit 0, `heartbeat:
   renewed LANE until 2026-12-10T17:30:00Z`; argv `heartbeat --json`.
-- L12. Loop: `heartbeat --every 5m --keys 'lane:*' --session-id A5` with `AOFORGE_WORK_LEDGER_BEAT_MS=100`, CLAUDE_PID
-  = a live pid; after ≥ 2 beats send SIGTERM → exit 0 within 2 s; each logged call is `heartbeat --keys lane:* --json`
-  (no `--every`); stdout has one beat line per call.
-- L13. Session gone: CLAUDE_PID = the pid of a child that has exited → one beat, then `heartbeat: the session that
-  started this has ended; stopping`, exit 0.
-- L14. Loop edges: a beat answered `offline()` then `okHeartbeat([])` → an offline line, then `heartbeat: nothing to
-  renew`, the loop goes on; a `lost` skip (owner b7) → `… is no longer yours (now b7)`; a beat answered `usage()` →
-  exit 2, loop stops; `--every 5x` → exit 2, nothing spawned; no identity → exit 1, nothing spawned.
+- L12. Passthrough: `heartbeat --every 5m --keys 'lane:*' --session-id A5`, the fake answering `{code: 0, stdout:
+  'beat 1\nbeat 2\nthe session that started this heartbeat has ended; stopping\n'}` → exactly one logged call, argv
+  `heartbeat --every 5m --keys lane:*` (no `--json`) with A5's identity env; aof-tools' stdout holds the three lines as
+  the fake printed them; exit 0. With `slow(…, 2000)` and `AOFORGE_WORK_LEDGER_TIMEOUT_MS=300` → still exit 0 (no
+  client timeout).
+- L13. `--while-pid 4242` is forwarded after the other flags as typed; the client adds nothing (no `--while-pid` of its
+  own: the binary defaults to CLAUDE_PID, which Claude Code exports and the child env keeps).
+- L14. Edges: the fake answering exit 2 (`--every 5x` rejected by core) → exit 2 with core's stderr shown; exit 4 →
+  exit 4; one-shot `heartbeat` answered with a `lost` skip (owner b7) → `… is no longer yours (now b7)`; no identity →
+  exit 1, nothing spawned.
 - L15. `ledger --help` lists heartbeat, submit, withdraw, bump, pair, hold, decide, queue, footprint; the heartbeat line
   says it is long-running and meant for the background.
 - R1. (`work-ledger-render.lanes.test.cjs`) `renderBeat` for renewed, empty, lost, failed; ESC → `?`.
@@ -346,7 +351,7 @@ file. Extend CONTRACT_ASSUMPTIONS with one `confirmed` entry per shape row. Do n
 </task>
 
 <task type="auto" tdd="true">
-  <name>Task 2: Lane claims, takeover hints, Claimable now, CI, and the heartbeat loop (rows L1-L15, R1-R2)</name>
+  <name>Task 2: Lane claims, takeover hints, Claimable now, CI, and the heartbeat passthrough (rows L1-L15, R1-R2)</name>
   <files>plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-cli.lanes.test.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.lanes.test.cjs, plugins/aoforge/aoforge/bin/lib/help.cjs, plugins/aoforge/aoforge/bin/lib/flag-spec.cjs, plugins/aoforge/aoforge/bin/lib/__fixtures__/flag-guard-fixtures.cjs</files>
   <action>
 Outside-in, one row at a time: the spawned CLI row (RED), then the render unit (R) it needs, then code.
@@ -356,18 +361,20 @@ Outside-in, one row at a time: the spawned CLI row (RED), then the render unit (
 2. `renderClaimable(entries)` (stale items and stale resource claims) printed first by `renderList`; CI suffix in
    `renderItemLine`, `ci:` line in `renderShow`; read `stale`, `run` and `overdue` only.
 3. Overlap lines after a claim (`renderOverlaps`).
-4. The `heartbeat` VERBS row (`loop: true`) and the loop per the gotchas, with an injectable sleep (`_setSleep`) for
-   in-process tests and `AOFORGE_WORK_LEDGER_BEAT_MS` for spawned ones; signal handlers installed only while the loop
-   runs.
-5. Registrations with the first row that needs them: help usage and `details` for heartbeat; FLAG_SPEC `heartbeat:
-   {values: ['--every', '--keys', '--session', '--session-id'], bools: ['--json']}`; PROBES `'ledger heartbeat':
-   ['ledger', 'heartbeat', '--every', '5m']`.
+4. The `heartbeat` VERBS row (`passthroughWhen: '--every'`) per the gotchas: one-shot rendered, `--every` through
+   83-02's passthrough mode. No sleep, no signal handlers, no clock.
+5. Registrations with the first row that needs them: help usage and `details` for heartbeat (`--every` is
+   long-running, meant for the background, and stops with the session); FLAG_SPEC `heartbeat: {values: ['--every',
+   '--keys', '--while-pid', '--session', '--session-id'], bools: ['--json']}`; PROBES `'ledger heartbeat': ['ledger',
+   'heartbeat', '--every', '5m']`.
+6. Precondition for rows L12-L14 only: core's 01-14-SUMMARY exists (the binary loops itself). Without it, build every
+   other row and leave L12-L14 BLOCKED naming core 01-14 in the SUMMARY; never add a client loop to fill the gap.
 
-# CRITICAL: no client timeout on the loop and no `--every` in core's argv; no `Date` or clock use in work-ledger-render.cjs.
+# CRITICAL: no client loop and no client timeout with `--every`; no `Date` or clock use in work-ledger-render.cjs.
   </action>
   <verify>mkdir -p $SP/83-11/tmp $SP/83-11/home && TMPDIR=$SP/83-11/tmp HOME=$SP/83-11/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-cli.lanes.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-render.lanes.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-cli.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs plugins/aoforge/aoforge/bin/lib/flag-guard-cli.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs → RED per row before code, then exit 0</verify>
   <done>L1-L15, R1 and R2 pass; 83-02 and 83-03 rows still green; commits test/feat (83-11).</done>
-  <recovery>If L12 is flaky on a loaded machine, raise the exit bound to 5 s rather than dropping the row; if the flag guard rejects a `lane:` positional, check the FLAG_SPEC entry, never add `anyFlags: true`.</recovery>
+  <recovery>If 83-02's passthrough mode drops the identity env, fix it there in this task's commit and name it in the SUMMARY (never add a client loop); if the flag guard rejects a `lane:` positional, check the FLAG_SPEC entry, never add `anyFlags: true`.</recovery>
 </task>
 
 <task type="auto" tdd="true">
@@ -414,12 +421,12 @@ Outside-in, one row at a time.
 - Slice-1 orchestration, client side, against core 1.1 as built: a lane claim without `--operator` is refused with the
   exact next command; a lane held by another session names the holder; an overdue CI run never reads as claimable or
   passed; a worker's `submit` prints the request and who decides it; the orchestrator's `decide` prints the decision; two
-  tasks touching `dashboard` print an overlap at claim time; the lane heartbeat runs in the background with a fresh token
-  per beat until the session ends.
+  tasks touching `dashboard` print an overlap at claim time; the lane heartbeat is the binary's own background loop (a fresh
+  token per beat, stopping when the session ends); the client only starts it.
 - The SUMMARY lists the CONTRACT_ASSUMPTIONS added and any delta from core's protocol.md.
 </success_criteria>
 
 <output>
 After completion, create `.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-11-SUMMARY.md`
-(include the heartbeat loop's behavior, the render functions and the new VERBS rows; 83-12 and 83-10 reference them)
+(include the heartbeat passthrough, the render functions and the new VERBS rows; 83-12 and 83-10 reference them)
 </output>

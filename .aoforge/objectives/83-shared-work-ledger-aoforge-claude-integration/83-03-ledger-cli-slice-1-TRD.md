@@ -54,8 +54,12 @@ the real-binary e2e for the claim race on the test ledger.
 
 Purpose: WLC-02 for the slice-1 verbs, WLC-01's rendering wired to a command, WLC-08's `import` passthrough. With this
 TRD, 83-04 and 83-11, slice 1 ("claims plus batch states replace the hand-kept board") works against core contract
-1.1 as it exists today. 83-11 adds the lane and queue verbs and claim's lane rendering.
+1.1 as it exists today. 83-11 adds the lane and queue verbs and claim's lane rendering; 83-15 adds `install`.
 Output: the dispatcher case, `work-ledger-cli.cjs`, help/flag-spec/probe entries, CLI and e2e tests.
+
+Revision 2 (2026-12-22, core re-plan R2, R9): buildable now (every verb here is core 1.1, built). The binary signs
+itself in, so the only change is the not-signed-in row (20) and the e2e's precondition: no token passes through this
+client.
 </objective>
 
 <execution_context>
@@ -64,7 +68,7 @@ Output: the dispatcher case, `work-ledger-cli.cjs`, help/flag-spec/probe entries
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 1, 4, 10; "Revision 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 1, 4, 10; "Revision 2026-12-22", then "Revision 2: against the re-plan of 2026-12-22")
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-02-SUMMARY.md (client and render API)
 @plugins/aoforge/aoforge/bin/aof-tools.cjs (lines 280-300 lazy requires; 360-378 flag guard; the 'tui' case ~1369; main is async)
 @plugins/aoforge/aoforge/bin/lib/help.cjs (the 'planning' entry for a multi-subcommand `details` shape; COMMANDS)
@@ -163,8 +167,9 @@ PROBES label = `command subcommand`, value = the shortest realistic argv without
 - e2e gating: `realBinaryEnv()` from 83-01 (AOFORGE_LEDGER_BIN a real build AND AOFORGE_LEDGER_E2E_OK=1). The test
   builds each child env as `{...process.env, AOFORGE_LEDGER_BIN: gate.bin, AOFORGE_LEDGER_REPO:
   'AOCyberAI/aoforge-ledger-test', AOFORGE_SESSION_NAME, AOFORGE_SESSION_ID}`: the repo is forced, whatever the caller
-  set, because core's default is the production ledger. The token comes through 83-02 (env, or a quiet
-  aoforge-ledger-token). Otherwise `test(name, {skip: reason})`: node --test reports it as `# skip`, never `# pass`.
+  set, because core's default is the production ledger. The binary signs itself in (run `aoforge-ledger setup` once on
+  that machine before enabling the e2e; the client passes no token, R9). Otherwise `test(name, {skip: reason})`: node
+  --test reports it as `# skip`, never `# pass`.
 </gotchas>
 
 ## Test list
@@ -212,7 +217,8 @@ Spawned CLI:
 18. `ledger claim LG-212 --bogus` → exit 1 naming `--bogus`, log empty; `ledger frobnicate` → exit 1 listing the
     verbs; `ledger` alone → exit 1 usage.
 19. `ledger --help` → exit 0, lists the 8 verbs and the exit-code line, log empty.
-20. Core exit 1 `failure('no ledger token')` → exit 1, `error: no ledger token` and the token hint.
+20. Core exit 1 `failure('no ledger token: run \`aoforge-ledger login\`')` → exit 1, core's error and the 83-02 sign-in
+    hint (`run \`aoforge-ledger setup\` in your own terminal`); no other spawn follows.
 21. A title with an ESC byte renders with `?`; core's `aoforge-ledger claim …` inside a message prints as `aof-tools
     ledger claim …`.
 

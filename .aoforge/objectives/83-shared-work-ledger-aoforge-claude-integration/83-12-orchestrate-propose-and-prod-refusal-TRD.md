@@ -2,12 +2,12 @@
 objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "12"
 type: tdd
-wave: 7
-depends_on: ["83-10", "83-11"]
-core_depends_on: ["AOCyberAI/aoforge objective 3: 03-01, 03-08, 03-09, 03-10, 03-22, 03-11, 03-13"]
+wave: 8
+depends_on: ["83-11", "83-14", "83-15"]
+core_depends_on: ["AOCyberAI/aoforge objective 3: 03-24 (aoforge-orchestrate: status, the person gate, the release), 03-08 (propose, batch), 03-09 (confirm), 03-10 (check, landing-ok), 03-22 (land), 03-11 (eject, yield), 03-12, 03-13 (the usable path end to end)"]
 files_modified:
-  - plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs
-  - plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs
+  - plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-orchestrate-fixtures.cjs
+  - plugins/aoforge/aoforge/bin/lib/work-ledger-orchestrate-fixtures.test.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs
@@ -15,70 +15,64 @@ files_modified:
   - plugins/aoforge/aoforge/bin/lib/help.cjs
   - plugins/aoforge/aoforge/bin/lib/flag-spec.cjs
   - plugins/aoforge/aoforge/bin/lib/__fixtures__/flag-guard-fixtures.cjs
+  - plugins/aoforge/aoforge/bin/lib/work-ledger-orchestrate-e2e.test.cjs
 autonomous: true
 requirements: [WLC-10]
 must_haves:
   truths:
-    - "This TRD starts only when core's contract 1.2 commands exist (core objective 3 through 03-13): its first step checks core protocol.md and the binary's `help --json`, and stops BLOCKED, writing nothing, when `orchestrate` or `landing-ok` is missing"
-    - "`aof-tools ledger orchestrate --lane K --propose` forwards to core and prints the proposal: members, gates, migrations, every warning core sent, the waiting PRs and core's confirm command; nothing acts until `--confirm P-<n>`"
-    - "The client prints only the warnings core sent and adds none; `orchestrate` modes (`--propose`, `--confirm`, `--check`) are checked by core, not the client"
-    - "`orchestrate --confirm`, `--check`, `decide batch` and `decide land` run with no client timeout and core's progress on stderr; the final result renders by exit code"
-    - "`landing-ok <LG-n> --human H --head SHA [--revoke --reason T]` forwards unchanged; core's `relay-refused` (an OK from another human's session) and `batch-not-ready` render with the fix"
-    - "`decide batch|eject|land|yield|unhold|unpair` forward unchanged; a non-holder's orchestrate or decide exits 3 `not-orchestrator` naming the lane holder; `proposal-stale`, `lane-busy`, `withdrawal-pending`, `landing-ok-required`, `pr-changed` and `preflight-failed` show core's message and the next command; each sends one call"
+    - "This TRD starts only when core objective 3 has shipped the usable path (through 03-13): its first step checks that `aoforge-orchestrate help --json` lists status, propose, batch, confirm, check, land, eject and yield and that `aoforge-ledger help --json` lists landing-ok; otherwise it stops BLOCKED, writing nothing"
+    - "`aof-tools ledger orchestrate <status|propose|batch|confirm|check|land|eject|yield> …` runs `aoforge-orchestrate <sub> … --json` (the second core binary, R6) through the 83-02 seam and renders the result; a missing orchestrator names `aof-tools ledger install --orchestrator`"
+    - "`orchestrate status --lane K` says who holds the lane, its operator, and whether this session can orchestrate it, and why not (not-held, held-by-other, stale) with the next command"
+    - "A proposal shows every member, gate, migration and warning core sent and core's confirm command; nothing acts until `orchestrate confirm P-<n>`; confirm, check, batch, propose and land run with no client timeout and core's progress on stderr"
+    - "`landing-ok`, `decide unhold` and `decide unpair` stay in aoforge-ledger (core 03-CONTEXT); the person gate (a bot identity → exit 2) and every 1.2 refusal are shown with core's message and the next command; a non-holder is refused naming the holder; each sends one call and never retries"
   artifacts:
-    - path: plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs
-      provides: "contract 1.2 builders (proposal, confirm, check, landing-ok, 1.2 decisions) and the 1.2 refusal reasons, copied from core protocol.md"
-      exports: [proposalObj, okPropose, okConfirm, okCheck, okLandingOk, okDecideBatch]
+    - path: plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-orchestrate-fixtures.cjs
+      provides: "a fake aoforge-orchestrate beside the fake aoforge-ledger, and hand-built status, proposal, confirm, check, land, eject, yield and landing-ok answers"
+      exports: [installFakeOrchestrate, orchStatus, okStatus, proposalObj, okPropose, okBatch, okConfirm, okCheck, okLand, okEject, okYield, okLandingOk, personGateRefused, ORCH_ASSUMPTIONS]
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs
-      provides: "proposal, confirm, check, landing-ok and 1.2 decision rendering; the 1.2 refusals"
-      exports: [renderProposal, renderConfirm, renderCheck, renderLandingOk]
-    - path: plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
-      provides: "orchestrate and landing-ok rows; decide row made long-running and given its 1.2 flags"
-      exports: [cmdLedgerRoute, VERBS, parseLedgerArgs]
-    - path: plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs
-      provides: "spawned aof-tools CLI tests for propose, confirm, check, landing-ok, 1.2 decisions and their refusals"
+      provides: "status, proposal, confirm, check, land, eject, yield and landing-ok rendering; the 1.2 refusals"
+      exports: [renderStatus, renderProposal, renderConfirm, renderCheck, renderLandingOk]
   key_links:
-    - from: "work-ledger-cli orchestrate / decide / landing-ok"
-      to: "work-ledger-client.run(…, {timeoutMs: 0}) → aoforge-ledger … --json"
-      via: "the 83-03 route; long verbs inherit stderr"
-      pattern: "orchestrate"
+    - from: "work-ledger-cli orchestrate <sub>"
+      to: "work-ledger-client.run(sub, args, {binary: 'aoforge-orchestrate', timeoutMs})"
+      via: "BINARIES in 83-02; AOFORGE_ORCHESTRATE_BIN, the install dir, then PATH"
+      pattern: "'aoforge-orchestrate'"
     - from: "work-ledger-render.renderRefusal"
       to: "1.2 reasons: proposal-stale, batch-not-ready, lane-busy, withdrawal-pending, landing-ok-required, relay-refused, pr-changed, preflight-failed"
       via: "core's message + the next command (toClientCommand)"
       pattern: "landing-ok-required"
 ---
 
-# TRD 83-12: Orchestration client, slice 2: `orchestrate`, `landing-ok` and the contract 1.2 `decide` ops
+# TRD 83-12: Orchestrator client: `aof-tools ledger orchestrate …` over `aoforge-orchestrate`, and `landing-ok`
 
 <objective>
-Wrap the release orchestrator that core objective 3 is building (contract 1.2): `orchestrate --lane K
---propose|--confirm P-<n>|--check`, `landing-ok`, and `decide batch|eject|land|yield|unhold|unpair`. Render proposals
-with every warning core attaches, the confirm and check results, the landing OK, and the 1.2 refusals.
+Wrap the release orchestrator core objective 3 builds as its own binary, `aoforge-orchestrate` (R6): `status`,
+`propose`, `batch`, `confirm`, `check`, `land`, `eject`, `yield`, under `aof-tools ledger orchestrate <sub>`; keep
+`landing-ok` and `decide unhold|unpair` on `aoforge-ledger`. Render the lane status, proposals with every warning
+core attaches, confirm, check and land results, the landing OK, the person gate and the 1.2 refusals.
 
 Purpose: WLC-10. Mark's rules: the orchestrator proposes and a human disposes (D-RO-5); landing needs a named human's
-OK per batch, recorded session-direct and unverified (core objective 3, Mark 2026-12-12); batch size is a warning, never
-a cap (D-RO-4). Core decides; the client shows it.
+OK per batch (core objective 3, Mark 2026-12-12); batch size is a warning, never a cap (D-RO-4). Core decides; the
+client shows it.
 
-Revised 2026-12-22: this TRD waits on core (decision (b) in 83-CONTEXT "Revision 2026-12-22"): propose and `decide
-batch|unhold|unpair` are core 03-08, confirm 03-09, check and `landing-ok` 03-10, land 03-22, eject and yield 03-11, the
-1.2 shapes 03-01, the usable path end to end 03-13. Cut from the 2026-12-10 plan: `prod-needs-approval` (core slice 3:
-"nothing in objective 3 performs or records a prod promotion"; 83-02 renders it as a generic refusal), operator
-evidence (`--quote`, `--operator-evidence`: no core field) and client-side mode and action checks (core's exit 2). The
-skill and docs for these verbs are 83-13.
-Output: fixture builders, VERBS rows, render functions, registrations, two new test files.
+Revision 2 (2026-12-22, R6): the target is the second binary, not `aoforge-ledger orchestrate --propose|--confirm|
+--check` and `decide batch|eject|land|yield` (core 03-CONTEXT "Command names"). `status` is new (03-24). The approval
+refusals (prod-needs-approval, relay-refused for approvals) are 83-14's; operator evidence and client-side mode checks
+stay cut. **Waits on core objective 3 through 03-13.** The skill and docs for these commands are 83-13.
+Output: an orchestrate fixture module with its own fake binary, VERBS rows, render functions, registrations, a gated
+read-only e2e.
 </objective>
 
 <file_tree>
 plugins/aoforge/aoforge/bin/lib/
-├── __fixtures__/work-ledger-fixtures.cjs   ← MODIFY (1.2 builders, 1.2 refusals)
-├── __fixtures__/flag-guard-fixtures.cjs    ← MODIFY (PROBES)
-├── work-ledger-fixtures.test.cjs           ← MODIFY (rows G1-G4)
-├── work-ledger-cli.cjs                     ← MODIFY
-├── work-ledger-cli.orchestrate.test.cjs    ← CREATE
-├── work-ledger-render.cjs                  ← MODIFY
-├── work-ledger-render.orchestrate.test.cjs ← CREATE
-├── help.cjs                                ← MODIFY
-└── flag-spec.cjs                           ← MODIFY
+├── __fixtures__/work-ledger-orchestrate-fixtures.cjs ← CREATE
+├── work-ledger-orchestrate-fixtures.test.cjs         ← CREATE
+├── work-ledger-cli.orchestrate.test.cjs              ← CREATE
+├── work-ledger-render.orchestrate.test.cjs           ← CREATE
+├── work-ledger-orchestrate-e2e.test.cjs              ← CREATE
+├── work-ledger-cli.cjs, work-ledger-render.cjs       ← MODIFY
+├── help.cjs, flag-spec.cjs                           ← MODIFY
+└── __fixtures__/flag-guard-fixtures.cjs              ← MODIFY (PROBES)
 </file_tree>
 
 <execution_context>
@@ -87,239 +81,234 @@ plugins/aoforge/aoforge/bin/lib/
 </execution_context>
 
 <context>
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 4, 11; D-RO-1, D-RO-4, D-RO-5; "Revision 2026-12-22")
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-11-SUMMARY.md (VERBS rows, renderRequest, renderDecision, renderQueue, builders)
-@plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
-@plugins/aoforge/aoforge/bin/lib/work-ledger-cli.lanes.test.cjs (spawned-test helpers to reuse)
-@plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md (Decisions 4, 11; D-RO-1, D-RO-4, D-RO-5; "Revision 2: against the re-plan of 2026-12-22")
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-02-SUMMARY.md (opts.binary, BINARIES, timeouts), 83-11-SUMMARY.md (decide row, renderRequest, renderDecision, renderQueue), 83-15-SUMMARY.md (install --orchestrator)
+@plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs (83-01: installFakeLedger, its fake script, refusal(), session())
+@plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs, work-ledger-render.cjs, work-ledger-cli.lanes.test.cjs
 Core, READ ONLY (`/Users/markemerson/Source/.df-worktrees/aoforge/ledger-plan`, or core main once objective 3 is
-merged): `workledger/contract/protocol.md` (contract 1.2: §1 records, §2 batch rules, §4 orchestrate, landing-ok and
-decide shapes, §5 reasons); `workledger/cmd/aoforge-ledger/cmd_{orchestrate,decide,landing_ok}.go` (Usage; file names
-as core gives them); `.aoforge/objectives/03-release-orchestrator-slice-2/03-08-TRD.md` (propose output),
-`03-09-TRD.md` (confirm refusals), `03-10-TRD.md` (check, landing-ok), `03-22-TRD.md` (land refusals), `03-11-TRD.md`
-(eject, yield). Where protocol.md and these TRDs differ, protocol.md wins.
+merged): `.aoforge/objectives/03-release-orchestrator-slice-2/03-CONTEXT.md` (command names, auth), `03-24-TRD.md`
+(status, person gate), `03-08`, `03-09`, `03-10`, `03-22`, `03-11` TRDs and SUMMARYs; `workledger/contract/
+orchestrate.md` (the CLI contract of aoforge-orchestrate, one section per command) and `protocol.md` (contract 1.2
+records, §5 reasons, `landing-ok`). Where orchestrate.md/protocol.md and these TRDs differ, the contract files win.
 
 Objective-wide rules (every task):
 - Repo CLI `node plugins/aoforge/aoforge/bin/aof-tools.cjs`; commit only with
   `node plugins/aoforge/aoforge/bin/aof-tools.cjs commit "<type>(83-12): <desc>" --files <paths>`.
-- Tests: spawned `aof-tools ledger …` with `env: fake.env({...})`; HOME/TMPDIR under `$SP/83-12/`; never the real
-  `~/.claude`, real GitHub or a real binary (the precondition only runs `help --json` and `version --json`, which read
-  no ledger). A real-binary run, if any, sets `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test` and never lands
-  anything on a product repo. Responses come from builders, never literal JSON.
-- TDD cadence (LOCKED, playbook habit 3): one row at a time, RED (exit code recorded) then GREEN; `test(83-12)` then
-  `feat(83-12)` per task, `refactor(83-12)` only if something changed. Never push, tag or open a PR. US English.
+- Tests: the fake aoforge-orchestrate (AOFORGE_ORCHESTRATE_BIN) and the 83-01 fake aoforge-ledger; HOME/TMPDIR under
+  `$SP/83-12/`; never the real `~/.claude`, GitHub or a real binary except the gated e2e, which forces
+  `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test`, runs only `status` and never lands anything.
+- TDD cadence (LOCKED): one row at a time, RED then GREEN; test/feat commits per task. Never push, tag or open a PR.
 - No `/aoforge:ledger` token in these files (doc-refs). No LLM-generated test data.
 </context>
 
 <embedded_context>
 
 <codebase_examples>
-83-11's VERBS rows and `renderRequest`/`renderDecision`/`renderQueue` are the model: forward as typed, render core's
-fields, `toClientCommand` for every command core prints. A long verb is a VERBS row with `timeoutMs: 0` (83-02: no
-client timeout, stderr inherited so core's progress lines show).
+83-01's fake resolves its scenario, call log and cursor from `path.join(__dirname, '..')`, so a copy of the same script
+written to `<dir>/orch/bin/aoforge-orchestrate` has its own `<dir>/orch/ledger-scenario.json` and log:
+`installFakeOrchestrate({dir, scenario})` copies it there and returns `{bin, env(), calls()}` like `installFakeLedger`.
+Both fakes in one test: `env: {...ledger.env(), AOFORGE_ORCHESTRATE_BIN: orch.bin}`.
 
-Core's planned synopsis (03-01 §4, to be confirmed against protocol.md):
+Core's command map (03-CONTEXT, R6):
 
 ```
-orchestrate --lane K --propose [--dir D] [--map F]      orchestrate --lane K --confirm P-<n> [--dir D]
-orchestrate --lane K --check [--dir D]                  landing-ok <LG-n> --human H --head SHA [--revoke --reason T]
-decide batch <PR-URL>... [--dir D] [--map F]            decide eject <LG-n> <PR-URL> --reason T [--to queue|owner]
-decide land <LG-n>                                      decide yield <LG-n> --reason T
-decide unhold|unpair <PR-URL> [--reason T]
+aoforge-orchestrate status --lane K             aoforge-orchestrate propose --lane K [--dir D] [--map F]
+aoforge-orchestrate batch --lane K <PR>...      aoforge-orchestrate confirm [--lane K] P-<n> [--dir D]
+aoforge-orchestrate check --lane K [--dir D]    aoforge-orchestrate land LG-n
+aoforge-orchestrate eject LG-n <PR> --reason T  aoforge-orchestrate yield LG-n --reason T
+aoforge-ledger landing-ok LG-n --human H --head SHA [--revoke --reason T]   aoforge-ledger decide unhold|unpair …
 ```
 </codebase_examples>
 
 <anti_patterns>
 - Starting before core has the commands: the fake would pass every row while the client wraps nothing real.
-- Computing or dropping a warning, regrouping members, or ordering the waiting list; the counts are display only.
-- A client timeout on `--confirm`, `--check`, `decide batch` or `decide land` (gates, CI reads and merges run inside).
-- Checking the `orchestrate` mode or the `decide` op client-side (core's exit 2 says which are valid in its contract).
-- Any flag that marks a landing or promotion approved (`--approved`, `--verified`, `--force`) or `--auto`.
-- Retrying, or sending any other verb, after a refusal; recording a landing OK for anyone but the human who typed it
-  (a skill rule, 83-13: the client cannot tell).
+- Sending orchestrator commands to aoforge-ledger, or `landing-ok`/`decide unhold|unpair` to aoforge-orchestrate.
+- Computing or dropping a warning, regrouping members, ordering the waiting list, or checking a sub-command's flags
+  beyond FLAG_SPEC (core's exit 2 says what is valid).
+- A client timeout on propose, batch, confirm, check or land.
+- Any flag that marks a landing approved (`--approved`, `--verified`, `--force`) or `--auto`; a retry after a refusal.
+- Working around the person gate (passing an app key or another identity): the operator signs in as themselves.
 </anti_patterns>
 
 <error_recovery>
 - 83-11's help row asserts an exact verb count: change it to inclusion in the same commit; name it in the SUMMARY.
-- protocol.md 1.2 names a field these rows do not: build it as core writes it, change the row's expected text, list
-  the difference in the SUMMARY.
-- A long confirm outlives its token (a helper token can have as little as 5 minutes left): core stops at its next
-  write and a rerun resumes (core 03-09). Print core's error and the rerun command; do not add token refresh here.
+- orchestrate.md names a field these rows do not: build it as core writes it, change the expected text, list it in
+  ORCH_ASSUMPTIONS and the SUMMARY.
+- A long confirm stops at a write after a network failure (core 03-09 resumes on rerun): print core's error and the
+  rerun command; add no retry.
 </error_recovery>
 
 </embedded_context>
 
 <gotchas>
-- **Precondition (Task 1, step 1).** Read core protocol.md: its heading says contract 1.2 and §4 documents
-  `orchestrate` and `landing-ok`; run `aoforge-ledger help --json` and `version --json` on the build AOFORGE_LEDGER_BIN
-  or PATH names (both read nothing from a ledger): `commands` includes `orchestrate` and `landing-ok`, `contract.max` ≥
-  1.2. Any miss → stop, write nothing, return BLOCKED naming the missing core TRD(s).
-- **Shapes** (copy from protocol.md 1.2; the 03-0x TRDs plan them as below):
-  - propose → `{ok, lane, queue, proposal: {number: 'P-<n>', id, base, members: [{pr, head, subsystems, migrations}],
-    commands, tests, migrations, warnings: [string], next} or null, waiting: [{pr, reason, command?}], target, confirm,
-    warnings?}` (03-08).
-  - confirm, check, landing-ok, decide batch|eject|land|yield|unhold|unpair: as protocol.md §4 gives them (03-09,
-    03-10, 03-22, 03-11, 03-08). Build one `ok<Verb>` per reply.
-  - 1.2 refusals and extras: `proposal-stale {proposal, changed: [{what, was, now}]}`, `batch-not-ready {batch, state,
-    need, left?, head?}`, `lane-busy {batch, state}`, `withdrawal-pending {pr, request, by}`, `landing-ok-required
-    {head, stale_ok?, ok_by?, need?}`, `relay-refused {need: approver or own-human}`, `pr-changed {pr, was, now}`,
-    `preflight-failed {check, value?, tested?, now?}`. They move from `RESERVED_REFUSAL_REASONS` into the 83-01 REFUSALS
-    table; `prod-needs-approval` stays reserved.
-- **Verb table** (client flags as before):
-
-  | verb | positional | forwarded values | forwarded bools | needs identity | timeout |
-  |---|---|---|---|---|---|
-  | orchestrate | – | --lane --confirm --dir --map | --propose --check | yes | none |
-  | landing-ok | `<LG-n>` | --human --head --reason | --revoke | yes | default |
-  | decide (extend 83-11) | `<op> <args…>` | 83-11's plus --dir --map --with | – | yes | none |
-- **Exact strings** (`<pr>` = `owner/repo#N`; commands through `toClientCommand`):
-  - proposal: `proposal <number> for <lane> (nothing acts until you confirm)`, `base <base first 12>`, `members (<n>):`
-    with `  <pr> at <head first 12> — <subsystems ", ">`, `migrations: <pr> <from> → <to>` per move, `gates: <commands
-    "; ">`, `tests: <targets or full suite>`, `WARNING: <warning>` per proposal warning, `next: <groups>`, `waiting
-    (<n>):` with `  <pr>: <reason>[ (<command>)]`, then `confirm: <confirm>`. `proposal: null` → `nothing to batch for
-    <lane>` then the waiting list.
-  - confirm, check, landing-ok, decisions: one line naming the batch, its state and core's next command, from the
-    fields protocol.md gives (write the exact strings into the SUMMARY); a landing OK always says `not verified`.
-  - Refusals: `refused (<reason>): <message>`, then: proposal-stale → each `changed: <what> <was> → <now>` and
-    `re-propose: aof-tools ledger orchestrate --lane <lane> --propose`; withdrawal-pending → `answer it first: aof-tools
-    ledger decide accept <pr> --request <request>` or `… reject …`; landing-ok-required → `the human gives the OK from
-    their own session: aof-tools ledger landing-ok <batch> --human <human> --head <head>`; relay-refused → `an OK
-    counts only from the named human's own session`; batch-not-ready → `needs: <need>`; others → message only. Then
-    `Nothing was written.` (`decide`: `Your change was not written.`; `decide land`: `Nothing was merged.`).
+- **Precondition (Task 1, step 1).** Core's 03-24 and 03-13 SUMMARYs exist; the discovered aoforge-orchestrate
+  (install it with `aof-tools ledger install --orchestrator`, 83-15, into a temp HOME if needed) answers `help --json`
+  listing the eight sub-commands and `version --json` with contract max ≥ 1.2; the discovered aoforge-ledger lists
+  `landing-ok`. Any miss → BLOCKED naming the missing core TRD(s); write nothing.
+- **Routing**: `aof-tools ledger orchestrate <sub> [args]` → `client.run(sub, forward, {binary: 'aoforge-orchestrate',
+  needsIdentity: true, timeoutMs})`; `timeoutMs: 0` (no client timeout, stderr inherited) for propose, batch, confirm,
+  check, land; default for status, eject, yield. Unknown `<sub>` → forwarded (core's exit 2). Missing binary → exit 1
+  with 83-02's install hint naming `--orchestrator`. `landing-ok` is an aoforge-ledger VERBS row; 83-11's `decide` row
+  keeps forwarding every op (`unhold`, `unpair`) unchanged and gains `--with`.
+- **Shapes** (from 03-24/03-08..03-11/03-22; the contract files win): status `{ok, lane, holder?, operator?, lease_until?,
+  you: {login, session}, can_orchestrate, why?}`; propose `{ok, lane, queue, proposal: {number: 'P-<n>', id, base,
+  members: [{pr, head, subsystems, migrations}], commands, tests, migrations, warnings, next} | null, waiting: [{pr,
+  reason, command?}], target, confirm, warnings?}`; confirm, check, land, eject, yield, batch and landing-ok as
+  orchestrate.md/protocol.md give them (one `ok<Verb>` builder each). Person gate: exit 2, `{ok: false, reason:
+  'usage', error: 'aoforge-orchestrate runs as a signed-in person: run `aoforge-ledger login` (the App key is for
+  unattended jobs)'}`.
+- **1.2 refusals** (through 83-01's generic `refusal()`, fields passed through): `proposal-stale {proposal, changed:
+  [{what, was, now}]}`, `batch-not-ready {batch, state, need, left?, head?}`, `lane-busy {batch, state}`,
+  `withdrawal-pending {pr, request, by}`, `landing-ok-required {head, stale_ok?, ok_by?, need?}`, `relay-refused {need:
+  'approver'|'own-sign-in'}` (landing-ok), `pr-changed {pr, was, now}`, `preflight-failed {check, value?, tested?, now?}`.
+- **Exact strings** (`<pr>` = `owner/repo#N`; commands through `toClientCommand`, which maps `aoforge-orchestrate
+  <sub>` to `aof-tools ledger orchestrate <sub>` and `aoforge-ledger <verb>` to `aof-tools ledger <verb>`):
+  - status: `lane <lane>: held by <holder.name> (operator <operator>) until <lease_until>` or `lane <lane>: not
+    held`; then `you: <login> (session <session>): can orchestrate` or `cannot orchestrate (<why>)`; not-held or stale
+    → `claim it with the operator's word: aof-tools ledger claim <lane> --operator <human>`; held-by-other → `ask
+    <holder.name> or wait for the lease`.
+  - proposal: `proposal <number> for <lane> (nothing acts until you confirm)`, `base <12>`, `members (<n>):` with `  <pr>
+    at <head 12> — <subsystems ", ">`, `migrations: <pr> <from> → <to>`, `gates: <commands "; ">`, `tests: <targets or
+    full suite>`, `WARNING: <warning>` each, `next: <groups>`, `waiting (<n>):` with `  <pr>: <reason>[ (<command>)]`,
+    `confirm: <confirm>`; `proposal: null` → `nothing to batch for <lane>` then the waiting list.
+  - confirm, check, land, eject, yield, batch, landing-ok: one line naming the batch, its state and core's next command
+    from the fields orchestrate.md gives (write the exact strings into the SUMMARY); a landing OK says `recorded for head
+    <12>` and core's next command.
+  - Refusals: `refused (<reason>): <message>`; proposal-stale → each `changed: <what> <was> → <now>` and `re-propose:
+    aof-tools ledger orchestrate propose --lane <lane>`; withdrawal-pending → `answer it first: aof-tools ledger decide
+    accept|reject <pr> --request <request>`; landing-ok-required → `the named human records it signed in as
+    themselves: aof-tools ledger landing-ok <batch> --human <human> --head <head>`; relay-refused (landing-ok) → `an OK
+    counts only from the named human's own sign-in`; batch-not-ready → `needs: <need>`; others → message. Then `Nothing
+    was written.` (`land`: `Nothing was merged.`). Person gate → core's message, then `sign in as yourself: run
+    aoforge-ledger setup in your own terminal`.
 </gotchas>
 
 ## Test list
 
-Outermost first. A5/B7/7E = 83-01 session UUIDs; `LANE` = `lane:AOCyberAI/eden-biz@main`; PR URLs hand-written
-(`…/eden-biz/pull/1402`, 1405, 1410, 1420-1425); batch `LG-301`; heads hand-written 40-hex strings.
+Outermost first. A5/B7 = 83-01 session ids; `LANE` = `lane:AOCyberAI/eden-biz@main`; PR URLs hand-written
+(`…/eden-biz/pull/1402`, 1405, 1410); batch `LG-301`; heads hand-written 40-hex strings.
 
-Fixtures (`work-ledger-fixtures.test.cjs`, Task 1):
-- G1. `proposalObj()` → P-7 on LANE, two members (#1402 billing, #1405 dashboard), gates `['go test ./...']`, warnings
-  `[]`; `okPropose(proposalObj({warnings: ['6 PRs in one batch (warn above 5)', 'security: internal/auth/**']}))`;
-  `okPropose(null, {waiting: [{pr: <1410>, reason: 'held until after #1381', command: 'aoforge-ledger decide unhold
-  <1410>'}]})`.
-- G2. `okConfirm()`, `okCheck()`, `okLandingOk()` and `okDecideBatch(op)` for batch, eject, land, yield, unhold, unpair,
-  each as protocol.md 1.2 §4 gives it.
-- G3. `refusal(reason, …)` for the eight 1.2 reasons with their extras; `RESERVED_REFUSAL_REASONS` is
-  `['prod-needs-approval']` plus any reason core still reserves; CONTRACT_ASSUMPTIONS gains a `confirmed` entry per
-  shape with its protocol.md section.
-- G4. Builders twice → deepEqual; no clock or random calls; 83-01 and 83-11 rows unchanged.
+Fixtures (Task 1, `work-ledger-orchestrate-fixtures.test.cjs`):
+- G1. `installFakeOrchestrate({dir, scenario: {status: okStatus()}})` → `<dir>/orch/bin/aoforge-orchestrate` answers
+  `status --lane eden-biz --json` from its own scenario and logs to its own file; the 83-01 fake in the same dir keeps
+  its own log (two binaries, two logs).
+- G2. `orchStatus()` → `{ok: true, lane: LANE, holder: session('a5'), operator: 'mark', lease_until: fixedTime(30),
+  you: {login: 'mark_aocyber', session: 'a5'}, can_orchestrate: true}`; `orchStatus({can_orchestrate: false, why:
+  'held-by-other', you: {login: 'justind_aocyber', session: 'b7'}})`.
+- G3. `proposalObj()` → P-7 on LANE, two members (#1402 billing, #1405 dashboard), gates `['go test ./...']`, warnings
+  `[]`; `okPropose(proposalObj({warnings: ['6 PRs in one batch (warn above 5)']}))`; `okPropose(null, {waiting: [{pr:
+  <1410>, reason: 'held until after #1381', command: 'aoforge-ledger decide unhold <1410>'}]})`; `okBatch`, `okConfirm`,
+  `okCheck`, `okLand`, `okEject`, `okYield`, `okLandingOk`; `personGateRefused()`; deterministic; ORCH_ASSUMPTIONS.
 
-Orchestrate and landing-ok (Task 2, `work-ledger-cli.orchestrate.test.cjs`):
-- O1. `orchestrate --lane eden-biz --propose --session-id A5` → exit 0; the proposal lines ending `confirm: aof-tools
-  ledger orchestrate --lane LANE --confirm P-7`; log `orchestrate --lane eden-biz --propose --json`.
-- O2. Two warnings from core → two `WARNING:` lines verbatim; a 6-member proposal with `warnings: []` → `members (6):`
-  and no WARNING line (thin client).
-- O3. `proposal: null` with one waiting PR → `nothing to batch for LANE`, the waiting line with `aof-tools ledger
-  decide unhold …`.
-- O4. `orchestrate --lane eden-biz --confirm P-7 --session-id A5` answered `okConfirm()` → exit 0, the confirm line;
-  `slow(okConfirm(), 2000)` with `AOFORGE_WORK_LEDGER_TIMEOUT_MS=300` → exit 0 (no client timeout).
-- O5. `--confirm P-7` answered `proposal-stale` (changed: base moved) → exit 3, the changed line, the re-propose
-  command, `Nothing was written.`; answered `withdrawal-pending` → the answer-it-first line; `lane-busy` and
-  `batch-not-ready` → message and `needs:`.
-- O6. Mode handling: `orchestrate --lane eden-biz` (no mode) answered `usage('orchestrate needs exactly one of
-  --propose, --confirm, --check')` → exit 2 with core's words; the client sent it (no client-side mode list).
-- O7. Wrong owner: B7 `--propose` answered `not-orchestrator` (owner a5) → exit 3 naming `a5`, the request hint; one
-  call; unknown nested keys never print `[object Object]`.
-- O8. `orchestrate --lane eden-biz --check` → the check line with core's next command (the landing-ok command when
-  green).
-- O9. `landing-ok LG-301 --human mark --head <sha> --session-id A5` → exit 0, says `not verified`; `--revoke --reason
-  "wrong tree"` forwarded; answered `relay-refused` (need own-human) → exit 3 with the own-session line; answered
-  `batch-not-ready` → `needs:`.
-- O10. No bypass: `orchestrate --lane eden-biz --propose --auto`, `decide land LG-301 --force`, `landing-ok LG-301
-  --verified` → exit 1 naming the flag; log empty. No identity → exit 1, log empty; offline → exit 4.
-- U1. (`work-ledger-render.orchestrate.test.cjs`) `renderProposal`: null proposal, migrations, ESC → `?`; the
-  confirm command rewritten to `aof-tools ledger`.
+Orchestrate (Task 2, `work-ledger-cli.orchestrate.test.cjs`):
+- O1. `orchestrate status --lane eden-biz --session-id A5` → argv to the orchestrate fake `status --lane eden-biz
+  --json` with A5's identity; the ledger fake's log empty; the status lines, `can orchestrate`.
+- O2. Wrong-session isolation: B7 → `cannot orchestrate (held-by-other)` naming a5 and the ask line; not-held →
+  the claim command; stale → the claim command.
+- O3. `orchestrate propose --lane eden-biz` → the proposal lines ending `confirm: aof-tools ledger orchestrate confirm
+  P-7`; two core warnings → two `WARNING:` lines verbatim; a 6-member proposal with `warnings: []` → no WARNING line.
+- O4. `proposal: null` → `nothing to batch for LANE` and the waiting line with `aof-tools ledger decide unhold …`.
+- O5. `orchestrate confirm P-7` answered `okConfirm()` → its line; `slow(okConfirm(), 2000)` with
+  `AOFORGE_WORK_LEDGER_TIMEOUT_MS=300` → exit 0 (no client timeout); the same for propose, batch, check, land.
+- O6. Refusals: confirm answered `proposal-stale` → the changed line, the re-propose command, `Nothing was written.`;
+  `withdrawal-pending` → the answer-it-first line; `lane-busy`, `batch-not-ready` → message and `needs:`.
+- O7. A non-holder (B7) running propose, confirm, land, eject, yield answered `not-orchestrator` (owner a5) → each exit
+  3 naming a5; one call each; no other verb sent.
+- O8. Person gate: `personGateRefused()` → exit 2, core's message and the sign-in line; nothing else spawned.
+- O9. Missing orchestrator (no AOFORGE_ORCHESTRATE_BIN, empty install dir, PATH without it) → exit 1 naming `aof-tools
+  ledger install --orchestrator`; the ledger fake is never called in its place.
+- O10. No bypass: `orchestrate propose --lane x --auto`, `orchestrate land LG-301 --force` → exit 1 naming the flag
+  (flag guard), nothing spawned; no identity → exit 1, nothing spawned; offline → exit 4.
+- U1. (`work-ledger-render.orchestrate.test.cjs`) renderStatus for each why; renderProposal null, migrations, ESC → `?`;
+  `toClientCommand('aoforge-orchestrate confirm P-7')` → `aof-tools ledger orchestrate confirm P-7`.
 
-1.2 decide ops (Task 3):
-- D1. Forwarding, one test per op (A5, answered `okDecideBatch(op)`): `decide batch <1402> <1405>`; `decide eject LG-301
-  <1402> --reason "red on billing" --to owner`; `decide land LG-301`; `decide yield LG-301 --reason "main moved"`;
-  `decide unhold <1410> --reason "1381 landed"`; `decide unpair <1402> --with <1405>` → each argv is `decide <op> <args
-  in typed order> --json`; output per the SUMMARY's strings.
-- D2. `decide land` answered `landing-ok-required` → exit 3, the landing-ok command for LG-301, `Nothing was merged.`;
-  `pr-changed` and `preflight-failed` (check base) → message; `withdrawal-pending` → the answer-it-first line.
-- D3. Wrong owner: B7 runs batch, eject, land and yield, answered `not-orchestrator` → each exit 3 naming `a5`; one call
-  each.
-- D4. `decide batch <1402> <1410>` answered `barrier-not-alone` → 83-11's rendering unchanged.
-- D5. `slow(okDecideBatch('land'), 2000)` with the timeout env at 300 → exit 0 (decide has no client timeout).
-- D6. `ledger --help` lists orchestrate and landing-ok; the decide line names its 1.2 ops as core's help gives them.
-- U2. 1.2 refusal renders, one unit each, exact strings; `prod-needs-approval` still renders generically.
+Landing OK, land and eject (Task 3):
+- L1. `landing-ok LG-301 --human mark --head <sha> --session-id A5` → argv to the **ledger** fake `landing-ok LG-301
+  --human mark --head <sha> --json`; the line; `--revoke --reason "wrong tree"` forwarded; answered `relay-refused
+  {need: 'own-sign-in'}` → the own-sign-in line; `batch-not-ready` → `needs:`.
+- L2. `orchestrate land LG-301` answered `landing-ok-required` → exit 3, the landing-ok command for LG-301, `Nothing
+  was merged.`; `pr-changed`, `preflight-failed` → message.
+- L3. `orchestrate eject LG-301 <1402> --reason "red on billing" --to owner`, `orchestrate yield LG-301 --reason "main
+  moved"`, `orchestrate batch --lane eden-biz <1402> <1405>` → argv in typed order; their lines.
+- L4. `decide unhold <1410> --reason "1381 landed"` and `decide unpair <1402> --with <1405>` → still sent to the ledger
+  fake (83-11 row), `--with` forwarded.
+- L5. `ledger --help` lists `orchestrate status|propose|batch|confirm|check|land|eject|yield` and landing-ok.
+- E1. (`work-ledger-orchestrate-e2e.test.cjs`) Gate as 83-03's plus a real aoforge-orchestrate: forces the test
+  ledger, runs only `orchestrate status --lane <a test lane>` and checks `you.login` is the signed-in person; otherwise
+  `skip` with its reason.
 
 <tasks>
 
 <task type="auto" tdd="true">
-  <name>Task 1: Core precondition, then contract 1.2 builders (rows G1-G4)</name>
-  <files>plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs</files>
+  <name>Task 1: Core precondition, then the orchestrate fixtures (rows G1-G3)</name>
+  <files>plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-orchestrate-fixtures.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-orchestrate-fixtures.test.cjs</files>
   <action>
-1. Precondition per the gotchas. BLOCKED → stop here, write nothing, return the missing core TRDs.
-2. Fixtures before behavior. Rows G1-G4 one at a time, appended. Copy every shape from protocol.md 1.2 (not from this
-   TRD when they differ); move the eight 1.2 reasons into REFUSALS with core's wording; extend CONTRACT_ASSUMPTIONS.
+1. Precondition per the gotchas. BLOCKED → stop, write nothing, return the missing core TRDs.
+2. Fixtures before behavior: G1-G3 one at a time. `installFakeOrchestrate` reuses 83-01's fake script by copying the
+   file `installFakeLedger` writes (no change to 83-01's module or exports). Shapes from orchestrate.md/protocol.md
+   (core wins; differences in ORCH_ASSUMPTIONS).
   </action>
-  <verify>mkdir -p $SP/83-12/tmp $SP/83-12/home && TMPDIR=$SP/83-12/tmp HOME=$SP/83-12/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs → RED exit 1 per row before its builder, then exit 0 with all earlier rows and G1-G4 passing</verify>
-  <done>Precondition met (or BLOCKED reported with nothing written); G1-G4 pass; commits `test(83-12): contract 1.2 builders` and `feat(83-12): contract 1.2 builders`.</done>
+  <verify>mkdir -p $SP/83-12/tmp $SP/83-12/home && TMPDIR=$SP/83-12/tmp HOME=$SP/83-12/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-orchestrate-fixtures.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-fixtures.test.cjs → RED per row before its builder, then exit 0 (83-01 and 83-11 rows unchanged)</verify>
+  <done>Precondition met (or BLOCKED with nothing written); G1-G3 pass; commits `test(83-12): orchestrate fixtures`, `feat(83-12): orchestrate fixtures`.</done>
 </task>
 
 <task type="auto" tdd="true">
-  <name>Task 2: orchestrate --propose|--confirm|--check and landing-ok (rows O1-O10, U1)</name>
+  <name>Task 2: `orchestrate <sub>` over aoforge-orchestrate (rows O1-O10, U1)</name>
   <files>plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.orchestrate.test.cjs, plugins/aoforge/aoforge/bin/lib/help.cjs, plugins/aoforge/aoforge/bin/lib/flag-spec.cjs, plugins/aoforge/aoforge/bin/lib/__fixtures__/flag-guard-fixtures.cjs</files>
   <action>
-Outside-in, one row at a time: spawned row (RED), then the render unit, then code.
+Outside-in, one row at a time: spawned row RED, then the render unit, then code.
+1. VERBS `orchestrate` (`binary: 'aoforge-orchestrate'`, the first positional is the sub-command, the rest forwarded
+   in typed order; timeouts per the gotchas). `toClientCommand` learns the `aoforge-orchestrate <sub>` form.
+2. renderStatus, renderProposal, renderConfirm, renderCheck and the land/eject/yield/batch lines; the 1.2 refusals and
+   the person-gate line in renderRefusal/usage rendering.
+3. Registrations: help `details` ("orchestrate status|propose|batch|confirm|check|land|eject|yield: the release
+   orchestrator, aoforge-orchestrate; propose before confirm; confirm and land are long-running"); FLAG_SPEC
+   `orchestrate: {values: ['--lane', '--dir', '--map', '--reason', '--to', '--session', '--session-id'], bools:
+   ['--json']}` (no `--auto`, `--force`); PROBES `'ledger orchestrate': ['ledger', 'orchestrate', 'status', '--lane',
+   'o/r']`.
 
-1. `orchestrate` VERBS row (`timeoutMs: 0`) and `landing-ok` row; `renderResult` cases for them.
-2. `renderProposal`, `renderConfirm`, `renderCheck`, `renderLandingOk`.
-3. `renderRefusal` gains the 1.2 reasons per the exact strings; unknown keys ignored.
-4. Registrations: help usage and `details` (orchestrate: "--propose, --confirm P-<n> (performs that proposal, then
-   stops; run it in the background), or --check"); FLAG_SPEC (no `--auto`); PROBES `'ledger orchestrate': ['ledger',
-   'orchestrate', '--lane', 'o/r', '--propose']`, `'ledger landing-ok': ['ledger', 'landing-ok', 'LG-1', '--human', 'h',
-   '--head', 'abc']`.
-
-# CRITICAL: print core's warnings as sent; no client timeout on orchestrate.
+# CRITICAL: orchestrator sub-commands go only to aoforge-orchestrate; print core's warnings as sent; no client timeout on the long ones.
   </action>
   <verify>mkdir -p $SP/83-12/tmp $SP/83-12/home && TMPDIR=$SP/83-12/tmp HOME=$SP/83-12/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-render.orchestrate.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-cli.lanes.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-cli.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs plugins/aoforge/aoforge/bin/lib/flag-guard-cli.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs → RED per row before code, then exit 0</verify>
-  <done>O1-O10 and U1 pass; 83-03 and 83-11 rows still green; commits test/feat (83-12).</done>
+  <done>O1-O10 and U1 pass; 83-03, 83-07, 83-11, 83-14 and 83-15 rows still green; commits test/feat (83-12).</done>
 </task>
 
 <task type="auto" tdd="true">
-  <name>Task 3: decide batch, eject, land, yield, unhold, unpair (rows D1-D6, U2)</name>
-  <files>plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.orchestrate.test.cjs, plugins/aoforge/aoforge/bin/lib/help.cjs, plugins/aoforge/aoforge/bin/lib/flag-spec.cjs, plugins/aoforge/aoforge/bin/lib/__fixtures__/flag-guard-fixtures.cjs</files>
+  <name>Task 3: landing-ok, land/eject/yield/batch lines, decide --with, the gated e2e (rows L1-L5, E1)</name>
+  <files>plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs, plugins/aoforge/aoforge/bin/lib/help.cjs, plugins/aoforge/aoforge/bin/lib/flag-spec.cjs, plugins/aoforge/aoforge/bin/lib/__fixtures__/flag-guard-fixtures.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-orchestrate-e2e.test.cjs</files>
   <action>
-One row at a time.
-
-1. `decide` VERBS row: `timeoutMs: 0`, forwarded values plus `--dir`, `--map`, `--with`; everything after the op is
-   forwarded in typed order.
-2. `renderDecision` cases for the 1.2 ops (batch, eject, land, yield, unhold, unpair) from protocol.md's shapes; the
-   land refusals.
-3. Registrations: FLAG_SPEC `decide` values extended; help `details` for decide lists the ops as core's `help --json`
-   gives them; PROBES unchanged in shape.
-
-# CRITICAL: no client op list and no retry; core's exit 2 and exit 3 are the answer.
+One row at a time. `landing-ok` VERBS row on aoforge-ledger (`<LG-n>`, values `--human --head --reason`, bool
+`--revoke`, identity); renderLandingOk; the remaining refusal lines; 83-11's decide row gains `--with`. Registrations:
+help `details` for landing-ok ("the named human's OK for a batch's head, recorded with their own sign-in"); FLAG_SPEC
+`landing-ok: {values: ['--human', '--head', '--reason', '--session', '--session-id'], bools: ['--revoke', '--json']}`
+(no `--verified`); PROBES `'ledger landing-ok': ['ledger', 'landing-ok', 'LG-1', '--human', 'h', '--head', 'abc']`.
+Then E1 (skip by default).
   </action>
-  <verify>mkdir -p $SP/83-12/tmp $SP/83-12/home && TMPDIR=$SP/83-12/tmp HOME=$SP/83-12/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-render.orchestrate.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-cli.lanes.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs plugins/aoforge/aoforge/bin/lib/flag-guard-cli.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs → RED per row before code, then exit 0</verify>
-  <done>D1-D6 and U2 pass; 83-11's decide rows unchanged; commits test/feat (83-12), `refactor(83-12)` only if something changed.</done>
+  <verify>mkdir -p $SP/83-12/tmp $SP/83-12/home && TMPDIR=$SP/83-12/tmp HOME=$SP/83-12/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-cli.orchestrate.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-orchestrate-e2e.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-cli.lanes.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs plugins/aoforge/aoforge/bin/lib/flag-guard-cli.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs → RED per row before code, then exit 0 with E1 reported `# skip`</verify>
+  <done>L1-L5 pass; E1 skips by default (passes when enabled against the test ledger); commits test/feat (83-12).</done>
 </task>
 
 </tasks>
 
 <validation_gates>
-<test>npm test (locally the same globs, plugins/aoforge/aoforge/bin/lib/watcher-shell.test.cjs excluded where fish is installed; HOME/TMPDIR under $SP)</test>
+<test>npm test (locally the same globs, watcher-shell.test.cjs excluded where fish is installed; HOME/TMPDIR under $SP)</test>
 </validation_gates>
 
 <verification>
-- Rows G1-G4, O1-O10, D1-D6 and U1-U2 pass; 83-01, 83-02, 83-03 and 83-11 rows still pass.
+- G1-G3, O1-O10, U1, L1-L5 pass; E1 skipped unless enabled.
 - `rg -n -e "'--auto'" -e "'--approved'" -e "'--verified'" -e "'--force'" -e "'--quote'" plugins/aoforge/aoforge/bin/lib/flag-spec.cjs` prints nothing.
 - `rg -n -e 'Date\.now' -e 'new Date\(' plugins/aoforge/aoforge/bin/lib/work-ledger-render.cjs` prints nothing.
 - Full suite green.
 </verification>
 
 <success_criteria>
-- Slice-2 orchestration, client side, against core contract 1.2 as built: a proposal shows every member, gate and
-  warning core sent and the exact confirm command; confirm, check and land run without a client timeout; a
-  non-orchestrator's orchestrate or decide is refused naming the lane holder; a landing without a named human's OK is
-  refused with the landing-ok command, and nothing is merged.
-- The SUMMARY lists the CONTRACT_ASSUMPTIONS added, the exact strings chosen, and any delta from core's protocol.md.
+- Against core objective 3 as built: the operator sees whether this session can orchestrate a lane and why not; a
+  proposal shows every member, gate and warning core sent and the exact confirm command; confirm, check and land run
+  without a client timeout; a non-holder or a bot identity is refused with the next step; a landing without the named
+  human's OK is refused with the landing-ok command, and nothing is merged.
 </success_criteria>
 
 <output>
 After completion, create `.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-12-SUMMARY.md`
-(include the new verbs, render functions and the 1.2 refusal strings; 83-13 references them)
+(the sub-commands, render functions and refusal strings; 83-13 references them)
 </output>
