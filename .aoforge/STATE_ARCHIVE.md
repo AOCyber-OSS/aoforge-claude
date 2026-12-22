@@ -31437,6 +31437,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: A refused value falls back to its default, so a bad section can never switch review on
 - [Objective 84]: review is an OPTIONAL_SECTIONS entry in migration 0001, like decision — existing projects get no upgrade commit and no W040
 - [Objective 84]: Error paths echo only plain-identifier keys; any other key reads as <invalid key>; JSON parse failures are never quoted
+- [Objective 84]: A licence text shared by several packages (tree-sitter-go and tree-sitter-javascript ship the same LICENSE) is one content-addressed file whose source, integrity and from are parallel arrays; verifyVendor checks the arrays line up
+- [Objective 84]: verifyVendor checks a content-addressed name against the LISTED sha256 and the bytes against it separately, so a one-byte change is exactly one problem (sha mismatch), not two; it also requires npm sources to be pinned to x.y.z and to carry integrity and from
+- [Objective 84]: The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence
+- [Objective 84]: The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note — upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball
+- [Objective 84]: main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code
 
 ## Performance Metrics
 
@@ -31708,3 +31713,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P02 | 22min | 2 tasks | 7 files |
 | Objective 84 P03 | 21min | 2 tasks | 7 files |
 | Objective 84 P04 | 30min | 2 tasks | 7 files |
+| Objective 84 P05 | 24min | 3 tasks | 13 files |

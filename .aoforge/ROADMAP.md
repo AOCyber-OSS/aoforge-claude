@@ -171,7 +171,7 @@ TRDs:
 - [ ] 84-02-pack-contract-2-TRD.md — pack contract 2 (`impact`, `standup`, `ui.targets|replay|explore`) with old/new core compatibility tests (FND-04)
 - [x] 84-03-result-schemas-and-status-rank-TRD.md — impact and standup result schemas, finding evidence/fingerprint, skipped and missing never rank as pass (FND-05)
 - [ ] 84-04-review-config-TRD.md — validated `review.*` config, endpoints and keys refused, W070 (FND-08)
-- [ ] 84-05-vendored-tree-sitter-TRD.md — web-tree-sitter 0.27.1 and official grammar WASMs vendored with VENDOR.json, loader (FND-06)
+- [x] 84-05-vendored-tree-sitter-TRD.md — web-tree-sitter 0.27.1 and official grammar WASMs vendored with VENDOR.json, loader (FND-06)
 - [ ] 84-06-self-built-grammar-and-neutral-paths-TRD.md — self-built Dart grammar WASM; stack-neutrality checks core file paths (FND-06)
 - [ ] 84-07-review-boundary-guard-TRD.md — `lib/review/` boundary repo test with the pure planning-reader allowlist (FND-02)
 - [ ] 84-08-ci-pack-loading-TRD.md — checkout packs mirrored through each `sync-pack.cjs`, empty-HOME proof (FND-03)

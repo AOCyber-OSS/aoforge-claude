@@ -2185,6 +2185,31 @@
       "objective": "84",
       "summary": "Error paths echo only plain-identifier keys; any other key reads as <invalid key>; JSON parse failures are never quoted",
       "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "A licence text shared by several packages (tree-sitter-go and tree-sitter-javascript ship the same LICENSE) is one content-addressed file whose source, integrity and from are parallel arrays; verifyVendor checks the arrays line up",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "verifyVendor checks a content-addressed name against the LISTED sha256 and the bytes against it separately, so a one-byte change is exactly one problem (sha mismatch), not two; it also requires npm sources to be pinned to x.y.z and to carry integrity and from",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note",
+      "rationale": "upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball"
+    },
+    {
+      "objective": "84",
+      "summary": "main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code",
+      "rationale": null
     }
   ],
   "blockers": [
