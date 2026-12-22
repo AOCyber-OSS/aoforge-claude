@@ -31421,6 +31421,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 82]: 82-10: integrate/3.1.0 re-validated PASS at VALIDATED_SHA 7da7485f (supersedes 9a4b0997); eden-ui-web 1.0.2 for 82-11's changes; objective 82's Requirements line is 'none mapped' so MEF-06 stays objective 76's and Partial; P1/P4 todos completed as evaluated and reverted by rule, P2/P3/P5 as applied; debugger start tier and P1 revisit are pending todos
 - [Objective ?]: main ruleset restored 2026-10-21 (user-approved): id 25541130 'aoforge: default branch' on AOCyberAI/aoforge-claude, replacing 24829006 lost in the org migration; ruleset-check compare matches .github/rulesets/main.json
 - [Objective 79]: OSS mirror re-fetches tag objects; repair_tags is its one forced push (2026-10-21) — A tag-triggered oss-mirror run pushed checkout's lightweight v3.1.0 to AOCyber-OSS/aoforge-claude and every later run failed on it. Template fixed in the migration repo (quick 7, da0e790e), rendered here as PR #139 (872252f7); repair run 39638256663 replaced the mirror's tag with the annotated 648fea48. The other nine mirrored repos still need the new render.
+- [Objective 84]: A registered-but-unbuilt subcommand exits 2 with status not_implemented, never 0, so a workflow step cannot read success from a stub.
+- [Objective 84]: --out is refused when it resolves equal to or inside <cwd>/.aoforge, compared case-insensitively (the default macOS volume is), and review state never goes under .aoforge/.
+- [Objective 84]: SUBCOMMANDS is the single source of the flag table; a parity test fails when FLAG_SPEC.review drifts from it, so the dispatcher guard and the parser cannot disagree.
+- [Objective 84]: review is mutates — true in help.cjs (report will post to GitHub, --out writes files), so the unknown-flag guard runs before any subcommand; legacyLayoutGuard needs no exemption because it only fires for a legacy-only project.
 
 ## Performance Metrics
 
@@ -31688,3 +31692,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P08 | 43min | 3 tasks | 11 files |
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
+| Objective 84 P01 | 32min | 2 tasks | 6 files |
