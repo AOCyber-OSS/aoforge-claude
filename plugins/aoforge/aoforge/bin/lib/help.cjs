@@ -468,6 +468,26 @@ const COMMANDS = {
     usage: 'aof-tools tui [args] [--raw]',
     summary: 'Program-aware read-only terminal UI.',
   },
+  'ledger': {
+    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
+    summary: 'Shared work ledger: claim, update and release items through the core aoforge-ledger CLI.',
+    // claim, update, release, new, board --publish and import write to the shared ledger; list and show read it.
+    mutates: true,
+    details: [
+      '  ledger new --type task|batch|test-run --repo OWNER/NAME --title T [--batch LG-n] [--for KEY] [--link URL]...',
+      '  ledger claim <LG-n|key> [--operator HUMAN] [--takeover --reason T] [--touches A,B [--map PATH] [--dir PATH]]',
+      '  ledger update <LG-n> [--state S [--reason T]] [--link URL]... [--batch LG-n|none] [--note T]',
+      '  ledger release <LG-n|key> [--to NAME [--operator HUMAN]]',
+      '  ledger list [--mine] [--stale] [--type T] [--state S] [--repo OWNER/NAME] [--link URL]',
+      '  ledger show <LG-n>',
+      '  ledger board [--publish]',
+      '  ledger import --from FILE [--dry-run]   (no client timeout: core paces its writes)',
+      '',
+      '--session-id <id> (else AOFORGE_SESSION_ID, else CLAUDE_CODE_SESSION_ID) and --session <name> set this session\'s',
+      'identity for core; they are never forwarded. --raw or --json prints core\'s JSON unchanged.',
+      'Exit: 0 ok, 1 error, 2 usage, 3 refused (owner or reason shown; nothing written), 4 offline (the ledger is unknown, not empty).',
+    ],
+  },
   'sync-roadmap': {
     usage: 'aof-tools sync-roadmap [--dry-run] [--interactive] [--raw]',
     summary: 'Reconcile ROADMAP.md checkboxes against on-disk SUMMARY.md presence.',

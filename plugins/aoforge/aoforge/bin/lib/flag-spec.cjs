@@ -23,6 +23,9 @@
 /** The flags every store-aware planning verb accepts; both are no-ops in local mode. */
 const FLUSH = ['--no-flush', '--no-wait'];
 
+/** The work-ledger client's identity flags, accepted by every `ledger` verb and never forwarded to core. */
+const LEDGER_CLIENT = ['--session', '--session-id'];
+
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -415,6 +418,23 @@ const FLAG_SPEC = deepFreeze({
       get: {},
       set: {},
     },
+  },
+
+  // The shared work ledger (TRD 83-03). Each verb takes the client's own flags (`--session`, `--session-id` with a value,
+  // `--json`), which work-ledger-cli.cjs takes out and never forwards, plus the flags it forwards to core, copied from
+  // core's `cmd_<verb>.go` Usage (contract 1.1). A flag core does not define for the verb is refused here, before core runs.
+  ledger: {
+    subcommands: {
+      new: { values: [...LEDGER_CLIENT, '--type', '--repo', '--title', '--batch', '--for', '--link'], bools: ['--json'] },
+      claim: { values: [...LEDGER_CLIENT, '--operator', '--reason', '--touches', '--map', '--dir'], bools: ['--json', '--takeover'] },
+      update: { values: [...LEDGER_CLIENT, '--state', '--reason', '--link', '--batch', '--note'], bools: ['--json'] },
+      release: { values: [...LEDGER_CLIENT, '--to', '--operator'], bools: ['--json'] },
+      list: { values: [...LEDGER_CLIENT, '--type', '--state', '--repo', '--link'], bools: ['--json', '--mine', '--stale'] },
+      show: { values: [...LEDGER_CLIENT], bools: ['--json'] },
+      board: { values: [...LEDGER_CLIENT], bools: ['--json', '--publish'] },
+      import: { values: [...LEDGER_CLIENT, '--from'], bools: ['--json', '--dry-run'] },
+    },
+    default: {},
   },
 });
 

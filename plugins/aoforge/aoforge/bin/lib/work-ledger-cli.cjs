@@ -1,0 +1,178 @@
+'use strict';
+
+/**
+ * work-ledger-cli: `aof-tools ledger <verb> [args]` (TRD 83-03, WLC-01, WLC-02, WLC-08).
+ *
+ * The slice-1 item verbs of core's `aoforge-ledger` (contract 1.1): each runs once through the client seam
+ * (work-ledger-client.cjs `run`), prints the renderer's text (work-ledger-render.cjs `renderResult`) or, with `--raw` or
+ * `--json`, core's JSON unchanged, and exits with core's code (0 ok, 1 error, 2 usage, 3 refused, 4 offline). This
+ * handler adds nothing else (CONTEXT decision 1): it parses the client's own flags, forwards everything else as typed,
+ * and never decides ownership, transitions or staleness.
+ *
+ * Client flags, accepted by every verb and never forwarded: `--session <name>` and `--session-id <id>` (the identity
+ * goes in the child env, 83-02) and `--json`. Which flags each verb forwards is in VERBS and in FLAG_SPEC.ledger
+ * (flag-spec.cjs), both from core's `cmd_<verb>.go` Usage lines; the dispatcher's flag guard refuses any other flag
+ * before this module runs.
+ */
+
+const client = require('./work-ledger-client.cjs');
+const render = require('./work-ledger-render.cjs');
+const { COMMANDS } = require('./help.cjs');
+
+/**
+ * The slice-1 verbs (core `cmd_<verb>.go` Usage): `positional` arguments, the flags forwarded with a value and without,
+ * whether the verb needs this session's identity (a function of the forwarded argv when only some forms write), and
+ * the client timeout (undefined: the client's default; 0: none).
+ */
+const VERBS = Object.freeze({
+  new: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze(['--type', '--repo', '--title', '--batch', '--for', '--link']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  claim: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze(['--operator', '--reason', '--touches', '--map', '--dir']),
+    forwardBools: Object.freeze(['--takeover']),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  update: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze(['--state', '--reason', '--link', '--batch', '--note']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  release: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze(['--to', '--operator']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  // A read; `--mine` is this session's items, so it needs the identity.
+  list: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze(['--type', '--state', '--repo', '--link']),
+    forwardBools: Object.freeze(['--mine', '--stale']),
+    needsIdentity: (forward) => hasBool(forward, '--mine', ['--type', '--state', '--repo', '--link']),
+    timeoutMs: undefined,
+  }),
+  show: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze([]),
+    forwardBools: Object.freeze([]),
+    needsIdentity: false,
+    timeoutMs: undefined,
+  }),
+  // A plain board only reads; `--publish` writes the pinned board issue.
+  board: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze([]),
+    forwardBools: Object.freeze(['--publish']),
+    needsIdentity: (forward) => hasBool(forward, '--publish', []),
+    timeoutMs: undefined,
+  }),
+  // WLC-08's migration aid. Core's import is a write even with --dry-run (it checks the writer), and it paces its writes
+  // (about 4 minutes for 80 items), so the client sets no timeout and core's progress on stderr reaches the person.
+  import: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze(['--from']),
+    forwardBools: Object.freeze(['--dry-run']),
+    needsIdentity: true,
+    timeoutMs: 0,
+  }),
+});
+
+/**
+ * Whether bool flag `name` is in the forwarded argv as a flag (`--mine`, `--mine=true`), not as the value of one of
+ * `values` (`--title --mine`).
+ */
+function hasBool(forward, name, values) {
+  for (let i = 0; i < forward.length; i++) {
+    const token = forward[i];
+    if (values.includes(token)) {
+      i += 1;
+      continue;
+    }
+    if (token === name || token === `${name}=true`) return true;
+  }
+  return false;
+}
+
+/** The client's own flags: taken out of argv, never forwarded. */
+const CLIENT_VALUES = Object.freeze({ '--session': 'session', '--session-id': 'sessionId' });
+
+/**
+ * Splits `aof-tools ledger` argv into the verb, the client's flags and what is forwarded to core, in order:
+ * `{verb, forward, flags: {session?, sessionId?}, json}`. A forwarded value flag keeps its value even when that value
+ * looks like a flag (`--title --json` forwards both). Pure.
+ */
+function parseLedgerArgs(args) {
+  const argv = Array.isArray(args) ? args.map(String) : [];
+  const verb = argv.length && !argv[0].startsWith('-') ? argv[0] : null;
+  const spec = verb ? VERBS[verb] : null;
+  const values = new Set(spec ? spec.forwardValues : []);
+  const forward = [];
+  const flags = {};
+  let json = false;
+  for (let i = verb ? 1 : 0; i < argv.length; i++) {
+    const token = argv[i];
+    const eq = token.indexOf('=');
+    const name = token.startsWith('--') && eq !== -1 ? token.slice(0, eq) : token;
+    if (Object.prototype.hasOwnProperty.call(CLIENT_VALUES, name)) {
+      if (eq !== -1 && token.startsWith('--')) flags[CLIENT_VALUES[name]] = token.slice(eq + 1);
+      else if (i + 1 < argv.length) flags[CLIENT_VALUES[name]] = argv[++i];
+      continue;
+    }
+    if (token === '--json') {
+      json = true;
+      continue;
+    }
+    forward.push(token);
+    if (values.has(token) && i + 1 < argv.length) forward.push(argv[++i]);
+  }
+  return { verb, forward, flags, json };
+}
+
+/**
+ * `aof-tools ledger <verb> [args]`: one core run, its text or JSON on stdout (errors and usage on stderr), and
+ * `process.exitCode` = core's code. Async because later verbs (83-11) await; nothing here does yet.
+ */
+async function cmdLedgerRoute(cwd, args, raw) {
+  const parsed = parseLedgerArgs(args);
+  if (!parsed.verb) {
+    process.stderr.write(`Usage: ${COMMANDS.ledger.usage}\nRun \`aof-tools ledger --help\` for each verb's flags.\n`);
+    process.exitCode = 1;
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(VERBS, parsed.verb)) {
+    process.stderr.write(`Unknown ledger verb: ${parsed.verb}. Available: ${Object.keys(VERBS).join(', ')}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const spec = VERBS[parsed.verb];
+  const needsIdentity = typeof spec.needsIdentity === 'function' ? spec.needsIdentity(parsed.forward) : spec.needsIdentity;
+  const opts = { flags: parsed.flags, needsIdentity };
+  if (spec.timeoutMs !== undefined) opts.timeoutMs = spec.timeoutMs;
+  const result = client.run(parsed.verb, parsed.forward, opts);
+
+  process.exitCode = result.code;
+  // `--raw` / `--json`: core's JSON exactly as it printed it, whatever the exit code.
+  if ((raw || parsed.json) && result.json && typeof result.stdout === 'string') {
+    process.stdout.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`);
+    return;
+  }
+  // Core's answers (success, a refusal, offline) go to stdout; errors and usage, the client's own included, to stderr.
+  // The subject of a refusal is the key the person typed (`claim LG-212`), never a flag (`new --type ...`).
+  const first = parsed.forward[0];
+  const subject = spec.positional > 0 && first && !first.startsWith('-') ? first : undefined;
+  const text = render.renderResult(parsed.verb, result, { subject, verbs: Object.keys(VERBS) });
+  const out = result.code === 1 || result.code === 2 ? process.stderr : process.stdout;
+  out.write(text.endsWith('\n') ? text : `${text}\n`);
+}
+
+module.exports = { cmdLedgerRoute, VERBS, parseLedgerArgs };

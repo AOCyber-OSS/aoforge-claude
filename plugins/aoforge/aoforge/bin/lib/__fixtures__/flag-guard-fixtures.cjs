@@ -320,6 +320,17 @@ const PROBES = {
   'exec-context release': ['exec-context', 'release', '--repo', '/nonexistent/df-flag-probe'],
   'global-config get': ['global-config', 'get', 'probe.key'],
   'global-config set': ['global-config', 'set', 'probe.key', 'value'],
+  // TRD 83-03: the shared work ledger. The guard refuses before the client looks for a core binary, so no probe can
+  // reach a ledger.
+  'ledger': ['ledger'],
+  'ledger new': ['ledger', 'new'],
+  'ledger claim': ['ledger', 'claim', 'LG-1'],
+  'ledger update': ['ledger', 'update', 'LG-1'],
+  'ledger release': ['ledger', 'release', 'LG-1'],
+  'ledger list': ['ledger', 'list'],
+  'ledger show': ['ledger', 'show', 'LG-1'],
+  'ledger board': ['ledger', 'board'],
+  'ledger import': ['ledger', 'import', '--from', 'items.yaml'],
 };
 
 /**

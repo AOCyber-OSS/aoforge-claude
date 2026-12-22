@@ -134,6 +134,34 @@ function renderBoard(json) {
   return sanitizeBlock(asObject(json).markdown);
 }
 
+/**
+ * `import` (TRD 83-03; importer/FORMAT.md, service/import.go ImportView): counts only, as core gave them. A dry run says
+ * nothing was written and shows the plan; a real run also shows what it wrote. Core's warnings follow.
+ */
+function renderImport(json, opts = {}) {
+  const j = asObject(json);
+  const plan = asObject(j.plan);
+  const n = (v) => list(v).length;
+  const lines = [];
+  if (j.dry_run === true) lines.push('dry run: nothing was written');
+  lines.push(`plan: create ${n(plan.create_batches)} batches and ${n(plan.create_tasks)} tasks, repair ${n(plan.repair)}, ` +
+    `claim ${n(plan.claims)}, skip ${n(plan.skips)}, conflicts ${n(plan.conflicts)}`);
+  if (j.dry_run !== true) {
+    lines.push(`wrote: created ${n(j.created)}, repaired ${n(j.repaired)}, claimed ${n(j.claimed)}, ` +
+      `skipped ${n(j.skipped)}, conflicts ${n(j.conflicts)}`);
+  }
+  lines.push(...warningLines(j, (opts || {}).verbs));
+  return lines.join('\n');
+}
+
+/** `board --publish` (TRD 83-03): core's own text line for the issue it wrote, after the markdown; none otherwise. */
+function publishedLine(json) {
+  const j = asObject(json);
+  if (j.published !== true) return [];
+  const issue = text(j.issue);
+  return [issue ? `published the Work board to issue #${issue}` : 'published the Work board'];
+}
+
 /** One ShowEvent: `#<seq> <observed_at> <author> <kind>[ <from> → <to>][ by <session>]`. */
 function renderEventLine(e) {
   const ev = asObject(e);
@@ -326,7 +354,8 @@ function renderResult(verb, result, opts = {}) {
     case 0: {
       if (verb === 'list') return renderList(json, { verbs });
       if (verb === 'show') return renderShow(json, { verbs });
-      if (verb === 'board') return renderBoard(json);
+      if (verb === 'board') return [renderBoard(json), ...publishedLine(json)].join('\n');
+      if (verb === 'import') return renderImport(json, { verbs });
       return [...renderSuccess(verb, json, verbs), ...warningLines(json, verbs)].join('\n');
     }
     case 2:
@@ -344,6 +373,6 @@ function renderResult(verb, result, opts = {}) {
 }
 
 module.exports = {
-  renderResult, renderItemLine, renderList, renderShow, renderBoard, renderRefusal, renderOffline,
+  renderResult, renderItemLine, renderList, renderShow, renderBoard, renderImport, renderRefusal, renderOffline,
   renderUnavailable, renderSnapshotLines, toClientCommand,
 };
