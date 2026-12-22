@@ -2,7 +2,7 @@
 'use strict';
 
 // vendor-tree-sitter.cjs — rebuilds plugins/aoforge/aoforge/bin/vendor/tree-sitter/ from pinned sources
-// (TRD 84-05, FND-06). This script is the provenance of every file in that directory.
+// (TRDs 84-05 and 84-06, FND-06). This script is the provenance of every file in that directory.
 //
 //   node scripts/vendor-tree-sitter.cjs --work <new or empty dir> [--vendor-dir <dir>]
 //   node scripts/vendor-tree-sitter.cjs --dry-run
@@ -28,6 +28,20 @@
 // <work>/out; then the vendor directory is rewritten from it (files no longer produced are removed) and
 // verified again. Exit 1 on any problem.
 //
+// A `git-build` source (TRD 84-06) is a grammar with no prebuilt WASM that loads in the vendored runtime. It is
+// built here from source at a pinned commit, in its own fresh directory <work>/NN, with an environment of its own:
+//   git clone --no-checkout <https repo> <work>/NN/src ; git -C <work>/NN/src checkout <40-hex commit>
+//   git -C <work>/NN/src rev-parse HEAD                               (must print the pinned commit)
+//   npx --yes --package=tree-sitter-cli@x.y.z -- tree-sitter generate             (cwd <work>/NN/src)
+//   npx --yes --package=tree-sitter-cli@x.y.z -- tree-sitter build --wasm -o out.wasm   (cwd <work>/NN/src)
+// Every one of those runs with HOME=<work>/home, npm_config_cache=<work>/npm-cache and nothing else of the real
+// environment but PATH, so no compiler or cache path under a real home directory can reach the bytes; the
+// toolchain cache (~/.cache/tree-sitter: wasi-sdk and binaryen) is copied, never moved, into <work>/home first
+// (the CLI downloads it when it is absent). grammar.js is code from that repo and `tree-sitter generate` runs
+// it: only at the pinned commit, only in the work dir. The WASM committed in the grammar repo is never used. The
+// built bytes are checked with localPathHits and refused on any hit; they are never edited. The licence and the
+// tags query are copied byte for byte from the same commit.
+//
 // Re-vendoring (a version bump is a reviewed change to SOURCES, never an edit to a vendored byte):
 //   node scripts/vendor-tree-sitter.cjs --work "$(mktemp -d)/vendor-work"
 //   git status plugins/aoforge/aoforge/bin/vendor/tree-sitter/
@@ -36,10 +50,11 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { VENDOR_DIR, MANIFEST, sha256, contentName, verifyVendor, listFiles } = require('../plugins/aoforge/aoforge/bin/lib/review/vendor.cjs');
+const { VENDOR_DIR, MANIFEST, sha256, contentName, verifyVendor, listFiles, localPathHits } = require('../plugins/aoforge/aoforge/bin/lib/review/vendor.cjs');
 
 const USAGE = 'usage: node scripts/vendor-tree-sitter.cjs (--work <new or empty dir> [--vendor-dir <dir>] | --dry-run)';
 
@@ -47,7 +62,13 @@ const TS_TAGS_NOTE =
   "upstream's tree-sitter.json pairs this query with tree-sitter-javascript's queries/tags.scm (the javascript " +
   "grammar's tags here); on its own it captures signatures, abstract classes, interfaces and modules";
 
-/** The pinned sources. Every in-tarball path was confirmed with `tar -tzf` on the pinned tarball. */
+const DART_REPO = 'https://github.com/UserNobody14/tree-sitter-dart';
+const DART_COMMIT = '0038280b774b65c1b89ba7fec50624d8baed9fe1';
+
+/**
+ * The pinned sources. Every in-tarball path of an npm source was confirmed with `tar -tzf` on the pinned
+ * tarball; every path of a git-build source with `git ls-tree` at its commit.
+ */
 const SOURCES = [
   {
     kind: 'npm',
@@ -106,13 +127,28 @@ const SOURCES = [
       },
     ],
   },
+  {
+    // No maintained prebuilt WASM loads in web-tree-sitter 0.27.1 (the npm packages ship none; the one committed
+    // in the grammar repo fails with `unknown section code`), so it is built from the repo at this commit.
+    kind: 'git-build',
+    id: 'tree-sitter-dart',
+    spec: `git:${DART_REPO}@${DART_COMMIT}`,
+    repo: DART_REPO,
+    commit: DART_COMMIT,
+    tool: 'tree-sitter-cli@0.27.1',
+    license: 'MIT',
+    licenseFrom: 'LICENSE',
+    licenseNote: "the LICENSE file is the MIT licence text; the repo's package.json declares ISC",
+    grammars: [{ language: 'dart', out: 'out.wasm', extensions: ['.dart'], tags: 'queries/tags.scm' }],
+  },
 ];
 
 const ABOUT =
-  'tree-sitter runtime, grammars and tags queries for the review fallback (TRD 84-05, FND-06), taken byte for ' +
-  'byte from the pinned sources by scripts/vendor-tree-sitter.cjs, which is their provenance. Never edit a ' +
-  'file here: change SOURCES and re-run the script. Files under grammars/, queries/ and licenses/ are named ' +
-  'by the first 16 hex digits of their sha256.';
+  'tree-sitter runtime, grammars and tags queries for the review fallback (TRDs 84-05 and 84-06, FND-06), ' +
+  'taken byte for byte from the pinned sources, or built from a pinned git commit (built: true, with its build ' +
+  'record), by scripts/vendor-tree-sitter.cjs, which is their provenance. Never edit a file here: change ' +
+  'SOURCES and re-run the script. Files under grammars/, queries/ and licenses/ are named by the first 16 hex ' +
+  'digits of their sha256.';
 
 /** `name` and `version` of a pinned `name@x.y.z` spec (scoped names keep their leading `@`). */
 function splitSpec(spec) {
@@ -142,11 +178,45 @@ function stringifyVendor(manifest) {
   return `${JSON.stringify(sortKeys(manifest), null, 2)}\n`;
 }
 
-/** The commands for `sources`, as argv arrays: pack, view and extract, each source in its own `<work>/NN`. */
+/**
+ * The environment of a git-build step: the one place a real home could leak in is closed by pointing HOME and the
+ * npm cache into the work dir; PATH is all a command needs of the real one.
+ */
+function neutralEnv(work) {
+  return {
+    PATH: process.env.PATH,
+    HOME: path.join(work, 'home'),
+    npm_config_cache: path.join(work, 'npm-cache'),
+    GIT_TERMINAL_PROMPT: '0',
+  };
+}
+
+/** The steps of one git-build source in `dir`: clone, checkout, check the commit, generate, build. */
+function planGitBuild(src, dir, work) {
+  const repoDir = path.join(dir, 'src');
+  const step = (cmd, argv, cwd) => ({ spec: src.spec, cmd, argv, cwd, env: neutralEnv(work) });
+  const cli = (...args) => step('npx', ['--yes', `--package=${src.tool}`, '--', 'tree-sitter', ...args], repoDir);
+  return [
+    step('git', ['clone', '--no-checkout', src.repo, repoDir], dir),
+    step('git', ['-C', repoDir, 'checkout', src.commit], dir),
+    step('git', ['-C', repoDir, 'rev-parse', 'HEAD'], dir),
+    cli('generate'),
+    cli('build', '--wasm', '-o', src.grammars[0].out),
+  ];
+}
+
+/**
+ * The commands for `sources`, as argv arrays, each source in its own `<work>/NN`: pack, view and extract for an
+ * npm source; clone, checkout, rev-parse, generate and build (each with a neutral `env`) for a git-build source.
+ */
 function planCommands(sources, work) {
   const steps = [];
   sources.forEach((src, i) => {
     const dir = path.join(work, String(i + 1).padStart(2, '0'));
+    if (src.kind === 'git-build') {
+      steps.push(...planGitBuild(src, dir, work));
+      return;
+    }
     steps.push({ spec: src.spec, cmd: 'npm', argv: ['pack', src.spec, '--ignore-scripts', '--pack-destination', dir], cwd: dir });
     steps.push({ spec: src.spec, cmd: 'npm', argv: ['view', src.spec, 'dist.integrity'], cwd: dir });
     steps.push({ spec: src.spec, cmd: 'tar', argv: ['-xzf', tarballName(src.spec)], cwd: dir });
@@ -160,7 +230,7 @@ function defaultSpawn(cmd, argv, opts) {
 
 /** Run one plan step; its stdout, or a thrown Error naming the command. */
 function runStep(spawn, step) {
-  const r = spawn(step.cmd, step.argv, { cwd: step.cwd });
+  const r = spawn(step.cmd, step.argv, step.env ? { cwd: step.cwd, env: step.env } : { cwd: step.cwd });
   if (r.error || r.status !== 0) {
     const why = r.error ? r.error.message : `exit ${r.status}: ${String(r.stderr || '').trim().slice(0, 500)}`;
     throw new Error(`${step.cmd} ${step.argv.join(' ')} failed (${why})`);
@@ -168,8 +238,8 @@ function runStep(spawn, step) {
   return String(r.stdout || '');
 }
 
-/** Download, check and extract one source; returns its extracted `package/` root and its integrity. */
-function fetchSource(spawn, src, steps) {
+/** Download, check and extract one npm source; returns its extracted `package/` root and its integrity. */
+function fetchNpm(spawn, src, steps) {
   const [pack, view, untar] = steps;
   fs.mkdirSync(pack.cwd);
   const printed = runStep(spawn, pack).trim().split('\n').pop();
@@ -187,11 +257,70 @@ function fetchSource(spawn, src, steps) {
   return { root, integrity };
 }
 
-/** Read one in-tarball path of an extracted source. */
+/** Copy (never move) the CLI's toolchain cache into the neutral HOME so a build does not download it again. */
+function seedToolchainCache(spawn, work) {
+  const cacheHome = path.join(work, 'home', '.cache');
+  fs.mkdirSync(cacheHome, { recursive: true });
+  const real = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'tree-sitter');
+  if (fs.existsSync(real)) runStep(spawn, { cmd: 'cp', argv: ['-R', real, cacheHome], cwd: work });
+}
+
+/** The first line of the wasi-sdk VERSION file the CLI used, or null. */
+function wasiSdkVersion(work) {
+  try {
+    return fs.readFileSync(path.join(work, 'home', '.cache', 'tree-sitter', 'wasi-sdk', 'VERSION'), 'utf8').split('\n')[0].trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The relative commands a git-build recorded: `tree-sitter generate`, `tree-sitter build --wasm -o out.wasm`. */
+function recordedCommands(steps) {
+  return steps.filter((s) => s.cmd === 'npx').map((s) => s.argv.slice(s.argv.indexOf('--') + 1).join(' '));
+}
+
+/**
+ * Clone, check out, generate and build one git-build source; returns its checkout root (where out.wasm sits)
+ * and the build record VENDOR.json keeps. The record holds relative commands only.
+ */
+function fetchGitBuild(spawn, src, steps, work) {
+  const [clone, checkout, revParse, ...cli] = steps;
+  fs.mkdirSync(clone.cwd);
+  seedToolchainCache(spawn, work);
+  runStep(spawn, clone);
+  runStep(spawn, checkout);
+  const head = runStep(spawn, revParse).trim();
+  if (head !== src.commit) throw new Error(`${src.spec}: the checkout is ${head}, not the pinned commit`);
+  for (const step of cli) runStep(spawn, step);
+  const build = {
+    tool: `npm:${src.tool}`,
+    commands: recordedCommands(cli),
+    platform: `${process.platform}-${process.arch}`,
+    home: 'neutral temp HOME',
+  };
+  const sdk = wasiSdkVersion(work);
+  if (sdk) build.wasi_sdk = sdk;
+  return { root: path.join(clone.cwd, 'src'), integrity: null, build };
+}
+
+/** Fetch one source by its kind. */
+function fetchSource(spawn, src, steps, work) {
+  return src.kind === 'git-build' ? fetchGitBuild(spawn, src, steps, work) : fetchNpm(spawn, src, steps);
+}
+
+/** Read one in-tarball (or in-repo) path of an extracted source. */
 function take(root, from) {
   const abs = path.join(root, from);
   if (!fs.existsSync(abs)) throw new Error(`${from} is not in the tarball (check SOURCES with tar -tzf)`);
   return fs.readFileSync(abs);
+}
+
+/** A built file that holds a local home path is never vendored (and never edited): name the problem, not the path. */
+function refuseLocalPaths(language, buf) {
+  const hits = localPathHits(buf);
+  if (!hits.length) return;
+  const kinds = [...new Set(hits.map((h) => h.split('/')[1]))].map((k) => `/${k}/<name>`);
+  throw new Error(`${language}: the built WASM holds ${hits.length} local path(s) (${kinds.join(', ')}); not vendored, rebuild instead of stripping bytes`);
 }
 
 /**
@@ -206,6 +335,7 @@ function addFile(out, rel, buf, entry) {
   }
   const e = prev.entry;
   if (e.role !== entry.role || e.license !== entry.license) throw new Error(`${rel}: produced twice with different roles or licences`);
+  if (e.integrity === undefined || entry.integrity === undefined) throw new Error(`${rel}: a git-sourced file cannot share a name with another source`);
   const sources = [].concat(e.source);
   if (sources.includes(entry.source)) return;
   e.source = [...sources, entry.source];
@@ -217,18 +347,27 @@ function addFile(out, rel, buf, entry) {
 function collect(fetched) {
   const out = new Map();
   const grammars = [];
-  for (const { src, root, integrity } of fetched) {
-    const source = `npm:${src.spec}`;
+  for (const { src, root, integrity, build } of fetched) {
+    const git = src.kind === 'git-build';
+    const source = git ? src.spec : `npm:${src.spec}`;
     const licBuf = take(root, src.licenseFrom);
     const licenseFile = `licenses/${contentName(licBuf, 'txt')}`;
-    const base = { source, integrity, license: src.license, license_file: licenseFile };
+    const base = {
+      source,
+      ...(git ? {} : { integrity }),
+      license: src.license,
+      license_file: licenseFile,
+      ...(src.licenseNote ? { license_note: src.licenseNote } : {}),
+    };
     addFile(out, licenseFile, licBuf, { ...base, role: 'license', from: src.licenseFrom });
     for (const from of src.runtime || []) addFile(out, path.posix.basename(from), take(root, from), { ...base, role: 'runtime', from });
     for (const g of src.grammars || []) {
-      const buf = take(root, g.from);
+      const buf = take(root, git ? g.out : g.from);
+      if (git) refuseLocalPaths(g.language, buf);
       const rel = `grammars/${contentName(buf, 'wasm')}`;
       if (out.has(rel)) throw new Error(`${g.language}: grammar bytes identical to ${rel}`);
-      addFile(out, rel, buf, { ...base, role: 'grammar', from: g.from, language: g.language, extensions: [...g.extensions], tags: null });
+      const origin = git ? { built: true, build: { ...build, commands: [...build.commands] } } : { from: g.from };
+      addFile(out, rel, buf, { ...base, ...origin, role: 'grammar', language: g.language, extensions: [...g.extensions], tags: null });
       grammars.push({ rel, g, base, root });
     }
   }
@@ -318,7 +457,7 @@ async function run(opts, io) {
   }
   fs.mkdirSync(work, { recursive: true });
   const steps = planCommands(SOURCES, work);
-  const fetched = SOURCES.map((src) => ({ src, ...fetchSource(io.spawn, src, steps.filter((s) => s.spec === src.spec)) }));
+  const fetched = SOURCES.map((src) => ({ src, ...fetchSource(io.spawn, src, steps.filter((s) => s.spec === src.spec), work) }));
   const outDir = path.join(work, 'out');
   fs.mkdirSync(outDir);
   const { out, grammars } = collect(fetched);

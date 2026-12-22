@@ -31451,6 +31451,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: A pack is `mirrored` only when its manifest is at <stacksDir>/<name>/ AND the script wrote no 'stack pack mirror skipped' line — pack-mirror fails open (exit 0), so an old copy at the destination must not count as success.
 - [Objective 84]: A plugin dir with a manifest but no hooks/sync-pack.cjs is reported as an error entry, not silently dropped (checkoutPackRoots still lists only dirs with both files).
 - [Objective 84]: The result env carries AOFORGE_CORE_LIB (default — this checkout's bin/lib) because a mirrored pack's lib/core.cjs finds core nowhere else under an empty HOME; a control test proves it.
+- [Objective 84]: Only the WASM carries built — true and the build record; the licence and tags query are verbatim copies from the same commit (source git:<repo>@<commit>, from the path in the repo), so the 84-05 meaning of built (a file built here, scanned for local paths) stays true
+- [Objective 84]: The git-build env is an allowlist (PATH, HOME, npm_config_cache, GIT_TERMINAL_PROMPT=0), not the real environment minus a few keys, so nothing about the build machine can reach the bytes by an unlisted variable
+- [Objective 84]: An extra `git rev-parse HEAD` step after checkout makes the pin an explicit check (the plan has clone, checkout, rev-parse, generate, build)
+- [Objective 84]: The upstream LICENSE text is the MIT licence while its package.json declares ISC — VENDOR.json records license MIT (the text) with a license_note on every entry from that source
+- [Objective 84]: The neutrality path rule exempts nothing wholesale — two ALLOW entries (VENDOR.json and the one WASM whose bytes embed the language name), each a data reason the stale-entry test keeps honest; the tags query and licence do not match and have no entry
 
 ## Performance Metrics
 
@@ -31725,3 +31730,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P05 | 24min | 3 tasks | 13 files |
 | Objective 84 P07 | 19min | 2 tasks | 1 files |
 | Objective 84 P08 | 16min | 2 tasks | 3 files |
+| Objective 84 P06 | 22min | 2 tasks | 8 files |
