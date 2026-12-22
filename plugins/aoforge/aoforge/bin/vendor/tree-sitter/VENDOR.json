@@ -1,5 +1,5 @@
 {
-  "about": "tree-sitter runtime, grammars and tags queries for the review fallback (TRD 84-05, FND-06), taken byte for byte from the pinned sources by scripts/vendor-tree-sitter.cjs, which is their provenance. Never edit a file here: change SOURCES and re-run the script. Files under grammars/, queries/ and licenses/ are named by the first 16 hex digits of their sha256.",
+  "about": "tree-sitter runtime, grammars and tags queries for the review fallback (TRDs 84-05 and 84-06, FND-06), taken byte for byte from the pinned sources, or built from a pinned git commit (built: true, with its build record), by scripts/vendor-tree-sitter.cjs, which is their provenance. Never edit a file here: change SOURCES and re-run the script. Files under grammars/, queries/ and licenses/ are named by the first 16 hex digits of their sha256.",
   "files": {
     "grammars/16108b50df4ee9a3.wasm": {
       "extensions": [
@@ -64,6 +64,30 @@
       "tags": "queries/b391288bcc71b513.scm",
       "tags_note": "upstream's tree-sitter.json pairs this query with tree-sitter-javascript's queries/tags.scm (the javascript grammar's tags here); on its own it captures signatures, abstract classes, interfaces and modules"
     },
+    "grammars/8b032514cf8faf5c.wasm": {
+      "build": {
+        "commands": [
+          "tree-sitter generate",
+          "tree-sitter build --wasm -o out.wasm"
+        ],
+        "home": "neutral temp HOME",
+        "platform": "darwin-arm64",
+        "tool": "npm:tree-sitter-cli@0.27.1",
+        "wasi_sdk": "34.0"
+      },
+      "built": true,
+      "extensions": [
+        ".dart"
+      ],
+      "language": "dart",
+      "license": "MIT",
+      "license_file": "licenses/d270cb3a4985d750.txt",
+      "license_note": "the LICENSE file is the MIT licence text; the repo's package.json declares ISC",
+      "role": "grammar",
+      "sha256": "8b032514cf8faf5c9b7902ca2b085cb28f249aa0a568a482be4c60f2ea36f750",
+      "source": "git:https://github.com/UserNobody14/tree-sitter-dart@0038280b774b65c1b89ba7fec50624d8baed9fe1",
+      "tags": "queries/8fe038cc09d04289.scm"
+    },
     "grammars/9504573f352b20be.wasm": {
       "extensions": [
         ".go"
@@ -114,6 +138,15 @@
       "sha256": "c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78",
       "source": "npm:web-tree-sitter@0.27.1"
     },
+    "licenses/d270cb3a4985d750.txt": {
+      "from": "LICENSE",
+      "license": "MIT",
+      "license_file": "licenses/d270cb3a4985d750.txt",
+      "license_note": "the LICENSE file is the MIT licence text; the repo's package.json declares ISC",
+      "role": "license",
+      "sha256": "d270cb3a4985d75033bd77d875ccebff1d66e32788a3f727891e28d76132dd46",
+      "source": "git:https://github.com/UserNobody14/tree-sitter-dart@0038280b774b65c1b89ba7fec50624d8baed9fe1"
+    },
     "licenses/d724405ce238a22c.txt": {
       "from": "package/LICENSE",
       "integrity": "sha512-eCmJx6zQa35GxaCtQD+wXHOhYqBxEL+bp71W/s3fcDMu06MrtzkVXR437dRrCrbrDbyLuUDJpAgycs7ncngLXw==",
@@ -131,6 +164,15 @@
       "role": "query",
       "sha256": "6ef988cce5a428a15b5460e3ee96f1478705f965fc6e848a91a18bfa6c6f0212",
       "source": "npm:tree-sitter-javascript@0.25.0"
+    },
+    "queries/8fe038cc09d04289.scm": {
+      "from": "queries/tags.scm",
+      "license": "MIT",
+      "license_file": "licenses/d270cb3a4985d750.txt",
+      "license_note": "the LICENSE file is the MIT licence text; the repo's package.json declares ISC",
+      "role": "query",
+      "sha256": "8fe038cc09d042897d6e7e927e44aca273821115f82b1ae74766936cc77738ba",
+      "source": "git:https://github.com/UserNobody14/tree-sitter-dart@0038280b774b65c1b89ba7fec50624d8baed9fe1"
     },
     "queries/b391288bcc71b513.scm": {
       "from": "package/queries/tags.scm",

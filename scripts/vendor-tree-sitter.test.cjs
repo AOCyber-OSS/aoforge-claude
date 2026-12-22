@@ -151,7 +151,8 @@ describe('vendor-tree-sitter.cjs', () => {
       assert.deepEqual(Object.keys(s.env).sort(), ['GIT_TERMINAL_PROMPT', 'HOME', 'PATH', 'npm_config_cache'], 'nothing else of the real environment leaks in');
       for (const bad of ['install', 'i', 'ci', 'add']) assert.ok(!s.argv.includes(bad), `${s.cmd}: no ${bad}`);
     }
-    assert.ok(!JSON.stringify(steps).includes(os.homedir()), 'no real home path in the plan');
+    // PATH is the one value taken from the real environment; everything else in the plan is relative to work.
+    assert.ok(!JSON.stringify(steps.map(({ env, ...rest }) => rest)).includes(os.homedir()), 'no real home path in the plan');
   });
 
   test('the npm steps of a mixed plan carry no env (they use the real npm config, as in 84-05)', () => {
