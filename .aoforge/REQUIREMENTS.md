@@ -10,7 +10,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 ### Foundations (FND)
 
 - [x] **FND-01**: `aof-tools review <plan|run|judge|report>` dispatches and passes `help.cjs` COMMANDS, `flag-spec`/flag-guard PROBES and `dispatch-completeness`; unknown flags are refused.
-- [ ] **FND-02**: A repo test fails if any module under `lib/review/` requires hooks, skills, `compat.runtimeHome` or builds a `~/.claude/aoforge` path; only the CLI framework, `gh-client`, the stack layer, `json-schema-lite`, Node built-ins and an explicit allowlist of pure planning readers are permitted.
+- [x] **FND-02**: A repo test fails if any module under `lib/review/` requires hooks, skills, `compat.runtimeHome` or builds a `~/.claude/aoforge` path; only the CLI framework, `gh-client`, the stack layer, `json-schema-lite`, Node built-ins and an explicit allowlist of pure planning readers are permitted.
 - [ ] **FND-03**: The review path runs with an empty `HOME` and no Claude Code installed: packs load from a checkout via `AOFORGE_STACKS_DIR` plus each pack's `sync-pack.cjs`, proven by a test.
 - [x] **FND-04**: The pack contract is version 2 (`CONTRACT_VERSIONS=[1,2]`); `stack-pack.schema.json` accepts `impact`, `standup` and `ui.targets|replay|explore`; a contract-1 core refuses a contract-2 pack with a clear message, and contract-1 packs keep loading on the new core (old/new compat tests).
 - [x] **FND-05**: Result schemas exist for `impact` and `standup`; findings may carry `evidence` and `fingerprint`; `skipped` and `missing` are modelled so they can never rank as pass.
@@ -124,7 +124,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | Requirement | Objective | Status |
 |-------------|-----------|--------|
 | FND-01 | Objective 84 | Complete |
-| FND-02 | Objective 84 | Pending |
+| FND-02 | Objective 84 | Complete |
 | FND-03 | Objective 84 | Pending |
 | FND-04 | Objective 84 | Complete |
 | FND-05 | Objective 84 | Complete |

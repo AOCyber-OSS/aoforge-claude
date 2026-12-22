@@ -1,6 +1,6 @@
 {
   "current_objective": "84",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 9,
   "progress_pct": 98,
   "status": "executing",
@@ -2209,6 +2209,31 @@
     {
       "objective": "84",
       "summary": "main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "home-builder is the one rule for compat's home-dir builders AND its Claude Code agent-identity helpers (isOwnAgentType, isOwnExecutor); helpers' pluginVersion, installedPlugin, marketplaceCheckout stay not-a-reader with a detail saying they read the Claude Code home, because the TRD pins control 9 to not-a-reader",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "compat.cjs is allowed seven pure exports (the four the TRD table lists plus PLANNING_DIR_NAMES, isPlanningDirName, planningDirLabel, which the codebase notes mark allowed)",
+      "rationale": "all are pure and the stale-entry test checks they are exported"
+    },
+    {
+      "objective": "84",
+      "summary": "createRequire() is a dynamic violation beside require(<non-literal>) and import()",
+      "rationale": "it is the other way to load a module by a path the guard cannot resolve"
+    },
+    {
+      "objective": "84",
+      "summary": "A home-builder name is reported once, by the anywhere-scan (a .name member or a destructuring pattern), never twice through the name check",
+      "rationale": null
+    },
+    {
+      "objective": "84",
+      "summary": "The guard lexes JavaScript with a 150-line state machine (strings, templates with nested ${ }, regex versus division, comments) instead of stripping comments with a regex, so a URL or a quote inside a regex cannot hide the next violation",
       "rationale": null
     }
   ],
