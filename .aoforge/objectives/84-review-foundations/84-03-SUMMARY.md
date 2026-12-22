@@ -29,5 +29,5 @@ completed: 2026-12-22
 **Checkpoint, not complete.**
 
 ## Progress
-- [x] Task 1: builders, impact/standup schemas, finding keys and validateResult — (this commit)
-- [ ] Task 2: skipped and unknown statuses never merge as pass — next step: add cases 12-15 to /plugins/aoforge/aoforge/bin/lib/review/result-schemas.test.cjs, then change STATUS_RANK and mergeStatus in stack-packs-cli.cjs
+- [x] Task 1: builders, impact/standup schemas, finding keys and validateResult — 3cfba8da
+- [x] Task 2: skipped and unknown statuses never merge as pass — (this commit)
