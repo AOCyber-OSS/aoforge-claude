@@ -62,25 +62,6 @@ Infer area from file paths:
 Use existing area from step 2 if similar match exists.
 </step>
 
-<step name="check_duplicates">
-```bash
-# Search for key words from title in existing todos
-grep -l -i "[key words from title]" .aoforge/todos/pending/*.md 2>/dev/null
-```
-
-If potential duplicate found:
-1. Read the existing todo
-2. Compare scope
-
-If overlapping, use AskUserQuestion:
-- header: "Duplicate?"
-- question: "Similar todo exists: [title]. What would you like to do?"
-- options:
-  - "Skip" — keep existing todo
-  - "Replace" — update existing with new context
-  - "Add anyway" — create as separate todo
-</step>
-
 <step name="create_file">
 Use values from init context: `timestamp` and `date` are already available.
 
@@ -114,6 +95,41 @@ files:
 
 [approach hints or "TBD"]
 ```
+</step>
+
+<step name="check_duplicates">
+Ask the local decision model first, with the draft from the previous step (read-only: it writes nothing):
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs todo dedupe --from "$DRAFT" --raw
+```
+
+It prints `{"checked": n, "duplicates": [{"stem", "title", "p"}], "reason": ...}`.
+
+- `duplicates` is not empty: use AskUserQuestion with the first duplicate's title (the options below), and skip the
+  keyword search.
+- `duplicates` is empty and `reason` is null: the model compared the todo with the pending ones it resembles and found
+  no duplicate. Skip the keyword search and go on.
+- `reason` is set (the model was off, down, cold or not used): fall back to the keyword search below.
+
+The model only flags. Nothing is skipped or replaced until the user answers.
+
+```bash
+# Search for key words from title in existing todos
+grep -l -i "[key words from title]" .aoforge/todos/pending/*.md 2>/dev/null
+```
+
+If potential duplicate found:
+1. Read the existing todo
+2. Compare scope
+
+If overlapping, use AskUserQuestion:
+- header: "Duplicate?"
+- question: "Similar todo exists: [title]. What would you like to do?"
+- options:
+  - "Skip" — keep existing todo; stop here, nothing is added
+  - "Replace" — update existing with new context
+  - "Add anyway" — create as separate todo
 </step>
 
 <step name="session_item">

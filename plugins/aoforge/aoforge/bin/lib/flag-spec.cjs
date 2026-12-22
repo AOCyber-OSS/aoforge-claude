@@ -144,6 +144,14 @@ const FLAG_SPEC = deepFreeze({
     subcommands: {
       open: { values: ['--question'], bools: FLUSH },
       answer: { values: ['--from', '--text'], bools: FLUSH },
+      // The local decision model's commands (quick 49, decision-cli.cjs). They write nothing to the project (probe writes
+      // the runtime health cache), so they carry no FLUSH flags; decision-cli.cjs refuses an unknown flag itself as well.
+      status: {},
+      probe: {},
+      'shadow-report': { values: ['--since', '--use-case'] },
+      // setup writes nothing to the project: --yes changes the machine (Ollama, the model), not the repo, so it carries no
+      // FLUSH flags either. Without --yes it only checks.
+      setup: { bools: ['--yes'] },
     },
   },
 

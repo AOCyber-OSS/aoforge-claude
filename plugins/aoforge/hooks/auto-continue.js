@@ -42,6 +42,8 @@
 
 'use strict';
 
+const path = require('path');
+
 // ---------------------------------------------------------------------------
 // Final paragraph
 // ---------------------------------------------------------------------------
@@ -317,6 +319,25 @@ function reasonFor(action) {
   );
 }
 
+// The block reason when the local model says "keep going" and the regex classifier found no announced step to quote.
+const MODEL_REASON =
+  'AOForge auto-continue (local model): your last message reads as stopping before work you were already doing. ' +
+  'Continue in this turn, or ask the user one explicit question. Never use port 8080.';
+
+/**
+ * The default deps.decide: a lazy decideOnce from the decision client. A missing or broken lib gives null, which the
+ * caller reads as "no model answer" (quick 49). The client returns the heuristic untouched for a project without a
+ * `decision` section, a use case that is off or a model that is unavailable.
+ */
+function defaultDecide(planningDir, useCase, input, heuristic) {
+  try {
+    const client = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'decision-client.cjs'));
+    return client.decideOnce(planningDir, useCase, input, heuristic);
+  } catch {
+    return null;
+  }
+}
+
 function skipRequested(env) {
   const v = env && env.AOFORGE_SKIP_AUTOCONTINUE;
   return v === '1' || v === 'true';
@@ -332,6 +353,8 @@ function skipRequested(env) {
  * @param {Function} [deps.markerLive] (planningDir, sharedDir) → boolean;
  *                                     defaults to gate-edits hasSkillActiveMarker
  * @param {Function} [deps.loadHelpers] test seam for the gate-edits require
+ * @param {Function} [deps.decide]     (planningDir, useCase, input, heuristic) → decision-client result;
+ *                                     defaults to a lazy decideOnce (quick 49)
  */
 function decide(payload, deps = {}) {
   const env = deps.env || process.env;
@@ -365,6 +388,22 @@ function decide(payload, deps = {}) {
   if (hasRunningBackground(payload.background_tasks)) return null;
 
   const action = announcedAction(payload.last_assistant_message);
+
+  // Decision site (quick 49): ask the local model once, after every cheap check above. Only a mode-on model answer
+  // overrides the regex; off, shadow, unavailable and error results keep today's behaviour. Eval: clef 86.8% vs the
+  // regex 73.6%, false positives 5.7% (COST fp: a wrong block costs one forced continue, and the once-guard above
+  // caps it at one).
+  const ask = typeof deps.decide === 'function' ? deps.decide : defaultDecide;
+  let r = null;
+  try {
+    r = ask(planningDir, 'auto-continue', { message: payload.last_assistant_message, backgroundRunning: false }, Boolean(action));
+  } catch {
+    r = null;
+  }
+  if (r && r.source === 'model' && typeof r.value === 'boolean') {
+    return r.value ? { block: true, reason: action ? reasonFor(action) : MODEL_REASON } : null;
+  }
+
   if (!action) return null;
 
   return { block: true, reason: reasonFor(action) };
@@ -396,4 +435,5 @@ module.exports = {
   hasRunningBackground,
   decide,
   reasonFor,
+  MODEL_REASON,
 };

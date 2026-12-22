@@ -47,7 +47,7 @@ const COMMANDS = {
     ],
   },
   'resolve-model': {
-    usage: 'aof-tools resolve-model <agent-type> [--objective N] [--focus <focus>] [--escalate-from <tier|model>] [--raw]',
+    usage: 'aof-tools resolve-model <agent-type> [--objective N] [--focus <focus>] [--escalate-from <tier|model>] [--task <text|@file>] [--raw]',
     summary: 'Resolve the model for an agent from the configured profile.',
     details: [
       'Profile precedence: an OBJECTIVE.md/TRD model_profile override, then config.json',
@@ -58,6 +58,8 @@ const COMMANDS = {
       'verifier and job-checker never resolve below the verdict_floor tier (TRD 76-06).',
       '--escalate-from names the tier (or inherit, or a model id) an attempt ran on and returns the',
       'next rung up (haiku -> sonnet -> opus); ceiling: true at opus means escalate to the human (TRD 76-07).',
+      '--task asks the local decision model (decision.useCases.model-tier, mode on) for the cheapest tier that can do',
+      'this task, floored as above (quick 49).',
     ],
   },
   'find-objective': {
@@ -241,10 +243,27 @@ const COMMANDS = {
     details: VERB_DETAILS,
   },
   'decision': {
-    usage: 'aof-tools decision open <trd-id> --question <text|@path> | decision answer <trd-id>-d<k> --from <path|-> | --text <t> [--raw]',
-    summary: 'Open a decision a TRD waits on, or answer one (local ids are DECISION-NNN).',
+    usage: 'aof-tools decision <open <trd-id> --question <text|@path>|answer <trd-id>-d<k> (--from <path|-> | --text <t>)|status|probe|shadow-report [--since <days>] [--use-case <name>]|setup [--yes]> [--raw]',
+    summary: 'Open or answer a decision a TRD waits on (local ids are DECISION-NNN); show, probe, report on and set up the local decision model.',
     mutates: true,
-    details: VERB_DETAILS,
+    details: [
+      ...VERB_DETAILS,
+      '  status         The decision.* config (enabled, model, baseUrl, timeoutMs, each use case\'s mode, errors) and the cached',
+      '                 health with its age. Reads files only; makes no request.',
+      '  probe          One health check of the loopback endpoint (GET /api/tags, /api/ps); writes the health cache and prints',
+      '                 up, cold, missing or down. Exit 0 whatever it finds (1 for a refused decision.baseUrl). A disabled config',
+      '                 still probes. At most one probe per 60 s: inside that window it prints the cached record.',
+      '  shadow-report  Per use case and mode (shadow, on): records, model answers, agreement with the rule-based answer,',
+      '                 unavailable and dropped counts, p50/p95 latency, from the shadow log only. --since <days> (default 7),',
+      '                 --use-case <name> filters.',
+      '  setup          Can this machine run the decision model, and what would it take? Prints the machine, the verdict (the same',
+      '                 as doctor check 34), the reasons, any advice and the exact plan. Without --yes it only checks: no prompt,',
+      '                 no install, nothing leaves this machine. With --yes it installs Ollama (Homebrew first, else a verified',
+      '                 official download), starts the server and pulls the model; it never uninstalls, restarts, stops or',
+      '                 removes anything. Exit 0 ready, 1 not ready or a step failed, 2 a step is yours to run (sudo without a',
+      '                 terminal, the restart after an upgrade). It does not change decision.model or turn the model on.',
+      '  status, probe, shadow-report and setup print prose by default and the result JSON with --raw; they refuse any other flag.',
+    ],
   },
   'debug': {
     usage: 'aof-tools debug put <slug> --from <path|-> | debug resolve <slug> [--raw]',
@@ -315,10 +334,16 @@ const COMMANDS = {
     summary: 'Render roadmap progress.',
   },
   'todo': {
-    usage: 'aof-tools todo add --from <path|-> [--stem <stem>] | todo complete <stem|filename> | todo sync (--transcript <path>... | --session <id>) [--projects-root <dir>] [--dry-run] [--no-flush] [--no-wait] [--raw]',
-    summary: 'Add a todo, move one to completed, or merge a session\'s task-list todos into the archive.',
+    usage: 'aof-tools todo add --from <path|-> [--stem <stem>] | todo complete <stem|filename> | todo sync (--transcript <path>... | --session <id>) [--projects-root <dir>] [--dry-run] [--no-flush] [--no-wait] | todo dedupe --from <path|-> [--raw]',
+    summary: 'Add a todo, move one to completed, merge a session\'s task-list todos into the archive, or check a draft for a duplicate.',
     mutates: true,
-    details: VERB_DETAILS,
+    details: [
+      ...VERB_DETAILS,
+      '  dedupe         Read-only and advisory (quick 49): asks the local decision model (decision.useCases.todo-dedupe, mode on)',
+      '                 whether the draft duplicates a pending todo. Prints {checked, duplicates, reason} with --raw. Exit 0',
+      '                 whatever the model says; takes only --from and --raw. `todo add` and `todo sync` flag a possible duplicate',
+      '                 the same way and still write the todo.',
+    ],
   },
   'handoff': {
     usage: 'aof-tools handoff <create <command...> [--inputs-json json]|complete <id> [--exit-code N] [--output s] [--output-file f]|list|get <id>> [--raw]',

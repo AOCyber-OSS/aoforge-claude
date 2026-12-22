@@ -6,13 +6,13 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 
 **Building:** AOForge (formerly DevFlow Claude) — meta-prompting plugin for Claude Code, evolving into program-aware coordination layer for AO-Cyber-Systems org
 **Core Value:** AI workflow orchestration + cross-repo program awareness for AI-assisted development
-**Current focus:** v1.6 complete (2026-10-21); planning the next milestone (/aoforge:milestone new)
+**Current focus:** v1.7 roadmap approved 2026-12-21 (PR review renumbered 84-92; 83 is Mark's shared work ledger, already planned); next /aoforge:plan-objective 84
 **Ecosystem:** AODex (Rails+Go API) + AOSentry (LLM Gateway) + Flutter (macOS Hub) + DevFlow (local platform CLI/daemon) + AOForge (this — Claude Code plugin, formerly DevFlow Claude)
 
 ## Current Position
 
-**Milestone:** None open. Last: v1.6 Hardening & Release, completed 2026-10-21 (objectives 65-82; .aoforge/MILESTONES.md, milestones/v1.6-ROADMAP.md, milestones/v1.6-REQUIREMENTS.md). AOForge 3.1.0 released: tag `v3.1.0` (648fea48) on `main` f907f4fc, 2026-10-21, alias `aoforge--v3.1.0`, mirrored to AOCyber-OSS/aoforge-claude.
-**Branch:** `main`
+**Milestone:** v1.7 PR Review — started 2026-10-21; objective: not started (roadmap approved 2026-12-21: 83 shared work ledger (planned, 12 TRDs), 84-92 PR review); spec docs/PROPOSAL-pr-review.md. Previous: v1.6 Hardening & Release, completed 2026-10-21 (objectives 65-82; .aoforge/MILESTONES.md, milestones/v1.6-ROADMAP.md, milestones/v1.6-REQUIREMENTS.md). AOForge 3.1.0 released: tag `v3.1.0` (648fea48) on `main` f907f4fc, 2026-10-21, alias `aoforge--v3.1.0`, mirrored to AOCyber-OSS/aoforge-claude.
+**Branch:** `docs/pr-review-proposal`
 **Objective complete:** 0 — Refine (kind, work) defaults table from codebase evidence (verified 2026-05-04, 443/443 tests, all 10 SC met)
 **Objective complete:** 1 — GitHub coordination layer (verified 2026-05-04, 563/563 tests, all 6 TRDs done, SC-9 + SC-10 met)
 **Objective complete:** 2 — Cross-repo awareness layer (verified 2026-05-04, 731/731 tests with integration flags, all 10 SC met, 7 TRDs done)
@@ -70,8 +70,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 82 — 3.1.0 follow-ups (completed 2026-10-18, 11/11 TRDs)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
-**Status:** v1.6 milestone complete; no milestone open
-**Progress:** [██████████] 100%
+**Status:** Roadmap approved (v1.7): 83 planned (shared work ledger), 84-92 PR review not planned
+Last activity: 2026-12-21 - Completed quick task 51: NVIDIA 24 GB advice and docs from the measured RTX 3090 run
+**Progress:** [░░░░░░░░░░] 0%
 
 ## Branch State (post-merge)
 
@@ -152,6 +153,13 @@ None
 | 42 | Objective 76 gaps: every workflow model placeholder supplied (guard), ui-evaluator escalation, benchmark counts executors, retroactive 76/77 SUMMARYs | 2026-10-17 | 1cb50783 | Done | [42-close-objective-76-gaps](./quick/42-close-objective-76-gaps/) |
 | 43 | Adopt finishes a migrated ignored tree at its commit; migration 0005 keeps ## sections (data-loss fix); reference names /aoforge:adopt; checker nits | 2026-10-17 | 81e89eb2 | Done | [43-adopt-routes-past-a-migrated-gitignored-](./quick/43-adopt-routes-past-a-migrated-gitignored-/) |
 | 44 | Objective 76 records agree with objective 81 (76 complete, MEF-06 partial), MEF-01..05 ticked, eval81 prereg tests symlink-safe | 2026-10-18 | ca1d0de0 | Done | [44-cleanups-stale-objective-76-wording-mef-](./quick/44-cleanups-stale-objective-76-wording-mef-/) |
+| 45 | PR review proposal (docs/PROPOSAL-pr-review.md): self-hosted Actions runners, local-first models, `aof-tools review` + pack impact/standup/ui hooks, six phases | 2026-10-21 | 25c5bb1d | Done | [45-write-pr-review-proposal-doc](./quick/45-write-pr-review-proposal-doc/) |
+| 46 | README drift: docs link, What's new heading, release badge link | 2026-12-02 | f0504220 | aoforge-claude | Atomic |
+| 47 | Local decision-model eval harness (scripts/eval-decide): 5 Ollama System One models vs AOForge heuristics on routing, bash risk, diff risk | 2026-12-18 | 253bc8c3 | Done | [47-local-decision-model-eval-harness-script](./quick/47-local-decision-model-eval-harness-script/) |
+| 48 | Decision-model eval expansion: 12 more AOForge decision points (15 total, 730 hand-labelled cases) x 5 local System One models; REPORT.md verdicts (clef adopt on 7, hybrids on 4, keep heuristic on bash/trd-quality, do-not-use on review-triage) | 2026-12-18 | 965f738d | Verified | [48-decision-model-eval-expansion-12-more-ao](./quick/48-decision-model-eval-expansion-12-more-ao/) |
+| 49 | Local decision model: clef via loopback Ollama /v1/systemone at 10 AOForge decision sites (off/shadow/on, fail-open to each rule-based check), `aof-tools decision status|probe|shadow-report`, doctor check 34, status-line mark; this repo in shadow | 2026-12-19 | 81a20395 | Verified | [49-local-decision-model-clef-with-rule-fall](./quick/49-local-decision-model-clef-with-rule-fall/) |
+| 50 | Decision-model setup: `aof-tools decision setup [--yes]` checks hardware, disk, Ollama and clef (ready/installable/insufficient) and with --yes installs Ollama (Homebrew first, else verified official download) and pulls the model; doctor check 34 reports the same verdict read-only | 2026-12-20 | 5025b481 | Verified | [50-decision-model-setup](./quick/50-decision-model-setup/) |
+| 51 | NVIDIA 24 GB advice and docs from the measured RTX 3090 run: `memory-tight` names the partial GPU offload (55 of 65 layers, ~0.4 s warm, ~16 s first); USER-GUIDE NVIDIA row measured, Linux pull received GGUF Q4_K_M | 2026-12-21 | 8e1f4c85 | Done | [51-decision-setup-nvidia-24-gb-advice-and-d](./quick/51-decision-setup-nvidia-24-gb-advice-and-d/) |
 
 ## Accumulated Context
 

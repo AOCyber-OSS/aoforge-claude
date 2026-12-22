@@ -43,7 +43,9 @@ If `$FULL_MODE`:
 INIT=$(node ~/.claude/aoforge/bin/aof-tools.cjs init quick "$DESCRIPTION")
 ```
 
-Parse JSON for: `runtime_root` (fills `{runtime_root}`), `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `commit_docs`, `next_num`, `slug`, `date`, `timestamp`, `quick_dir`, `task_dir`, `roadmap_exists`, `planning_exists`.
+Parse JSON for: `runtime_root` (fills `{runtime_root}`), `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `commit_docs`, `next_num`, `slug`, `date`, `timestamp`, `quick_dir`, `task_dir`, `roadmap_exists`, `planning_exists`, and when present `executor_tier_source` and `size_suggestion` ({size, p}).
+
+If `size_suggestion.size` is `build` or `micro`, tell the user in one line that the local model sizes this as <size> work and ask whether to continue as quick; never switch on your own.
 
 **If `roadmap_exists` is false:** Error — Quick mode requires an active project with ROADMAP.md. Run `/aoforge:new-project` first.
 
