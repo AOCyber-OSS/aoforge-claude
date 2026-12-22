@@ -24,6 +24,12 @@
  * the command has no `gh … pr … merge`. Escapes: `MERGE_PREFLIGHT_ACK` anywhere in the command (the runbook's own
  * escape, for a merge already walked by hand) and AOFORGE_SKIP_MERGE_PREFLIGHT=1. Fails open (no output) on a bug.
  * AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS bounds each gh and ledger call (default 8000).
+ *
+ * One overall deadline (83-16 follow-up): Claude Code does not block on a hook that outlives its timeout (pre-bash
+ * has none in hooks.json, so the 60 s default applies), so a slow preflight would let the merge run unchecked. The
+ * whole run has 30 s (DEFAULT_DEADLINE_MS; AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS may only lower it, for tests). Each call
+ * is bounded by the per-call bound or what is left, nothing starts once it has passed, and a call cut short by it
+ * ASKS with `preflight could not finish in time`. The deadline never turns into an allow or into silence.
  */
 
 const fs = require('fs');
@@ -36,6 +42,9 @@ const path = require('path');
 const PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
 const ACK = 'MERGE_PREFLIGHT_ACK';
 const DEFAULT_TIMEOUT_MS = 8000;
+/** The whole run's deadline: half of Claude Code's 60 s hook timeout, so a slow preflight asks before it is dropped. */
+const DEFAULT_DEADLINE_MS = 30000;
+const LATE = 'preflight could not finish in time';
 const PR_VIEW_FIELDS = 'number,url,state,isDraft,baseRefName,baseRefOid,headRefOid,mergeStateStatus';
 /** Stage A's deny statuses (the runbook); the statuses that pass it; any other one (UNSTABLE, UNKNOWN, ...) asks. */
 const DENY_STATUSES = new Set(['BEHIND', 'DIRTY', 'BLOCKED']);
@@ -128,14 +137,50 @@ function timeoutMs(env) {
   return v && /^\d+$/.test(v) && Number(v) > 0 ? Number(v) : DEFAULT_TIMEOUT_MS;
 }
 
-/** One read-only gh call, bounded: `{ok: true, stdout}` or `{ok: false, why}`. `what` names it in a reason. */
-function gh(args, env, what) {
+/** The whole run's deadline: AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS when it is a positive integer below the default. */
+function deadlineMs(env) {
+  const v = env.AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS;
+  return v && /^\d+$/.test(v) && Number(v) > 0 && Number(v) < DEFAULT_DEADLINE_MS ? Number(v) : DEFAULT_DEADLINE_MS;
+}
+
+/** The run's budget, started now: `{total, remaining()}`. `now` is injectable for the units. */
+function startBudget(env, now = Date.now) {
+  const total = deadlineMs(env);
+  const start = now();
+  return { total, remaining: () => total - (now() - start) };
+}
+
+/**
+ * One call's bound: the per-call bound, or what is left of the budget shared across `spawns` processes (a ledger call
+ * may spawn the handshake and the verb) when that is less. `{bound: 0}` once the deadline has passed: start nothing.
+ */
+function boundFor(budget, env, spawns = 1) {
+  const left = budget.remaining();
+  if (left <= 0) return { bound: 0, clamped: true };
+  const share = Math.max(1, Math.floor(left / spawns));
+  const per = timeoutMs(env);
+  return share < per ? { bound: share, clamped: true } : { bound: per, clamped: false };
+}
+
+/** Why a call was cut short by the deadline, or never started. */
+function lateWhy(budget, what) {
+  return `${LATE} (${budget.total / 1000} s deadline, at ${what})`;
+}
+
+/**
+ * One read-only gh call, bounded by the per-call bound and the deadline: `{ok: true, stdout}` or `{ok: false, why}`.
+ * `what` names it in a reason.
+ */
+function gh(args, env, what, budget) {
+  const { bound, clamped } = boundFor(budget, env);
+  if (bound === 0) return { ok: false, why: lateWhy(budget, what) };
   const { spawnSync } = require('child_process');
-  const bound = timeoutMs(env);
   const r = spawnSync('gh', args, { env, encoding: 'utf8', timeout: bound, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.error) {
     if (r.error.code === 'ENOENT') return { ok: false, why: 'gh is not installed or not on PATH' };
-    if (r.error.code === 'ETIMEDOUT') return { ok: false, why: `${what} timed out after ${bound / 1000} s` };
+    if (r.error.code === 'ETIMEDOUT') {
+      return { ok: false, why: clamped ? lateWhy(budget, what) : `${what} timed out after ${bound / 1000} s` };
+    }
     return { ok: false, why: `${what} could not run: ${clean(r.error.message || r.error.code)}` };
   }
   if (r.status === null) return { ok: false, why: `${what} was killed${r.signal ? ` by ${r.signal}` : ''}` };
@@ -150,16 +195,16 @@ function gh(args, env, what) {
  * Stage A's facts for a parsed merge: the PR (`gh pr view --json`) and its base branch's tip (`gh api .../git/ref/heads/
  * <base>`). `{ok: true, repo, number, auto, pr, tip}` or `{ok: false, why, repo, number, auto}`.
  */
-function readFacts(merge, env) {
+function readFacts(merge, env, budget) {
   const base = { repo: merge.repo, number: merge.pr, auto: merge.auto === true };
-  const view = gh(['pr', 'view', String(merge.pr), '--repo', merge.repo, '--json', PR_VIEW_FIELDS], env, 'gh pr view');
+  const view = gh(['pr', 'view', String(merge.pr), '--repo', merge.repo, '--json', PR_VIEW_FIELDS], env, 'gh pr view', budget);
   if (!view.ok) return { ...base, ok: false, why: view.why };
   let pr = null;
   try { pr = JSON.parse(view.stdout); } catch { pr = null; }
   if (!pr || typeof pr !== 'object' || typeof pr.baseRefName !== 'string' || !pr.baseRefName) {
     return { ...base, ok: false, why: 'gh pr view gave no readable PR (no base branch)' };
   }
-  const tip = gh(['api', `repos/${merge.repo}/git/ref/heads/${pr.baseRefName}`, '--jq', '.object.sha'], env, 'gh api');
+  const tip = gh(['api', `repos/${merge.repo}/git/ref/heads/${pr.baseRefName}`, '--jq', '.object.sha'], env, 'gh api', budget);
   if (!tip.ok) return { ...base, ok: false, why: tip.why };
   const sha = tip.stdout.trim();
   if (!/^[0-9a-f]{40}$/i.test(sha)) return { ...base, ok: false, why: `gh api gave no tip for ${clean(pr.baseRefName)}` };
@@ -225,6 +270,8 @@ function emit(decision, reason) {
 
 function run() {
   if (process.env.AOFORGE_SKIP_MERGE_PREFLIGHT === '1') return;
+  // The deadline counts from here, so parsing and the origin lookup spend it too.
+  const budget = startBudget(process.env);
   const stdin = readStdin();
   // Only a substring test on the raw payload: in JSON a newline is the two characters `\n`, so a word test here would
   // read `\ngh` as `ngh` and miss a merge on a command's second line. PRECHECK runs on the decoded command below.
@@ -246,7 +293,7 @@ function run() {
   // A merge whose facts cannot be read (no number, no origin, ...) still asks: never a silent allow.
   const facts = merge.skip
     ? { ok: false, why: merge.skip, repo: merge.repo, number: merge.pr, auto: merge.auto === true }
-    : readFacts(merge, env);
+    : readFacts(merge, env, budget);
   const a = stageA(facts);
   let ledger = null;
   if (a.decision === 'ask') {
@@ -267,4 +314,7 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { main, decide, stageA, PRECHECK, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE };
+module.exports = {
+  main, decide, stageA, deadlineMs, startBudget, boundFor,
+  PRECHECK, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE, DEFAULT_DEADLINE_MS,
+};
