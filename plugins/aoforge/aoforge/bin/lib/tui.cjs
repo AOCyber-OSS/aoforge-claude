@@ -6,6 +6,9 @@
 //   - All variability comes through opts.
 //   - Output normalization: LF-only (\n), no trailing whitespace on lines.
 
+// The work ledger's item line (TRD 83-06): a pure renderer; the client module it loads does no I/O at load.
+const { renderItemLine } = require('./work-ledger-render.cjs');
+
 const ESC = '\x1b';
 const RESET = ESC + '[0m';
 const BOLD = ESC + '[1m';
@@ -41,6 +44,7 @@ function _truncate(s, n) {
 const NARROW_THRESHOLD = 80;  // cols < 80 → single-column stacked layout
 const PANEL_TRUNCATE_LIMIT = 5;  // peer branches shown per panel
 const ORG_TRUNCATE_LIMIT = 3;    // org items per quarter + initiatives shown
+const LEDGER_TRUNCATE_LIMIT = 6; // work ledger items and claims shown (TRD 83-06)
 
 // ─── 08-01: Sub-renderers ─────────────────────────────────────────────────────
 
@@ -164,10 +168,40 @@ function _renderInitiativesPanel(initiatives, opts) {
   return lines.join('\n');
 }
 
+/**
+ * Render the Ledger panel (TRD 83-06; internal, not exported): this session's work-ledger items, then its resource
+ * claims, from work-ledger-client readSnapshot's result. Unavailable is one line with core's reason, never an empty
+ * list; nothing held is `no claims`. `stale` is printed as core sent it, never computed.
+ * @param {object|null} ledger - {configured, available, session, items, claims} or {configured, available: false, reason}
+ * @param {object} opts - { cols, no_color }
+ * @returns {string}
+ */
+function _renderLedgerPanel(ledger, opts) {
+  const width = Math.max(opts.cols - 4, 1);
+  const s = (ledger && typeof ledger === 'object') ? ledger : {};
+  if (s.available !== true) {
+    return _truncate('work ledger unavailable: ' + (_sanitize(s.reason) || 'unknown reason'), width);
+  }
+  const items = Array.isArray(s.items) ? s.items : [];
+  const claims = Array.isArray(s.claims) ? s.claims : [];
+  const entries = [
+    ...items.map((it) => renderItemLine(it)),
+    ...claims.map((c) => _sanitize(c && c.key) + (c && c.stale === true ? ' (stale)' : '')),
+  ];
+  if (entries.length === 0) return 'no claims';
+
+  const lines = entries.slice(0, LEDGER_TRUNCATE_LIMIT).map((e) => _truncate(_sanitize(e), width));
+  if (entries.length > LEDGER_TRUNCATE_LIMIT) {
+    lines.push(DIM + '[' + (entries.length - LEDGER_TRUNCATE_LIMIT) + ' more]' + RESET);
+  }
+  return lines.join('\n');
+}
+
 // ─── 08-01: Layout combinator ─────────────────────────────────────────────────
 
 /**
- * Combine three panel strings into a final ANSI frame.
+ * Combine three panel strings into a final ANSI frame, or four when a Ledger panel is given (TRD 83-06): it is drawn
+ * after Active Initiatives only when `panels[3] !== undefined`, so the three-panel frame is unchanged.
  *
  * When cols < NARROW_THRESHOLD (80): single-column stacked layout with simple
  * section headers (no horizontal box-drawing frame spanning full width).
@@ -176,18 +210,18 @@ function _renderInitiativesPanel(initiatives, opts) {
  *
  * @param {number} rows - terminal row count
  * @param {number} cols - terminal column count
- * @param {string[]} panels - [top, mid, bot] panel body strings
+ * @param {string[]} panels - [top, mid, bot] panel body strings, and optionally the ledger panel
  * @returns {string}
  */
 function _layoutPanels(rows, cols, panels) {
   if (rows < 1 || cols < 1) return '_(invalid terminal size)_';
 
-  const [top, mid, bot] = panels;
+  const [top, mid, bot, ledger] = panels;
   const narrow = cols < NARROW_THRESHOLD;
 
   if (narrow) {
     // Single-column stacked layout — simple section headers
-    return [
+    const stacked = [
       BOLD + '── Org Context ──' + RESET,
       top,
       '',
@@ -196,7 +230,9 @@ function _layoutPanels(rows, cols, panels) {
       '',
       BOLD + '── Active Initiatives ──' + RESET,
       bot,
-    ].join('\n');
+    ];
+    if (ledger !== undefined) stacked.push('', BOLD + '── Ledger ──' + RESET, ledger);
+    return stacked.join('\n');
   }
 
   // Standard 80+-col layout: box-drawing frame with panel headers
@@ -206,15 +242,17 @@ function _layoutPanels(rows, cols, panels) {
     return '─'.repeat(dashCount);
   };
 
-  return [
+  const framed = [
     BOLD + '┌─ Org Context ' + dashLine('┌─ Org Context ') + RESET,
     top,
     BOLD + '├─ Peer Sessions ' + dashLine('├─ Peer Sessions ') + RESET,
     mid,
     BOLD + '├─ Active Initiatives ' + dashLine('├─ Active Initiatives ') + RESET,
     bot,
-    BOLD + '└' + '─'.repeat(Math.max(cols - 1, 1)) + RESET,
-  ].join('\n');
+  ];
+  if (ledger !== undefined) framed.push(BOLD + '├─ Ledger ' + dashLine('├─ Ledger ') + RESET, ledger);
+  framed.push(BOLD + '└' + '─'.repeat(Math.max(cols - 1, 1)) + RESET);
+  return framed.join('\n');
 }
 
 // ─── 08-01: Public renderer ───────────────────────────────────────────────────
@@ -225,7 +263,7 @@ function _layoutPanels(rows, cols, panels) {
  * Pure function — no I/O, no Date.now(), no env reads, no process.stdout access.
  * Every variable comes from the input aggregate.
  *
- * @param {object|null|undefined} input - { awareness, initiatives, orgChain, todos, opts }
+ * @param {object|null|undefined} input - { awareness, initiatives, orgChain, todos, opts, ledger? }
  * @returns {string} ANSI-formatted terminal string
  */
 function render(input) {
@@ -259,7 +297,13 @@ function render(input) {
   const mid = _renderPeerPanel(safe.awareness != null ? safe.awareness : null, renderOpts);
   const bot = _renderInitiativesPanel(safe.initiatives != null ? safe.initiatives : null, renderOpts);
 
-  return _layoutPanels(rows, cols, [top, mid, bot]);
+  // The Ledger panel (TRD 83-06) only when the input owns a `ledger` key that is not "not configured": an input
+  // without one renders the three-panel frame byte for byte.
+  const panels = [top, mid, bot];
+  if (Object.prototype.hasOwnProperty.call(safe, 'ledger') && !(safe.ledger && safe.ledger.configured === false)) {
+    panels.push(_renderLedgerPanel(safe.ledger, renderOpts));
+  }
+  return _layoutPanels(rows, cols, panels);
 }
 
 // ─── 08-01: Test hooks (for CLI wiring in TRD 08-02) ─────────────────────────
