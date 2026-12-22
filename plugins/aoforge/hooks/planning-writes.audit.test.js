@@ -83,6 +83,7 @@ const NOT_UNDER_PLANNING = {
   '.aoforge-handoff': 'the handoff queue at the PROJECT ROOT, not inside .aoforge/',
   '.plugin-version': 'runtime-mirror marker under ~/.claude/aoforge',
   '.plugin-digest': 'runtime-mirror content digest marker under ~/.claude/aoforge (45-03)',
+  '.object.sha': 'a gh --jq expression, not a file: merge-preflight reads the base branch tip with it (83-16)',
 };
 
 /** Bare file-name suffixes, not dotfiles. */

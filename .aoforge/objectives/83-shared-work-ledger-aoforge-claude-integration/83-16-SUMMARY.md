@@ -30,6 +30,7 @@ key-files:
     - docs/HOOKS-REFERENCE.md
     - docs/USER-GUIDE.md
     - scripts/gen-docs-data.cjs
+    - plugins/aoforge/hooks/planning-writes.audit.test.js
 key-decisions:
   - "parseMergeCommand returns {skip, merge}: merge false is not a merge (silent), merge true is a merge whose facts cannot be read (the preflight asks, 83-08 skips); this reconciles TRD row 9 with the decide row for no PR number"
   - "The raw-stdin pre-check is a substring test for 'merge' and the word pre-check runs on the decoded command, following backslash-newline: the TRD's regex on JSON stdin missed a merge on a command's second line"
@@ -39,8 +40,8 @@ key-decisions:
 requirements-completed: []
 verification:
   gates_defined: 1
-  gates_passed: 1
-  auto_fix_cycles: 0
+  gates_passed: 0
+  auto_fix_cycles: 1
   tdd_evidence: true
   test_pairing: true
 duration: 30min
@@ -55,12 +56,12 @@ completed: 2026-12-22
 
 - Duration: about 30 min (2026-12-22T22:56:31Z to the final commit)
 - Tasks: 3 of 3
-- Files: 5 created, 6 modified
+- Files: 5 created, 7 modified
 
 ## Progress
 - [x] Task 1: Fixtures and the shared merge-command parser (rows F1, P1-P2) — 1503d864, b4bdc711
 - [x] Task 2: merge-preflight.js: Stage A and Stage B (rows 1-10) — da935af7, b04c5150
-- [x] Task 3: Dispatch through pre-bash, corpus cases, CLAUDE.md (rows 11-13) — 14431e94, (this commit)
+- [x] Task 3: Dispatch through pre-bash, corpus cases, CLAUDE.md (rows 11-13) — 14431e94, e5e9f171
 
 ## Accomplishments
 
@@ -143,15 +144,23 @@ Stage B lines:
 | 2 | da935af7 | test (RED: rows 1-10) |
 | 2 | b04c5150 | feat (GREEN) |
 | 3 | 14431e94 | test (rows 11-12) |
-| 3 | (this commit) | feat (pre-bash dispatch, CLAUDE.md, docs) |
+| 3 | e5e9f171 | feat (pre-bash dispatch, CLAUDE.md, docs) |
+| post-suite | (this commit) | fix (planning-writes audit: classify the jq path `.object.sha`) |
 
 ## Validation Gate Results
 
 | Gate | Command | Exit Code | Status |
 |---|---|---|---|
-| test (full suite, once, end of wave 3) | `heavy env TMPDIR=$SP/83-16/tmp HOME=$SP/83-16/home npm --prefix <worktree> test` | FULL_SUITE_EXIT | FULL_SUITE_STATUS |
+| test (full suite, once, end of wave 3) | `heavy env TMPDIR=$SP/83-16/tmp HOME=$SP/83-16/home npm --prefix <worktree> test` | 1 | FAIL: 13 known base failures, 2 of mine resolved after the run |
 
-FULL_SUITE_DETAIL
+**Full suite:** run once at the end of wave 3, at e5e9f171. It also covers 83-03.
+- **Totals:** 15036 tests, 14933 pass, 15 fail, 88 skipped, 0 cancelled, 296 s, exit 1.
+- **13 known base failures** (named in the dispatch):
+  - `aoforge-watch.test.cjs`, 7: the foreground start, the stale pid file, and the multi-project start cases.
+  - `handoff-e2e.test.cjs`, 6: the pending-to-result pipeline, LK-1 and LK-2.
+- **`roadmap-reconcile.test.cjs` E2E1:** the drift it found is 83-16's ROADMAP line, still `[ ]` while the checkpointed SUMMARY exists. That is expected until `trd finalize` ticks the line. It was re-run after finalize; the result is in Post-TRD Verification.
+- **`planning-writes.audit.test.js` 11 (mine):** the static dotfile scan read the gh jq path `'.object.sha'` in merge-preflight.js as an unclassified dotfile. I classified it in `NOT_UNDER_PLANNING` with a reason (the post-suite fix commit). A re-run of that file gave 65/65, exit 0.
+- **83-03 under load:** every work-ledger test passed. Fixtures row 7 (the fix from 95845b32) passed in 5.2 s. The real-binary e2e reported `# SKIP AOFORGE_LEDGER_BIN not set`.
 
 ## TDD Evidence
 
@@ -179,7 +188,7 @@ Wrong-session isolation (playbook habit 6): in row 1 this session is a5, and LG-
 
 ## Post-TRD Verification
 
-- Auto-fix cycles used: 0
+- Auto-fix cycles used: 1 (the planning-writes audit classification after the full suite)
 - Must-haves verified: rows F1, P1, P2 and 1-13 all pass.
 - TRD greps: `rg -n -e "permissionDecision: 'allow'" -e "'allow'" -e "'claim'" -e "'update'" -e "'wait'" -e "pr', 'merge'" plugins/aoforge/hooks/merge-preflight.js` printed nothing.
 - No real `gh`, `aoforge-ledger` or `ledger` ran:
@@ -198,6 +207,7 @@ Wrong-session isolation (playbook habit 6): in row 1 this session is a5, and LG-
 - `plugins/aoforge/hooks/__fixtures__/bash-corpus.js`: the merges category with three cases, `ghShim(table)` setup and `MERGE_ENV`.
 - `CLAUDE.md`: the pre-bash bullet says six hooks, plus the merge-preflight Enforcement bullet. Size went from 19991 to 19946 characters (cap 20000).
 - `docs/HOOKS-REFERENCE.md`, `docs/USER-GUIDE.md`, `scripts/gen-docs-data.cjs`: an entry for the new hook, and the pre-bash lists now name it.
+- `plugins/aoforge/hooks/planning-writes.audit.test.js`: `'.object.sha'` classified in `NOT_UNDER_PLANNING`.
 
 ## Decisions Made
 
@@ -226,7 +236,12 @@ See key-decisions in the frontmatter.
   - Removed two parentheticals whose detail is already in docs/HOOKS-REFERENCE.md: coexistence-guard's list of leftovers and gate-interactive's matcher path.
 - **Result:** 19946 characters.
 
-**3. [Rule 2 - Missing] Docs beyond the TRD's file list**
+**3. [Rule 1 - Bug] The planning-writes audit read the jq path as a dotfile**
+- **Found during:** the full suite.
+- **Issue:** `hooks/planning-writes.audit.test.js` 11 flagged `hooks/merge-preflight.js:162 '.object.sha'`. That is the `--jq` expression for the base tip, not a file.
+- **Fix:** classified it in `NOT_UNDER_PLANNING` with a reason. The hook code was not rewritten to dodge the scan. Re-run: 65/65.
+
+**4. [Rule 2 - Missing] Docs beyond the TRD's file list**
 - Without the new entries:
   - docs/HOOKS-REFERENCE.md (which CLAUDE.md names for per-hook detail) and the docs/USER-GUIDE.md hook table would not mention the hook.
   - The docs-site data in scripts/gen-docs-data.cjs would list it under "Other" with an empty description.
@@ -250,6 +265,10 @@ See key-decisions in the frontmatter.
 ## Issues Encountered
 
 - The first Task 3 guard run was queued behind the machine-wide heavy slot. It should have gone through `heavy --light`, since those suites are light.
+- Time budget:
+  - pre-bash has no `timeout` in hooks.json, so Claude Code's 60 s default for command hooks applies. A timed-out hook is non-blocking, which would let the merge run silently.
+  - The preflight's worst case is about 40 s: two gh reads at 8 s, then the ledger handshake (once per process, cached in `version.json` after that), footprint and list at 8 s each.
+  - Do not raise `AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS` above about 11 s without adding an overall deadline. 83-08 and 83-14 should keep this in mind if they add calls on the same path.
 
 ## User Setup Required
 
