@@ -29,5 +29,5 @@ completed: 2026-12-22
 # Objective 83 TRD 02: Work-ledger client seam and renderer Summary
 
 ## Progress
-- [x] Task 1: work-ledger-client.cjs (rows 1-17), test 9b5c6199 — (this commit)
-- [ ] Task 2: work-ledger-render.cjs (rows 18-27) — next step: write row 18 (renderItemLine) in plugins/aoforge/aoforge/bin/lib/work-ledger-render.test.cjs and run it RED
+- [x] Task 1: work-ledger-client.cjs (rows 1-17), test 9b5c6199 — be04ac02
+- [x] Task 2: work-ledger-render.cjs (rows 18-27), test 56564849 — (this commit)
