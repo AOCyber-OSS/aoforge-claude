@@ -29,5 +29,5 @@ completed: 2026-12-22
 # Objective 83 TRD 03: `aof-tools ledger` slice-1 verbs Summary
 
 ## Progress
-- [x] Task 1: ledger dispatcher, handler and registrations (rows 1-22) — (this commit)
-- [ ] Task 2: real-binary e2e for the claim race on the test ledger (rows 23-24) — next step: create plugins/aoforge/aoforge/bin/lib/work-ledger-e2e.test.cjs (realBinaryEnv gate, skip with its reason; childEnv forcing AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test), run it with AOFORGE_LEDGER_BIN=/nonexistent AOFORGE_LEDGER_E2E_OK=1 to see the skip
+- [x] Task 1: ledger dispatcher, handler and registrations (rows 1-22) — caebc00c
+- [x] Task 2: real-binary e2e for the claim race on the test ledger (rows 23-24) — (this commit)
