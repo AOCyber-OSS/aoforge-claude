@@ -33,6 +33,20 @@
  *     one stderr line with the sign-in hint.
  * 10. No binary and no state dir → silent, no state dir created; a too-new binary → no list, one stderr line; no origin
  *     remote → nothing called, stderr names the dir; no session_id in the payload → nothing called.
+ * Tag:
+ * 11. `git push origin v1.2.3` in E, LG-212 merged with PR #1429 whose merge commit (the gh shim) is in v1.2.3 → `list
+ *     --mine --repo AOCyberAI/eden-biz`, `update LG-212 --link <tag URL>`, the tag line; one gh read.
+ * 12. refs/tags/ios-v3.12.0, HEAD:refs/tags/ios-v3.12.0, --tags and --follow-tags with HEAD tagged → those tags; an
+ *     untagged HEAD → nothing.
+ * 13. A branch push, the branch v2-work (named like a tag), `:refs/tags/v1.2.3`, `--delete` → nothing, no line.
+ * 14. E's release_tag_patterns ["release-*"] → v1.2.3 is ignored, release-7 is linked.
+ * 15. A merge commit after the tag → no update; in-ci, prod, no PR link or the tag already linked → not candidates (no
+ *     gh read); gh failing → `could not tell whether LG-212 is in v1.2.3: ...`, no update.
+ * 16. Wrong-owner isolation: the link refused not-owner (b7) → the line names b7, no retry; the list was a5's --mine.
+ * 17. Two tags → one list per tag, one additionalContext with both lines; the update offline → the command to run later.
+ * Units:
+ * 18. parseTagPush (repo, dir, at most 3 tags; quiet skips for pushes with no release tag; ambiguous and no-remote
+ *     skips say why) and globToRegExp (anchored, `*` and `?` only); the merge pre-check equals the parser's.
  */
 
 const { describe, it, afterEach } = require('node:test');
@@ -328,5 +342,191 @@ describe('work-ledger-hook: the merge trigger (spawned)', () => {
     assert.equal(contextOf(r4), null);
     assert.equal(stderrLines(r4).length, 1, r4.stderr);
     assert.deepEqual(anon.fake.readCalls(), []);
+  });
+});
+
+// ─── Tag trigger ─────────────────────────────────────────────────────────────
+
+const EDEN = 'AOCyberAI/eden-biz';
+const PR_1429 = 'https://github.com/AOCyberAI/eden-biz/pull/1429';
+const tagUrl = (t, repo = EDEN) => `https://github.com/${repo}/releases/tag/${t}`;
+const mergeCommitKey = (url) => `pr view ${url} --json mergeCommit --jq .mergeCommit.oid`;
+const tagLine = (id, t) => `work ledger: ${id} is in ${t} (tag linked). Record where it runs with aof-tools ledger update ${id} ` +
+  '--state staging|verified|prod; prod needs a verified approval.';
+
+/** a5's eden-biz item on main (merged by default) whose PR is #1429. */
+function edenItem(o = {}) {
+  return fx.item({
+    id: 'LG-212', state: 'merged', repo: EDEN, title: 'eden-biz rc.146', owner: fx.session('a5'),
+    links: [fx.prLink(EDEN, 1429)], ...o,
+  });
+}
+
+/** A sandbox whose gh shim answers #1429's merge commit with `sha`. */
+function tagSandbox(sha, scenario = {}) {
+  return sandbox({
+    scenario: { list: fx.okList([edenItem()]), update: fx.okUpdate(edenItem()), ...scenario },
+    table: { [mergeCommitKey(PR_1429)]: { code: 0, stdout: `${sha}\n` } },
+  });
+}
+
+describe('work-ledger-hook: the tag trigger (spawned)', () => {
+  it('11. a pushed release tag is linked to this session\'s on-main item whose merge commit it contains', () => {
+    const e = repoE();
+    const box = tagSandbox(e.merged);
+    const r = runHook(payload('git push origin v1.2.3', e.dir), hookEnv(box));
+    assert.deepEqual(contextOf(r), [tagLine('LG-212', 'v1.2.3')]);
+    assert.deepEqual(argvs(box).slice(1), [
+      ['list', '--mine', '--repo', EDEN, '--json'],
+      ['update', 'LG-212', '--link', tagUrl('v1.2.3'), '--json'],
+    ]);
+    assert.deepEqual(box.shim.readCalls(), [mergeCommitKey(PR_1429).split(' ')], 'one bounded gh read per candidate');
+    assert.equal(r.stderr, '');
+  });
+
+  it('12. refs/tags/<t>, <src>:refs/tags/<t>, --tags and --follow-tags with HEAD tagged; an untagged HEAD pushes no tag', () => {
+    const e = repoE();
+    const cases = [
+      ['git push origin refs/tags/ios-v3.12.0', ['ios-v3.12.0']],
+      ['git push origin HEAD:refs/tags/ios-v3.12.0', ['ios-v3.12.0']],
+      ['git push --tags', ['ios-v3.12.0', 'v1.2.3']],
+      ['git push --follow-tags origin main', ['ios-v3.12.0', 'v1.2.3']],
+    ];
+    for (const [command, tags] of cases) {
+      const box = tagSandbox(e.merged);
+      const lines = contextOf(runHook(payload(command, e.dir), hookEnv(box)));
+      assert.deepEqual(lines, tags.map((t) => tagLine('LG-212', t)), command);
+      assert.deepEqual(argvs(box, 'update').map((a) => a[3]), tags.map((t) => tagUrl(t)), command);
+    }
+    const untagged = repoE({ untagged: true });
+    const box = tagSandbox(untagged.merged);
+    assert.equal(contextOf(runHook(payload('git push --follow-tags origin main', untagged.dir), hookEnv(box))), null);
+    assert.deepEqual(box.fake.readCalls(), []);
+  });
+
+  it('13. a branch push, a branch named like a tag, and a tag deletion call nothing and say nothing', () => {
+    const e = repoE();
+    const box = tagSandbox(e.merged);
+    for (const command of ['git push origin main', 'git push origin v2-work', 'git push origin :refs/tags/v1.2.3',
+      'git push --delete origin v1.2.3', 'git push -u origin later']) {
+      const r = runHook(payload(command, e.dir), hookEnv(box));
+      assert.equal(contextOf(r), null, command);
+      assert.equal(r.stderr, '', `${command}: a push with no release tag is not worth a line`);
+    }
+    assert.deepEqual(box.fake.readCalls(), []);
+    assert.deepEqual(box.shim.readCalls(), []);
+  });
+
+  it('14. the pushed repo\'s release_tag_patterns decide what a release tag is', () => {
+    const e = repoE({ config: { work_ledger: { release_tag_patterns: ['release-*'] } }, tags: ['v1.2.3', 'release-7'] });
+    const box = tagSandbox(e.merged);
+    assert.equal(contextOf(runHook(payload('git push origin v1.2.3', e.dir), hookEnv(box))), null, 'v1.2.3 is not a release here');
+    assert.deepEqual(box.fake.readCalls(), []);
+    assert.deepEqual(contextOf(runHook(payload('git push origin release-7', e.dir), hookEnv(box))), [tagLine('LG-212', 'release-7')]);
+  });
+
+  it('15. only on-main items with a PR whose merge commit the tag contains are linked; gh failing is said', () => {
+    const e = repoE();
+    const later = tagSandbox(e.later);
+    assert.equal(contextOf(runHook(payload('git push origin v1.2.3', e.dir), hookEnv(later))), null, 'merged after the tag');
+    assert.deepEqual(argvs(later, 'update'), []);
+
+    const notCandidates = sandbox({
+      scenario: {
+        list: fx.okList([
+          edenItem({ id: 'LG-301', state: 'in-ci' }),
+          edenItem({ id: 'LG-302', state: 'prod' }),
+          edenItem({ id: 'LG-303', links: [] }),
+          edenItem({ id: 'LG-304', links: [fx.prLink(EDEN, 1429), { kind: 'tag', url: tagUrl('v1.2.3') }] }),
+        ]),
+      },
+      table: { [mergeCommitKey(PR_1429)]: { code: 0, stdout: `${e.merged}\n` } },
+    });
+    assert.equal(contextOf(runHook(payload('git push origin v1.2.3', e.dir), hookEnv(notCandidates))), null);
+    assert.deepEqual(argvs(notCandidates, 'update'), []);
+    assert.deepEqual(notCandidates.shim.readCalls(), [], 'in-ci, prod, no PR and already linked are not candidates');
+
+    const ghFails = sandbox({
+      scenario: { list: fx.okList([edenItem()]) },
+      table: { [mergeCommitKey(PR_1429)]: { code: 1, stderr: 'HTTP 502: Bad Gateway\n' } },
+    });
+    const lines = contextOf(runHook(payload('git push origin v1.2.3', e.dir), hookEnv(ghFails)));
+    assert.deepEqual(lines, ['work ledger: could not tell whether LG-212 is in v1.2.3: gh pr view failed (exit 1): HTTP 502: Bad Gateway']);
+    assert.deepEqual(argvs(ghFails, 'update'), []);
+  });
+
+  it('16. wrong-owner isolation: a refused link names the owner and is not retried; the list was this session\'s', () => {
+    const e = repoE();
+    const box = tagSandbox(e.merged, { update: fx.refusal('not-owner', { owner: fx.session('b7') }) });
+    const lines = contextOf(runHook(payload('git push origin v1.2.3', e.dir), hookEnv(box)));
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^work ledger: refused \(not-owner\): LG-212 is held by b7/);
+    const calls = box.fake.readCalls();
+    assert.equal(calls.filter((c) => c.argv[0] === 'update').length, 1, 'never retried');
+    const list = calls.find((c) => c.argv[0] === 'list');
+    assert.ok(list.argv.includes('--mine'));
+    assert.equal(list.env.AOFORGE_SESSION_ID, A5);
+  });
+
+  it('17. two tags in one push: one list per tag, one additionalContext; offline names the update to run later', () => {
+    const e = repoE();
+    const box = tagSandbox(e.merged);
+    const lines = contextOf(runHook(payload('git push origin v1.2.3 ios-v3.12.0', e.dir), hookEnv(box)));
+    assert.deepEqual(lines, [tagLine('LG-212', 'v1.2.3'), tagLine('LG-212', 'ios-v3.12.0')]);
+    assert.equal(argvs(box, 'list').length, 2);
+
+    const off = tagSandbox(e.merged, { update: fx.offline() });
+    const l2 = contextOf(runHook(payload('git push origin v1.2.3', e.dir), hookEnv(off)));
+    assert.deepEqual(l2, ['work ledger: could not record LG-212 in v1.2.3 (offline; the ledger is unknown): run ' +
+      `aof-tools ledger update LG-212 --link ${tagUrl('v1.2.3')} later`]);
+  });
+});
+
+describe('work-ledger-hook: parsers (units)', () => {
+  const { parseTagPush, globToRegExp, MERGE_PRECHECK } = require('./work-ledger-hook.js');
+
+  it('18. parseTagPush reads the push, the repo and the release tags; globToRegExp anchors both ends', () => {
+    assert.ok(globToRegExp('ios-v*').test('ios-v3.12.0'));
+    assert.ok(!globToRegExp('ios-v*').test('xios-v3'));
+    assert.ok(globToRegExp('v*').test('v1.2.3'));
+    assert.ok(!globToRegExp('v*').test('release-v1'));
+    assert.ok(globToRegExp('rc.?').test('rc.1') && !globToRegExp('rc.?').test('rcx1'), '. is literal, ? is one character');
+
+    const e = repoE({ tags: ['v1.2.3', 'ios-v3.12.0', 'v1', 'v2', 'v3', 'v4'] });
+    const bare = repoE({ origin: null });
+    const patterns = ['v*', 'ios-v*'];
+    const read = (command, cwd = e.dir) => parseTagPush(command, { cwd, patterns });
+    const ok = (tags, dir = e.dir, repo = EDEN) => ({ repo, dir, tags });
+
+    assert.deepEqual(read('git push origin v1.2.3'), ok(['v1.2.3']));
+    assert.deepEqual(read(`git -C ${e.dir} push origin v1.2.3`, os.tmpdir()), ok(['v1.2.3']));
+    assert.deepEqual(read(`cd ${e.dir} && git push origin v1.2.3`, os.tmpdir()), ok(['v1.2.3']));
+    assert.deepEqual(read('git push origin +refs/tags/v1.2.3'), ok(['v1.2.3']));
+    assert.deepEqual(read('git push origin HEAD:refs/tags/ios-v3.12.0'), ok(['ios-v3.12.0']));
+    assert.deepEqual(read('git push git@github.com:AOCyberAI/aoid.git v1.2.3'), ok(['v1.2.3'], e.dir, 'AOCyberAI/aoid'));
+    assert.deepEqual(read('git push origin refs/tags/v1 refs/tags/v2 refs/tags/v3 refs/tags/v4'), ok(['v1', 'v2', 'v3']), 'at most 3');
+    assert.deepEqual(read('git push --tags'), ok(['ios-v3.12.0', 'v1', 'v1.2.3', 'v2', 'v3', 'v4'].slice(0, 3)));
+    assert.deepEqual(read('git push origin v1.2.3 && echo pushed'), ok(['v1.2.3']));
+
+    for (const command of ['git push origin main', 'git push origin v2-work', 'git push origin :refs/tags/v1.2.3',
+      'git push --delete origin v1.2.3', 'git push -d origin v1.2.3', 'git push -n origin v1.2.3', 'git push --dry-run origin v1.2.3',
+      'echo "git push origin v1.2.3"', 'git status', 'git push origin refs/heads/main']) {
+      const r = read(command);
+      assert.equal(typeof r.skip, 'string', command);
+      assert.equal(r.quiet, true, `${command}: nothing worth a line`);
+    }
+    for (const [command, why] of [
+      ['git push origin v1.2.3; echo ok', /push outcome ambiguous/],
+      ['git push origin v1.2.3 || true', /push outcome ambiguous/],
+    ]) {
+      const r = read(command);
+      assert.match(r.skip, why, command);
+      assert.notEqual(r.quiet, true);
+    }
+    const noRemote = read('git push origin v1.2.3', bare.dir);
+    assert.match(noRemote.skip, new RegExp(`no GitHub remote origin in ${bare.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+
+    const { MERGE_PRECHECK: shared } = require('./lib/merge-command.js');
+    assert.equal(MERGE_PRECHECK.source, shared.source, 'the hook keeps the parser\'s pre-check');
   });
 });
