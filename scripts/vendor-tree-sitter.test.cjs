@@ -110,23 +110,23 @@ describe('vendor-tree-sitter.cjs', () => {
     );
   });
 
-  test('main --dry-run prints the plan and spawns nothing', () => {
+  test('main --dry-run prints the plan and spawns nothing', async () => {
     const t = io();
-    const code = main(['--dry-run'], { ...t, spawn: () => assert.fail('dry run spawned') });
+    const code = await main(['--dry-run'], { ...t, spawn: () => assert.fail('dry run spawned') });
     assert.equal(code, 0);
     const text = t.lines.out.join('\n');
     for (const src of SOURCES) assert.ok(text.includes(`npm pack ${src.spec} --ignore-scripts`), `${src.spec} in the plan`);
   });
 
-  test('main refuses a non-empty --work and a missing mode', () => {
+  test('main refuses a non-empty --work and a missing mode', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vendor-script-'));
     made.push(dir);
     fs.writeFileSync(path.join(dir, 'left-over'), 'x');
     const t = io();
-    assert.equal(main(['--work', dir], { ...t, spawn: () => assert.fail('spawned') }), 1);
+    assert.equal(await main(['--work', dir], { ...t, spawn: () => assert.fail('spawned') }), 1);
     assert.match(t.lines.err.join('\n'), /empty/);
     const u = io();
-    assert.equal(main([], { ...u, spawn: () => assert.fail('spawned') }), 1);
+    assert.equal(await main([], { ...u, spawn: () => assert.fail('spawned') }), 1);
     assert.match(u.lines.err.join('\n'), /usage/);
   });
 });

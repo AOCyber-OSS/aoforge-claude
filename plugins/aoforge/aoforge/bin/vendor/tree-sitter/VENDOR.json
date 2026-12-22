@@ -1,0 +1,182 @@
+{
+  "about": "tree-sitter runtime, grammars and tags queries for the review fallback (TRD 84-05, FND-06), taken byte for byte from the pinned sources by scripts/vendor-tree-sitter.cjs, which is their provenance. Never edit a file here: change SOURCES and re-run the script. Files under grammars/, queries/ and licenses/ are named by the first 16 hex digits of their sha256.",
+  "files": {
+    "grammars/16108b50df4ee9a3.wasm": {
+      "extensions": [
+        ".py"
+      ],
+      "from": "package/tree-sitter-python.wasm",
+      "integrity": "sha512-eCmJx6zQa35GxaCtQD+wXHOhYqBxEL+bp71W/s3fcDMu06MrtzkVXR437dRrCrbrDbyLuUDJpAgycs7ncngLXw==",
+      "language": "python",
+      "license": "MIT",
+      "license_file": "licenses/d724405ce238a22c.txt",
+      "role": "grammar",
+      "sha256": "16108b50df4ee9a30168794252ab55e7c93bfc5765d7fa0aa3e335752c515f47",
+      "source": "npm:tree-sitter-python@0.25.0",
+      "tags": "queries/d0f3e577878167bf.scm"
+    },
+    "grammars/5fb488d0cabb4775.wasm": {
+      "extensions": [
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".jsx"
+      ],
+      "from": "package/tree-sitter-javascript.wasm",
+      "integrity": "sha512-1fCbmzAskZkxcZzN41sFZ2br2iqTYP3tKls1b/HKGNPQUVOpsUxpmGxdN/wMqAk3jYZnYBR1dd/y/0avMeU7dw==",
+      "language": "javascript",
+      "license": "MIT",
+      "license_file": "licenses/2e0110e07abef7c2.txt",
+      "role": "grammar",
+      "sha256": "5fb488d0cabb4775a594bab85682de5ad6ce83c0d6ac997a9f82dd084d571240",
+      "source": "npm:tree-sitter-javascript@0.25.0",
+      "tags": "queries/6ef988cce5a428a1.scm"
+    },
+    "grammars/778025db5a8be0e7.wasm": {
+      "extensions": [
+        ".ts",
+        ".mts",
+        ".cts"
+      ],
+      "from": "package/tree-sitter-typescript.wasm",
+      "integrity": "sha512-e04JUUKxTT53/x3Uq1zIL45DoYKVfHH4CZqwgZhPg5qYROl5nQjV+85ruFzFGZxu+QeFVbRTPDRnqL9UbU4VeA==",
+      "language": "typescript",
+      "license": "MIT",
+      "license_file": "licenses/49bf33cf78ef5897.txt",
+      "role": "grammar",
+      "sha256": "778025db5a8be0e70f8ccc3671e486dfeddd048c25d9e8a70c26de2e1bf6f97d",
+      "source": "npm:tree-sitter-typescript@0.23.2",
+      "tags": "queries/b391288bcc71b513.scm",
+      "tags_note": "upstream's tree-sitter.json pairs this query with tree-sitter-javascript's queries/tags.scm (the javascript grammar's tags here); on its own it captures signatures, abstract classes, interfaces and modules"
+    },
+    "grammars/79e5da75ea62855a.wasm": {
+      "extensions": [
+        ".tsx"
+      ],
+      "from": "package/tree-sitter-tsx.wasm",
+      "integrity": "sha512-e04JUUKxTT53/x3Uq1zIL45DoYKVfHH4CZqwgZhPg5qYROl5nQjV+85ruFzFGZxu+QeFVbRTPDRnqL9UbU4VeA==",
+      "language": "tsx",
+      "license": "MIT",
+      "license_file": "licenses/49bf33cf78ef5897.txt",
+      "role": "grammar",
+      "sha256": "79e5da75ea62855a0cd67177685f0164eac87d5f630b3cbe1e0a099751ad30f8",
+      "source": "npm:tree-sitter-typescript@0.23.2",
+      "tags": "queries/b391288bcc71b513.scm",
+      "tags_note": "upstream's tree-sitter.json pairs this query with tree-sitter-javascript's queries/tags.scm (the javascript grammar's tags here); on its own it captures signatures, abstract classes, interfaces and modules"
+    },
+    "grammars/9504573f352b20be.wasm": {
+      "extensions": [
+        ".go"
+      ],
+      "from": "package/tree-sitter-go.wasm",
+      "integrity": "sha512-APBc/Dq3xz/e35Xpkhb1blu5UgW+2E3RyGWawZSCNcbGwa7jhSQPS8KsUupuzBla8PCo8+lz9W/JDJjmfRa2tw==",
+      "language": "go",
+      "license": "MIT",
+      "license_file": "licenses/2e0110e07abef7c2.txt",
+      "role": "grammar",
+      "sha256": "9504573f352b20be7f2f1911754d710622aedc15afff16d5ed8fb5645681aee7",
+      "source": "npm:tree-sitter-go@0.25.0",
+      "tags": "queries/d1a9b1f678fe0278.scm"
+    },
+    "licenses/2e0110e07abef7c2.txt": {
+      "from": [
+        "package/LICENSE",
+        "package/LICENSE"
+      ],
+      "integrity": [
+        "sha512-APBc/Dq3xz/e35Xpkhb1blu5UgW+2E3RyGWawZSCNcbGwa7jhSQPS8KsUupuzBla8PCo8+lz9W/JDJjmfRa2tw==",
+        "sha512-1fCbmzAskZkxcZzN41sFZ2br2iqTYP3tKls1b/HKGNPQUVOpsUxpmGxdN/wMqAk3jYZnYBR1dd/y/0avMeU7dw=="
+      ],
+      "license": "MIT",
+      "license_file": "licenses/2e0110e07abef7c2.txt",
+      "role": "license",
+      "sha256": "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1",
+      "source": [
+        "npm:tree-sitter-go@0.25.0",
+        "npm:tree-sitter-javascript@0.25.0"
+      ]
+    },
+    "licenses/49bf33cf78ef5897.txt": {
+      "from": "package/LICENSE",
+      "integrity": "sha512-e04JUUKxTT53/x3Uq1zIL45DoYKVfHH4CZqwgZhPg5qYROl5nQjV+85ruFzFGZxu+QeFVbRTPDRnqL9UbU4VeA==",
+      "license": "MIT",
+      "license_file": "licenses/49bf33cf78ef5897.txt",
+      "role": "license",
+      "sha256": "49bf33cf78ef5897e4e161ce1517df7de1ae5042a65b6bcfd44401e0fc606559",
+      "source": "npm:tree-sitter-typescript@0.23.2"
+    },
+    "licenses/c5cfb43042b6b720.txt": {
+      "from": "package/LICENSE",
+      "integrity": "sha512-qtx0VyUyNRHtL3ze7+v0hCKB/sLcAmY7ZAVp/ZK/bCj0yED8ptvNrr7Vd7DwDyKDWN9baqcUx4uaD2r2ql+6IA==",
+      "license": "MIT",
+      "license_file": "licenses/c5cfb43042b6b720.txt",
+      "role": "license",
+      "sha256": "c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78",
+      "source": "npm:web-tree-sitter@0.27.1"
+    },
+    "licenses/d724405ce238a22c.txt": {
+      "from": "package/LICENSE",
+      "integrity": "sha512-eCmJx6zQa35GxaCtQD+wXHOhYqBxEL+bp71W/s3fcDMu06MrtzkVXR437dRrCrbrDbyLuUDJpAgycs7ncngLXw==",
+      "license": "MIT",
+      "license_file": "licenses/d724405ce238a22c.txt",
+      "role": "license",
+      "sha256": "d724405ce238a22c0d35769c5a36b386ad5958192efe8bbb304fb2896254575f",
+      "source": "npm:tree-sitter-python@0.25.0"
+    },
+    "queries/6ef988cce5a428a1.scm": {
+      "from": "package/queries/tags.scm",
+      "integrity": "sha512-1fCbmzAskZkxcZzN41sFZ2br2iqTYP3tKls1b/HKGNPQUVOpsUxpmGxdN/wMqAk3jYZnYBR1dd/y/0avMeU7dw==",
+      "license": "MIT",
+      "license_file": "licenses/2e0110e07abef7c2.txt",
+      "role": "query",
+      "sha256": "6ef988cce5a428a15b5460e3ee96f1478705f965fc6e848a91a18bfa6c6f0212",
+      "source": "npm:tree-sitter-javascript@0.25.0"
+    },
+    "queries/b391288bcc71b513.scm": {
+      "from": "package/queries/tags.scm",
+      "integrity": "sha512-e04JUUKxTT53/x3Uq1zIL45DoYKVfHH4CZqwgZhPg5qYROl5nQjV+85ruFzFGZxu+QeFVbRTPDRnqL9UbU4VeA==",
+      "license": "MIT",
+      "license_file": "licenses/49bf33cf78ef5897.txt",
+      "role": "query",
+      "sha256": "b391288bcc71b513a5df7c9bb232d8bc7418d7e274b125aa0aa4bdd6121a0338",
+      "source": "npm:tree-sitter-typescript@0.23.2"
+    },
+    "queries/d0f3e577878167bf.scm": {
+      "from": "package/queries/tags.scm",
+      "integrity": "sha512-eCmJx6zQa35GxaCtQD+wXHOhYqBxEL+bp71W/s3fcDMu06MrtzkVXR437dRrCrbrDbyLuUDJpAgycs7ncngLXw==",
+      "license": "MIT",
+      "license_file": "licenses/d724405ce238a22c.txt",
+      "role": "query",
+      "sha256": "d0f3e577878167bfabc30e526e497bce58d1699b9bcabf8ab3a50698efb5ca3e",
+      "source": "npm:tree-sitter-python@0.25.0"
+    },
+    "queries/d1a9b1f678fe0278.scm": {
+      "from": "package/queries/tags.scm",
+      "integrity": "sha512-APBc/Dq3xz/e35Xpkhb1blu5UgW+2E3RyGWawZSCNcbGwa7jhSQPS8KsUupuzBla8PCo8+lz9W/JDJjmfRa2tw==",
+      "license": "MIT",
+      "license_file": "licenses/2e0110e07abef7c2.txt",
+      "role": "query",
+      "sha256": "d1a9b1f678fe0278b85054e2dc56a28ef26aa478b8c88fb2b0dd83cdcdb9db35",
+      "source": "npm:tree-sitter-go@0.25.0"
+    },
+    "web-tree-sitter.cjs": {
+      "from": "package/web-tree-sitter.cjs",
+      "integrity": "sha512-qtx0VyUyNRHtL3ze7+v0hCKB/sLcAmY7ZAVp/ZK/bCj0yED8ptvNrr7Vd7DwDyKDWN9baqcUx4uaD2r2ql+6IA==",
+      "license": "MIT",
+      "license_file": "licenses/c5cfb43042b6b720.txt",
+      "role": "runtime",
+      "sha256": "743de33347202f863b6714fc7218c455d93f751943d43500500f6c5c65654dce",
+      "source": "npm:web-tree-sitter@0.27.1"
+    },
+    "web-tree-sitter.wasm": {
+      "from": "package/web-tree-sitter.wasm",
+      "integrity": "sha512-qtx0VyUyNRHtL3ze7+v0hCKB/sLcAmY7ZAVp/ZK/bCj0yED8ptvNrr7Vd7DwDyKDWN9baqcUx4uaD2r2ql+6IA==",
+      "license": "MIT",
+      "license_file": "licenses/c5cfb43042b6b720.txt",
+      "role": "runtime",
+      "sha256": "beca80e44cccbf2299ed4d1e3fa6462a9a6fe818aeebf847547a392227ce4acc",
+      "source": "npm:web-tree-sitter@0.27.1"
+    }
+  },
+  "schema": 1
+}
