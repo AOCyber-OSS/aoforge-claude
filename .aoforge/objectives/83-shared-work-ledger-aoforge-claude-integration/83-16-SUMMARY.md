@@ -145,7 +145,7 @@ Stage B lines:
 | 2 | b04c5150 | feat (GREEN) |
 | 3 | 14431e94 | test (rows 11-12) |
 | 3 | e5e9f171 | feat (pre-bash dispatch, CLAUDE.md, docs) |
-| post-suite | (this commit) | fix (planning-writes audit: classify the jq path `.object.sha`) |
+| post-suite | 8833d4b6 | fix (planning-writes audit: classify the jq path `.object.sha`) |
 
 ## Validation Gate Results
 
@@ -158,7 +158,7 @@ Stage B lines:
 - **13 known base failures** (named in the dispatch):
   - `aoforge-watch.test.cjs`, 7: the foreground start, the stale pid file, and the multi-project start cases.
   - `handoff-e2e.test.cjs`, 6: the pending-to-result pipeline, LK-1 and LK-2.
-- **`roadmap-reconcile.test.cjs` E2E1:** the drift it found is 83-16's ROADMAP line, still `[ ]` while the checkpointed SUMMARY exists. That is expected until `trd finalize` ticks the line. It was re-run after finalize; the result is in Post-TRD Verification.
+- **`roadmap-reconcile.test.cjs` E2E1:** the drift it found is 83-16's ROADMAP line, still `[ ]` while the checkpointed SUMMARY exists. That is expected until `trd finalize` ticks the line. The single-file re-run after finalize is in the executor's report, because this SUMMARY is posted before finalize and is never posted twice.
 - **`planning-writes.audit.test.js` 11 (mine):** the static dotfile scan read the gh jq path `'.object.sha'` in merge-preflight.js as an unclassified dotfile. I classified it in `NOT_UNDER_PLANNING` with a reason (the post-suite fix commit). A re-run of that file gave 65/65, exit 0.
 - **83-03 under load:** every work-ledger test passed. Fixtures row 7 (the fix from 95845b32) passed in 5.2 s. The real-binary e2e reported `# SKIP AOFORGE_LEDGER_BIN not set`.
 
@@ -279,3 +279,13 @@ None. The hook is live once the plugin carrying it is installed. There is no `me
 - **83-08:** require `./lib/merge-command.js` from a hook, following the rules above.
 - **83-14:** replace `STAGE_C_LINE` in `decide` with the verified approvals.
 - **83-10:** can reuse the `merge-preflight-fixtures.js` builders.
+
+## Self-Check: PASSED
+
+- Files: all five created files exist: merge-command.js, merge-command.test.js, merge-preflight-fixtures.js, merge-preflight.js and merge-preflight.test.js.
+- Commits: `git log 1503d864^..HEAD` shows 1503d864, b4bdc711, da935af7, b04c5150, 14431e94, e5e9f171 and 8833d4b6.
+- Tests:
+  - Task verify sets exit 0.
+  - The doc and inventory guards (hook-inventory, context-budget, doc-refs, rename-guard): 53/53.
+  - planning-writes.audit: 65/65.
+  - The full suite exits 1. Its only remaining failures are the 13 known base failures and the E2E1 drift that `trd finalize` clears.

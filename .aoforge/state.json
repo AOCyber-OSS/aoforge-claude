@@ -1,6 +1,6 @@
 {
   "current_objective": "83",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 17,
   "progress_pct": 98,
   "status": "executing",
@@ -2169,6 +2169,31 @@
     {
       "objective": "83",
       "summary": "83-01's fixtures row 7 now uses a 5 s caller timeout against a 120 s delay, with explicit checks that the timeout ended the child, so node's start-up under load cannot race it",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "parseMergeCommand returns {skip, merge}",
+      "rationale": "merge false is not a merge (silent), merge true is a merge whose facts cannot be read (the preflight asks, 83-08 skips); this reconciles TRD row 9 with the decide row for no PR number"
+    },
+    {
+      "objective": "83",
+      "summary": "The raw-stdin pre-check is a substring test for 'merge' and the word pre-check runs on the decoded command, following backslash-newline",
+      "rationale": "the TRD's regex on JSON stdin missed a merge on a command's second line"
+    },
+    {
+      "objective": "83",
+      "summary": "A draft, a PR that is not OPEN and any unrecognized mergeStateStatus ask (not safe); only CLEAN and HAS_HOOKS pass Stage A",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "Stage B reads the repo's window (list --repo, no --mine) so another session's merged item shows; matching it against the PR's subsystems is left to the person and to core",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "CLAUDE.md stays under its 20000-char cap by shortening the dispatched-hook bullets; the per-hook detail cut is already in docs/HOOKS-REFERENCE.md",
       "rationale": null
     }
   ],

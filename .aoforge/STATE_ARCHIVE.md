@@ -31434,6 +31434,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: A refusal's subject is the verb's positional key only (claim LG-212), never a flag (new --type ...)
 - [Objective 83]: ledger is not in legacy-layout-guard EXEMPT_COMMANDS — in a legacy-only project it is refused with the one legacy message (safe default, TRD gotcha)
 - [Objective 83]: 83-01's fixtures row 7 now uses a 5 s caller timeout against a 120 s delay, with explicit checks that the timeout ended the child, so node's start-up under load cannot race it
+- [Objective 83]: parseMergeCommand returns {skip, merge} — merge false is not a merge (silent), merge true is a merge whose facts cannot be read (the preflight asks, 83-08 skips); this reconciles TRD row 9 with the decide row for no PR number
+- [Objective 83]: The raw-stdin pre-check is a substring test for 'merge' and the word pre-check runs on the decoded command, following backslash-newline — the TRD's regex on JSON stdin missed a merge on a command's second line
+- [Objective 83]: A draft, a PR that is not OPEN and any unrecognized mergeStateStatus ask (not safe); only CLEAN and HAS_HOOKS pass Stage A
+- [Objective 83]: Stage B reads the repo's window (list --repo, no --mine) so another session's merged item shows; matching it against the PR's subsystems is left to the person and to core
+- [Objective 83]: CLAUDE.md stays under its 20000-char cap by shortening the dispatched-hook bullets; the per-hook detail cut is already in docs/HOOKS-REFERENCE.md
 
 ## Performance Metrics
 
@@ -31704,3 +31709,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P01 | 44min | 2 tasks | 2 files |
 | Objective 83 P02 | 37min | 2 tasks | 4 files |
 | Objective 83 P03 | 18min | 2 tasks | 9 files |
+| Objective 83 P16 | 37min | 3 tasks | 12 files |
