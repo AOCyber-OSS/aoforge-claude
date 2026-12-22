@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 1/12 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -326,7 +326,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 **TRDs**: 12 plans (7 waves; slice 1 = 83-01..83-04 and 83-11, slice 2 = 83-12; every TRD tests against a fake `aoforge-ledger` until core ships; 12-TRD count waived in OBJECTIVE.md)
 
 TRDs:
-- [ ] 83-01-work-ledger-fixtures-TRD.md — (W1) fake `aoforge-ledger` script + hand-built response/payload builders, sandbox env, real-binary e2e gate
+- [x] 83-01-work-ledger-fixtures-TRD.md — (W1) fake `aoforge-ledger` script + hand-built response/payload builders, sandbox env, real-binary e2e gate
 - [ ] 83-02-client-seam-and-render-TRD.md — (W2) `work-ledger-client.cjs` (discovery, version handshake + cache, identity, exit-code passthrough, snapshot) and `work-ledger-render.cjs`
 - [ ] 83-03-ledger-cli-slice-1-TRD.md — (W3) `aof-tools ledger new|claim|update|release|list|show|board|import` + help/flag-spec; gated real-binary claim race
 - [ ] 83-04-doctor-check-and-cutover-runbook-TRD.md — (W3) doctor check 18-work-ledger, check 17 keeps `~/.aoforge/bin/aoforge-ledger`, docs/work-ledger-migration.md
