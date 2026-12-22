@@ -20,5 +20,5 @@ requirements-completed: [FND-02]
 **in progress**
 
 ## Progress
-- [ ] Task 1: checkModule, the allowlist and the sensitivity controls — next step: write boundary.repo.test.cjs with fixtures and cases 1-11 and a stubbed checkModule (RED), then implement the lexer and checkModule (GREEN)
-- [ ] Task 2: the real scan, table hygiene and coverage
+- [x] Task 1: checkModule, the allowlist and the sensitivity controls — RED 29b99bc9 — (this commit)
+- [ ] Task 2: the real scan, table hygiene and coverage — next step: append cases 12-15 (walk() over bin/lib/review plus present REVIEW_SIBLINGS, coverage list, ALLOWED and FORBIDDEN_NAMES hygiene) to boundary.repo.test.cjs and run it against the real tree

@@ -74,10 +74,294 @@ const FORBIDDEN_NAMES = {
 const REVIEW_SIBLINGS = ['model-gateway.cjs', 'gh-review.cjs'];
 
 // ---------------------------------------------------------------------------------------------------------------
-// The checker. RED stage: stubbed, so the forbidden-class controls below fail for the right reason.
+// The lexer: comments blanked, string/template/regex bodies masked, offsets and newlines kept.
 
-function checkModule() {
-  return [];
+const REGEX_AFTER = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
+const REGEX_AFTER_WORDS = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'instanceof', 'yield', 'await']);
+
+/**
+ * Walk JavaScript source once. Returns `masked` (comments blanked, string, template and regex bodies replaced by `_`),
+ * `stripped` (comments blanked only, so a destructuring pattern keeps its key names), `literals` (opening-quote offset ->
+ * { end, kind, hasExpr, closed, quasis: [{ text, pos }] }) and `lineAt(offset)`. A regex literal is told from a division
+ * by the previous significant token; a `${ }` inside a template is lexed as code, so nested templates work.
+ */
+function lex(src) {
+  const n = src.length;
+  const masked = src.split('');
+  const stripped = src.split('');
+  const literals = new Map();
+  const newlines = [];
+  for (let k = 0; k < n; k++) if (src[k] === '\n') newlines.push(k);
+  const lineAt = (pos) => {
+    let lo = 0;
+    let hi = newlines.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (newlines[mid] < pos) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo + 1;
+  };
+  const blankComment = (a, b) => {
+    for (let k = a; k < b; k++) {
+      if (src[k] !== '\n') {
+        masked[k] = ' ';
+        stripped[k] = ' ';
+      }
+    }
+  };
+  const maskBody = (a, b) => {
+    for (let k = a; k < b; k++) if (src[k] !== '\n') masked[k] = '_';
+  };
+
+  let i = 0;
+  let prevSig = '';
+  let prevWord = '';
+
+  function readString(quote) {
+    const start = i;
+    i++;
+    while (i < n && src[i] !== quote && src[i] !== '\n') {
+      if (src[i] === '\\') i++;
+      i++;
+    }
+    const end = Math.min(i, n);
+    const closed = src[end] === quote;
+    literals.set(start, { end, kind: 'string', hasExpr: false, closed, quasis: [{ text: src.slice(start + 1, end), pos: start + 1 }] });
+    maskBody(start + 1, end);
+    i = closed ? end + 1 : end;
+    prevSig = quote;
+    prevWord = '';
+  }
+
+  function readTemplate() {
+    const start = i;
+    i++;
+    const quasis = [];
+    let hasExpr = false;
+    let quasiStart = i;
+    while (i < n && src[i] !== '`') {
+      if (src[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (src[i] === '$' && src[i + 1] === '{') {
+        hasExpr = true;
+        quasis.push({ text: src.slice(quasiStart, i), pos: quasiStart });
+        maskBody(quasiStart, i);
+        i += 2;
+        readCode(true);
+        i++;
+        quasiStart = i;
+        continue;
+      }
+      i++;
+    }
+    const end = Math.min(i, n);
+    quasis.push({ text: src.slice(quasiStart, end), pos: quasiStart });
+    maskBody(quasiStart, end);
+    literals.set(start, { end, kind: 'template', hasExpr, closed: src[end] === '`', quasis });
+    i = end + 1;
+    prevSig = '`';
+    prevWord = '';
+  }
+
+  function readRegex() {
+    const start = i;
+    i++;
+    let inClass = false;
+    while (i < n && src[i] !== '\n') {
+      const c = src[i];
+      if (c === '\\') {
+        i += 2;
+        continue;
+      }
+      if (c === '[') inClass = true;
+      else if (c === ']') inClass = false;
+      else if (c === '/' && !inClass) break;
+      i++;
+    }
+    if (src[i] === '/') {
+      maskBody(start + 1, i);
+      i++;
+      while (i < n && /[A-Za-z]/.test(src[i])) i++;
+      prevSig = ')';
+    } else {
+      i = start + 1; // not a regex after all: an operator
+      prevSig = '*';
+    }
+    prevWord = '';
+  }
+
+  // Reads code from `i`. With stopAtBrace it returns at the `}` that closes a `${`, leaving i on it.
+  function readCode(stopAtBrace) {
+    let depth = 0;
+    prevSig = '(';
+    prevWord = '';
+    while (i < n) {
+      const c = src[i];
+      const d = src[i + 1];
+      if (c === '/' && d === '/') {
+        const a = i;
+        while (i < n && src[i] !== '\n') i++;
+        blankComment(a, i);
+        continue;
+      }
+      if (c === '/' && d === '*') {
+        const a = i;
+        const e = src.indexOf('*/', i + 2);
+        i = e < 0 ? n : e + 2;
+        blankComment(a, i);
+        continue;
+      }
+      if (c === "'" || c === '"') {
+        readString(c);
+        continue;
+      }
+      if (c === '`') {
+        readTemplate();
+        continue;
+      }
+      if (c === '/') {
+        if (prevSig === '' || REGEX_AFTER.has(prevSig) || REGEX_AFTER_WORDS.has(prevWord)) {
+          readRegex();
+        } else {
+          i++;
+          prevSig = '*';
+          prevWord = '';
+        }
+        continue;
+      }
+      if (/[A-Za-z_$]/.test(c)) {
+        const a = i;
+        while (i < n && /[\w$]/.test(src[i])) i++;
+        prevWord = src.slice(a, i);
+        prevSig = src[i - 1];
+        continue;
+      }
+      if (/[0-9]/.test(c)) {
+        while (i < n && /[\w.]/.test(src[i])) i++;
+        prevSig = '0';
+        prevWord = '';
+        continue;
+      }
+      if (c === '{') depth++;
+      else if (c === '}') {
+        if (stopAtBrace && depth === 0) return;
+        depth--;
+      }
+      if (!/\s/.test(c)) {
+        prevSig = c;
+        prevWord = '';
+      }
+      i++;
+    }
+  }
+
+  readCode(false);
+  return { masked: masked.join(''), stripped: stripped.join(''), literals, lineAt };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The checker.
+
+const HOME_BUILDERS = FORBIDDEN_NAMES['compat.cjs'];
+const CLAUDE_SEGMENT = /(^|[/~\\])\.claude(?![A-Za-z0-9_-])/;
+
+/** The modules a require() call is checked against: classify `spec` as resolved from `rel`'s directory. */
+function checkModule(source, rel) {
+  const { masked, stripped, literals, lineAt } = lex(source);
+  const baseDir = path.dirname(path.join(LIB, rel));
+  const hits = [];
+  const seen = new Set();
+  const add = (rule, detail, pos) => {
+    const line = lineAt(pos);
+    const key = `${rule}|${detail}|${line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    hits.push({ rule, detail, line });
+  };
+  const under = (target, dir) => target === dir || target.startsWith(dir + path.sep);
+
+  // The names a require() call uses: ['a', 'b'] for `const { a, b: c } = require(..)` or `require(..).a`, null when the
+  // module is used whole (or the pattern is one the guard cannot read: a rest element, a computed key).
+  const usedNames = (idx, closeParen) => {
+    const member = /^\s*\.\s*([A-Za-z_$][\w$]*)/.exec(stripped.slice(closeParen + 1, closeParen + 200));
+    if (member) return [member[1]];
+    const pattern = /\{([^{}]*)\}\s*=\s*$/.exec(stripped.slice(Math.max(0, idx - 2000), idx));
+    if (!pattern) return null;
+    const names = [];
+    for (const raw of pattern[1].split(',')) {
+      const item = raw.trim();
+      if (!item) continue;
+      if (item.startsWith('...') || item.startsWith('[')) return null;
+      names.push(item.split(/[:=]/)[0].trim().replace(/^['"]|['"]$/g, ''));
+    }
+    return names.length ? names : null;
+  };
+
+  const checkNames = (file, entry, idx, closeParen) => {
+    if (!entry.names) return;
+    const names = usedNames(idx, closeParen);
+    if (names === null) {
+      add('must-destructure', `${file}: required whole; destructure the pure readers (${entry.names.join(', ')})`, idx);
+      return;
+    }
+    for (const name of names) {
+      if (entry.names.includes(name)) continue;
+      if (HOME_BUILDERS.includes(name)) continue; // reported once, as home-builder, by the scan below
+      const reads = (FORBIDDEN_NAMES[file] || []).includes(name);
+      add('not-a-reader', `${file}: ${name} ${reads ? 'reads the Claude Code home and is not a pure reader' : 'is not a pure reader'}`, idx);
+    }
+  };
+
+  const checkTarget = (spec, idx, closeParen) => {
+    if (spec.startsWith('node:') || builtinModules.includes(spec)) return;
+    if (!spec.startsWith('.') && !path.isAbsolute(spec)) {
+      add('not-allowed', `requires ${spec}: a package; review code takes no dependency outside Node built-ins`, idx);
+      return;
+    }
+    const target = path.resolve(baseDir, spec);
+    if (under(target, HOOKS_DIR)) return add('hook', `requires ${spec}: review code may not reach a hook`, idx);
+    if (under(target, SKILLS_DIR)) return add('skill', `requires ${spec}: review code may not reach a skill`, idx);
+    if (under(target, REVIEW_DIR) || under(target, VENDOR_DIR)) return;
+    if (path.dirname(target) === LIB) {
+      const file = path.extname(target) ? path.basename(target) : `${path.basename(target)}.cjs`;
+      if (REVIEW_SIBLINGS.includes(file)) return;
+      if (ALLOWED[file]) return checkNames(file, ALLOWED[file], idx, closeParen);
+    }
+    add('not-allowed', `requires ${spec}: not under lib/review/ and not in the allowlist`, idx);
+  };
+
+  for (const m of masked.matchAll(/(?<![\w$])require\s*\(/g)) {
+    let q = m.index + m[0].length;
+    while (q < masked.length && /\s/.test(masked[q])) q++;
+    const lit = literals.get(q);
+    let closeParen = -1;
+    if (lit && lit.closed && !lit.hasExpr) {
+      let r = lit.end + 1;
+      while (r < masked.length && /\s/.test(masked[r])) r++;
+      if (masked[r] === ')') closeParen = r;
+    }
+    if (closeParen < 0) add('dynamic', 'require() of a path that is not a plain string literal', m.index);
+    else checkTarget(lit.quasis[0].text, m.index, closeParen);
+  }
+  for (const m of masked.matchAll(/(?<![\w$])import\s*\(/g)) add('dynamic', 'import() loads a module by a path the guard cannot resolve', m.index);
+  for (const m of masked.matchAll(/(?<![\w$])createRequire\s*\(/g)) add('dynamic', 'createRequire() builds a require the guard cannot follow', m.index);
+
+  for (const name of HOME_BUILDERS) {
+    const detail = `${name} builds a Claude Code home path or names its agent identity; review code runs without Claude Code`;
+    for (const m of masked.matchAll(new RegExp(`\\.\\s*${name}\\b`, 'g'))) add('home-builder', detail, m.index);
+    for (const m of masked.matchAll(new RegExp(`\\{[^{}]*\\b${name}\\b[^{}]*\\}\\s*=(?!=)`, 'g'))) add('home-builder', detail, m.index + m[0].indexOf(name));
+  }
+
+  for (const lit of literals.values()) {
+    for (const quasi of lit.quasis) {
+      if (CLAUDE_SEGMENT.test(quasi.text)) add('claude-path', `${JSON.stringify(quasi.text)} names the Claude Code home directory`, quasi.pos);
+    }
+  }
+
+  return hits.sort((a, b) => a.line - b.line);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
