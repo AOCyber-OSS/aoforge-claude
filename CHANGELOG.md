@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- **`social-media-generator` and `aosentry-mcp` moved to the `AOCyberAI/aiskills` repository.** Neither needs AOForge.
+  `aosentry-mcp` is `aocore-mcp` there. Installed copies stop updating from this marketplace: uninstall
+  `social-media-generator@aocyber` and `aosentry-mcp@aocyber`, then install both from aiskills.
+
 ### Changed
 
 - **`decision setup` and doctor check 34 say what a 24 GB NVIDIA card does with clef** (quick 51). Measured once on an
