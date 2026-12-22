@@ -31,5 +31,5 @@ completed: 2026-12-22
 **In progress.**
 
 ## Progress
-- [x] Task 1: FLOOR, the CLAUDE.md bullet and the trim — (this commit)
-- [ ] Task 2: reference doc, CHANGELOG and the full suite — next step: add the Review bullet to docs/AOF-TOOLS-REFERENCE.md after the Stack packs bullet (line 30)
+- [x] Task 1: FLOOR, the CLAUDE.md bullet and the trim — 38e39a6a
+- [x] Task 2: reference doc, CHANGELOG and the full suite — (this commit)
