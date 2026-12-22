@@ -29,5 +29,5 @@ completed: 2026-12-22
 # Objective 83 TRD 06: read views Summary
 
 ## Progress
-- [x] Task 1: tui Ledger panel (rows 1, 2, 4-8 for tui) — (this commit)
-- [ ] Task 2: awareness Work ledger section (rows 3-6, 9)
+- [x] Task 1: tui Ledger panel (rows 1, 2, 4-8 for tui) — 2dd31eea
+- [x] Task 2: awareness Work ledger section (rows 3-6, 9) — (this commit)
