@@ -447,6 +447,23 @@ describe('merge-preflight: one overall deadline, never a silent allow (83-16 fol
     t.now = 6000;
     assert.deepEqual(boundFor(tight, {}, 1), { bound: 0, clamped: true }, 'nothing starts after the deadline');
   });
+
+  it('15. a work ledger slower than what is left cuts the Stage B window short, calls nothing after it, and still asks', () => {
+    const box = sandbox({ scenario: { footprint: lf.slow(okFootprint(['billing']), 60000), list: lf.okList([]) } });
+    const started = Date.now();
+    const r = runHook(payload(MERGE, box.dir), deadlineEnv(box, 6000), box.dir);
+    const took = Date.now() - started;
+    assert.equal(r.status, 0, r.stderr);
+    const d = decisionOf(r);
+    assert.equal(d.decision, 'ask');
+    assert.equal(d.lines[0], `merge preflight: ${R}#1429 Stage A passed (base current at ${mf.BASE_SHA.slice(0, 12)}, CLEAN).`);
+    assert.ok(d.lines.includes('work ledger window cut short: preflight could not finish in time (6 s deadline, at footprint)'), d.reason);
+    assert.ok(!d.reason.includes('not yet in prod'), 'a cut-short window is never shown as an empty one');
+    assert.deepEqual(ledgerVerbs(box), ['version', 'footprint'], 'no ledger call starts after the deadline cut one short');
+    assert.ok(d.lines.includes(STAGE_B_QUESTION), d.reason);
+    assert.equal(d.lines.at(-1), ACK_LINE);
+    assert.ok(took < 20000, `the deadline, not the 30 s per-call bound or the 60 s delay, ended it (${took} ms)`);
+  });
 });
 
 describe('merge-preflight: decide (pure)', () => {
