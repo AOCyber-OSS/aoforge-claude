@@ -91,7 +91,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `upgrade-project.js` — SessionStart; backup prune (24h), background transcript export (24h), in-place project upgrade with a background commit, one notice for a legacy-only project. Fast path when the stamp matches. Escapes `AOFORGE_SKIP_UPGRADE|PRUNE|TRANSCRIPT_EXPORT=1`.
 - `awareness-cache-populate.js` — SessionStart; warms the cross-repo awareness cache under `~/.claude/aoforge/state/awareness/`.
 - `classify-session.js` — SessionStart; routing directive for an AOForge project.
-- `coexistence-guard.js` — SessionStart; one notice listing every rename leftover 3.1 no longer reads (old plugin enabled, old env variables, an unmigrated runtime home, files in `~/.aoforge/`); reports only. Escape `AOFORGE_SKIP_COEXISTENCE=1`.
+- `coexistence-guard.js` — SessionStart; one notice listing every rename leftover 3.1 no longer reads; reports only. Escape `AOFORGE_SKIP_COEXISTENCE=1`.
 - `route-intent.js` — UserPromptSubmit; routing reminder when a prompt matches a skill.
 - `route-results.js` — UserPromptSubmit; queued notices, and the catch-all for handoff results no other hook took (each delivered once).
 - `inject-handoff-results.js` — PostToolUse + Stop; delivers handoff results to the session and agent that queued them, holding the stop while one is running (objective 73).
@@ -105,14 +105,15 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - Retry and resume markers live under `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI if a hook writes a runtime dotfile into `.aoforge/` beyond `.skill-active`, `.edit-override`, `.aoforge-notices.json`.
 
 **Enforcement (active gates):**
-- `pre-bash.js` — PreToolUse(Bash); the one registration for the event. Runs the five Bash hooks below in one process and merges their decisions (deny over ask, every reason kept). Each carries `DISPATCHED-BY: pre-bash.js`; `hooks/pre-bash-equivalence.test.js` proves the merge equals five separate processes over a corpus (TRD 79-03).
-- `gate-commits.js` — PreToolUse(Bash) via pre-bash; blocks raw commits (invocation-aware; merge/rebase completion and the inline `AOFORGE_ALLOW_RAW_COMMIT=1` prefix pass).
+- `pre-bash.js` — PreToolUse(Bash), its one registration: runs the six Bash hooks below in one process, deny over ask. Each carries `DISPATCHED-BY: pre-bash.js`; `hooks/pre-bash-equivalence.test.js` proves it equals six processes (TRD 79-03).
+- `gate-commits.js` — Bash via pre-bash; blocks raw commits (invocation-aware; merge/rebase completion and the inline `AOFORGE_ALLOW_RAW_COMMIT=1` prefix pass).
 - `gate-edits.js` — PreToolUse(Edit/Write/MultiEdit); strict deny in ambient mode unless a live `.aoforge/.skill-active` marker (local or main checkout), an `aoforge:` agent, an override phrase or `AOFORGE_SKIP_EDIT_GATE=1`. Severity `gates.editGate`: strict | warn | off. Store mode denies cache paths for everyone.
-- `gate-bash-writes.js` — PreToolUse(Bash) via pre-bash; the same gate for Bash writes to tracked source files; default `warn` (`gates.bashEditGate`).
+- `gate-bash-writes.js` — Bash via pre-bash; the same gate for Bash writes to tracked source files; default `warn` (`gates.bashEditGate`).
 - `gate-skill-requires.js` — UserPromptExpansion + PreToolUse(Skill); refuses a skill whose `requires:` tool is missing. Escape `AOFORGE_SKIP_SKILL_REQUIRES=1`.
-- `gate-interactive.js` — PreToolUse(Bash) via pre-bash; invocation-aware, queues a TTY-requiring command to `aoforge-watch` (matcher `lib/interactive-commands.cjs`, shared with the daemon).
+- `gate-interactive.js` — Bash via pre-bash; invocation-aware, queues a TTY-requiring command to `aoforge-watch`.
 - `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash, the rest registered directly); warns at 3 identical calls, asks at 5. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
-- `changelog-on-tag.js` — PreToolUse(Bash) via pre-bash; blocks `git tag -a vX.Y.Z` without a `## [X.Y.Z]` entry. Escape `AOFORGE_SKIP_CHANGELOG_GATE=1`.
+- `changelog-on-tag.js` — Bash via pre-bash; blocks `git tag -a vX.Y.Z` without a `## [X.Y.Z]` entry. Escape `AOFORGE_SKIP_CHANGELOG_GATE=1`.
+- `merge-preflight.js` — Bash via pre-bash; before `gh pr merge`, runbook Stage A denies (stale base, BEHIND/DIRTY/BLOCKED), Stage B shows the ledger, then asks; replaces `merge-preflight.sh`. Escapes `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
 - `gate-executor-stop.js` — SubagentStop; blocks an executor's natural stop once without a SUMMARY or token stamp. Escape `AOFORGE_SKIP_EXECUTOR_STOP_GATE=1`.
 - `auto-continue.js` — Stop; blocks once when a skill is live and the last sentence announced the model's own next step. Escape `AOFORGE_SKIP_AUTOCONTINUE=1`.
 

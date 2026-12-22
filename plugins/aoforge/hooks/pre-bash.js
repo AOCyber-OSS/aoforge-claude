@@ -5,8 +5,8 @@
  * pre-bash.js — the PreToolUse(Bash) hooks in one process.
  *
  * Claude Code spawns one `node` per command hook and runs the hooks of an event in parallel, so every
- * Bash tool call used to start five processes (gate-commits, changelog-on-tag, gate-interactive,
- * gate-bash-writes, guard-no-progress), each ~50 ms of node startup on Linux and two to four times
+ * Bash tool call used to start six processes (gate-commits, changelog-on-tag, gate-interactive,
+ * gate-bash-writes, guard-no-progress, merge-preflight), each ~50 ms of node startup on Linux and two to four times
  * that on macOS and Windows. The hooks themselves run in a few milliseconds. This dispatcher is the
  * one registration for the event: it reads stdin once and runs each hook's `main()` in this process
  * with the same stdin, then merges their outputs the way Claude Code merges parallel hooks:
@@ -34,6 +34,7 @@ const DISPATCHED_HOOKS = [
   'gate-interactive.js',
   'gate-bash-writes.js',
   'guard-no-progress.js',
+  'merge-preflight.js',
 ];
 
 const DECISION_RANK = { deny: 3, ask: 2, allow: 1 };

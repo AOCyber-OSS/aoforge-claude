@@ -5,30 +5,258 @@ subsystem: hooks
 tags: [node, hooks, merge-runbook, work-ledger]
 requires:
   - objective: 83-shared-work-ledger-aoforge-claude-integration
-    provides: "83-01 fake aoforge-ledger; 83-02 work-ledger-client isConfigured/run and work-ledger-render renderItemLine"
-provides: []
+    provides: "83-01 fake aoforge-ledger; 83-02 work-ledger-client isConfigured/run and work-ledger-render renderItemLine/renderUnavailable"
+provides:
+  - "hooks/lib/merge-command.js: parseMergeCommand, originRepo, MERGE_PRECHECK (the one gh pr merge parser, shared with 83-08)"
+  - "hooks/merge-preflight.js: runbook Stage A deny/ask and the Stage B window before gh pr merge, dispatched by pre-bash"
+  - "hooks/__fixtures__/merge-preflight-fixtures.js: prFacts, ghTable, checkout"
 affects: [83-08, 83-10, 83-14]
 tech-stack:
   added: []
-  patterns: []
+  patterns:
+    - "a PreToolUse gate that denies, asks or says nothing, never allows"
+    - "gh fakes through gh-shim tables keyed by the exact argv"
 key-files:
-  created: []
-  modified: []
-key-decisions: []
+  created:
+    - plugins/aoforge/hooks/lib/merge-command.js
+    - plugins/aoforge/hooks/lib/merge-command.test.js
+    - plugins/aoforge/hooks/__fixtures__/merge-preflight-fixtures.js
+    - plugins/aoforge/hooks/merge-preflight.js
+    - plugins/aoforge/hooks/merge-preflight.test.js
+  modified:
+    - plugins/aoforge/hooks/pre-bash.js
+    - plugins/aoforge/hooks/__fixtures__/bash-corpus.js
+    - CLAUDE.md
+    - docs/HOOKS-REFERENCE.md
+    - docs/USER-GUIDE.md
+    - scripts/gen-docs-data.cjs
+key-decisions:
+  - "parseMergeCommand returns {skip, merge}: merge false is not a merge (silent), merge true is a merge whose facts cannot be read (the preflight asks, 83-08 skips); this reconciles TRD row 9 with the decide row for no PR number"
+  - "The raw-stdin pre-check is a substring test for 'merge' and the word pre-check runs on the decoded command, following backslash-newline: the TRD's regex on JSON stdin missed a merge on a command's second line"
+  - "A draft, a PR that is not OPEN and any unrecognized mergeStateStatus ask (not safe); only CLEAN and HAS_HOOKS pass Stage A"
+  - "Stage B reads the repo's window (list --repo, no --mine) so another session's merged item shows; matching it against the PR's subsystems is left to the person and to core"
+  - "CLAUDE.md stays under its 20000-char cap by shortening the dispatched-hook bullets; the per-hook detail cut is already in docs/HOOKS-REFERENCE.md"
 requirements-completed: []
 verification:
   gates_defined: 1
-  gates_passed: 0
+  gates_passed: 1
   auto_fix_cycles: 0
   tdd_evidence: true
   test_pairing: true
-duration: 0min
+duration: 30min
 completed: 2026-12-22
 ---
 
 # Objective 83 TRD 16: merge preflight hook Summary
 
+**A PreToolUse(Bash) merge preflight, dispatched by pre-bash, that walks the merge runbook before `gh pr merge`: Stage A denies a stale base or BEHIND/DIRTY/BLOCKED with the one remedy, everything else asks with the Stage B window from the work ledger, and it never allows or writes.**
+
+## Performance
+
+- Duration: about 30 min (2026-12-22T22:56:31Z to the final commit)
+- Tasks: 3 of 3
+- Files: 5 created, 6 modified
+
 ## Progress
 - [x] Task 1: Fixtures and the shared merge-command parser (rows F1, P1-P2) — 1503d864, b4bdc711
-- [x] Task 2: merge-preflight.js: Stage A and Stage B (rows 1-10) — (this commit)
-- [ ] Task 3: Dispatch through pre-bash, corpus cases, CLAUDE.md (rows 11-13) — next step: add merge-preflight.js last in DISPATCHED_HOOKS in plugins/aoforge/hooks/pre-bash.js, then the deny/ask/ACK corpus cases in hooks/__fixtures__/bash-corpus.js with the gh shim on the case PATH
+- [x] Task 2: merge-preflight.js: Stage A and Stage B (rows 1-10) — da935af7, b04c5150
+- [x] Task 3: Dispatch through pre-bash, corpus cases, CLAUDE.md (rows 11-13) — 14431e94, (this commit)
+
+## Accomplishments
+
+- `hooks/lib/merge-command.js`, the one `gh pr merge` parser. 83-08's merge trigger uses it; the API is below.
+- `hooks/merge-preflight.js` replaces the missing user-level `merge-preflight.sh`.
+  - **Stage A:** two read-only gh calls, each bounded at 8 s: `pr view --json ...` and `api repos/<R>/git/ref/heads/<base> --jq .object.sha`. It decides from the table below.
+  - **Stage B:** every ask carries core `footprint <url> --dir <dir>` (the PR's subsystems) and core `list --repo <R>`, filtered to merged, staging and verified, at most 8 lines. Then come the ownership-transfer and last-writer question and the Stage C line.
+  - **Escapes:** `MERGE_PREFLIGHT_ACK` anywhere in the command, and `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
+  - **Cost:** a command without `merge` returns before any `JSON.parse` or `require`.
+- pre-bash now runs six hooks, with `merge-preflight.js` last. There are three new corpus cases, and the equivalence test passes for every old and new case.
+- Docs:
+  - CLAUDE.md has the Enforcement bullet, and its pre-bash bullet says six hooks.
+  - docs/HOOKS-REFERENCE.md, docs/USER-GUIDE.md and scripts/gen-docs-data.cjs each describe the new hook.
+
+### For 83-08: the shared parser
+
+```
+const { parseMergeCommand, originRepo, MERGE_PRECHECK } = require(path.join(__dirname, 'lib', 'merge-command.js'));
+parseMergeCommand(command, { cwd, env })
+  -> { repo, pr, url, dir, auto, admin, after }        a merge it could read
+  -> { skip: '<why>', merge: false }                     not a merge (mention, heredoc body, gh pr view, --disable-auto)
+  -> { skip: '<why>', merge: true, ...whatever was read } a merge it cannot read (no number, branch name, $VAR repo,
+                                                         cd through a variable, no GitHub origin, unparseable)
+after: '&&' | '||' | ';' | '|' | '&' | 'end'   (a trailing ';' or newline with nothing after it is 'end')
+```
+
+- **Paths.** The parser lives in the plugin's `hooks/lib/`. It reaches shell-words at `../../aoforge/bin/lib/shell-words.cjs` inside the plugin tree, so a hook can require it. The runtime mirror at `~/.claude/aoforge/` does not contain `hooks/`, so a module under aof-tools cannot.
+- **What 83-08 does with the result**, per the TRD:
+  - Skip every `{skip}`, whether `merge` is true or false.
+  - Skip `auto: true`.
+  - Skip any `after` other than `&&` and `end`.
+- **Pre-check.** Run `MERGE_PRECHECK` on the decoded command (`tool_input.command`), never on the raw JSON payload. In JSON a newline is the two characters `\n`, so `\b` word tests miss a merge on the second line (see Deviations).
+- `originRepo(dir)` runs `git -C <dir> remote get-url origin` with a 2 s bound and never throws. It accepts the ssh, https and `ssh://` GitHub forms and returns null for anything else.
+
+### For 83-14: decide and the reason lines
+
+`decide(facts, ledger)` and `stageA(facts)` are pure exports. `STAGE_B_QUESTION`, `STAGE_C_LINE` and `ACK_LINE` are exported too. On an ask, the reason is these lines joined by `\n`, never by a blank line:
+1. The Stage A line.
+2. The Stage B ledger lines.
+3. `STAGE_B_QUESTION`.
+4. `STAGE_C_LINE`.
+5. `ACK_LINE`, always last.
+
+A deny is the Stage A line and then `ACK_LINE`. 83-14's verified approvals belong where `STAGE_C_LINE` is now.
+
+Rows are checked in this order:
+
+| Facts | Decision | Stage A line |
+|---|---|---|
+| cannot read (no gh, gh exit ≠ 0, timeout, unreadable JSON or tip, no number, no origin) | ask | `merge preflight could not check Stage A: <why>. Check it by hand before merging.` |
+| state not OPEN | ask | `merge preflight: <R>#<n> is <STATE>, not OPEN: check it by hand before merging.` |
+| baseRefOid ≠ tip | deny | `merge preflight (runbook Stage A) refused <R>#<n>: the PR's base <12> is not <base>'s tip <12>, so CI ran against an old base. Merge <base> into the branch, re-run the gates locally on the merged tree, push, let CI re-run, then merge. Nothing was merged.` |
+| BEHIND / DIRTY / BLOCKED | deny | `merge preflight (runbook Stage A) refused <R>#<n>: mergeStateStatus is <S>. <same remedy> Nothing was merged.` |
+| the same with `--auto` | ask | `merge preflight: <R>#<n> mergeStateStatus is <S> and --auto is set: auto-merge fires on required checks only, so it would merge without the runbook. <remedy>` |
+| isDraft or DRAFT | ask | `merge preflight: <R>#<n> is a draft (<S>): not safe.` |
+| any status other than CLEAN / HAS_HOOKS (UNSTABLE, UNKNOWN, ...) | ask | `merge preflight: <R>#<n> checks pending or failing (<S>): not safe.` |
+| CLEAN / HAS_HOOKS | ask | `merge preflight: <R>#<n> Stage A passed (base current at <12>, <S>).` |
+
+Stage B lines:
+- `this PR touches: <a, b>`. When `value_map` is false, it adds ` (no footprint map: core's default map)` or ` (no value map in <map>: data overlaps are not checked)`.
+- `footprint unknown: <core error>`.
+- `on main, not yet in prod (work ledger):` followed by indented `renderItemLine` lines and `  … +N more`. When there are none, it is the same line with `none` on the end.
+- `work ledger unavailable: <offline|reason>`.
+- `no work ledger on this machine: no Stage B window`.
+
+## Task Evidence
+
+| Task | Verify Command | Exit Code | Status |
+|---|---|---|---|
+| 1: parser and fixtures | `heavy --light env TMPDIR=… HOME=… node --test plugins/aoforge/hooks/lib/merge-command.test.js` | 0 | PASS (3/3) |
+| 2: merge-preflight.js | `heavy --light env TMPDIR=… HOME=… node --test plugins/aoforge/hooks/merge-preflight.test.js plugins/aoforge/hooks/lib/merge-command.test.js` | 0 | PASS (13/13) |
+| 3: dispatch, corpus, docs | `heavy env TMPDIR=… HOME=… node --test merge-preflight.test.js merge-command.test.js pre-bash-equivalence.test.js pre-bash.test.js hook-inventory.test.cjs context-budget.repo.test.cjs` | 0 | PASS |
+
+## Task Commits
+
+| Task | Commit | Type |
+|---|---|---|
+| 1 | 1503d864 | test (RED: F1, P1, P2) |
+| 1 | b4bdc711 | feat (GREEN) |
+| 2 | da935af7 | test (RED: rows 1-10) |
+| 2 | b04c5150 | feat (GREEN) |
+| 3 | 14431e94 | test (rows 11-12) |
+| 3 | (this commit) | feat (pre-bash dispatch, CLAUDE.md, docs) |
+
+## Validation Gate Results
+
+| Gate | Command | Exit Code | Status |
+|---|---|---|---|
+| test (full suite, once, end of wave 3) | `heavy env TMPDIR=$SP/83-16/tmp HOME=$SP/83-16/home npm --prefix <worktree> test` | FULL_SUITE_EXIT | FULL_SUITE_STATUS |
+
+FULL_SUITE_DETAIL
+
+## TDD Evidence
+
+| Row | Phase | Evidence | Expected |
+|---|---|---|---|
+| F1 | RED | `Cannot find module '../__fixtures__/merge-preflight-fixtures.js'`, exit 1 | FAIL (correct) |
+| F1 | GREEN | 1/1, exit 0 | PASS |
+| P1 | RED | `Cannot find module './merge-command.js'`, exit 1 | FAIL (correct) |
+| P1 | GREEN | 2/2, exit 0 | PASS |
+| P2 | GREEN, then a check | passed with P1's code; dropping the `--disable-auto` skip turned it red (`gh pr merge 12 --disable-auto`: undefined !== false), then restored | the row bites |
+| 1 | RED | `Cannot find module …/merge-preflight.js`, exit 1 | FAIL (correct) |
+| 2 | RED | `Cannot read properties of null (reading 'decision')`: the hook was silent on a stale base | FAIL (correct) |
+| 3, 4 | RED | silent on BEHIND; `Stage A passed (… UNSTABLE)` where `not safe` was expected | FAIL (correct) |
+| 5 | RED | `never silent`: no output when gh is missing | FAIL (correct) |
+| 6 | check | removing the list-unavailable branch turned row 6 red, then restored | the row bites |
+| 8, 9 | RED | a deny where ACK expected silence; an ask on a PostToolUse payload | FAIL (correct) |
+| 10 | GREEN, then checks | built by rows 2-5; removing the not-OPEN check turned it red (MERGED read as passed), and so did letting UNKNOWN pass; both restored | the row bites |
+| 2 (continuation) | RED | `a merge split by backslash-newline is still checked`: undefined !== 'deny' | FAIL (correct) |
+| 11 | RED | `'guard-no-progress.js' !== 'merge-preflight.js'` | FAIL (correct) |
+| 12 | RED | with merge-preflight taken out of DISPATCHED_HOOKS: merge-stale-base `decision null, the corpus expects deny`; merge-clean `expects ask` | FAIL (correct) |
+| 13 | RED | hook-inventory `missing: merge-preflight.js`; then context-budget `CLAUDE.md is 20329 chars (cap 20000)` | FAIL (correct) |
+| all | GREEN | the Task 3 verify set and the full suite | PASS |
+
+Wrong-session isolation (playbook habit 6): in row 1 this session is a5, and LG-212 belongs to b7. The window is the repository's (`list --repo`, no `--mine`), so b7's merged item is shown to a5. The fake's log shows the read ran as a5.
+
+## Post-TRD Verification
+
+- Auto-fix cycles used: 0
+- Must-haves verified: rows F1, P1, P2 and 1-13 all pass.
+- TRD greps: `rg -n -e "permissionDecision: 'allow'" -e "'allow'" -e "'claim'" -e "'update'" -e "'wait'" -e "pr', 'merge'" plugins/aoforge/hooks/merge-preflight.js` printed nothing.
+- No real `gh`, `aoforge-ledger` or `ledger` ran:
+  - Hook tests use the gh shim first on PATH and 83-01's fake. Row 5's no-gh case uses PATH `/usr/bin:/bin` and asserts there is no gh in either directory.
+  - Corpus cases put the shim in the case's scratch home and set `AOFORGE_WORK_LEDGER=off`.
+- Gate failures: see the Validation Gate Results table above.
+
+## Files Created/Modified
+
+- `plugins/aoforge/hooks/lib/merge-command.js` (new): the parser.
+- `plugins/aoforge/hooks/lib/merge-command.test.js` (new): F1, P1, P2.
+- `plugins/aoforge/hooks/__fixtures__/merge-preflight-fixtures.js` (new): `prFacts`, `ghTable`, `checkout`, and the shas `BASE_SHA`, `HEAD_SHA`, `OTHER_TIP`.
+- `plugins/aoforge/hooks/merge-preflight.js` (new): the hook.
+- `plugins/aoforge/hooks/merge-preflight.test.js` (new): rows 1-11, plus 10 as pure units.
+- `plugins/aoforge/hooks/pre-bash.js`: `merge-preflight.js` added last; the header says six.
+- `plugins/aoforge/hooks/__fixtures__/bash-corpus.js`: the merges category with three cases, `ghShim(table)` setup and `MERGE_ENV`.
+- `CLAUDE.md`: the pre-bash bullet says six hooks, plus the merge-preflight Enforcement bullet. Size went from 19991 to 19946 characters (cap 20000).
+- `docs/HOOKS-REFERENCE.md`, `docs/USER-GUIDE.md`, `scripts/gen-docs-data.cjs`: an entry for the new hook, and the pre-bash lists now name it.
+
+## Decisions Made
+
+See key-decisions in the frontmatter.
+
+## Deviations from Plan
+
+### Auto-fixed Issues
+
+**1. [Rule 1 - Bug] The pre-check missed a merge on a command's second line or split by backslash-newline**
+- **Found during:** Task 2, while probing the parser.
+- **Issue:** The TRD's pre-check `/\bgh\b[^\n]*\bpr\b[^\n]*\bmerge\b/` stops at a newline, so `gh pr \` followed by `merge 12` passed silently. Run on the raw JSON stdin, it also missed any merge that starts a line: there `\ngh` reads as `ngh`, which has no word boundary. Either way the gate said nothing at all.
+- **Fix:**
+  - `MERGE_PRECHECK` and the hook's copy are now `/\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/`. Row 10 asserts the two copies are equal.
+  - The raw-stdin check is `stdin.includes('merge')`. The word check runs on the decoded command.
+  - Row 2 has both cases.
+- **Commit:** da935af7 (test), b04c5150 (fix).
+
+**2. [Rule 3 - Blocking] CLAUDE.md over its 20000-character cap**
+- **Found during:** Task 3, row 13.
+- **Issue:** CLAUDE.md was at 19991 characters before this change. The TRD's bullet took it to 20329.
+- **Fix:**
+  - Compacted the new bullet. It keeps "replaces `merge-preflight.sh`" and both escapes.
+  - "PreToolUse(Bash) via pre-bash" became "Bash via pre-bash" on the five dispatched-hook bullets. The pre-bash bullet already names the event.
+  - The pre-bash bullet drops "every reason kept". That claim was inaccurate: pre-bash's merge drops the ask reasons when a deny wins.
+  - Removed two parentheticals whose detail is already in docs/HOOKS-REFERENCE.md: coexistence-guard's list of leftovers and gate-interactive's matcher path.
+- **Result:** 19946 characters.
+
+**3. [Rule 2 - Missing] Docs beyond the TRD's file list**
+- Without the new entries:
+  - docs/HOOKS-REFERENCE.md (which CLAUDE.md names for per-hook detail) and the docs/USER-GUIDE.md hook table would not mention the hook.
+  - The docs-site data in scripts/gen-docs-data.cjs would list it under "Other" with an empty description.
+- **Fix:** added an entry to each, and the pre-bash rows now name six hooks.
+
+### Differences from the TRD text
+
+- **P2 and the decide rows.** The TRD's P2 has `{skip: reason}` for both a mention and "no PR number / no origin". Row 9 says a non-merge is silent, but decide says "no PR number → ask". The result now carries `merge: true|false`:
+  - The preflight asks when it is true and stays silent when it is false.
+  - 83-08 skips both.
+- **Additions to the decide table:**
+  - A draft (`isDraft` or `DRAFT`) asks "not safe".
+  - Any mergeStateStatus other than CLEAN or HAS_HOOKS asks.
+  - `gh pr merge --disable-auto` is not a merge.
+  - The not-OPEN row is checked before the base row, so a closed PR asks rather than being denied.
+- **The footprint note.** Core returns `value_map: false` both for the default map and for a declared map with only paths (read in core's `cmd_footprint.go`). The TRD's "(no footprint map: core's default map)" is used only when `footprint.map` is `default`. A declared map with no values gets "(no value map in <map>: data overlaps are not checked)".
+- **Stage B failure.** A Stage B failure is caught and shown as one line (`work ledger unavailable: <message>`), so Stage A's ask always reaches the person.
+- **The equivalence test was not edited.** "Five" appears there only in comments and in a describe title, and is never asserted. The TRD says to change it only where asserted.
+- **The draft's hashes.** `summary checkpoint --tick 2 --hash da935af7` wrote Task 1 as da935af7. I corrected the draft by hand to 1503d864 and b4bdc711.
+
+## Issues Encountered
+
+- The first Task 3 guard run was queued behind the machine-wide heavy slot. It should have gone through `heavy --light`, since those suites are light.
+
+## User Setup Required
+
+None. The hook is live once the plugin carrying it is installed. There is no `merge-preflight.sh` to remove: the runbook's hook was already missing. The user-level CLAUDE.md runbook still names `merge-preflight.sh`; changing that is Mark's call, and this TRD did not touch it.
+
+## Next Objective Readiness
+
+- **83-08:** require `./lib/merge-command.js` from a hook, following the rules above.
+- **83-14:** replace `STAGE_C_LINE` in `decide` with the verified approvals.
+- **83-10:** can reuse the `merge-preflight-fixtures.js` builders.
