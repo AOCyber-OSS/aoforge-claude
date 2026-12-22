@@ -29,5 +29,5 @@ completed: 2026-12-22
 **In progress**
 
 ## Progress
-- [x] Task 1: lib/review/config.cjs and the template section — (this commit)
-- [ ] Task 2: validate health Check 24 (W070 review-config) — next step: write validate-review-config.test.cjs cases 14-15 (RED), then add Check 24 after Check 23 in validate.cjs
+- [x] Task 1: lib/review/config.cjs and the template section — ccc45a88
+- [x] Task 2: validate health Check 24 (W070 review-config) — (this commit)
