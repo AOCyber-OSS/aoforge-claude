@@ -31424,6 +31424,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: Fixtures follow the real core CLI (contract 1.1, installed 0.1.0+aab8199da30c), not the 2026-12-10 guesses — flat {ok, ...} JSON, exit 2 usage, refusals with session and core's stderr line
 - [Objective 83]: The sandbox env drops every AOFORGE_LEDGER_* and identity variable, GH_TOKEN, GITHUB_TOKEN and CLAUDE_CODE_SESSION_ID, and keeps any other aoforge-ledger off PATH, because the real binary is on PATH (~/.local/bin) on a dev machine
 - [Objective 83]: WLC-01 is not marked complete — this TRD only builds its fixtures; 83-02 builds the seam (WLC-01 is also not yet in REQUIREMENTS.md)
+- [Objective 83]: The client holds no token code at all (R9) — the child env is the caller's env plus AOFORGE_HARNESS, AOFORGE_SESSION_ID and AOFORGE_SESSION_NAME; the one removal is a caller's AOFORGE_SESSION_ID that is not a UUID when no valid id resolves, so a literal ${CLAUDE_SESSION_ID} never reaches core as a session id
+- [Objective 83]: signInHint takes (bin, source) — a pure function cannot tell a PATH binary from a full path, so run results carry source ('env'|'install'|'path') beside bin
+- [Objective 83]: human-token-in-session renders the client's own line naming the token kind and the person's own sign-in, not core 1.1's message, which names the App's installation token
+- [Objective 83]: toClientCommand rewrites core's instructions (messages, errors, warnings, repair and change lines), never ids, titles or names
+- [Objective 83]: WLC-01 is not marked complete by this TRD — Revision 2 maps it to 83-02, 83-03 and 83-15, and it is not in REQUIREMENTS.md
 
 ## Performance Metrics
 
@@ -31692,3 +31697,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
 | Objective 83 P01 | 44min | 2 tasks | 2 files |
+| Objective 83 P02 | 37min | 2 tasks | 4 files |

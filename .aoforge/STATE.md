@@ -70,9 +70,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 82 — 3.1.0 follow-ups (completed 2026-10-18, 11/11 TRDs)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
-**Status:** Executing objective 83 — 1/12 TRDs complete
+**Status:** Executing objective 83 — 2/17 TRDs complete
 Last activity: 2026-12-21 - Completed quick task 51: NVIDIA 24 GB advice and docs from the measured RTX 3090 run
-**Progress:** [██████████] 99%
+**Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
 
@@ -169,6 +169,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-22T19:09:51.529Z
+Last session: 2026-12-22T22:29:53.656Z
 Resume file: `None`
-Stopped at: Completed 83-01-work-ledger-fixtures-TRD.md
+Stopped at: Completed 83-02-client-seam-and-render-TRD.md

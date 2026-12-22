@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 1/12 | In Progress | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 2/17 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -327,7 +327,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 
 TRDs:
 - [x] 83-01-work-ledger-fixtures-TRD.md — (W1) fake `aoforge-ledger` script + hand-built response/payload builders, sandbox env, real-binary e2e gate
-- [ ] 83-02-client-seam-and-render-TRD.md — (W2) `work-ledger-client.cjs` (two binaries: env variable, install dir, PATH; handshake; identity env, no token; exit codes 0-4; passthrough; snapshot) and `work-ledger-render.cjs`
+- [x] 83-02-client-seam-and-render-TRD.md — (W2) `work-ledger-client.cjs` (two binaries: env variable, install dir, PATH; handshake; identity env, no token; exit codes 0-4; passthrough; snapshot) and `work-ledger-render.cjs`
 - [ ] 83-03-ledger-cli-slice-1-TRD.md — (W3) `aof-tools ledger new|claim|update|release|list|show|board|import` + help/flag-spec; claim race against the test ledger
 - [ ] 83-04-doctor-check-and-cutover-runbook-TRD.md — (W6, waits on core 01-16) doctor check 18-work-ledger via `setup --no-login --json`, report-only; docs/work-ledger-migration.md
 - [ ] ~~83-05-prompt-digest-recorder-TRD.md~~ — CUT (replaced by GitHub-verified approvals, R7)
