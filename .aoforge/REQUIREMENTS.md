@@ -16,7 +16,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 - [ ] **FND-05**: Result schemas exist for `impact` and `standup`; findings may carry `evidence` and `fingerprint`; `skipped` and `missing` are modelled so they can never rank as pass.
 - [ ] **FND-06**: web-tree-sitter 0.27.1 and official grammar WASMs (plus a self-built Dart WASM) are vendored under `bin/vendor/` with provenance and sha256 in `VENDOR.json`; a repo test recomputes the hashes; no npm dependency is added; filenames pass `stack-neutrality`.
 - [ ] **FND-07**: CLAUDE.md stays under the `context-budget` cap after the `review` family is documented (detail lives in `docs/AOF-TOOLS-REFERENCE.md`).
-- [ ] **FND-08**: `review.*` keys in `.aoforge/config.json` (enabled, required, ignore globs, finding cap, model roles, targets, escalation) are validated; endpoints and keys come only from runner env or Actions secrets.
+- [x] **FND-08**: `review.*` keys in `.aoforge/config.json` (enabled, required, ignore globs, finding cap, model roles, targets, escalation) are validated; endpoints and keys come only from runner env or Actions secrets.
 
 ### Model gateway (GW)
 
@@ -130,7 +130,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | FND-05 | Objective 84 | Pending |
 | FND-06 | Objective 84 | Pending |
 | FND-07 | Objective 84 | Pending |
-| FND-08 | Objective 84 | Pending |
+| FND-08 | Objective 84 | Complete |
 | GW-01 | Objective 85 | Pending |
 | GW-02 | Objective 85 | Pending |
 | GW-03 | Objective 85 | Pending |

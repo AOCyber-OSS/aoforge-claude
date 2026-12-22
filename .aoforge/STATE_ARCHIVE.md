@@ -31421,6 +31421,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 82]: 82-10: integrate/3.1.0 re-validated PASS at VALIDATED_SHA 7da7485f (supersedes 9a4b0997); eden-ui-web 1.0.2 for 82-11's changes; objective 82's Requirements line is 'none mapped' so MEF-06 stays objective 76's and Partial; P1/P4 todos completed as evaluated and reverted by rule, P2/P3/P5 as applied; debugger start tier and P1 revisit are pending todos
 - [Objective ?]: main ruleset restored 2026-10-21 (user-approved): id 25541130 'aoforge: default branch' on AOCyberAI/aoforge-claude, replacing 24829006 lost in the org migration; ruleset-check compare matches .github/rulesets/main.json
 - [Objective 79]: OSS mirror re-fetches tag objects; repair_tags is its one forced push (2026-10-21) — A tag-triggered oss-mirror run pushed checkout's lightweight v3.1.0 to AOCyber-OSS/aoforge-claude and every later run failed on it. Template fixed in the migration repo (quick 7, da0e790e), rendered here as PR #139 (872252f7); repair run 39638256663 replaced the mirror's tag with the annotated 648fea48. The other nine mirrored repos still need the new render.
+- [Objective 84]: Endpoints and keys are refused anywhere under review (a secret-named key, camelCase split, or a URL-shaped string value); the error names AOFORGE_LLM_<HOST>_URL and AOFORGE_LLM_<HOST>_API_KEY and never repeats the value
+- [Objective 84]: config.cjs never reads the process environment; endpointEnv only names the two variables for a host
+- [Objective 84]: A refused value falls back to its default, so a bad section can never switch review on
+- [Objective 84]: review is an OPTIONAL_SECTIONS entry in migration 0001, like decision — existing projects get no upgrade commit and no W040
+- [Objective 84]: Error paths echo only plain-identifier keys; any other key reads as <invalid key>; JSON parse failures are never quoted
 
 ## Performance Metrics
 
@@ -31688,3 +31693,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P08 | 43min | 3 tasks | 11 files |
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
+| Objective 84 P04 | 30min | 2 tasks | 7 files |
