@@ -20,7 +20,8 @@
  *  6. Calls log: each call appends {argv, env: {AOFORGE_HARNESS, AOFORGE_SESSION_ID, AOFORGE_SESSION_NAME,
  *     AOFORGE_HUMAN}}; a GH_TOKEN or AOFORGE_LEDGER_TOKEN in the child env is not in the log; readCalls()
  *     returns the calls in order.
- *  7. slow(resp, 1000) under spawnSync timeout 200: the child is killed (ETIMEDOUT) and the call is logged.
+ *  7. slow(resp, ms) under a spawnSync timeout far below ms (5 s against 120 s, so node's start-up under load cannot
+ *     race it): the child is killed (ETIMEDOUT, SIGTERM, no stdout, before the delay ends) and the call is logged.
  *  8. garbled(): exit 0 with stdout that is not JSON.
  *  9. env(): HOME and TMPDIR inside the root, AOFORGE_LEDGER_BIN === binPath, PATH's first entry is binDir and
  *     no later entry holds an `aoforge-ledger`, the caller's ledger and session variables are dropped;
@@ -221,10 +222,22 @@ describe('installFakeLedger: the fake aoforge-ledger', () => {
     assert.deepEqual(delayed, { ...answer, delay_ms: 1000 });
     assert.equal(answer.delay_ms, undefined, 'slow() does not change its argument');
 
-    const fake = install({ scenario: { list: [delayed], show: [fx.slow(answer, 50)] } });
-    const r = run(fake, ['list', '--json'], { timeout: 200 });
+    // The caller's timeout is generous (5 s), so node's start-up under a loaded full suite cannot race it: the fake
+    // logs its call before it waits. The delay (120 s) is far past that timeout, and the checks below prove the
+    // timeout is what ended the child: killed by SIGTERM, no answer on stdout, and well before the delay was over.
+    const TIMEOUT_MS = 5000;
+    const DELAY_MS = 120000;
+    const fake = install({ scenario: { list: [fx.slow(answer, DELAY_MS)], show: [fx.slow(answer, 50)] } });
+    const started = Date.now();
+    const r = run(fake, ['list', '--json'], { timeout: TIMEOUT_MS });
+    const elapsed = Date.now() - started;
     assert.equal(r.error && r.error.code, 'ETIMEDOUT');
-    assert.deepEqual(fake.readCalls().map((c) => c.argv), [['list', '--json']]);
+    assert.equal(r.signal, 'SIGTERM', 'the caller timeout killed the child');
+    assert.equal(r.status, null, 'the child never exited by itself');
+    assert.equal(r.stdout, '', 'the delayed answer was never written');
+    assert.ok(elapsed >= TIMEOUT_MS && elapsed < DELAY_MS, `killed at the timeout, not after the delay (${elapsed} ms)`);
+    assert.deepEqual(fake.readCalls().map((c) => c.argv), [['list', '--json']],
+      'the call is logged before the delay, so a killed call is still on record');
 
     const short = run(fake, ['show', 'LG-212', '--json']);
     assert.equal(short.status, 0, short.stderr);
