@@ -33,5 +33,5 @@ completed: 2026-12-22
 **In progress (checkpoint, not complete).**
 
 ## Progress
-- [x] Task 1: lib/review/packs.cjs (find and mirror checkout packs) — (this commit)
-- [ ] Task 2: the empty-HOME proof over the real packs — next step: write plugins/aoforge/aoforge/bin/lib/review/ci-pack-loading.repo.test.cjs (cases 6-10) and run it with stack-packs.test.cjs
+- [x] Task 1: lib/review/packs.cjs (find and mirror checkout packs) — 98ed9596
+- [x] Task 2: the empty-HOME proof over the real packs — (this commit)
