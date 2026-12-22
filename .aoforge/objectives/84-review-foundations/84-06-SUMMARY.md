@@ -31,5 +31,5 @@ completed: 2026-12-22
 **In progress (checkpoint, not complete).**
 
 ## Progress
-- [x] Task 1: build and vendor the Dart grammar through the script — (this commit)
-- [ ] Task 2: the neutrality path rule and the vendored-data ALLOW entries
+- [x] Task 1: build and vendor the Dart grammar through the script — b2dacfcb
+- [x] Task 2: the neutrality path rule and the vendored-data ALLOW entries — (this commit)
