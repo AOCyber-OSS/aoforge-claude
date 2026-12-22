@@ -349,6 +349,27 @@ describe('merge-preflight: spawned before gh pr merge', () => {
   });
 });
 
+describe('merge-preflight: dispatched through pre-bash', () => {
+  it('11. pre-bash runs it last, it carries the header, and row 2 through pre-bash is the same deny', () => {
+    const pre = require('./pre-bash.js');
+    assert.equal(pre.DISPATCHED_HOOKS.at(-1), 'merge-preflight.js');
+    assert.equal(pre.DISPATCHED_HOOKS.length, 6);
+    const head = fs.readFileSync(HOOK, 'utf8').split('\n').slice(0, 5);
+    assert.ok(head.some((l) => /^\/\/ DISPATCHED-BY: pre-bash\.js/.test(l)), 'the DISPATCHED-BY header');
+
+    const box = sandbox({ table: mf.ghTable({ tip: mf.OTHER_TIP }) });
+    const r = spawnSync(process.execPath, [path.join(__dirname, 'pre-bash.js')], {
+      input: JSON.stringify(payload(MERGE, box.dir)), env: hookEnv(box), cwd: box.dir, encoding: 'utf8', timeout: 60000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const alone = decisionOf(runHook(payload(MERGE, box.dir), hookEnv(box), box.dir));
+    const merged = decisionOf({ stdout: r.stdout });
+    assert.equal(merged.decision, 'deny');
+    assert.equal(merged.reason, alone.reason, 'pre-bash passes this hook\'s reason through unchanged');
+    assert.match(merged.lines[0], /^merge preflight \(runbook Stage A\) refused AOCyberAI\/eden-biz#1429: the PR's base /);
+  });
+});
+
 describe('merge-preflight: decide (pure)', () => {
   const { decide, stageA, PRECHECK } = require('./merge-preflight.js');
   const facts = (pr = {}, o = {}) => ({ ok: true, repo: R, number: 1429, auto: false, pr: mf.prFacts(pr), tip: mf.BASE_SHA, ...o });
