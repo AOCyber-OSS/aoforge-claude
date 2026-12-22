@@ -10,6 +10,8 @@
 //  15. grammarForPath maps an extension to its entry and an unknown one to null; parseFile of an unknown
 //      extension is null.
 //  16. loadParser() resolves to one initialised module, however often it is called.
+//  (TRD 84-06: SAMPLES gains `dart`, the self-built grammar; 12 fails until it is vendored, 13 and 14 then
+//  cover it: no error node, a function_signature, and the tags query, when one is vendored, defines makeSquare.)
 //
 // The samples name languages; the loader does not (everything it knows comes from VENDOR.json).
 
@@ -52,6 +54,13 @@ const SAMPLES = {
     src: 'interface Props {\n  name: string;\n}\n\nfunction Greeting(props: Props) {\n  return <div>{props.name}</div>;\n}\n',
     node: 'function_declaration',
     defines: 'Props',
+  },
+  // The self-built grammar (TRD 84-06): no official WASM loads in the vendored runtime.
+  dart: {
+    ext: '.dart',
+    src: 'class Square {\n  int area() {\n    return 1;\n  }\n}\n\nSquare makeSquare() {\n  return Square();\n}\n',
+    node: 'function_signature',
+    defines: 'makeSquare',
   },
 };
 
