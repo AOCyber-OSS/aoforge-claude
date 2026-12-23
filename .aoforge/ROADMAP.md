@@ -192,7 +192,7 @@ TRDs:
 TRDs:
 - [x] 85-01-roles-and-transport-TRD.md — (W1) shared fixtures, role routing from env, the fetch transport (no network under node --test), network guard (GW-01)
 - [ ] 85-02-flat-schemas-TRD.md — (W1) flat-schema lint, response_format/tool helpers, `schemas/model/` refuter verdict, repo lint (GW-02)
-- [ ] 85-03-repair-shim-and-loop-guard-TRD.md — (W1) JSON and tool-call repair shim, loop fingerprinting with "already applied" (GW-03)
+- [x] 85-03-repair-shim-and-loop-guard-TRD.md — (W1) JSON and tool-call repair shim, loop fingerprinting with "already applied" (GW-03)
 - [ ] 85-04-host-lock-and-batching-TRD.md — (W1) per-host TTL lock file outside `.aoforge/`, batch planner bounding model swaps (GW-05)
 - [ ] 85-05-usage-ledger-TRD.md — (W1) per-role wall time and token ledger, per-host swaps and lock wait, report table (GW-06)
 - [ ] 85-06-gateway-core-TRD.md — (W2) `lib/model-gateway.cjs`: health before work, skipped roles, calls under the lock, schema-valid ask with one retry (GW-01..GW-06)

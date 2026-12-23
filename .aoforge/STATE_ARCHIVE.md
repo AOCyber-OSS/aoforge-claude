@@ -31469,6 +31469,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: schemaPrompt lints too — every schema the gateway sends is flat, whichever way it is sent
 - [Objective 85]: restrictEnum only narrows — a value outside an enum the property already declares is a TypeError
 - [Objective 85]: scanSchemaDir checks the file name against the loader's name rule and the $id against the file name, so a schema that loadModelSchema could not load fails CI
+- [Objective 85]: A reply that is valid JSON but not an object (array, scalar) fails at once as 'not an object'; the shim never lifts an inner object out of an array
+- [Objective 85]: strip-fences takes the first fence whose body starts with { or [, so a fenced code sample before the verdict is skipped
+- [Objective 85]: An orphan </think> keeps what follows it and an unclosed <think> drops what follows it; a reply that is only a think block is a failure, not an empty object
+- [Objective 85]: A bare-content reply needs an arguments or parameters key to count as a tool call; inside <tool_call> tags a name alone is enough
+- [Objective 85]: Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7
 
 ## Performance Metrics
 
@@ -31747,3 +31752,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
 | Objective 85 P01 | 31min | 3 tasks | 6 files |
 | Objective 85 P02 | 32min | 2 tasks | 5 files |
+| Objective 85 P03 | 27min | 2 tasks | 5 files |
