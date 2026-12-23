@@ -211,10 +211,12 @@ function mergeTrigger(ctx, command, cwd) {
 
 /** `ios-v*` → /^ios-v.*$/: `*` is any run and `?` one character; everything else is literal; anchored at both ends. */
 function globToRegExp(glob) {
-  const body = [...String(glob)].map((c) => {
-    if (c === '*') return '.*';
-    if (c === '?') return '.';
-    return c.replace(/[.+^${}()|[\]\\/-]/g, '\\$&');
+  // Loaded here, not at the top: only a tag push reaches it (the cheap path requires nothing).
+  const { escapeRegExp } = require(path.join(LIB, 'text-escape.cjs'));
+  const body = String(glob).split(/([*?])/).map((part) => {
+    if (part === '*') return '.*';
+    if (part === '?') return '.';
+    return escapeRegExp(part);
   }).join('');
   return new RegExp(`^${body}$`);
 }
