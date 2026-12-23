@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 6/17 | In Progress | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 7/17 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -336,7 +336,7 @@ TRDs:
 - [x] 83-08-merge-and-tag-hooks-TRD.md — (W4) PostToolUse(Bash) merge trigger (`merged`) and tag trigger (tag link), never blocking
 - [ ] 83-09-stop-and-session-start-hooks-TRD.md — (W5) Stop heartbeat (15-minute throttle), SessionStart ≤ 8-line summary
 - [ ] 83-10-skill-protocol-routing-docs-TRD.md — (W7) `/aoforge:ledger` skill (slice 1), CLAUDE.md protocol block (template v5), route-intent, help, docs, full suite
-- [ ] 83-11-lane-claims-and-queue-requests-TRD.md — (W4; rows L12-L14 wait on core 01-14) lane claims with operator, the binary's heartbeat in passthrough, `submit|withdraw|bump|pair|hold`, `decide accept|reject|remove|reorder`, `queue`, `footprint`
+- [x] 83-11-lane-claims-and-queue-requests-TRD.md — (W4; rows L12-L14 wait on core 01-14) lane claims with operator, the binary's heartbeat in passthrough, `submit|withdraw|bump|pair|hold`, `decide accept|reject|remove|reorder`, `queue`, `footprint`
 - [ ] 83-12-orchestrate-propose-and-prod-refusal-TRD.md — (W8, waits on core objective 3) `aof-tools ledger orchestrate status|propose|batch|confirm|check|land|eject|yield` over `aoforge-orchestrate`, `landing-ok`, the 1.2 refusals
 - [ ] 83-13-slice-2-skill-and-docs-TRD.md — (W9, waits on core objective 3) skill lines and docs for the orchestrator
 - [ ] 83-14-approvals-and-stage-c-TRD.md — (W7, waits on core 04-03, 04-04) `approvals`, the prod gate's refusals, Stage C in the merge preflight

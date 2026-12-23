@@ -31447,6 +31447,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: work-ledger-hook has its own 35 s overall deadline under its 45 s hooks.json timeout — past Claude Code's timeout the hook would be dropped without a line, the same lesson as the 83-16 follow-up
 - [Objective 83]: work_ledger is an optional config section for migration 0001 — an existing project gets no upgrade commit for it, because the hook applies the same default
 - [Objective 83]: the merge trigger records only a merge whose outcome the command shows (alone or before &&); --auto only queues, so it is never recorded
+- [Objective 83]: Takeover hints keep core's word order (--takeover --operator <human> --reason \"<why>\", service/board.go takeoverCommand), not the TRD's operator-last order, so the client's hint and core's queue takeover command read the same
+- [Objective 83]: heartbeat --every is the binary's own loop through 83-02's passthrough; the client never loops, sleeps, times out or handles signals (core 01-14 built — --every D, --while-pid N defaulting to CLAUDE_PID, --keys GLOB)
+- [Objective 83]: A not-orchestrator refusal points at queue --lane <K> when --lane was typed, else queue --pr <PR> — core's refusal carries no lane key
 
 ## Performance Metrics
 
@@ -31720,3 +31723,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P16 | 37min | 3 tasks | 12 files |
 | Objective 83 P06 | 6min | 2 tasks | 5 files |
 | Objective 83 P08 | 17min | 3 tasks | 12 files |
+| Objective 83 P11 | 35min | 3 tasks | 11 files |

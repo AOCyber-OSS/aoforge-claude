@@ -193,6 +193,10 @@ None. The hook does nothing until `aoforge-ledger` is installed and signed in (8
 - **Follow-up (not in any TRD):** the hook is a second PostToolUse(Bash) process beside gh-flush.js. A shared post-bash dispatcher, like pre-bash.js, would cut one `node` start per Bash call. The stdin pre-check (the command must contain `merge` or `push`) already keeps the cost to one process start and one JSON parse.
 - **83-14** (approvals, Stage C) can use the tag link this hook writes: the item then carries the release URL.
 
+## Addendum (wave 4 full suite, 2026-12-22)
+
+The full `npm test` at the end of wave 4 found a repo guard that the TRD's verify set does not run: `regex-escape.repo.test.cjs` row 1 (`hooks/work-ledger-hook.js:217 meta-escape`). `globToRegExp` escaped regex characters by hand. It now splits on `*` and `?` and escapes the rest with `text-escape.cjs` `escapeRegExp`, loaded lazily so the cheap path still requires nothing. Behavior is unchanged: rows 1-19 pass, the guard passes, and the planning-writes audit passes. Commit bf82fd82 (`fix(83-08)`).
+
 ## Self-Check: PASSED
 
 - Created files exist: `plugins/aoforge/hooks/work-ledger-hook.js` and `work-ledger-hook.test.js` (FOUND).
