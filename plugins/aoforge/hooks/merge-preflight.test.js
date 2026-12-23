@@ -266,7 +266,7 @@ describe('merge-preflight: spawned before gh pr merge', () => {
     cleanups.push(() => fs.rmSync(bare, { recursive: true, force: true }));
     const noOrigin = sandbox();
     expectAsk(runHook(payload('gh pr merge 12', bare), hookEnv(noOrigin, { ledger: 'none' }), bare),
-      `no GitHub origin remote in ${bare}`);
+      `no GitHub remote in ${bare}`);
   });
 
   it('6. without a ledger, with the ledger offline or with footprint failing, it says so and still asks', () => {
@@ -629,5 +629,27 @@ describe('merge-preflight: review fix 3, a crash asks (in process, through pre-b
       if (saved) require.cache[lib] = saved;
       else delete require.cache[lib];
     }
+  });
+});
+
+describe('merge-preflight: review fix 5, the repo gh merges in (spawned)', () => {
+  it('RF5. GH_REPO decides which PR is checked; a fork checkout with two GitHub remotes asks and never says Stage A passed', () => {
+    const aodex = mf.prFacts({ url: 'https://github.com/AOCyberAI/aodex/pull/1429' });
+    const box = sandbox({ table: mf.ghTable({ facts: aodex, tip: mf.OTHER_TIP }) });
+    const env = hookEnv(box, { ledger: 'none' });
+    const d1 = decisionOf(runHook(payload('GH_REPO=AOCyberAI/aodex gh pr merge 1429', box.dir), env, box.dir));
+    assert.equal(d1.decision, 'deny');
+    assert.match(d1.lines[0], /refused AOCyberAI\/aodex#1429: the PR's base /, 'the assignment\'s repo, not the checkout\'s');
+    const d2 = decisionOf(runHook(payload('gh pr merge 1429', box.dir), { ...env, GH_REPO: 'AOCyberAI/aodex' }, box.dir));
+    assert.match(d2.lines[0], /refused AOCyberAI\/aodex#1429/, 'GH_REPO in the environment');
+
+    const fork = mf.checkoutWith({ origin: 'git@github.com:mark/eden-biz.git', upstream: 'https://github.com/AOCyberAI/eden-biz.git' });
+    cleanups.push(() => fs.rmSync(fork, { recursive: true, force: true }));
+    const clean = sandbox();
+    const d3 = decisionOf(runHook(payload('gh pr merge 1429', fork), hookEnv(clean, { ledger: 'none' }), fork));
+    assert.equal(d3.decision, 'ask');
+    assert.match(d3.lines[0], /^merge preflight could not check Stage A: more than one GitHub remote in /);
+    assert.ok(!d3.reason.includes('Stage A passed'), 'never "passed" for a PR that may not be the one merged');
+    assert.deepEqual(clean.shim.readCalls(), [], 'no PR is read: which one is not known');
   });
 });

@@ -80,6 +80,22 @@ function checkout(origin) {
   return dir;
 }
 
+/**
+ * A temp git checkout with several remotes (`{name: url}`, never contacted) and extra local config (`[[key, value]]`,
+ * e.g. `remote.upstream.gh-resolved base`, what `gh repo set-default` writes). Returns the directory; the caller removes it.
+ */
+function checkoutWith(remotes, config = []) {
+  const dir = checkout(null);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (args) => {
+    const r = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed in ${dir}: ${r.stderr || r.error}`);
+  };
+  for (const [name, url] of Object.entries(remotes)) git(['remote', 'add', name, url]);
+  for (const [key, value] of config) git(['config', key, value]);
+  return dir;
+}
+
 /** The repository and PR every corpus row merges (the gh shim answers these). */
 const CORPUS_REPO = 'AOCyberAI/eden-biz';
 
@@ -170,5 +186,5 @@ const API_CORPUS = Object.freeze([
 ]);
 
 module.exports = {
-  prFacts, ghTable, checkout, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP, CORPUS_REPO, BYPASS_CORPUS, API_CORPUS,
+  prFacts, ghTable, checkout, checkoutWith, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP, CORPUS_REPO, BYPASS_CORPUS, API_CORPUS,
 };

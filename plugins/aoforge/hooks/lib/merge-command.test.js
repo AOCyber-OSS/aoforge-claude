@@ -136,7 +136,7 @@ describe('parseMergeCommand: a gh pr merge', () => {
     const bare = checkout(null);
     const noOrigin = parseMergeCommand('gh pr merge 12', { cwd: bare });
     assert.equal(noOrigin.merge, true);
-    assert.equal(noOrigin.skip, `no GitHub origin remote in ${bare}`);
+    assert.equal(noOrigin.skip, `no GitHub remote in ${bare}`);
     assert.equal(noOrigin.pr, 12);
     assert.match(parseMergeCommand('gh pr merge 12 --repo $REPO', { cwd }).skip, /not a literal owner\/name/);
     assert.match(parseMergeCommand('cd "$DIR" && gh pr merge 12', { cwd }).skip, /not literal/);
@@ -182,5 +182,71 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
 
   it('RF4. gh api: a REST PUT to a PR\'s merge endpoint is read, a GraphQL merge mutation asks, a GET is quiet', () => {
     expectCorpus(fx.API_CORPUS, checkout(`git@github.com:${fx.CORPUS_REPO}.git`));
+  });
+
+  it('RF5. GH_REPO (assignment, export, env), pushd, several GitHub remotes and GH_HOST: the repo gh would merge in, or ask', () => {
+    const cwd = checkout('git@github.com:AOCyberAI/eden-biz.git');
+    const PATH = process.env.PATH;
+    const one = (command, o = {}) => {
+      const { merges } = parseMergeCommands(command, { cwd: o.cwd || cwd, env: { PATH, ...(o.env || {}) } });
+      assert.equal(merges.length, 1, `${command}: ${JSON.stringify(merges)}`);
+      return merges[0];
+    };
+    const repoOf = (command, o) => {
+      const m = one(command, o);
+      assert.equal(m.skip, undefined, `${command}: read (${m.skip})`);
+      return m.repo;
+    };
+    const asks = (command, why, o) => {
+      const m = one(command, o);
+      assert.equal(m.merge, true, command);
+      assert.match(m.skip || '', why, command);
+      assert.equal(m.url, undefined, `${command}: no PR is named as checked`);
+    };
+    const aodex = { env: { GH_REPO: 'AOCyberAI/aodex' } };
+
+    assert.equal(repoOf('GH_REPO=AOCyberAI/aodex gh pr merge 1429'), 'AOCyberAI/aodex', 'a GH_REPO assignment');
+    assert.equal(repoOf('env GH_REPO=AOCyberAI/aodex gh pr merge 1429'), 'AOCyberAI/aodex', 'env NAME=value');
+    assert.equal(repoOf('gh pr merge 1429', aodex), 'AOCyberAI/aodex', 'GH_REPO in the environment');
+    assert.equal(repoOf('gh pr merge 1429', { env: { GH_REPO: 'https://github.com/AOCyberAI/aodex' } }), 'AOCyberAI/aodex', 'a URL value');
+    assert.equal(repoOf('gh pr merge 1429 -R AOCyberAI/eden-biz', aodex), 'AOCyberAI/eden-biz', '-R wins over GH_REPO');
+    assert.equal(repoOf('env -u GH_REPO gh pr merge 1429', aodex), 'AOCyberAI/eden-biz', 'env -u GH_REPO: the checkout');
+    assert.equal(repoOf('env -i PATH=/usr/bin gh pr merge 1429', aodex), 'AOCyberAI/eden-biz', 'env -i clears GH_REPO');
+    assert.equal(repoOf('export GH_REPO=AOCyberAI/aoid; gh pr merge 1429'), 'AOCyberAI/aoid', 'an earlier export');
+    assert.equal(repoOf('unset GH_REPO; gh pr merge 1429', aodex), 'AOCyberAI/eden-biz', 'an earlier unset');
+    assert.equal(repoOf('gh api -X PUT repos/{owner}/{repo}/pulls/1429/merge', aodex), 'AOCyberAI/aodex', 'gh api placeholders too');
+    asks('GH_REPO=$R gh pr merge 1429', /GH_REPO/);
+    asks('gh pr merge 1429', /GH_REPO=not-a-repo/, { env: { GH_REPO: 'not-a-repo' } });
+    asks('GH_REPO=AOCyberAI/aoid; gh pr merge 1429', /GH_REPO/, { env: {} });
+
+    asks('pushd /tmp && gh pr merge 1429', /pushd/);
+    asks('popd && gh pr merge 1429', /popd/);
+    assert.equal(repoOf(`pushd /tmp && gh pr merge 1429 -R ${fx.CORPUS_REPO}`), fx.CORPUS_REPO, 'an explicit -R needs no checkout');
+
+    const fork = fx.checkoutWith({ origin: 'git@github.com:mark/eden-biz.git', upstream: 'https://github.com/AOCyberAI/eden-biz.git' });
+    made.push(fork);
+    asks('gh pr merge 1429', /more than one GitHub remote in .* \(origin, upstream\)/, { cwd: fork });
+    assert.equal(repoOf('gh pr merge 1429 -R AOCyberAI/eden-biz', { cwd: fork }), 'AOCyberAI/eden-biz');
+    assert.equal(repoOf('gh pr merge 1429', { cwd: fork, env: { GH_REPO: 'AOCyberAI/eden-biz' } }), 'AOCyberAI/eden-biz');
+    const setDefault = fx.checkoutWith({ origin: 'git@github.com:mark/eden-biz.git', upstream: 'https://github.com/AOCyberAI/eden-biz.git' },
+      [['remote.upstream.gh-resolved', 'base']]);
+    made.push(setDefault);
+    assert.equal(repoOf('gh pr merge 1429', { cwd: setDefault }), 'AOCyberAI/eden-biz', 'gh repo set-default (gh-resolved base)');
+    const named = fx.checkoutWith({ origin: 'git@github.com:mark/eden-biz.git', upstream: 'https://github.com/AOCyberAI/eden-biz.git' },
+      [['remote.origin.gh-resolved', 'AOCyberAI/aodex']]);
+    made.push(named);
+    assert.equal(repoOf('gh pr merge 1429', { cwd: named }), 'AOCyberAI/aodex', 'gh-resolved naming a repository');
+    const same = fx.checkoutWith({ origin: 'git@github.com:AOCyberAI/eden-biz.git', mirror: 'https://github.com/AOCyberAI/eden-biz' });
+    made.push(same);
+    assert.equal(repoOf('gh pr merge 1429', { cwd: same }), 'AOCyberAI/eden-biz', 'two remotes, one repository');
+    const gitlab = fx.checkoutWith({ origin: 'https://gitlab.com/a/b.git', github: 'git@github.com:AOCyberAI/aoid.git' });
+    made.push(gitlab);
+    assert.equal(repoOf('gh pr merge 1429', { cwd: gitlab }), 'AOCyberAI/aoid', 'the one GitHub remote, whatever its name');
+
+    asks(`GH_HOST=example.com gh pr merge 1429 -R ${fx.CORPUS_REPO}`, /GH_HOST=example\.com/);
+    assert.equal(repoOf(`GH_HOST=github.com gh pr merge 1429 -R ${fx.CORPUS_REPO}`), fx.CORPUS_REPO);
+
+    const bare = checkout(null);
+    asks('gh pr merge 1429', /^no GitHub remote in /, { cwd: bare });
   });
 });
