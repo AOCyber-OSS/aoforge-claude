@@ -32,5 +32,5 @@ completed: 2026-12-23
 
 ## Progress
 
-- [x] Task 1: Identity, error classification and the read side — (this commit)
-- [ ] Task 2: Check-run upsert with paging, the COMMENT-only review, status and sticky comment — next step: add cases 6-8 and 10-15 to gh-review.test.cjs (RED), then upsertCheckRun, postReview, postStatus, upsertStickyComment in gh-review.cjs
+- [x] Task 1: Identity, error classification and the read side — 5b96b4c5
+- [x] Task 2: Check-run upsert with paging, the COMMENT-only review, status and sticky comment — (this commit)
