@@ -1,9 +1,9 @@
 {
-  "current_objective": "84",
-  "current_job": 9,
+  "current_objective": "85",
+  "current_job": 1,
   "total_jobs": 9,
-  "progress_pct": 98,
-  "status": "ready_for_verification",
+  "progress_pct": 97,
+  "status": "executing",
   "last_activity": "2026-12-22",
   "metrics": {
     "jobs_completed": 0,
@@ -2299,6 +2299,21 @@
     {
       "objective": "84",
       "summary": "The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "The transport scrubs error and text of the URL, its origin and host, and any credential-looking header value, and drops a failure body that echoes one, so no result can carry them into a CI log",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A refusal (bad method, URL, port 8080, credentials in the URL) resolves before the test-context guard, so its reason is the real one",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "The guard's shell-http rule matches a string literal that STARTS with curl or wget, a superset of the TRD's exact match, so execSync('curl -s ...') is caught as well",
       "rationale": null
     }
   ],
