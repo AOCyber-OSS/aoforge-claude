@@ -31488,6 +31488,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: a timeout does not mark a host down; only a call that got no answer at all (status 0) does, and the next call on that host is skipped with the reason
 - [Objective 85]: a lost lock is an error of kind lock and is also written to the ledger as a skip, because nothing was sent and no swap happened
 - [Objective 85]: a request the flat-schema lint refuses is refused before the health check, so a bad schema costs no request at all
+- [Objective 85]: runBatch takes the host lock once per host and keeps it across that host's model groups — releasing it between groups would let another job load a third model in the gap
+- [Objective 85]: the host and model of a call come from gateway.preflight(roles), never from the call — a host or model field on a call is ignored, and only the six ask fields reach gateway.ask
+- [Objective 85]: a call that throws, or a host whose withHostLock throws, is an error of kind internal with a fixed reason and the error's class name — nothing the error said is copied into a result
+- [Objective 85]: every input id gets exactly one result, in input order — a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group
 
 ## Performance Metrics
 
@@ -31770,3 +31774,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P04 | 31min | 2 tasks | 5 files |
 | Objective 85 P05 | 23min | 2 tasks | 4 files |
 | Objective 85 P06 | 25min | 3 tasks | 3 files |
+| Objective 85 P08 | 7min | 2 tasks | 2 files |

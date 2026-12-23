@@ -197,7 +197,7 @@ TRDs:
 - [x] 85-05-usage-ledger-TRD.md — (W1) per-role wall time and token ledger, per-host swaps and lock wait, report table (GW-06)
 - [x] 85-06-gateway-core-TRD.md — (W2) `lib/model-gateway.cjs`: health before work, skipped roles, calls under the lock, schema-valid ask with one retry (GW-01..GW-06)
 - [ ] 85-07-tool-loop-session-TRD.md — (W3) tool-loop session: fingerprint stop, plain text never done, post-conditions (GW-03)
-- [ ] 85-08-batched-runs-and-swap-proof-TRD.md — (W3) `runBatch` per host and model under one lock hold; two-swap, contention and report proof (GW-05, GW-06)
+- [x] 85-08-batched-runs-and-swap-proof-TRD.md — (W3) `runBatch` per host and model under one lock hold; two-swap, contention and report proof (GW-05, GW-06)
 - [ ] 85-09-facade-scenarios-and-docs-TRD.md — (W4) `session`/`batch` on the facade, one scenario per success criterion, reference and CHANGELOG, full suite
 **Research flags**: none (documented API shapes; fake-tested). The real-host behaviour is measured in Objective 87.
 
@@ -321,7 +321,7 @@ TRDs:
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
 | 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
-| 85. Model gateway | v1.7 | 6/9 | In Progress | - |
+| 85. Model gateway | v1.7 | 7/9 | In Progress | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
 | 88. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
