@@ -276,3 +276,60 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
     assert.match(first('case x in a) cd /tmp;; esac; gh pr merge 1429').skip, /unmatched/, 'a case pattern\'s ) loses track of the checkout');
   });
 });
+
+describe('merge-command: review round 2 (2026-12-22)', () => {
+  const mc = require('./merge-command.js');
+  const checkout = (origin) => {
+    const dir = fx.checkout(origin);
+    made.push(dir);
+    return dir;
+  };
+
+  it('R2-1. the loose pre-check passes every corpus row that may merge, and passes no plain command', () => {
+    assert.equal(typeof mc.mergePrecheck, 'function');
+    for (const row of [...fx.BYPASS_CORPUS, ...fx.API_CORPUS]) {
+      if (row.expect !== 'quiet') assert.equal(mc.mergePrecheck(row.command), true, `${JSON.stringify(row.command)}: reaches the parser`);
+    }
+    for (const command of ['ls -la && git status', 'git merge main', 'git log --merges --oneline', 'npm test', 'rg -n mergePullRequest src']) {
+      assert.equal(mc.mergePrecheck(command), false, `${command}: no gh word and no expansion: nothing is loaded`);
+    }
+    for (const command of ['GH pr merge 5', 'g"h" pr merge 5', 'g\\h pr merge 5', '=gh pr merge 5', 'gh mm 5', 'git merge "$B"',
+      '/opt/homebrew/bin/g? pr merge 5', "$'\\x67\\x68' pr $'\\x6d'erge 5"]) {
+      assert.equal(mc.mergePrecheck(command), true, `${command}: the parser decides`);
+    }
+  });
+
+  it('R2-6. git variables in the environment make the checkout unknown; -R, GH_REPO, a PR URL or env -u decide', () => {
+    const cwd = checkout(`git@github.com:${fx.CORPUS_REPO}.git`);
+    const run = (command, env) => mc.parseMergeCommands(command, { cwd, env: { PATH: process.env.PATH, ...env } }).merges;
+    for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_COUNT', 'GIT_CEILING_DIRECTORIES', 'GIT_NAMESPACE']) {
+      const [m] = run('gh pr merge 1429', { [name]: '/elsewhere' });
+      assert.match(m.skip || '', new RegExp(name), `${name} from the environment asks`);
+      assert.equal(m.url, undefined, `${name}: no PR is named as checked`);
+    }
+    const env = { GIT_DIR: '/elsewhere/.git' };
+    assert.equal(run(`gh pr merge 1429 -R ${fx.CORPUS_REPO}`, env)[0].repo, fx.CORPUS_REPO, '-R decides alone');
+    assert.equal(run('gh pr merge 1429', { ...env, GH_REPO: fx.CORPUS_REPO })[0].repo, fx.CORPUS_REPO, 'GH_REPO decides alone');
+    assert.equal(run(`gh pr merge https://github.com/${fx.CORPUS_REPO}/pull/1429`, env)[0].repo, fx.CORPUS_REPO, 'a PR URL decides alone');
+    assert.equal(run('env -u GIT_DIR gh pr merge 1429', env)[0].repo, fx.CORPUS_REPO, 'env -u clears it');
+    assert.equal(run('env -i PATH=/usr/bin gh pr merge 1429', env)[0].repo, fx.CORPUS_REPO, 'env -i clears it');
+    assert.equal(run('unset GIT_DIR; gh pr merge 1429', env)[0].repo, fx.CORPUS_REPO, 'an earlier unset clears it');
+    assert.equal(run('gh pr merge 1429', { GIT_EDITOR: 'true' })[0].repo, fx.CORPUS_REPO, 'GIT_EDITOR (set by Claude Code) is not one of them');
+  });
+
+  it('R2-7. ackGiven: MERGE_PREFLIGHT_ACK as a bare word or an assignment, never in quotes, a comment or a heredoc body', () => {
+    for (const command of fx.ACK_QUIET) assert.equal(mc.ackGiven(command), true, command);
+    for (const command of [
+      'gh pr merge 5 # MERGE_PREFLIGHT_ACK',
+      'gh pr merge 5 --body "MERGE_PREFLIGHT_ACK"',
+      "gh pr merge 5 --subject 'MERGE_PREFLIGHT_ACK=1'",
+      "gh pr merge 5 --body-file - <<'EOF'\nMERGE_PREFLIGHT_ACK\nEOF",
+      'echo $MERGE_PREFLIGHT_ACK; gh pr merge 5',
+      'gh pr merge 5 --body=MERGE_PREFLIGHT_ACK',
+      'gh pr merge 5 --body "unterminated MERGE_PREFLIGHT_ACK',
+      'gh pr merge 5',
+    ]) {
+      assert.equal(mc.ackGiven(command), false, command);
+    }
+  });
+});

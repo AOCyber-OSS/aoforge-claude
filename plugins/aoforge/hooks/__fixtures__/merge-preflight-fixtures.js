@@ -159,6 +159,77 @@ const BYPASS_CORPUS = Object.freeze([
   { command: 'gh pr checks 1429; echo merge when green', expect: 'quiet' },
   { command: 'node ~/.claude/aoforge/bin/aof-tools.cjs commit "fix(83-16): gh pr merge in a subshell" --files a.js', expect: 'quiet' },
   { command: "node ~/.claude/aoforge/bin/aof-tools.cjs summary post 83-16 --from - <<'EOF'\nran gh pr merge 1429\nEOF", expect: 'quiet' },
+
+  // Review round 2, finding 1: the pre-check matched literal text only. Quoting, a backslash or case in a word the
+  // shell joins back to gh, pr or merge is read; a word with `$`, a backtick, a glob or a brace in the command, gh
+  // command or pr command position asks.
+  { command: `g"h" pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `g\\h pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `gh p'r' merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `gh pr mer""ge 1429 -R ${R}`, expect: 'checked' },
+  { command: `GH pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `/opt/homebrew/bin/GH pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `c=merge; gh pr $c 1429 -R ${R}`, expect: 'ask', why: /gh pr \$c: .*not literal/ },
+  { command: `gh pr "$c" 1429 -R ${R}`, expect: 'ask', why: /not literal/ },
+  { command: `/opt/homebrew/bin/g? pr merge 1429 -R ${R}`, expect: 'ask', why: /g\? is not literal/ },
+  { command: `gh\${IFS}pr\${IFS}merge 1429 -R ${R}`, expect: 'ask', why: /not literal/ },
+  { command: `gh pr mer?e 1429 -R ${R}`, expect: 'ask', why: /not literal/ },
+  { command: `{gh,pr} merge 1429 -R ${R}`, expect: 'ask', why: /not literal/ },
+  { command: `$'\\x67\\x68' pr merge 1429 -R ${R}`, expect: 'ask', why: /not literal/ },
+  { command: `gh pr $'\\x6derge' 1429 -R ${R}`, expect: 'ask', why: /not literal/ },
+  { command: `sudo $G pr merge 1429 -R ${R}`, expect: 'ask', why: /`sudo` may run/ },
+  { command: `bash -c "$G pr merge 1429 -R ${R}"`, expect: 'ask', why: /`bash` may run/ },
+  { command: `echo "$($G pr merge 1429 -R ${R})"`, expect: 'ask', why: /command substitution/ },
+  { command: `echo 'g"h" pr merge 1429' | sh`, expect: 'ask', why: /`sh` may run/ },
+  // Finding 2: zsh `=gh` is the path of gh.
+  { command: `=gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  // Finding 3: gh aliases. `gh alias set`/`import` that mentions merge asks, and so does a gh command gh does not ship.
+  { command: `gh alias set mm 'pr merge'; gh mm 1429 -R ${R}`, expect: 'ask', why: /gh alias set/ },
+  { command: `gh mm 1429 -R ${R}`, expect: 'ask', why: /gh mm is not a gh command/ },
+  { command: "gh alias import - <<'EOF'\nmm: pr merge\nEOF", expect: 'ask', why: /gh alias import/ },
+  { command: `gh alias set --shell mm 'gh pr merge "$1" -R ${R}'`, expect: 'ask', why: /gh alias set/ },
+  { command: `gh $SUB 1429 -R ${R}`, expect: 'ask', why: /gh \$SUB: .*not literal/ },
+  { command: "alias m='gh pr merge'; m 1429", expect: 'ask', why: /`alias`/ },
+  // Finding 6: git variables move the checkout gh reads; an explicit -R, GH_REPO or a PR URL decides alone.
+  { command: 'GIT_DIR=../other/.git gh pr merge 1429', expect: 'ask', why: /GIT_DIR/ },
+  { command: 'GIT_WORK_TREE=/tmp/w gh pr merge 1429', expect: 'ask', why: /GIT_WORK_TREE/ },
+  { command: 'env GIT_CONFIG_GLOBAL=/tmp/gc gh pr merge 1429', expect: 'ask', why: /GIT_CONFIG_GLOBAL/ },
+  { command: 'export GIT_DIR=../other/.git; gh pr merge 1429', expect: 'ask', why: /GIT_DIR/ },
+  { command: 'GIT_CEILING_DIRECTORIES=/tmp gh pr merge 1429', expect: 'ask', why: /GIT_CEILING_DIRECTORIES/ },
+  { command: 'GIT_NAMESPACE=x gh pr merge 1429', expect: 'ask', why: /GIT_NAMESPACE/ },
+  { command: `GIT_DIR=../other/.git gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `GIT_DIR=../other/.git GH_REPO=${R} gh pr merge 1429`, expect: 'checked' },
+  { command: `GIT_DIR=../other/.git gh pr merge https://github.com/${R}/pull/1429`, expect: 'checked' },
+  { command: '(export GIT_DIR=../other/.git); gh pr merge 1429', expect: 'checked' },
+  // Finding 7: MERGE_PREFLIGHT_ACK inside quotes, a comment or a heredoc body is text, not the escape.
+  { command: `gh pr merge 1429 -R ${R} # MERGE_PREFLIGHT_ACK`, expect: 'checked' },
+  { command: `gh pr merge 1429 -R ${R} --body "Reviewed. MERGE_PREFLIGHT_ACK"`, expect: 'checked' },
+  { command: `gh pr merge 1429 -R ${R} --subject 'MERGE_PREFLIGHT_ACK=1'`, expect: 'checked' },
+  { command: `gh pr merge 1429 -R ${R} --body-file - <<'EOF'\nReviewed. MERGE_PREFLIGHT_ACK\nEOF`, expect: 'checked' },
+  // The loose pre-check must not nag on everyday git or on text: proven data or another tool.
+  { command: 'git merge --no-ff feature/x', expect: 'quiet' },
+  { command: 'git merge "$BRANCH"', expect: 'quiet' },
+  { command: `git merge origin/main && gh pr view 1429 --repo ${R}`, expect: 'quiet' },
+  { command: 'git log --merges --oneline -5', expect: 'quiet' },
+  { command: "git log --merges --format='%h %s' -- '*.js'", expect: 'quiet' },
+  { command: 'git diff "$(git merge-base "$BASE" HEAD)"', expect: 'quiet' },
+  { command: '[ -n "$B" ] && git merge "$B"', expect: 'quiet' },
+  { command: "alias gm='git merge'", expect: 'quiet' },
+  { command: 'node ~/.claude/aoforge/bin/aof-tools.cjs commit "fix(83-16): GH pr merge and g\\"h\\" pr merge ask" --files a.js', expect: 'quiet' },
+  { command: "node ~/.claude/aoforge/bin/aof-tools.cjs commit \"docs: gh alias set mm 'pr merge' and =gh pr merge ask\" --files a.md", expect: 'quiet' },
+  { command: `gh pr view 1429 --json mergeStateStatus,mergeable -R ${R}`, expect: 'quiet' },
+  { command: 'gh alias list', expect: 'quiet' },
+  { command: 'gh run list --workflow merge-queue.yml', expect: 'quiet' },
+]);
+
+/**
+ * Review round 2, finding 7: MERGE_PREFLIGHT_ACK counts only as a bare word or an assignment outside quotes and
+ * comments. These skip the hook (spawned rows only: the parser itself does not read the escape).
+ */
+const ACK_QUIET = Object.freeze([
+  `MERGE_PREFLIGHT_ACK=1 gh pr merge 1429 -R ${R}`,
+  `export MERGE_PREFLIGHT_ACK=1; gh pr merge 1429 -R ${R}`,
+  `: MERGE_PREFLIGHT_ACK; gh pr merge 1429 -R ${R}`,
 ]);
 
 /** Review fix 4 (2026-12-22): merges through `gh api` (REST PUT .../pulls/N/merge and the GraphQL mutations). */
@@ -183,8 +254,31 @@ const API_CORPUS = Object.freeze([
   { command: `gh api repos/${R}/pulls/1429 --jq .mergeable`, expect: 'quiet' },
   { command: "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 5) { mergeable } } }'", expect: 'quiet' },
   { command: `echo "gh api -X PUT repos/${R}/pulls/1429/merge"`, expect: 'quiet' },
+
+  // Review round 2, finding 4: an endpoint with a query, a fragment or the API host is read; a merge path that is not
+  // a merge endpoint asks.
+  { command: `gh api -X PUT 'repos/${R}/pulls/1429/merge?x=1'`, expect: 'checked' },
+  { command: `gh api -X PUT https://api.github.com/repos/${R}/pulls/1429/merge`, expect: 'checked' },
+  { command: `gh api -X PUT api.github.com/repos/${R}/pulls/1429/merge`, expect: 'checked' },
+  { command: `gh api -X PUT "https://api.github.com/repos/${R}/pulls/1429/merge?merge_method=squash#top"`, expect: 'checked' },
+  { command: `gh api -X PUT https://ghe.example.com/api/v3/repos/${R}/pulls/1429/merge`, expect: 'ask', why: /not a merge endpoint/ },
+  { command: `gh api -X PUT repos/${R}/pulls/1429/merge/x`, expect: 'ask', why: /not a merge endpoint/ },
+  { command: 'GIT_DIR=../other/.git gh api -X PUT repos/{owner}/{repo}/pulls/1429/merge', expect: 'ask', why: /GIT_DIR/ },
+  // Finding 5: a GraphQL query from a variable, a file or stdin asks, and so does a mutation named anywhere.
+  { command: `Q='${MUTATION}'; gh api graphql -f query="$Q"`, expect: 'ask', why: /mergePullRequest/ },
+  { command: 'gh api graphql -f query="$QUERY"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -F query=@q.graphql', expect: 'ask', why: /@q\.graphql/ },
+  { command: 'gh api graphql -F query=@- < q.graphql', expect: 'ask', why: /@-/ },
+  { command: 'gh api graphql --raw-field=query=@q.graphql', expect: 'ask', why: /@q\.graphql/ },
+  { command: 'cat q.graphql | gh api graphql --input -', expect: 'ask', why: /--input/ },
+  { command: 'gh api graphql --input q.json', expect: 'ask', why: /--input/ },
+  { command: 'gh api $EP -f query=@q.graphql', expect: 'ask', why: /not literal/ },
+  { command: "gh api graphql -f query='query($n: Int!) { repository(owner: \"o\", name: \"r\") { pullRequest(number: $n) { mergeable } } }' -F n=5",
+    expect: 'quiet' },
+  { command: "gh api graphql --input - <<'EOF'\n{\"query\": \"query { viewer { login } }\"}\nEOF", expect: 'quiet' },
 ]);
 
 module.exports = {
   prFacts, ghTable, checkout, checkoutWith, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP, CORPUS_REPO, BYPASS_CORPUS, API_CORPUS,
+  ACK_QUIET,
 };

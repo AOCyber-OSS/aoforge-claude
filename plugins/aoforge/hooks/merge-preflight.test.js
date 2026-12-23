@@ -99,6 +99,10 @@ function hookEnv(box, { ledger = 'fake', extra = {} } = {}) {
   for (const k of ['AOFORGE_SKIP_MERGE_PREFLIGHT', 'AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS', 'AOFORGE_MERGE_PREFLIGHT_DEADLINE_MS']) {
     if (!(k in extra)) delete env[k];
   }
+  // Git variables from the caller (a git hook running the suite) would make every checkout unknown (review round 2).
+  for (const k of Object.keys(env)) {
+    if (/^GIT_(?:DIR|WORK_TREE|CONFIG\w*|CEILING_DIRECTORIES|NAMESPACE)$/.test(k) && !(k in extra)) delete env[k];
+  }
   return env;
 }
 
@@ -522,8 +526,9 @@ describe('merge-preflight: decide (pure)', () => {
     assert.equal(stageA({ ok: false, why: 'line one\n\nline two.' }).line,
       'merge preflight could not check Stage A: line one line two. Check it by hand before merging.');
 
-    const { MERGE_PRECHECK } = require('./lib/merge-command.js');
-    assert.equal(PRECHECK.source, MERGE_PRECHECK.source, 'the hook keeps the parser\'s pre-check');
+    // Review round 2: the hook runs the shared loose pre-check (lib/merge-precheck.js), not a copy of a literal regex.
+    const { mergePrecheck } = require('./lib/merge-command.js');
+    assert.equal(PRECHECK.test, mergePrecheck, 'the hook runs the parser\'s pre-check');
   });
 });
 
@@ -563,6 +568,32 @@ describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
     const hook = require('./merge-preflight.js');
     assert.equal(hook.API_PATH_RE.source, API_PATH_RE.source, 'the hook keeps the parser\'s api pre-check');
     assert.equal(hook.API_MUTATION_RE.source, API_MUTATION_RE.source);
+  });
+});
+
+describe('merge-preflight: review round 2 (spawned)', () => {
+  it('R2-7. MERGE_PREFLIGHT_ACK skips only as a bare word or an assignment; in quotes, a comment or a heredoc it is text', () => {
+    const box = sandbox({ table: mf.ghTable({ tip: mf.OTHER_TIP }) });
+    const env = hookEnv(box, { ledger: 'none' });
+    for (const command of mf.ACK_QUIET) {
+      const r = runHook(payload(command, box.dir), env, box.dir);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, '', `${JSON.stringify(command)}: the escape skips the check`);
+    }
+    assert.deepEqual(ghCalls(box), [], 'an acknowledged merge calls no gh');
+    // The corpus rows with the escape in quotes, a comment or a heredoc body deny (RF1 spawns them); one here too.
+    const quoted = decisionOf(runHook(payload(`gh pr merge 1429 -R ${R} --body "MERGE_PREFLIGHT_ACK"`, box.dir), env, box.dir));
+    assert.equal(quoted?.decision, 'deny', 'a PR body holding the escape does not skip Stage A');
+  });
+
+  it('R2-1. a command with neither merge nor a literal gh word reaches the parser when the shell would join one (gh mm, g\\h)', () => {
+    const box = sandbox({ table: mf.ghTable({ tip: mf.OTHER_TIP }) });
+    const env = hookEnv(box, { ledger: 'none' });
+    const alias = decisionOf(runHook(payload('gh mm 1429', box.dir), env, box.dir));
+    assert.equal(alias?.decision, 'ask', 'an alias or extension asks');
+    assert.match(alias.lines[0], /gh mm is not a gh command/);
+    const split = decisionOf(runHook(payload(`g\\h pr mer\\ge 1429 -R ${R}`, box.dir), env, box.dir));
+    assert.equal(split?.decision, 'deny', 'backslashes the shell removes do not hide the merge');
   });
 });
 
