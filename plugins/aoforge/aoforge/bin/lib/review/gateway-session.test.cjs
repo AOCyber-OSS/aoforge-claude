@@ -446,6 +446,258 @@ describe('tool-call output', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
+// 9-10. "Done" is a claim: the caller's post-condition has to hold before the session reports it.
+
+describe('post-conditions', () => {
+  const REJECTION = 'Not done: route did not change. Continue.';
+
+  test('9. a claim the post-condition rejects is fed back as a tool result; the model carries on, and a later claim that holds is done', async () => {
+    const postcondition = spy((claim, observation) => (postcondition.calls.length === 1 ? { ok: false, reason: 'route did not change' } : true));
+    const { session, transport } = open(sm.doneTooEarly(), { postcondition });
+
+    const first = await session.next('Home screen');
+    assert.equal(first.status, 'action', 'the rejected claim is not returned; the next action is');
+    assert.deepEqual(first.action, { name: 'click', args: { node_id: 'n3' } });
+    assert.equal(first.step, 2, 'the rejected claim was a step');
+    assert.equal(postcondition.calls.length, 1);
+    assert.deepEqual(postcondition.calls[0], [{ name: 'done', args: { summary: 'Settings screen is open' } }, 'Home screen']);
+
+    const [, req2] = chats(transport);
+    assert.deepEqual(req2.body.messages.at(-1), { role: 'tool', tool_call_id: 'call_1', content: REJECTION });
+
+    const second = await session.next('Settings screen');
+    assert.deepEqual(second, { status: 'done', step: 3, claim: { name: 'done', args: { summary: 'Settings screen is open' } } });
+    assert.equal(postcondition.calls.length, 2);
+    const [, , req3] = chats(transport);
+    assert.deepEqual(
+      toolMessages(req3).map((m) => [m.tool_call_id, m.content]),
+      [['call_1', REJECTION], ['call_2', 'Settings screen']],
+      'every call has exactly one result',
+    );
+  });
+
+  test('10. a model that keeps claiming done is stopped after maxDoneRejections rejections, with the post-condition reason', async () => {
+    const postcondition = spy({ ok: false, reason: 'route did not change' });
+    const { session, transport } = open(sm.stubbornDone(), { postcondition, maxDoneRejections: 2 });
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'postcondition');
+    assert.equal(out.step, 3);
+    assert.match(out.reason, /route did not change/);
+    assert.match(out.reason, /3 done claims/);
+    assert.equal(postcondition.calls.length, 3, 'the third claim is the one that ends it');
+    assert.equal(chats(transport).length, 3);
+    assert.equal(session.history.length, 1, 'no claim was kept');
+    assert.deepEqual(chats(transport)[2].body.messages.at(-1), { role: 'tool', tool_call_id: 'call_2', content: REJECTION });
+  });
+
+  test('10b. maxDoneRejections 0 ends at the first rejected claim', async () => {
+    const { session, postcondition } = open(sm.stubbornDone(), { postcondition: spy(false), maxDoneRejections: 0 });
+    const out = await session.next('Home screen');
+    assert.equal(out.kind, 'postcondition');
+    assert.match(out.reason, /1 done claim:/);
+    assert.equal(postcondition.calls.length, 1);
+  });
+
+  test('10c. the rejection count belongs to the session: a rejected claim on a later turn still counts', async () => {
+    const { session, postcondition } = open(sm.stubbornDone(), { postcondition: spy(false), maxDoneRejections: 1 });
+    // turn 1: claim a (rejected, 1 of 1), claim b (rejected, 2 > 1) -> error
+    const first = await session.next('Home screen');
+    assert.equal(first.kind, 'postcondition');
+    const second = await session.next('Home screen');
+    assert.equal(second.kind, 'postcondition', 'the budget is spent for the whole session');
+    assert.equal(postcondition.calls.length, 3);
+  });
+
+  test('10d. the same claim on the same screen is "already applied" on the third and not asked again; the fourth stops as a loop', async () => {
+    const { session, transport, postcondition } = open(sm.scripted([sm.callOf('done', { summary: 'x' })]), {
+      postcondition: spy(false),
+      maxDoneRejections: 5,
+    });
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'loop');
+    assert.equal(out.step, 4);
+    assert.equal(postcondition.calls.length, 2, 'the loop guard runs first: the third identical claim is not re-checked');
+    assert.equal(chats(transport)[3].body.messages.at(-1).content, alreadyAppliedMessage(2));
+  });
+
+  test('10e. rejected claims count as steps: maxSteps ends a model that keeps claiming', async () => {
+    const { session } = open(sm.stubbornDone(), { postcondition: spy(false), maxDoneRejections: 10, maxSteps: 3 });
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'max_steps');
+    assert.equal(out.step, 4);
+  });
+
+  test('9b. a post-condition answers true, { ok: true }, false or { ok: false, reason }; nothing else holds', async () => {
+    const cases = [
+      [true, true, null],
+      [{ ok: true }, true, null],
+      [false, false, 'the post-condition does not hold'],
+      [{ ok: false }, false, 'the post-condition does not hold'],
+      [{ ok: false, reason: '  the dialog is still open.  ' }, false, 'the dialog is still open'],
+      [undefined, false, 'the post-condition answered in an unexpected shape'],
+      [null, false, 'the post-condition answered in an unexpected shape'],
+      ['yes', false, 'the post-condition answered in an unexpected shape'],
+      [1, false, 'the post-condition answered in an unexpected shape'],
+      [{ ok: 'true' }, false, 'the post-condition answered in an unexpected shape'],
+    ];
+    for (const [answer, holds, reason] of cases) {
+      const { session } = open(sm.stubbornDone(), { postcondition: () => answer, maxDoneRejections: 0 });
+      const out = await session.next('Home screen');
+      const label = `answer ${JSON.stringify(answer)}`;
+      if (holds) {
+        assert.equal(out.status, 'done', label);
+      } else {
+        assert.equal(out.kind, 'postcondition', label);
+        assert.ok(out.reason.endsWith(reason), `${label}: ${out.reason}`);
+      }
+    }
+  });
+
+  test('9c. an async post-condition is awaited', async () => {
+    const { session } = open(sm.stubbornDone(), { postcondition: async () => ({ ok: true }) });
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'done');
+  });
+
+  test('9d. a post-condition that throws or rejects is a rejection with the first line of its message', async () => {
+    for (const postcondition of [
+      () => {
+        throw new Error('the checker crashed\n    at somewhere');
+      },
+      async () => {
+        throw new Error('the checker crashed\n    at somewhere');
+      },
+    ]) {
+      const { session, transport } = open(sm.doneTooEarly(), { postcondition: spy(postcondition) });
+      const out = await session.next('Home screen');
+      assert.equal(out.status, 'action', 'a throw is fed back like any other rejection, and the model goes on');
+      const [, req2] = chats(transport);
+      assert.equal(req2.body.messages.at(-1).content, 'Not done: postcondition threw: the checker crashed. Continue.');
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// 11. Json mode: the same loop, with a flat json_schema reply instead of a tool call.
+
+describe('json mode', () => {
+  const options = (over = {}) => ({ mode: 'json', schema: sm.actionSchema(), tools: undefined, ...over });
+  const click = { action: 'click', node_id: 'n7', summary: '' };
+  const done = { action: 'done', node_id: '', summary: 'Settings screen is open' };
+
+  test('11. an action value is returned, and a done value with a holding post-condition ends the session', async () => {
+    const { session, transport, postcondition } = open(sm.jsonActionModel([click, done]), options({ system: 'You drive one screen.' }));
+
+    const first = await session.next('Home screen ...');
+    assert.deepEqual(first, { status: 'action', step: 1, action: click, fingerprint: fingerprint(click, 'Home screen ...') });
+
+    const [req1] = chats(transport);
+    assert.equal(req1.body.tools, undefined, 'json mode sends no tools');
+    assert.equal(req1.body.tool_choice, undefined);
+    assert.deepEqual(req1.body.response_format, { type: 'json_schema', json_schema: { name: 'action', strict: true, schema: sm.actionSchema() } });
+    const [system, ...rest] = req1.body.messages;
+    assert.equal(system.role, 'system');
+    assert.ok(system.content.includes('You drive one screen.'));
+    assert.ok(system.content.includes(JSON.stringify(sm.actionSchema())), 'the schema is in the prompt too');
+    assert.deepEqual(rest, [{ role: 'user', content: 'Home screen ...' }]);
+
+    const second = await session.next('Settings screen ...');
+    assert.deepEqual(second, { status: 'done', step: 2, claim: done });
+    const [, req2] = chats(transport);
+    assert.deepEqual(req2.body.messages.slice(1), [
+      { role: 'user', content: 'Home screen ...' },
+      { role: 'assistant', content: JSON.stringify(click) },
+      { role: 'user', content: 'Settings screen ...' },
+    ]);
+    assert.deepEqual(postcondition.calls, [[done, 'Settings screen ...']]);
+  });
+
+  test('11b. a done value the post-condition rejects is answered with a user message, and the model carries on', async () => {
+    const postcondition = spy((claim) => (postcondition.calls.length === 1 ? { ok: false, reason: 'route did not change' } : true));
+    const { session, transport } = open(sm.jsonActionModel([done, click]), options({ postcondition }));
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'action');
+    assert.deepEqual(out.action, click);
+    assert.deepEqual(chats(transport)[1].body.messages.slice(-2), [
+      { role: 'assistant', content: JSON.stringify(done) },
+      { role: 'user', content: 'Not done: route did not change. Continue.' },
+    ]);
+  });
+
+  test('11c. the loop guard works the same: "already applied" is a user message, then a stop', async () => {
+    const { session, transport } = open(sm.jsonActionModel([click]), options());
+    await session.next('Home screen');
+    await session.next('Home screen');
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'loop');
+    assert.equal(out.step, 4);
+    assert.deepEqual(chats(transport)[3].body.messages.at(-1), { role: 'user', content: alreadyAppliedMessage(2) });
+  });
+
+  test('11d. a reply that is not JSON is asked again once, with the reason; then reported as malformed', async () => {
+    const prose = sm.scripted([sm.textOf('I will click the button now.')]);
+    const { session, transport, gateway } = open(prose, options());
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'malformed');
+    const requests = chats(transport);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[1].body.messages.slice(-2)[0], { role: 'assistant', content: 'I will click the button now.' });
+    assert.match(requests[1].body.messages.at(-1).content, /^Your reply was not usable: .*Reply again with only one JSON object that matches the schema\.$/);
+    assert.equal(gateway.report().roles['ui-loop'].retries, 1);
+  });
+
+  test('11e. a value outside the schema is asked again once, then reported as schema', async () => {
+    const { session, transport } = open(sm.jsonActionModel([{ action: 'hover', node_id: 'n7', summary: '' }]), options());
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'schema');
+    assert.match(out.reason, /action: value "hover" is not one of the declared values/);
+    assert.equal(chats(transport).length, 2);
+  });
+
+  test('11f. fenced or think-wrapped JSON is repaired, counted, and not asked again', async () => {
+    const fenced = sm.scripted([fx.ok(fx.chatText(`<think>the button is n7</think>\n\`\`\`json\n${JSON.stringify(click)}\n\`\`\``))]);
+    const { session, transport, gateway } = open(fenced, options());
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'action');
+    assert.deepEqual(out.action, click);
+    assert.equal(chats(transport).length, 1);
+    assert.equal(gateway.report().roles['ui-loop'].repaired, 1);
+  });
+
+  test('11g. a tool call in json mode is malformed, not an action', async () => {
+    const { session } = open(sm.scripted([sm.callOf('click', { node_id: 'n7' }), sm.jsonOf(click)]), options());
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'action', 'the re-ask got a JSON reply');
+    assert.deepEqual(out.action, click);
+  });
+
+  test('11h. actionKey and doneValue name the claim', async () => {
+    const schema = sm.actionSchema();
+    schema.properties.verb = { type: 'string', enum: ['press', 'finish'] };
+    schema.required.push('verb');
+    const finish = { action: 'click', node_id: 'n1', summary: 'all set', verb: 'finish' };
+    const { session, postcondition } = open(sm.jsonActionModel([finish]), options({ schema, actionKey: 'verb', doneValue: 'finish' }));
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'done');
+    assert.deepEqual(out.claim, finish);
+    assert.equal(postcondition.calls.length, 1);
+  });
+
+  test('11i. a skipped host is skipped in json mode too', async () => {
+    const { session, transport } = open({ [sm.MODELS_UI]: fx.unreachable('ECONNREFUSED') }, options());
+    const out = await session.next('Home screen');
+    assert.equal(out.status, 'skipped');
+    assert.equal(chats(transport).length, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
 // 12-13. A host that is not there, and where every request goes.
 
 describe('the gateway applies to loop roles', () => {
