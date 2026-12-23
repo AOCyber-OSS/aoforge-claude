@@ -42,12 +42,16 @@ describe('countSwaps and planBatches on the multi-model PR', () => {
     for (const original of calls) assert.ok(flat.includes(original), `${original.id} was copied, not kept`);
   });
 
-  test('13b. a host that appears first in the input is planned first', () => {
-    const [h1, t1, h2] = fx.multiModelPrCalls();
-    const batches = batch.planBatches([t1, h1, h2]);
+  test('13b. a host that appears first in the input is planned first, and its groups stay together', () => {
+    const [reviewer, triage, refuter] = fx.multiModelPrCalls();
+    const batches = batch.planBatches([triage, reviewer, refuter]);
     assert.deepEqual(
-      batches.map((group) => group.host),
-      ['ui', 'review'],
+      batches.map((group) => [group.host, group.model]),
+      [
+        ['ui', 'ui-model'],
+        ['review', 'reviewer-model'],
+        ['review', 'refuter-model'],
+      ],
     );
   });
 

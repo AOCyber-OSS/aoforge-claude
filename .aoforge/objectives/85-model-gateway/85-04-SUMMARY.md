@@ -15,5 +15,5 @@ completed: 2026-12-22
 (in progress: written at the end)
 
 ## Progress
-- [x] Task 1: Fixtures and gateway-lock.cjs — (this commit)
-- [ ] Task 2: gateway-batch.cjs (plan by model, count swaps) — next step: write gateway-batch.test.cjs (cases 12-16) against multiModelPrCalls(), commit RED, then write gateway-batch.cjs
+- [x] Task 1: Fixtures and gateway-lock.cjs — 2bface56
+- [x] Task 2: gateway-batch.cjs (plan by model, count swaps) — (this commit)
