@@ -505,6 +505,18 @@ const RUNS = {
       env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
       payload: postTool('Bash', { command: 'gh pr merge 12 --repo AOCyberAI/aodex' }),
     },
+    // TRD 83-09: the Stop throttle stamp lives in the state dir under HOME (`stop-<session>.json`), never `.aoforge/`;
+    // with no binary in the world neither event writes anything.
+    {
+      label: 'session stop, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: stop(),
+    },
+    {
+      label: 'session start, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: sessionStart,
+    },
   ],
   // todo-sync.js (TRD 63-03): at Stop it merges the session's todos into `.aoforge/todos/` through the todo verbs, so
   // this run DOES write files under `.aoforge/`: todo files (`pending/<stem>.md`, then `completed/<stem>.md`), never a

@@ -622,6 +622,20 @@ const RUNS = {
     env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
     payload: fx.postTool('Bash', { command: 'gh pr merge 12 --repo AOCyberAI/aodex' }),
   },
+  // TRD 83-09: with no binary in the world, Stop returns before the throttle stamp and SessionStart before any spawn
+  // (a machine that never configured the ledger is silent); work-ledger-hook.lifecycle.test.js covers both with the fake.
+  'work-ledger-hook.js@Stop': {
+    label: 'session stop, no work-ledger binary in the world',
+    expect: 'silent',
+    env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+    payload: fx.stop(),
+  },
+  'work-ledger-hook.js@SessionStart': {
+    label: 'session start, no work-ledger binary in the world',
+    expect: 'silent',
+    env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+    payload: fx.sessionStart,
+  },
   'inject-handoff-results.js@PostToolUse': {
     label: 'completed handoff addressed to this session, after its next tool call',
     // TRD 73-06. The world holds one completed handoff, so the hook reaches its delivery branch and the matrix is not

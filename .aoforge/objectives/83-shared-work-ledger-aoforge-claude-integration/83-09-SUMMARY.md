@@ -29,5 +29,5 @@ completed: 2026-12-22
 # Objective 83 TRD 09: Stop and SessionStart hooks Summary
 
 ## Progress
-- [x] Task 1: Stop branch with the 15-minute throttle (rows 1-8, 15) — (this commit)
-- [ ] Task 2: SessionStart injection and both registrations (rows 9-14, 16) — next step: add rows 9-14, 12b and 16 to plugins/aoforge/hooks/work-ledger-hook.lifecycle.test.js and run them RED
+- [x] Task 1: Stop branch with the 15-minute throttle (rows 1-8, 15) — dd5b01ad
+- [x] Task 2: SessionStart injection and both registrations (rows 9-14, 16) — (this commit)

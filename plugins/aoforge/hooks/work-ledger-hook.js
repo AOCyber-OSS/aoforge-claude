@@ -24,6 +24,12 @@
  *     R9: no spool, a later Stop is the retry), a refusal or an error is one systemMessage. The lane heartbeat (30 min
  *     leases) is not this: the claiming session runs the binary's `heartbeat --every 5m --keys 'lane:*'` (83-11); no
  *     hook starts or stops it.
+ *   SessionStart (TRD 83-09), every source: one `list --mine` as this session (readSnapshot, 4 s), injected as at
+ *     most 8 lines: `Work ledger (session <s>):` and this session's items and claims (core's `stale` marked; a wait
+ *     it owns is one of its items), `Work ledger (session <s>): no claims`, or `work ledger unavailable: <reason>`
+ *     (offline, timed out, not signed in, not found) — never an empty list. A machine that never configured the ledger
+ *     is silent. awareness-cache-populate's background refresh never reads the ledger (AOFORGE_WORK_LEDGER=off), so
+ *     this is the one ledger read at session start.
  *
  * NEVER BLOCKS: exit 0 on every path and no decision key. Its PostToolUse output is one additionalContext, lines `work
  * ledger: ...`: a move, a refusal (core's reason and the owner, then `aof-tools ledger show`), or an outage with the
@@ -35,10 +41,11 @@
  * Cost: a PostToolUse payload with neither `merge` nor `push` returns before JSON.parse, and a command with no `gh … pr
  * … merge` and no `git … push` returns before any require; a throttled Stop reads one stamp and spawns nothing. Each
  * event has its own deadline (DEADLINES) at least 5 s under its hooks.json timeout, so the hook reports before Claude
- * Code would drop it: PostToolUse 35 s (timeout 45), Stop 21 s (timeout 30). Each ledger call is bounded by the smaller
- * of the per-call bound (PostToolUse and Stop 10 s, or AOFORGE_WORK_LEDGER_TIMEOUT_MS) and half of what is left of the
- * deadline (the client may spawn the version handshake and the verb). Past the deadline an action is a line, never a
- * silent drop. AOFORGE_WORK_LEDGER_DEADLINE_MS can only lower a deadline (tests).
+ * Code would drop it: PostToolUse 35 s (timeout 45), Stop 21 s (timeout 30), SessionStart 9 s (timeout 15). Each ledger
+ * call is bounded by the smaller of the per-call bound (PostToolUse and Stop 10 s, SessionStart 4 s, or
+ * AOFORGE_WORK_LEDGER_TIMEOUT_MS) and half of what is left of the deadline (the client may spawn the version handshake
+ * and the verb). Past the deadline an action is a line, never a silent drop. AOFORGE_WORK_LEDGER_DEADLINE_MS can only
+ * lower a deadline (tests).
  *
  * Escapes: AOFORGE_SKIP_WORK_LEDGER_HOOKS=1, AOFORGE_WORK_LEDGER=off.
  */
@@ -53,17 +60,19 @@ const MERGE_PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\
 /** `git` and `push` on one line, where a backslash-newline continues the line. */
 const PUSH_PRECHECK = /\bgit\b(?:[^\n]|\\\r?\n)*\bpush\b/;
 /** A lifecycle event's payload, found before JSON.parse (the PostToolUse pre-check needs `merge` or `push`). */
-const LIFECYCLE_PRECHECK = /"hook_event_name"\s*:\s*"Stop"/;
+const LIFECYCLE_PRECHECK = /"hook_event_name"\s*:\s*"(?:Stop|SessionStart)"/;
 
 const DEFAULT_TIMEOUT_MS = 10000;
 /**
  * Each event's whole-run deadline, at least 5 s under its hooks.json timeout (row 16 of the lifecycle tests checks
- * it). Stop: the handshake and the heartbeat may each take the 10 s per-call bound, plus a second.
+ * it). Stop and SessionStart: the handshake and the verb may each take the per-call bound, plus a second.
  */
-const DEADLINES = Object.freeze({ PostToolUse: 35000, Stop: 21000 });
+const DEADLINES = Object.freeze({ PostToolUse: 35000, Stop: 21000, SessionStart: 9000 });
 const DEADLINE_MS = DEADLINES.PostToolUse;
 /** The per-call bound when AOFORGE_WORK_LEDGER_TIMEOUT_MS is not set. */
-const PER_CALL_MS = Object.freeze({ PostToolUse: DEFAULT_TIMEOUT_MS, Stop: DEFAULT_TIMEOUT_MS });
+const PER_CALL_MS = Object.freeze({ PostToolUse: DEFAULT_TIMEOUT_MS, Stop: DEFAULT_TIMEOUT_MS, SessionStart: 4000 });
+/** SessionStart injects at most this many lines, the header included. */
+const SESSION_START_LINES = 8;
 /** The Stop heartbeat runs at most once in this many minutes per session. */
 const STOP_MINUTES = 15;
 /** How far in the future a stamp may be before it is treated as a clock that moved back. */
@@ -584,15 +593,47 @@ function stopEvent(payload, env) {
   if (ctx.errors.length) process.stderr.write(`${ctx.errors.join('\n')}\n`);
 }
 
+// ─── SessionStart: what this session holds ───────────────────────────────────
+
+/**
+ * SessionStart, every source (startup, resume, clear, compact): never configured → silent; else one `list --mine` as
+ * this session through readSnapshot (4 s, or what the deadline leaves) and at most 8 lines: the header and this
+ * session's items and claims (core's `stale` marked), `... no claims`, or `work ledger unavailable: <reason>`.
+ */
+function sessionStartEvent(payload, env) {
+  const client = require(path.join(LIB, 'work-ledger-client.cjs'));
+  const home = env.HOME;
+  if (!client.isConfigured({ env, home })) return;
+  const sessionId = typeof payload.session_id === 'string' && payload.session_id ? payload.session_id : undefined;
+  const ctx = makeContext(client, env, sessionId, { event: 'SessionStart' });
+  const bound = boundFor(ctx);
+  let snapshot = { configured: true, available: false, session: null, reason: `timed out (${ctx.lateText})` };
+  if (bound) {
+    snapshot = client.readSnapshot({ env, home, flags: { sessionId }, timeoutMs: bound.timeoutMs });
+    if (bound.clamped && snapshot.available === false && /^timed out/.test(String(snapshot.reason))) {
+      snapshot = { ...snapshot, reason: `timed out (${ctx.lateText})` };
+    }
+  }
+  const render = require(path.join(LIB, 'work-ledger-render.cjs'));
+  // renderSnapshotLines' `max` counts the lines under the header, so the header is the eighth.
+  emit('SessionStart', render.renderSnapshotLines(snapshot, { max: SESSION_START_LINES - 1 }));
+}
+
 // ─── Entry ───────────────────────────────────────────────────────────────────
 
-/** One output: Stop's systemMessage, else PostToolUse's additionalContext; lines prefixed `work ledger:`. */
+/**
+ * One output: Stop's systemMessage or PostToolUse's additionalContext, lines prefixed `work ledger:`; SessionStart's
+ * additionalContext as the renderer wrote it (its lines name the work ledger themselves).
+ */
 function emit(event, lines) {
   if (!lines.length) return;
-  const text = lines.map((l) => `work ledger: ${l}`).join('\n');
-  const out = event === 'Stop'
-    ? { systemMessage: text }
-    : { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } };
+  let out;
+  if (event === 'SessionStart') {
+    out = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } };
+  } else {
+    const text = lines.map((l) => `work ledger: ${l}`).join('\n');
+    out = event === 'Stop' ? { systemMessage: text } : { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } };
+  }
   process.stdout.write(`${JSON.stringify(out)}\n`);
 }
 
@@ -605,6 +646,10 @@ function main() {
   if (!payload) return;
   if (payload.hook_event_name === 'Stop') {
     stopEvent(payload, env);
+    return;
+  }
+  if (payload.hook_event_name === 'SessionStart') {
+    sessionStartEvent(payload, env);
     return;
   }
   if (payload.hook_event_name !== 'PostToolUse' || payload.tool_name !== 'Bash') return;
