@@ -2440,6 +2440,211 @@
       "objective": "86",
       "summary": "A config problem is the note `review config",
       "rationale": "<message>`; the TRD's `; using the default` suffix was dropped because the config messages already say what value is used"
+    },
+    {
+      "objective": "85",
+      "summary": "The transport scrubs error and text of the URL, its origin and host, and any credential-looking header value, and drops a failure body that echoes one, so no result can carry them into a CI log",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A refusal (bad method, URL, port 8080, credentials in the URL) resolves before the test-context guard, so its reason is the real one",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "The guard's shell-http rule matches a string literal that STARTS with curl or wget, a superset of the TRD's exact match, so execSync('curl -s ...') is caught as well",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "No combinator anywhere, not even a top-level anyOf on an otherwise flat object",
+      "rationale": "the crash is in the server's grammar builder, not in nesting depth"
+    },
+    {
+      "objective": "85",
+      "summary": "The lint also refuses keywords json-schema-lite does not enforce (maximum, maxLength, minItems, uniqueItems...), because a server that ignores response_format leaves local validation as the only check",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "Helpers lint a JSON copy and return that copy, so a caller mutating its schema afterwards cannot change a body that was already checked",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "schemaPrompt lints too",
+      "rationale": "every schema the gateway sends is flat, whichever way it is sent"
+    },
+    {
+      "objective": "85",
+      "summary": "restrictEnum only narrows",
+      "rationale": "a value outside an enum the property already declares is a TypeError"
+    },
+    {
+      "objective": "85",
+      "summary": "scanSchemaDir checks the file name against the loader's name rule and the $id against the file name, so a schema that loadModelSchema could not load fails CI",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A reply that is valid JSON but not an object (array, scalar) fails at once as 'not an object'; the shim never lifts an inner object out of an array",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "strip-fences takes the first fence whose body starts with { or [, so a fenced code sample before the verdict is skipped",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "An orphan </think> keeps what follows it and an unclosed <think> drops what follows it; a reply that is only a think block is a failure, not an empty object",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A bare-content reply needs an arguments or parameters key to count as a tool call; inside <tool_call> tags a name alone is enough",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A refused lock directory surfaces from acquire() as { ok",
+      "rationale": "false, reason: 'error' }, never as a throw, so a bad AOFORGE_REVIEW_LOCK_DIR skips a role instead of crashing the run"
+    },
+    {
+      "objective": "85",
+      "summary": "Takeover deletes the tombstone only when it is the record that was seen and it is still expired; a renewed or replaced lock is linked back",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "withHostLock returns fn's result untouched and an acquire failure as-is, so 85-06 must give fn a result shape that cannot be mistaken for { ok",
+      "rationale": "false, reason }"
+    },
+    {
+      "objective": "85",
+      "summary": "planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A call reports usage only when prompt_tokens and completion_tokens are both non-negative integers; total_tokens falls back to prompt + completion. Anything else is not reported, so the role reads partial or none, never 0",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "finish accepts only status ok or error and throws a TypeError for anything else (pass included), so no status in a report can be pass",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "Host health defaults to up; a skip never creates a host entry, and a later ok call never undoes a hostStatus down",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "calls counts finished calls only; a call started and never finished is not in the report",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "ask holds the host lock across both attempts, so no other caller can swap the model between a malformed reply and its retry",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "ask retries only a reply the model wrote (malformed or schema-invalid); a server that sent no choices, a timeout, an HTTP error and a dropped host are never retried",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "a timeout does not mark a host down; only a call that got no answer at all (status 0) does, and the next call on that host is skipped with the reason",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "a lost lock is an error of kind lock and is also written to the ledger as a skip, because nothing was sent and no swap happened",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "a request the flat-schema lint refuses is refused before the health check, so a bad schema costs no request at all",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "Only the done tool (tools mode) or the done value (json mode) is a claim, and only a holding post-condition ends the session; plain text with tool_calls null is no_tool_call, never done",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "postcondition is required and its answer must be true or { ok",
+      "rationale": "true } to hold: undefined, a string or any other shape is a rejection, and a post-condition that throws is a rejection with its first line"
+    },
+    {
+      "objective": "85",
+      "summary": "the loop guard runs before the post-condition",
+      "rationale": "a third identical claim on one screen is answered already applied and not re-checked"
+    },
+    {
+      "objective": "85",
+      "summary": "the corrective re-ask budget is one per unusable reply, reset when a usable reply arrives; the done-rejection budget (maxDoneRejections) belongs to the session, not to one next() call",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "next() keeps a turn in the history only when it returns an action or a done, so after a skip or a transport error the caller can send the same observation again",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "runBatch takes the host lock once per host and keeps it across that host's model groups",
+      "rationale": "releasing it between groups would let another job load a third model in the gap"
+    },
+    {
+      "objective": "85",
+      "summary": "the host and model of a call come from gateway.preflight(roles), never from the call",
+      "rationale": "a host or model field on a call is ignored, and only the six ask fields reach gateway.ask"
+    },
+    {
+      "objective": "85",
+      "summary": "a call that throws, or a host whose withHostLock throws, is an error of kind internal with a fixed reason and the error's class name",
+      "rationale": "nothing the error said is copied into a result"
+    },
+    {
+      "objective": "85",
+      "summary": "every input id gets exactly one result, in input order",
+      "rationale": "a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group"
+    },
+    {
+      "objective": "85",
+      "summary": "gateway.batch hands runBatch a private recordSkip (not a public gateway member), so a lock-busy skip reaches the report and a caller still cannot write a skip the gateway did not see",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "runBatch treats recordSkip as optional and swallows a throw from it",
+      "rationale": "the ledger is a report, never part of a call's answer, and a gateway without one behaves exactly as in 85-08"
+    },
+    {
+      "objective": "85",
+      "summary": "a call skipped at preflight is not recorded a second time by runBatch",
+      "rationale": "preflight already writes one ledger skip per role, and the ask path writes its own"
+    },
+    {
+      "objective": "85",
+      "summary": "no CLI verb and no CLAUDE.md change",
+      "rationale": "the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only"
     }
   ],
   "blockers": [

@@ -26,6 +26,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A model gateway for PR review** (objective 85, GW-01..GW-06). One module, `lib/model-gateway.cjs`, calls local
+  models by role: `triage`, `reviewer`, `refuter`, `ui-loop`, `grounding` and `escalation` resolve to an endpoint from
+  `AOFORGE_LLM_<HOST>_URL` and `_API_KEY`, and a role whose variable is unset, whose host fails its health check or
+  whose escalation is off is skipped with a reason that names the host and the variable. A model asked for a judgment
+  answers a flat schema (no nested objects, no `anyOf`; a lint refuses anything else before a request is made), its
+  malformed output is repaired or retried once and then reported, and a looping model is told "already applied" and then
+  stopped. Calls to one GPU host serialise under a TTL lock file, a PR's calls are grouped so each host swaps models at
+  most twice, and the report states per-role wall time and token counts. A down host, malformed output, a looping model
+  and a busy host each end as an explicit `skipped` or `error`, never a pass. The tests make no network connection:
+  every call goes through an injectable transport, and the default transport refuses to connect under `node --test`.
+  No command ships yet; `review judge` and `review run --local` use it from objective 87 (`docs/AOF-TOOLS-REFERENCE.md`,
+  "Model gateway").
 - **`review report` posts findings to the pull request** (objective 86, POST-01 to POST-06, QUAL-02). `aof-tools review
   report --input <file> [--out <dir>]` reads one review result document (`schemas/review-report-input.schema.json`) and
   posts it as one `AOForge Review` check run per head SHA, with annotations on the changed lines, and at most one

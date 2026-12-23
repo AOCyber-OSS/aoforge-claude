@@ -143,7 +143,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 
 - [ ] **Objective 83: Shared work ledger: aoforge-claude integration** - (Mark, planned 2026-12-10, 12 TRDs) `aof-tools ledger` as a client of the core work ledger: claims, waits, approvals, merge/tag hooks, read views, release orchestration; independent of the PR review objectives below. Detail at the end of this file
 - [x] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour) (completed 2026-12-22)
-- [ ] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested)
+- [x] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested) (completed 2026-12-23)
 - [x] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested) (completed 2026-12-23)
 - [ ] **Objective 87: Diff-only review pipeline and workflow** - `plan`/`judge`/`report`/`run --local`, the reusable workflow, shadow mode, evidence gating, live smoke and precision measurement
 - [ ] **Objective 88: Plan-aware review, incremental re-review and escalation** - TRD `must_haves` check, stale-thread resolve, since-last-SHA review, opt-in Claude escalation
@@ -188,7 +188,17 @@ TRDs:
   3. Malformed JSON or tool output is repaired by the shim or retried once and then reported; a scripted looping model is stopped by call fingerprinting.
   4. An unreachable host fails its health check and marks that role's work `skipped` with the reason, never pass.
   5. Two concurrent calls to one GPU host serialise under a TTL lock, a multi-model PR does at most two model swaps per host, and the report states per-role wall time and token counts.
-**Plans**: TBD
+**TRDs:** 9 plans (4 waves)
+TRDs:
+- [x] 85-01-roles-and-transport-TRD.md — (W1) shared fixtures, role routing from env, the fetch transport (no network under node --test), network guard (GW-01)
+- [x] 85-02-flat-schemas-TRD.md — (W1) flat-schema lint, response_format/tool helpers, `schemas/model/` refuter verdict, repo lint (GW-02)
+- [x] 85-03-repair-shim-and-loop-guard-TRD.md — (W1) JSON and tool-call repair shim, loop fingerprinting with "already applied" (GW-03)
+- [x] 85-04-host-lock-and-batching-TRD.md — (W1) per-host TTL lock file outside `.aoforge/`, batch planner bounding model swaps (GW-05)
+- [x] 85-05-usage-ledger-TRD.md — (W1) per-role wall time and token ledger, per-host swaps and lock wait, report table (GW-06)
+- [x] 85-06-gateway-core-TRD.md — (W2) `lib/model-gateway.cjs`: health before work, skipped roles, calls under the lock, schema-valid ask with one retry (GW-01..GW-06)
+- [x] 85-07-tool-loop-session-TRD.md — (W3) tool-loop session: fingerprint stop, plain text never done, post-conditions (GW-03)
+- [x] 85-08-batched-runs-and-swap-proof-TRD.md — (W3) `runBatch` per host and model under one lock hold; two-swap, contention and report proof (GW-05, GW-06)
+- [x] 85-09-facade-scenarios-and-docs-TRD.md — (W4) `session`/`batch` on the facade, one scenario per success criterion, reference and CHANGELOG, full suite
 **Research flags**: none (documented API shapes; fake-tested). The real-host behaviour is measured in Objective 87.
 
 ### Objective 86: GitHub review posting
@@ -319,7 +329,7 @@ TRDs:
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
 | 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
-| 85. Model gateway | v1.7 | 0/0 | Not started | - |
+| 85. Model gateway | v1.7 | 9/9 | Complete | 2026-12-23 |
 | 86. GitHub review posting | v1.7 | 6/6 | Complete | 2026-12-23 |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
 | 88. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
