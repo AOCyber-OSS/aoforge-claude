@@ -22,7 +22,8 @@
  *
  * Runs inside pre-bash.js, so `main()` is synchronous (spawnSync only) and returns before any require or spawn when
  * the command has no `gh … pr … merge`. Escapes: `MERGE_PREFLIGHT_ACK` anywhere in the command (the runbook's own
- * escape, for a merge already walked by hand) and AOFORGE_SKIP_MERGE_PREFLIGHT=1. Fails open (no output) on a bug.
+ * escape, for a merge already walked by hand) and AOFORGE_SKIP_MERGE_PREFLIGHT=1. A crash once the pre-check has matched
+ * asks (`merge preflight crashed: ...`, review fix 3); main() never throws out.
  * AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS bounds each gh and ledger call (default 8000).
  *
  * One overall deadline (83-16 follow-up): Claude Code does not block on a hook that outlives its timeout (pre-bash
@@ -294,13 +295,16 @@ function stageBLines(merge, env, budget, listed = new Set()) {
   return lines;
 }
 
-function emit(decision, reason) {
+/** Writes the one answer and records that it was written (`state.emitted`), so a later crash cannot write a second. */
+function emit(state, decision, reason) {
+  state.emitted = true;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason },
   }));
 }
 
-function run() {
+/** `state.matched` is set once the pre-check has matched a merge that MERGE_PREFLIGHT_ACK does not skip. */
+function run(state) {
   if (process.env.AOFORGE_SKIP_MERGE_PREFLIGHT === '1') return;
   // The deadline counts from here, so parsing and the origin lookup spend it too.
   const budget = startBudget(process.env);
@@ -315,6 +319,7 @@ function run() {
   const command = input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || !PRECHECK.test(command)) return;
   if (command.includes(ACK)) return;
+  state.matched = true;
 
   const env = process.env;
   const cwd = typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : process.cwd();
@@ -331,7 +336,7 @@ function run() {
       : readFacts(merge, env, budget);
     if (stageA(facts).decision === 'deny') {
       const out = decide(facts, null);
-      emit(out.decision, out.reason);
+      emit(state, out.decision, out.reason);
       return;
     }
     entries.push({ merge, facts });
@@ -345,14 +350,26 @@ function run() {
     ? [`merge preflight could not check Stage A: ${merges.length - MAX_MERGES} more merges in this command were not read. Check them by hand before merging.`]
     : [];
   const out = decideAll(entries, extra);
-  emit(out.decision, out.reason);
+  emit(state, out.decision, out.reason);
 }
 
+/**
+ * Never throws out (review fix 3): pre-bash drops a hook that throws, and Claude Code ignores a hook process that exits
+ * 1, so either way a crash would let the merge run unchecked. Before the pre-check matches, a crash says nothing (the
+ * command is not a merge); after it, and before an answer was written, it asks with the crash's message.
+ */
 function main() {
+  const state = { matched: false, emitted: false };
   try {
-    run();
-  } catch {
-    // Fail open: a bug in this hook must never block the user's command.
+    run(state);
+  } catch (err) {
+    if (!state.matched || state.emitted) return;
+    try {
+      const why = clean(err && err.message) || 'an unknown error';
+      emit(state, 'ask', [`merge preflight crashed: ${why.replace(/\.+$/, '')}. Check Stage A by hand before merging.`, ACK_LINE].join('\n'));
+    } catch {
+      // stdout itself failed: nothing more can be said.
+    }
   }
 }
 
