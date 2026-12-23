@@ -26,7 +26,7 @@
  *     leases) is not this: the claiming session runs the binary's `heartbeat --every 5m --keys 'lane:*'` (83-11); no
  *     hook starts or stops it.
  *   SessionStart (TRD 83-09), every source: one `list --mine` as this session (readSnapshot, 4 s), injected as at
- *     most 8 lines: `Work ledger (session <s>):` and this session's items and claims (core's `stale` marked; a wait
+ *     most 8 lines: `Work ledger (session <s>) [<data label>]:` and this session's items and claims (core's `stale` marked; a wait
  *     it owns is one of its items), `Work ledger (session <s>): no claims`, or `work ledger unavailable: <reason>`
  *     (offline, timed out, not signed in, not found) — never an empty list. A machine that never configured the ledger
  *     is silent. awareness-cache-populate's background refresh never reads the ledger (AOFORGE_WORK_LEDGER=off), so
@@ -635,8 +635,9 @@ function sessionStartEvent(payload, env) {
     }
   }
   const render = require(path.join(LIB, 'work-ledger-render.cjs'));
-  // renderSnapshotLines' `max` counts the lines under the header, so the header is the eighth.
-  emit('SessionStart', render.renderSnapshotLines(snapshot, { max: SESSION_START_LINES - 1 }));
+  // renderSnapshotLines' `max` counts the lines under the header, so the header is the eighth. The header carries the
+  // data label (review fix 7): the lines under it are what sessions wrote, cleaned and capped by the renderer.
+  emit('SessionStart', render.renderSnapshotLines(snapshot, { max: SESSION_START_LINES - 1, label: render.DATA_LABEL }));
 }
 
 // ─── Entry ───────────────────────────────────────────────────────────────────
