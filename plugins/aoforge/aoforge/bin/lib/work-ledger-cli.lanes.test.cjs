@@ -319,3 +319,314 @@ describe('aof-tools ledger heartbeat: one beat, or the binary\'s own loop (TRD 8
     assert.deepEqual(fake.readCalls(), []);
   });
 });
+
+// ─── Task 3: requests, decisions, gates refusals, queue and footprint (rows L15b, L16-L26) ───────────────────────────
+//
+// L15b. --help lists submit, withdraw, bump, pair, hold, decide, queue and footprint, and never --auto.
+// L16. submit #1402 --gates <file> --priority blocker --reason ... → the request line with who decides; flags in typed
+//      order; a gates path that does not exist is forwarded too (the client never opens it).
+// L17. no orchestrator → the request waits, with the claim command; a stale one says so; overlaps and warnings follow.
+// L18. gates-stale (the re-run line), gates-red (failing: ...), offline (exit 4), core's usage (exit 2).
+// L19. wrong owner: b7 submits 7e's #1402 → exit 3 naming 7e, no takeover hint; one call.
+// L20. withdraw → the withdrawal line; withdraw --reason → exit 1 naming the flag, nothing spawned; b7 → not-owner 7e.
+// L21. bump, pair (both URLs in order), hold → their lines; b7 on each → exit 3 naming 7e, one call each;
+//      barrier-not-alone → barriers line.
+// L22. decide accept / reorder --to / reject --reason --request → the decision lines, typed order; an op core lacks is
+//      core's exit 2 in core's words.
+// L23. wrong orchestrator: b7 decides on a5's lane → exit 3 naming a5, the request hint, `Your change was not written.`
+// L24. queue --lane eden-biz (no identity) → one lane block in the gotchas order.
+// L25. two lanes in core's order; overdue and unclaimed name core's command; incomplete first, never empty; --pr with
+//      nothing recorded.
+// L26. footprint #1402 → the footprint lines; --map and --dir forwarded; core's exit 1 is an error line.
+
+const pull = (n) => `https://github.com/AOCyberAI/eden-biz/pull/${n}`;
+const PR = pull(1402);
+const DECIDES = '; orchestrator a5 (operator mark) decides';
+const only = (o, ...drop) => Object.fromEntries(Object.entries(o).filter(([k]) => !drop.includes(k)));
+
+describe('aof-tools ledger: requests, decisions, queue and footprint (TRD 83-11)', () => {
+  it('L15b. ledger --help lists the request, decision and read verbs, and never --auto', () => {
+    const fake = install({});
+    const r = ledger(fake, ['--help']);
+    assert.equal(r.status, 0, r.stderr);
+    for (const verb of ['submit', 'withdraw', 'bump', 'pair', 'hold', 'decide', 'queue', 'footprint']) {
+      assert.match(r.stdout, new RegExp(`^ {2}ledger ${verb}\\b`, 'm'), verb);
+    }
+    assert.match(r.stdout, /ledger decide accept\|reject\|remove\|reorder <PR-URL>/);
+    assert.ok(!r.stdout.includes('--auto'), 'D-RO-5: no --auto anywhere');
+  });
+
+  it('L16. submit forwards one request in typed order and says who decides; the gates file is never opened', () => {
+    const fake = install({ submit: fx.okRequest(fx.request({ priority: 'blocker', reason: 'prod blocker' })) });
+    const gates = fx.gatesFile(fake.root);
+    const argv = ['submit', PR, '--gates', gates, '--priority', 'blocker', '--reason', 'prod blocker'];
+    const r = ledger(fake, [...argv, '--session-id', E7]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [`submitted AOCyberAI/eden-biz#1402 to ${LANE} as R-17 (priority blocker)${DECIDES}`]);
+    assert.deepEqual(calls(fake), [[...argv, '--json']]);
+
+    const missing = path.join(fake.root, 'nowhere', 'gates.json');
+    const m = ledger(fake, ['submit', PR, '--gates', missing, '--session-id', E7]);
+    assert.equal(m.status, 0, m.stderr);
+    assert.deepEqual(calls(fake)[1], ['submit', PR, '--gates', missing, '--json'], 'forwarded, not checked');
+  });
+
+  it('L17. with no orchestrator the request waits; a stale one is said; overlaps and warnings follow', () => {
+    const fake = install({
+      submit: [
+        fx.okRequest(fx.request(), { orchestrator: null }),
+        fx.okRequest(fx.request(), {
+          orchestrator: { holder: fx.session('a5'), operator: fx.operator(), stale: true },
+          overlaps: [fx.overlapView()],
+          warnings: ['the footprint map has no subsystem for go/cmd/tool'],
+        }),
+      ],
+    });
+    const waits = ledger(fake, ['submit', PR, '--gates', 'g.json', '--session-id', E7]);
+    assert.deepEqual(lines(waits.stdout), [
+      `submitted AOCyberAI/eden-biz#1402 to ${LANE} as R-17 (priority normal); no orchestrator holds ${LANE}, so the request waits. ` +
+        `A human operator can claim it: aof-tools ledger claim ${LANE} --operator <human>`,
+    ]);
+    const stale = ledger(fake, ['submit', PR, '--gates', 'g.json', '--session-id', E7]);
+    assert.deepEqual(lines(stale.stdout), [
+      `submitted AOCyberAI/eden-biz#1402 to ${LANE} as R-17 (priority normal)${DECIDES}, but its lane claim is stale`,
+      'overlap: LG-405 (3f, building) also touches dashboard: talk to them before building',
+      'warning: the footprint map has no subsystem for go/cmd/tool',
+    ]);
+  });
+
+  it('L18. gates-stale and gates-red show core\'s message and the fix; offline and usage keep core\'s exit codes', () => {
+    const fake = install({
+      submit: [
+        fx.refusal('gates-stale', { key: PR, caller: fx.session('7e') }),
+        fx.refusal('gates-red', { key: PR, caller: fx.session('7e'), failed: ['go test ./...'] }),
+        fx.offline(),
+        fx.usage('submit: --gates needs a gates file run on the head'),
+      ],
+    });
+    const submit = () => ledger(fake, ['submit', PR, '--gates', 'g.json', '--session-id', E7]);
+    const staleGates = submit();
+    assert.equal(staleGates.status, 3);
+    assert.deepEqual(lines(staleGates.stdout).slice(1), [
+      'Re-run the full gates on 4f1c2a9e7b3d5f6a8c0e2b4d6f8a1c3e5b7d9f02, write the gates file with that sha, then submit again.',
+      'Nothing was written.',
+    ]);
+    assert.match(lines(staleGates.stdout)[0], /^refused \(gates-stale\): the gates ran on 9a8b7c6d/);
+    const red = submit();
+    assert.equal(red.status, 3);
+    assert.deepEqual(lines(red.stdout).slice(1), ['failing: go test ./...', 'Nothing was written.']);
+    assert.equal(submit().status, 4);
+    const usage = submit();
+    assert.equal(usage.status, 2);
+    assert.equal(usage.stderr, 'usage: submit: --gates needs a gates file run on the head\n');
+  });
+
+  it('L19. wrong owner: b7 submitting the PR 7e submitted is exit 3 naming 7e, once, with no takeover hint', () => {
+    const fake = install({ submit: fx.refusal('already-owned', { key: PR, owner: fx.session('7e'), caller: fx.session('b7') }) });
+    const r = ledger(fake, ['submit', PR, '--gates', 'g.json', '--session-id', B7]);
+    assert.equal(r.status, 3);
+    assert.match(r.stdout, /\b7e\b/);
+    assert.ok(!r.stdout.includes('--takeover'), r.stdout);
+    assert.equal(lines(r.stdout).pop(), 'Nothing was written.');
+    assert.equal(calls(fake).length, 1);
+  });
+
+  it('L20. withdraw forwards no flags; --reason is refused before core; another session\'s PR is not-owner', () => {
+    const withdrawal = only(fx.request({ id: 'R-18', op: 'withdraw' }), 'head', 'priority');
+    const fake = install({ withdraw: fx.okRequest(withdrawal) });
+    const r = ledger(fake, ['withdraw', PR, '--session-id', E7]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [`withdrawal of AOCyberAI/eden-biz#1402 requested as R-18${DECIDES}`]);
+    assert.deepEqual(calls(fake), [['withdraw', PR, '--json']]);
+
+    const extra = install({ withdraw: fx.okRequest(withdrawal) });
+    const bad = ledger(extra, ['withdraw', PR, '--reason', 'x', '--session-id', E7]);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /unknown flag --reason for `ledger withdraw`/);
+    assert.deepEqual(extra.readCalls(), []);
+
+    const other = install({ withdraw: fx.refusal('not-owner', { key: PR, owner: fx.session('7e'), caller: fx.session('b7') }) });
+    const o = ledger(other, ['withdraw', PR, '--session-id', B7]);
+    assert.equal(o.status, 3);
+    assert.match(o.stdout, /held by 7e/);
+    assert.equal(calls(other).length, 1);
+  });
+
+  it('L21. bump, pair and hold print their request lines; another session is refused once each; a barrier rides alone', () => {
+    const bump = only(fx.request({ id: 'R-19', op: 'bump', priority: 'blocker', reason: 'prod blocker' }), 'head');
+    const pair = only(fx.request({ id: 'R-20', op: 'pair', with: pull(1405), reason: 'both touch dashboard' }), 'head', 'priority');
+    const hold = only(fx.request({ id: 'R-22', op: 'hold', until: 'after #1381 lands' }), 'head', 'priority');
+    const fake = install({ bump: fx.okRequest(bump), pair: fx.okRequest(pair), hold: fx.okRequest(hold) });
+    const asks = {
+      bump: [['bump', PR, '--priority', 'blocker', '--reason', 'prod blocker'], `bump of AOCyberAI/eden-biz#1402 to blocker requested as R-19${DECIDES}`],
+      pair: [['pair', PR, pull(1405), '--reason', 'both touch dashboard'],
+        `pairing AOCyberAI/eden-biz#1402 with AOCyberAI/eden-biz#1405 requested as R-20${DECIDES}`],
+      hold: [['hold', PR, '--until', 'after #1381 lands'], `hold of AOCyberAI/eden-biz#1402 until after #1381 lands requested as R-22${DECIDES}`],
+    };
+    for (const [verb, [argv, line]] of Object.entries(asks)) {
+      const r = ledger(fake, [...argv, '--session-id', E7]);
+      assert.equal(r.status, 0, `${verb}: ${r.stderr}`);
+      assert.deepEqual(lines(r.stdout), [line], verb);
+    }
+    assert.deepEqual(calls(fake), Object.values(asks).map(([argv]) => [...argv, '--json']));
+
+    const notMine = fx.refusal('not-owner', { key: PR, owner: fx.session('7e'), caller: fx.session('b7') });
+    const other = install({ bump: notMine, pair: notMine, hold: notMine });
+    for (const [verb, [argv]] of Object.entries(asks)) {
+      const r = ledger(other, [...argv, '--session-id', B7]);
+      assert.equal(r.status, 3, verb);
+      assert.match(r.stdout, /held by 7e/, verb);
+    }
+    assert.equal(calls(other).length, 3, 'one call each, never retried');
+
+    const barrier = install({ pair: fx.refusal('barrier-not-alone', { key: PR, caller: fx.session('7e'), barriers: ['migration'] }) });
+    const b = ledger(barrier, [...asks.pair[0], '--session-id', E7]);
+    assert.equal(b.status, 3);
+    assert.match(lines(b.stdout)[0], /^refused \(barrier-not-alone\): .*a barrier lands alone \(migration\)$/);
+    assert.deepEqual(lines(b.stdout).slice(1), ['barriers: migration', 'Nothing was written.']);
+  });
+
+  it('L22. decide prints the decision; flags are forwarded as typed; an op core lacks is core\'s exit 2', () => {
+    const fake = install({
+      decide: [
+        fx.okDecide(),
+        fx.okDecide({ decision: { id: 'D-32', op: 'reorder', pr: pull(1405), position: 1 } }),
+        fx.okDecide({ decision: { id: 'D-33', op: 'reject', pr: pull(1411), reason: 'no gate evidence', answers: ['R-21'] } }),
+        fx.usage('decide: batch names contract 1.2'),
+      ],
+    });
+    const accept = ledger(fake, ['decide', 'accept', PR, '--session-id', A5]);
+    assert.equal(accept.status, 0, accept.stderr);
+    assert.deepEqual(lines(accept.stdout), ['decided accept AOCyberAI/eden-biz#1402 (D-31), answering R-17']);
+    const reorder = ledger(fake, ['decide', 'reorder', pull(1405), '--to', '1', '--session-id', A5]);
+    assert.deepEqual(lines(reorder.stdout), ['decided reorder AOCyberAI/eden-biz#1405 (D-32), position 1']);
+    const reject = ledger(fake, ['decide', 'reject', pull(1411), '--reason', 'no gate evidence', '--request', 'R-21', '--session-id', A5]);
+    assert.deepEqual(lines(reject.stdout), ['decided reject AOCyberAI/eden-biz#1411 (D-33), answering R-21']);
+    const batch = ledger(fake, ['decide', 'batch', PR, '--session-id', A5]);
+    assert.equal(batch.status, 2);
+    assert.equal(batch.stderr, 'usage: decide: batch names contract 1.2\n');
+    assert.deepEqual(calls(fake), [
+      ['decide', 'accept', PR, '--json'],
+      ['decide', 'reorder', pull(1405), '--to', '1', '--json'],
+      ['decide', 'reject', pull(1411), '--reason', 'no gate evidence', '--request', 'R-21', '--json'],
+      ['decide', 'batch', PR, '--json'],
+    ]);
+  });
+
+  it('L23. wrong orchestrator: b7 deciding on a5\'s lane is exit 3 naming a5, with the request hint, once', () => {
+    const fake = install({ decide: fx.refusal('not-orchestrator', { key: LANE, owner: fx.session('a5'), caller: fx.session('b7') }) });
+    const r = ledger(fake, ['decide', 'accept', PR, '--session-id', B7]);
+    assert.equal(r.status, 3);
+    assert.deepEqual(lines(r.stdout), [
+      `refused (not-orchestrator): ${LANE} is held by a5: only the lane's orchestrator decides on its queue`,
+      'Send a request instead: aof-tools ledger submit|withdraw|bump|pair|hold',
+      `see the lane: aof-tools ledger queue --pr ${PR}`,
+      'Your change was not written.',
+    ]);
+    assert.equal(calls(fake).length, 1);
+
+    const lane = ledger(fake, ['decide', 'accept', PR, '--lane', 'lane:eden-biz', '--session-id', B7]);
+    assert.ok(lines(lane.stdout).includes('see the lane: aof-tools ledger queue --lane lane:eden-biz'), lane.stdout);
+  });
+
+  const withdrawalMark = { id: 'R-20', by: fx.session('3f'), at: fx.fixedTime(-12), age: '12m' };
+  const r21 = { id: 'R-21', op: 'bump', pr: pull(1405), by: fx.session('c1'), at: fx.fixedTime(-45), age: '45m', priority: 'blocker', reason: 'tax day' };
+  const edenLane = fx.queueLane({
+    candidates: [
+      fx.candidate({ priority: 'blocker' }),
+      fx.candidate({ position: 2, pr: pull(1410), footprint: { subsystems: ['billing'], barriers: ['migration'], risk: [], tests: [], full: false, blast: 4 } }),
+      fx.candidate({
+        position: 3, pr: pull(1405), submitted_by: fx.session('3f'),
+        footprint: { subsystems: ['dashboard'], barriers: [], risk: [], tests: [], full: false, blast: 1 },
+        withdrawal_requested: withdrawalMark,
+      }),
+    ],
+    batches: [fx.batch({ id: 'LG-301' })],
+    pending: [r21],
+    unanswered: [r21],
+    withdrawals: [{ id: 'R-20', pr: pull(1405), by: fx.session('3f'), at: fx.fixedTime(-12), age: '12m', paired: [] }],
+  });
+  const EDEN_BLOCK = [
+    `${LANE}: orchestrator a5 (operator mark), lease until 2026-12-10T17:30:00Z`,
+    'Candidates (3):',
+    '  1. AOCyberAI/eden-biz#1402 [blocker] 7e — billing, dashboard',
+    '  2. AOCyberAI/eden-biz#1410 [normal] 7e — billing; barrier migration (rides alone)',
+    '  3. AOCyberAI/eden-biz#1405 [normal] 3f — dashboard; WITHDRAWAL REQUESTED by 3f, 12m ago',
+    'Open batches: LG-301',
+    'Pending (1):',
+    '  R-21 bump AOCyberAI/eden-biz#1405 by c1, 45m ago',
+    'Unanswered for over one lease (1):',
+    '  R-21 bump AOCyberAI/eden-biz#1405 by c1, 45m ago',
+    'Withdrawals (1):',
+    '  R-20 AOCyberAI/eden-biz#1405 by 3f, 12m ago: waiting',
+  ];
+
+  it('L24. queue --lane needs no identity and prints core\'s lane block in order', () => {
+    const fake = install({ queue: fx.okQueue([edenLane]) });
+    const r = ledger(fake, ['queue', '--lane', 'eden-biz']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), EDEN_BLOCK);
+    assert.deepEqual(calls(fake), [['queue', '--lane', 'eden-biz', '--json']]);
+  });
+
+  it('L25. every lane in core\'s order; overdue and unclaimed name core\'s command; incomplete is never empty', () => {
+    const aodex = 'lane:AOCyberAI/aodex@main';
+    const aoid = 'lane:AOCyberAI/aoid@main';
+    const overdue = fx.queueLane({
+      lane: aodex, queue: 'LG-310', candidates: [],
+      orchestrator: fx.laneRow({
+        status: 'overdue', lease_until: fx.fixedTime(-15),
+        takeover: `aoforge-ledger claim ${aodex} --takeover --operator <human> --reason "<why>"`,
+      }),
+    });
+    const unclaimed = fx.queueLane({
+      lane: aoid, queue: '', candidates: [],
+      orchestrator: fx.laneRow({
+        holder: null, operator: null, lease_until: null, heartbeat_at: null, status: 'unclaimed', queue_owner: null,
+        takeover: `aoforge-ledger claim ${aoid} --operator <human>`,
+      }),
+    });
+    const fake = install({
+      queue: [
+        fx.okQueue([edenLane, overdue, unclaimed]),
+        fx.okQueue([], { incomplete: [{ id: 'LG-300', error: 'boom' }] }),
+        fx.okQueue([], { pr: PR, nothing_recorded: true }),
+        fx.okQueue([]),
+      ],
+    });
+    const all = lines(ledger(fake, ['queue']).stdout);
+    assert.deepEqual(all.slice(0, EDEN_BLOCK.length), EDEN_BLOCK);
+    const overdueAt = all.indexOf(`${aodex}: orchestrator a5 OVERDUE since 2026-12-10T16:45:00Z; take over: aof-tools ledger claim ${aodex} --takeover --operator <human> --reason "<why>"`);
+    const unclaimedAt = all.indexOf(`${aoid}: no orchestrator. A human operator can claim it: aof-tools ledger claim ${aoid} --operator <human>`);
+    assert.ok(overdueAt > EDEN_BLOCK.length && unclaimedAt > overdueAt, all.join('\n'));
+    assert.equal(all[overdueAt + 1], 'Candidates (0): none.');
+
+    const incomplete = lines(ledger(fake, ['queue']).stdout);
+    assert.equal(incomplete[0], 'INCOMPLETE: could not read LG-300: boom');
+    assert.ok(!incomplete.includes('none.') && !incomplete.includes('no laned repos.'), incomplete.join('\n'));
+
+    assert.deepEqual(lines(ledger(fake, ['queue', '--pr', PR]).stdout), ['nothing recorded for AOCyberAI/eden-biz#1402']);
+    assert.deepEqual(lines(ledger(fake, ['queue']).stdout), ['no laned repos.']);
+  });
+
+  it('L26. footprint prints core\'s footprint; --map and --dir are forwarded; core\'s error is an error line', () => {
+    const fake = install({ footprint: [fx.okFootprint(), fx.failure('gh: could not resolve to a PullRequest')] });
+    const r = ledger(fake, ['footprint', PR, '--map', '../maps/eden-biz.yml', '--dir', '../eden-biz']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [
+      'footprint of AOCyberAI/eden-biz#1402 at 1402c0ffee5b (map .aoforge/footprint.yml)',
+      'subsystems: billing, dashboard',
+      'barriers: none',
+      'risk: none',
+      'writes: none',
+      'reads: none',
+      'tests: none',
+      'cross-repo: none',
+      'size: 7 files, +180 -32; blast 2',
+    ]);
+    assert.deepEqual(calls(fake), [['footprint', PR, '--map', '../maps/eden-biz.yml', '--dir', '../eden-biz', '--json']]);
+    const err = ledger(fake, ['footprint', PR]);
+    assert.equal(err.status, 1);
+    assert.equal(err.stderr, 'error: gh: could not resolve to a PullRequest\n');
+  });
+});

@@ -61,3 +61,24 @@ describe('work-ledger-render: heartbeat and lane refusals (TRD 83-11)', () => {
     ].join('\n'));
   });
 });
+
+describe('work-ledger-render: queue, footprint, overlaps, claimable and decisions, empty and partial (TRD 83-11)', () => {
+  it('R3. empty and partial inputs: no laned repos, none, [] and the decision with and without position and answers', () => {
+    assert.equal(render.renderQueue({ lanes: [] }), 'no laned repos.');
+    assert.equal(render.renderQueue(null), 'no laned repos.', 'never throws');
+    const fp = render.renderFootprint(fx.okFootprint(fx.footprintObj({ subsystems: [], barriers: ['migration'], tests: ['full'], full: true })).json);
+    assert.ok(fp.includes('subsystems: none'), fp);
+    assert.ok(fp.includes('barriers: migration (rides alone)'), fp);
+    assert.ok(fp.includes('tests: full (full suite)'), fp);
+    assert.deepEqual(render.renderOverlaps([]), []);
+    assert.deepEqual(render.renderOverlaps(undefined), []);
+    assert.deepEqual(render.renderClaimable([]), []);
+    assert.equal(render.renderDecision(fx.okDecide().json), 'decided accept AOCyberAI/eden-biz#1402 (D-31), answering R-17');
+    assert.equal(render.renderDecision({ decision: { id: 'D-40', op: 'remove', pr: 'https://github.com/AOCyberAI/eden-biz/pull/1405' } }),
+      'decided remove AOCyberAI/eden-biz#1405 (D-40)');
+    assert.equal(render.renderDecision({ decision: { id: 'D-41', op: 'reorder', pr: 'not a url', position: 2 }, warnings: ['w'] }),
+      'decided reorder not a url (D-41), position 2\nwarning: w');
+    assert.equal(render.renderRequest('submit', fx.okRequest().json),
+      `submitted AOCyberAI/eden-biz#1402 to ${LANE} as R-17 (priority normal); orchestrator a5 (operator mark) decides`);
+  });
+});
