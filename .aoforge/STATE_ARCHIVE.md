@@ -31467,6 +31467,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 86]: Review comments are checked against the CURRENT head's diff whatever the request's commit_id says, so a push between reading the head and posting is a testable stale-head race
 - [Objective 86]: An unmodelled request field (review start_line, a check-run key outside the allowlist) is a loud non-HTTP failure, never silently dropped
 - [Objective 86]: The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle
+- [Objective 86]: capText measures its budget in UTF-16 units but cuts only on a code point — the TRD's 'first max-note code points' can exceed max when the text is astral, and GitHub counts characters
+- [Objective 86]: A body that cannot hold every outside-the-diff bullet keeps whole bullets from the front and reduces the rest to their 45-character markers behind a pointer to the check run, so a later run still dedupes them
+- [Objective 86]: buildSuperseded accepts both the TRD action's object form and the test list's two positional arguments
+- [Objective 86]: Finding text, evidence and fallback reasons go through md() — a literal comment opener becomes an entity, so a finding cannot forge a finding marker or the sticky marker
+- [Objective 86]: A report's own summary line is clipped to 2,000 characters so it cannot push the verdict out of the capped check summary
 
 ## Performance Metrics
 
@@ -31745,3 +31750,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
 | Objective 86 P01 | 5min | 3 tasks | 5 files |
 | Objective 86 P02 | 9min | 2 tasks | 2 files |
+| Objective 86 P03 | 10min | 2 tasks | 5 files |
