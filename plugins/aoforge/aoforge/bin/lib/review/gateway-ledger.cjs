@@ -17,6 +17,7 @@
 //     lastModel(host) -> string | null
 //     report() -> a fresh plain object
 //   }
+//   formatReport(report) -> string            the Markdown table a check-run summary embeds (see below)
 //
 // report() shape (85-06, 85-08 and objective 86's check-run summary read these keys):
 //   roles:  { <role>: { calls, ok, errors, skipped, retries, repaired, wall_ms, prompt_tokens, completion_tokens,
@@ -257,4 +258,110 @@ function createLedger(options = {}) {
   return { start, finish, skip, lockWait, hostStatus, lastModel, report };
 }
 
-module.exports = { createLedger };
+// ---------------------------------------------------------------------------------------------------------------
+// formatReport: the Markdown a check-run summary embeds.
+
+// The six roles the gateway serves, in the order the review uses them. Written out here on purpose: the roles module
+// (config.cjs ROLES, plus escalation) is a sibling, and this module stays free of it.
+const GATEWAY_ROLES = ['triage', 'reviewer', 'refuter', 'ui-loop', 'grounding', 'escalation'];
+
+const REASON_MAX = 300;
+
+const TABLE_HEADER = '| Role | Calls | OK | Skipped | Errors | Wall time | Prompt tokens | Completion tokens |';
+const TABLE_ALIGN = '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |';
+
+function byName(a, b) {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
+/** Known roles in gateway order, any other role after them alphabetically. */
+function orderRoles(names) {
+  const rank = (name) => {
+    const i = GATEWAY_ROLES.indexOf(name);
+    return i === -1 ? GATEWAY_ROLES.length : i;
+  };
+  return names.slice().sort((a, b) => rank(a) - rank(b) || byName(a, b));
+}
+
+/** A table cell or list text: one line, a backslash and a pipe escaped (backslash first), as lib/text-escape's mdCell. */
+function escapeText(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r\n|\r|\n/g, ' ');
+}
+
+/** A reason as one line, cut (with "...") only when it is longer than REASON_MAX characters, then escaped. */
+function reasonText(reason) {
+  const chars = Array.from(String(reason).replace(/\r\n|\r|\n/g, ' '));
+  const text = chars.length > REASON_MAX ? `${chars.slice(0, REASON_MAX).join('')}...` : chars.join('');
+  return escapeText(text);
+}
+
+function countCell(n) {
+  return isCount(n) ? String(n) : 'n/a';
+}
+
+function secondsText(ms) {
+  return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? `${(ms / 1000).toFixed(1)} s` : 'n/a';
+}
+
+function tokenCell(n, reported) {
+  if (reported === 'none' || !isCount(n)) return 'n/a';
+  return reported === 'partial' ? `${n} (partial)` : String(n);
+}
+
+function roleRow(name, r) {
+  return [
+    `| ${escapeText(name)}`,
+    countCell(r.calls),
+    countCell(r.ok),
+    countCell(r.skipped),
+    countCell(r.errors),
+    secondsText(r.wall_ms),
+    tokenCell(r.prompt_tokens, r.tokens_reported),
+    `${tokenCell(r.completion_tokens, r.tokens_reported)} |`,
+  ].join(' | ');
+}
+
+function hostLine(name, h) {
+  const label = escapeText(name);
+  if (h.health === 'down') {
+    return h.reason ? `- ${label}: down: ${reasonText(h.reason)}` : `- ${label}: down`;
+  }
+  const swaps = isCount(h.swaps) ? `${h.swaps} model ${h.swaps === 1 ? 'swap' : 'swaps'}` : 'model swaps n/a';
+  return `- ${label}: ${escapeText(h.health === undefined ? 'up' : h.health)}, ${swaps}, lock wait ${secondsText(h.lock_wait_ms)}`;
+}
+
+function skipLine(name, r) {
+  const reasons = Array.isArray(r.skip_reasons) ? r.skip_reasons : [];
+  const head = `- ${escapeText(name)} skipped`;
+  return reasons.length ? `${head}: ${reasons.map(reasonText).join('; ')}` : head;
+}
+
+/**
+ * formatReport(report) -> string. A Markdown table (one row per role: calls, outcomes, wall time in seconds, prompt and
+ * completion tokens, `n/a` where the server reported none, `<n> (partial)` where only some calls did), then one line per
+ * host, then one line per skipped role with its reasons. An empty report is the single line "No model calls were made."
+ */
+function formatReport(report) {
+  if (!report || typeof report !== 'object') throw new TypeError('formatReport: report must be an object');
+  const roles = report.roles && typeof report.roles === 'object' ? report.roles : {};
+  const hosts = report.hosts && typeof report.hosts === 'object' ? report.hosts : {};
+  const roleNames = orderRoles(Object.keys(roles));
+  const hostNames = Object.keys(hosts).sort(byName);
+  if (roleNames.length === 0 && hostNames.length === 0) return 'No model calls were made.';
+
+  const blocks = [];
+  if (roleNames.length > 0) {
+    blocks.push([TABLE_HEADER, TABLE_ALIGN, ...roleNames.map((name) => roleRow(name, roles[name]))].join('\n'));
+  }
+  if (hostNames.length > 0) {
+    blocks.push(hostNames.map((name) => hostLine(name, hosts[name])).join('\n'));
+  }
+  const skipped = roleNames.filter((name) => roles[name].skipped > 0);
+  if (skipped.length > 0) {
+    blocks.push(skipped.map((name) => skipLine(name, roles[name])).join('\n'));
+  }
+  return blocks.join('\n\n');
+}
+
+module.exports = { createLedger, formatReport };

@@ -32,5 +32,5 @@ completed: 2026-12-22
 **In progress.**
 
 ## Progress
-- [x] Task 1: Fixtures and the ledger accounting — (this commit)
-- [ ] Task 2: formatReport (the Markdown the check run embeds) — next step: add the formatReport tests (cases 11-13) to gateway-ledger.test.cjs, commit RED, then write formatReport in gateway-ledger.cjs
+- [x] Task 1: Fixtures and the ledger accounting — 06052a50
+- [x] Task 2: formatReport (the Markdown the check run embeds) — (this commit)
