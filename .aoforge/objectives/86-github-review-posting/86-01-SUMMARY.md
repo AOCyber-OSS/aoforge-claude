@@ -30,5 +30,5 @@ completed: 2026-12-23
 
 ## Progress
 - [x] Task 1: Hand-built report fixture builders — 81f1d4ad
-- [x] Task 2: fingerprint.cjs: stable fingerprint and hidden markers — (this commit)
-- [ ] Task 3: diff-hunks.cjs: which head lines accept a review comment — next step: write plugins/aoforge/aoforge/bin/lib/review/diff-hunks.test.cjs cases 14-23 and watch them fail with node --test
+- [x] Task 2: fingerprint.cjs: stable fingerprint and hidden markers — 4d44683b
+- [x] Task 3: diff-hunks.cjs: which head lines accept a review comment — (this commit)
