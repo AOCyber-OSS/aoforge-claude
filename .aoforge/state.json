@@ -1,6 +1,6 @@
 {
   "current_objective": "85",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 9,
   "progress_pct": 98,
   "status": "executing",
@@ -2414,6 +2414,31 @@
     {
       "objective": "85",
       "summary": "formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "ask holds the host lock across both attempts, so no other caller can swap the model between a malformed reply and its retry",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "ask retries only a reply the model wrote (malformed or schema-invalid); a server that sent no choices, a timeout, an HTTP error and a dropped host are never retried",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "a timeout does not mark a host down; only a call that got no answer at all (status 0) does, and the next call on that host is skipped with the reason",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "a lost lock is an error of kind lock and is also written to the ledger as a skip, because nothing was sent and no swap happened",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "a request the flat-schema lint refuses is refused before the health check, so a bad schema costs no request at all",
       "rationale": null
     }
   ],

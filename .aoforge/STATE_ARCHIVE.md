@@ -31483,6 +31483,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: Host health defaults to up; a skip never creates a host entry, and a later ok call never undoes a hostStatus down
 - [Objective 85]: calls counts finished calls only; a call started and never finished is not in the report
 - [Objective 85]: formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist
+- [Objective 85]: ask holds the host lock across both attempts, so no other caller can swap the model between a malformed reply and its retry
+- [Objective 85]: ask retries only a reply the model wrote (malformed or schema-invalid); a server that sent no choices, a timeout, an HTTP error and a dropped host are never retried
+- [Objective 85]: a timeout does not mark a host down; only a call that got no answer at all (status 0) does, and the next call on that host is skipped with the reason
+- [Objective 85]: a lost lock is an error of kind lock and is also written to the ledger as a skip, because nothing was sent and no swap happened
+- [Objective 85]: a request the flat-schema lint refuses is refused before the health check, so a bad schema costs no request at all
 
 ## Performance Metrics
 
@@ -31764,3 +31769,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P03 | 27min | 2 tasks | 5 files |
 | Objective 85 P04 | 31min | 2 tasks | 5 files |
 | Objective 85 P05 | 23min | 2 tasks | 4 files |
+| Objective 85 P06 | 25min | 3 tasks | 3 files |
