@@ -884,6 +884,32 @@ function cmdValidateHealth(cwd, options, raw) {
     addIssue('warning', 'W068', `decision-log-check-failed: ${e.message}`, 'Run `aof-tools state rotate-decisions --dry-run` to see why', false);
   }
 
+  // ─── Check 24: review.* config (objective 84, TRD 84-04, FND-08) ───────────
+  // W070: each error review/config.cjs readReviewConfig reports for the `review` section of config.json (a bad value,
+  // an unknown key, an endpoint or a key kept in the file). Values are never echoed. A warning, never repairable: the
+  // fix is the user's edit. Only a config.json that exists and parses is read here; Check 5 owns the other cases
+  // (W003, E005).
+  try {
+    let configParses = false;
+    if (fs.existsSync(configPath)) {
+      try {
+        JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+        configParses = true;
+      } catch {
+        configParses = false; // reported by Check 5
+      }
+    }
+    if (configParses) {
+      for (const reviewError of require('./review/config.cjs').readReviewConfig(planningDir).errors) {
+        addIssue('warning', 'W070', `review-config: ${reviewError}`,
+          'Fix the review section of .aoforge/config.json; endpoints and keys belong in the runner env or Actions secrets', false);
+      }
+    }
+  } catch (e) {
+    addIssue('warning', 'W070', `review-config-check-failed: ${e.message}`,
+      'Check the review section of .aoforge/config.json and run `aof-tools validate health` again', false);
+  }
+
   // ─── Perform repairs if requested ─────────────────────────────────────────
   const repairActions = [];
   if (options.repair && repairs.length > 0) {

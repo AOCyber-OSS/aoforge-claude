@@ -281,4 +281,25 @@ describe('migration 0001 config-stamp', () => {
     assert.doesNotMatch(det.reason, /decision/);
     assert.deepEqual(m.buildConfig(withoutDaemon).daemon, daemon);
   });
+
+  // objective 84 (TRD 84-04): `review` is optional for the same reason as `decision`: off by default, so adding the
+  // template section alone is no reason for an upgrade commit on every existing project.
+  test('13. a current nested config that lacks only the optional review section -> detect does not apply; buildConfig(existing) never adds it', () => {
+    const m = m0001();
+    const { review, ...withoutReview } = template();
+    assert.equal(typeof review, 'object', 'the template carries a review section');
+    const root = makeConfigProject(withoutReview);
+    const det = m.detect(ctxFor(root));
+    assert.equal(det.applies, false, det.reason);
+    const report = upgrade.check({ projectRoot: root, userHome: ctxFor(root).userHome, pluginVersion: '2.11.0', only: '0001' });
+    assert.deepEqual(report.pending, []);
+    assert.deepEqual(report.pending_confirm, []);
+    assert.deepEqual(report.failed, []);
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig(withoutReview), 'review'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig({ mode: 'yolo' }), 'review'), false);
+    assert.equal(typeof m.buildConfig(null).review, 'object', 'a fresh template config carries review');
+    assert.deepEqual(m.buildConfig(null).review, review);
+    const mine = { enabled: true, max_findings: 20 };
+    assert.deepEqual(m.buildConfig({ ...withoutReview, review: mine }).review, mine, 'the user section stays as written');
+  });
 });

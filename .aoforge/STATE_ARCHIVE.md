@@ -31421,6 +31421,45 @@ STATE.md stays lean; this file grows over time.
 - [Objective 82]: 82-10: integrate/3.1.0 re-validated PASS at VALIDATED_SHA 7da7485f (supersedes 9a4b0997); eden-ui-web 1.0.2 for 82-11's changes; objective 82's Requirements line is 'none mapped' so MEF-06 stays objective 76's and Partial; P1/P4 todos completed as evaluated and reverted by rule, P2/P3/P5 as applied; debugger start tier and P1 revisit are pending todos
 - [Objective ?]: main ruleset restored 2026-10-21 (user-approved): id 25541130 'aoforge: default branch' on AOCyberAI/aoforge-claude, replacing 24829006 lost in the org migration; ruleset-check compare matches .github/rulesets/main.json
 - [Objective 79]: OSS mirror re-fetches tag objects; repair_tags is its one forced push (2026-10-21) — A tag-triggered oss-mirror run pushed checkout's lightweight v3.1.0 to AOCyber-OSS/aoforge-claude and every later run failed on it. Template fixed in the migration repo (quick 7, da0e790e), rendered here as PR #139 (872252f7); repair run 39638256663 replaced the mirror's tag with the annotated 648fea48. The other nine mirrored repos still need the new render.
+- [Objective 84]: A registered-but-unbuilt subcommand exits 2 with status not_implemented, never 0, so a workflow step cannot read success from a stub.
+- [Objective 84]: --out is refused when it resolves equal to or inside <cwd>/.aoforge, compared case-insensitively (the default macOS volume is), and review state never goes under .aoforge/.
+- [Objective 84]: SUBCOMMANDS is the single source of the flag table; a parity test fails when FLAG_SPEC.review drifts from it, so the dispatcher guard and the parser cannot disagree.
+- [Objective 84]: review is mutates — true in help.cjs (report will post to GitHub, --out writes files), so the unknown-flag guard runs before any subcommand; legacyLayoutGuard needs no exemption because it only fires for a legacy-only project.
+- [Objective 84]: An unsupported contract returns that one issue before the schema runs — the schema is this core's, and its complaints about keys a newer contract introduced would be noise
+- [Objective 84]: A contract-1 pack declaring a contract-2 key is refused by a rule in validateManifest (CONTRACT_2_KEYS), not by two schemas — the schema accepts the keys for contract 2 and the contract check gates them
+- [Objective 84]: The released contract-1 core is a verbatim function over a byte copy of the 3.1.1 schema, and test 9 compares that copy with the tag, so the old-core side of the matrix measures what 3.1.1 really does
+- [Objective 84]: STATUS_RANK is error 4 > missing 3 > skipped 2 > fail 1 > pass 0 — skipped sits with missing (both mean not checked) and above fail, so a check that could not run outranks a finding
+- [Objective 84]: mergeStatus counts a status with no own STATUS_RANK entry as error (it used to read as pass); the own-property test also refuses inherited names such as toString
+- [Objective 84]: verify-result's top-level status enum is unchanged (contract 1) — skipped is a step status there and a review-target status in the impact and standup schemas
+- [Objective 84]: A dependent's via label is a lowercase token pattern, not a closed enum, because engines differ; name-match is the reserved label for recall-only matches
+- [Objective 84]: Endpoints and keys are refused anywhere under review (a secret-named key, camelCase split, or a URL-shaped string value); the error names AOFORGE_LLM_<HOST>_URL and AOFORGE_LLM_<HOST>_API_KEY and never repeats the value
+- [Objective 84]: config.cjs never reads the process environment; endpointEnv only names the two variables for a host
+- [Objective 84]: A refused value falls back to its default, so a bad section can never switch review on
+- [Objective 84]: review is an OPTIONAL_SECTIONS entry in migration 0001, like decision — existing projects get no upgrade commit and no W040
+- [Objective 84]: Error paths echo only plain-identifier keys; any other key reads as <invalid key>; JSON parse failures are never quoted
+- [Objective 84]: A licence text shared by several packages (tree-sitter-go and tree-sitter-javascript ship the same LICENSE) is one content-addressed file whose source, integrity and from are parallel arrays; verifyVendor checks the arrays line up
+- [Objective 84]: verifyVendor checks a content-addressed name against the LISTED sha256 and the bytes against it separately, so a one-byte change is exactly one problem (sha mismatch), not two; it also requires npm sources to be pinned to x.y.z and to carry integrity and from
+- [Objective 84]: The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence
+- [Objective 84]: The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note — upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball
+- [Objective 84]: main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code
+- [Objective 84]: home-builder is the one rule for compat's home-dir builders AND its Claude Code agent-identity helpers (isOwnAgentType, isOwnExecutor); helpers' pluginVersion, installedPlugin, marketplaceCheckout stay not-a-reader with a detail saying they read the Claude Code home, because the TRD pins control 9 to not-a-reader
+- [Objective 84]: compat.cjs is allowed seven pure exports (the four the TRD table lists plus PLANNING_DIR_NAMES, isPlanningDirName, planningDirLabel, which the codebase notes mark allowed) — all are pure and the stale-entry test checks they are exported
+- [Objective 84]: createRequire() is a dynamic violation beside require(<non-literal>) and import() — it is the other way to load a module by a path the guard cannot resolve
+- [Objective 84]: A home-builder name is reported once, by the anywhere-scan (a .name member or a destructuring pattern), never twice through the name check
+- [Objective 84]: The guard lexes JavaScript with a 150-line state machine (strings, templates with nested ${ }, regex versus division, comments) instead of stripping comments with a regex, so a URL or a quote inside a regex cannot hide the next violation
+- [Objective 84]: mirrorCheckoutPacks runs each pack's own hooks/sync-pack.cjs (the path the workflow will use), not core's pack-mirror.cjs in place of it.
+- [Objective 84]: A pack is `mirrored` only when its manifest is at <stacksDir>/<name>/ AND the script wrote no 'stack pack mirror skipped' line — pack-mirror fails open (exit 0), so an old copy at the destination must not count as success.
+- [Objective 84]: A plugin dir with a manifest but no hooks/sync-pack.cjs is reported as an error entry, not silently dropped (checkoutPackRoots still lists only dirs with both files).
+- [Objective 84]: The result env carries AOFORGE_CORE_LIB (default — this checkout's bin/lib) because a mirrored pack's lib/core.cjs finds core nowhere else under an empty HOME; a control test proves it.
+- [Objective 84]: Only the WASM carries built — true and the build record; the licence and tags query are verbatim copies from the same commit (source git:<repo>@<commit>, from the path in the repo), so the 84-05 meaning of built (a file built here, scanned for local paths) stays true
+- [Objective 84]: The git-build env is an allowlist (PATH, HOME, npm_config_cache, GIT_TERMINAL_PROMPT=0), not the real environment minus a few keys, so nothing about the build machine can reach the bytes by an unlisted variable
+- [Objective 84]: An extra `git rev-parse HEAD` step after checkout makes the pin an explicit check (the plan has clone, checkout, rev-parse, generate, build)
+- [Objective 84]: The upstream LICENSE text is the MIT licence while its package.json declares ISC — VENDOR.json records license MIT (the text) with a license_note on every entry from that source
+- [Objective 84]: The neutrality path rule exempts nothing wholesale — two ALLOW entries (VENDOR.json and the one WASM whose bytes embed the language name), each a data reason the stale-entry test keeps honest; the tags query and licence do not match and have no entry
+- [Objective 84]: The Review bullet says each subcommand exits 2 until its objective lands, so CLAUDE.md documents the family without describing behaviour objectives 85-92 have not built
+- [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
+- [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
+- [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
 
 ## Performance Metrics
 
@@ -31688,3 +31727,12 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P08 | 43min | 3 tasks | 11 files |
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
+| Objective 84 P01 | 32min | 2 tasks | 6 files |
+| Objective 84 P02 | 22min | 2 tasks | 7 files |
+| Objective 84 P03 | 21min | 2 tasks | 7 files |
+| Objective 84 P04 | 30min | 2 tasks | 7 files |
+| Objective 84 P05 | 24min | 3 tasks | 13 files |
+| Objective 84 P07 | 19min | 2 tasks | 1 files |
+| Objective 84 P08 | 16min | 2 tasks | 3 files |
+| Objective 84 P06 | 22min | 2 tasks | 8 files |
+| Objective 84 P09 | 17min | 2 tasks | 4 files |

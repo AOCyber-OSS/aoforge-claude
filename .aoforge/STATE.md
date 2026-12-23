@@ -70,9 +70,10 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 82 — 3.1.0 follow-ups (completed 2026-10-18, 11/11 TRDs)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
-**Status:** Roadmap approved (v1.7): 83 planned (shared work ledger), 84-92 PR review not planned
+**Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
+**Status:** Objective 84 executed — 9/9 TRDs complete, ready for verification
 Last activity: 2026-12-21 - Completed quick task 51: NVIDIA 24 GB advice and docs from the measured RTX 3090 run
-**Progress:** [░░░░░░░░░░] 0%
+**Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
 
@@ -169,6 +170,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-10-21T19:03:11.575Z
+Last session: 2026-12-22T19:18:48.682Z
 Resume file: `None`
-Stopped at: v1.6 milestone completed: archive, MILESTONES entry, PROJECT.md review, ROADMAP collapsed; PR pending
+Stopped at: Completed 84-09-docs-and-claude-md-budget-TRD.md

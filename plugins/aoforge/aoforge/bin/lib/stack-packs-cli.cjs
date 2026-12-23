@@ -12,8 +12,10 @@ const { validate: schemaValidate } = require('./json-schema-lite.cjs');
 const packs = require('./stack-packs.cjs');
 
 const VERIFY_SCHEMA = path.join(__dirname, '..', '..', 'schemas', 'verify-result.schema.json');
-// Worst first. `missing` never counts as `pass`: a pack that is expected but cannot run blocks.
-const STATUS_RANK = Object.freeze({ error: 3, missing: 2, fail: 1, pass: 0 });
+// Worst first: error > missing > skipped > fail > pass. `missing` and `skipped` both mean "not checked" and never count
+// as `pass` (a pack that is expected but cannot run blocks; a skipped review target is not a pass, PROPOSAL-pr-review
+// §13). `skipped` sits above `fail`: a check that could not run outranks a finding. An unknown status counts as `error`.
+const STATUS_RANK = Object.freeze({ error: 4, missing: 3, skipped: 2, fail: 1, pass: 0 });
 
 function resolveFor(projectRoot, userHome) {
   try {
@@ -107,7 +109,10 @@ function doctor(projectRoot, { userHome }) {
 
 function mergeStatus(statuses) {
   if (!statuses.length) return 'pass';
-  return statuses.reduce((worst, s) => (STATUS_RANK[s] > STATUS_RANK[worst] ? s : worst), 'pass');
+  return statuses.reduce((worst, s) => {
+    const known = Object.prototype.hasOwnProperty.call(STATUS_RANK, s) ? s : 'error';
+    return STATUS_RANK[known] > STATUS_RANK[worst] ? known : worst;
+  }, 'pass');
 }
 
 /**
@@ -210,7 +215,7 @@ function doctorCli(cwd, args, raw, { userHome }) {
   output(r, raw, text, r.ok ? 0 : 1);
 }
 
-/** `stack verify --changed|--all [--task <id>]`: the pack gate. Exit 0 pass, 1 fail, 2 missing/error. */
+/** `stack verify --changed|--all [--task <id>]`: the pack gate. Exit 0 pass, 1 fail, 2 missing/skipped/error. */
 function verifyPacksCli(cwd, args, raw, { userHome }) {
   const scope = args.includes('--all') ? 'all' : 'changed';
   // Validated before any pack command runs or any file is written.

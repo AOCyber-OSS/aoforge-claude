@@ -120,6 +120,7 @@ const FLOOR = [
   'state', 'objective', 'roadmap', 'init', 'resolve-model', 'validate', 'gh',
   'telemetry', 'context', 'session-audit', 'transcript-export', 'override',
   'changelog', 'upgrade', 'adopt',
+  'review', // objective 84
 ];
 
 // ─── EXEMPT (must_haves truth 5) ───────────────────────────────────────────────────────

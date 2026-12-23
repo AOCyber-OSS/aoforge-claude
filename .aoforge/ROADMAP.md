@@ -142,7 +142,7 @@ Detail: `.aoforge/milestones/v1.6-ROADMAP.md`.
 Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64 IDs). Research: `.aoforge/research/SUMMARY.md`. Live steps (runner registration, App creation, secrets, enabling the workflow on real repos) run only after explicit per-action approval; AOForge never enters a secret value. Model servers use port 8091.
 
 - [ ] **Objective 83: Shared work ledger: aoforge-claude integration** - (Mark, planned 2026-12-10, 12 TRDs) `aof-tools ledger` as a client of the core work ledger: claims, waits, approvals, merge/tag hooks, read views, release orchestration; independent of the PR review objectives below. Detail at the end of this file
-- [ ] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour)
+- [x] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour) (completed 2026-12-22)
 - [ ] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested)
 - [ ] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested)
 - [ ] **Objective 87: Diff-only review pipeline and workflow** - `plan`/`judge`/`report`/`run --local`, the reusable workflow, shadow mode, evidence gating, live smoke and precision measurement
@@ -164,7 +164,18 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
   3. With an empty `HOME` and no Claude Code installed, a test loads the web and Flutter packs from a checkout via `AOFORGE_STACKS_DIR` plus `sync-pack.cjs` and resolves a stack.
   4. A contract-2 pack declaring `impact`, `standup` or `ui.*` validates; a contract-1 core refuses it with a clear message; contract-1 packs still load on the new core.
   5. web-tree-sitter 0.27.1 and the grammar WASMs (including the self-built Dart one) load from `bin/vendor/`, a test recomputes the `VENDOR.json` sha256s, no npm dependency was added, and CLAUDE.md is still under the `context-budget` cap.
-**Plans**: TBD
+**TRDs:** 9 plans (3 waves)
+
+TRDs:
+- [x] 84-01-review-cli-skeleton-TRD.md — `review plan|run|judge|report` router, help, flag-spec and PROBES (FND-01)
+- [x] 84-02-pack-contract-2-TRD.md — pack contract 2 (`impact`, `standup`, `ui.targets|replay|explore`) with old/new core compatibility tests (FND-04)
+- [x] 84-03-result-schemas-and-status-rank-TRD.md — impact and standup result schemas, finding evidence/fingerprint, skipped and missing never rank as pass (FND-05)
+- [x] 84-04-review-config-TRD.md — validated `review.*` config, endpoints and keys refused, W070 (FND-08)
+- [x] 84-05-vendored-tree-sitter-TRD.md — web-tree-sitter 0.27.1 and official grammar WASMs vendored with VENDOR.json, loader (FND-06)
+- [x] 84-06-self-built-grammar-and-neutral-paths-TRD.md — self-built Dart grammar WASM; stack-neutrality checks core file paths (FND-06)
+- [x] 84-07-review-boundary-guard-TRD.md — `lib/review/` boundary repo test with the pure planning-reader allowlist (FND-02)
+- [x] 84-08-ci-pack-loading-TRD.md — checkout packs mirrored through each `sync-pack.cjs`, empty-HOME proof (FND-03)
+- [x] 84-09-docs-and-claude-md-budget-TRD.md — CLAUDE.md within its budget, reference docs, FLOOR, CHANGELOG, full suite (FND-07)
 **Research flags**: none (mechanical; code already read). Stack-neutrality: grammar filenames and template examples must not name pack-owned stacks in core.
 
 ### Objective 85: Model gateway
@@ -299,7 +310,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
-| 84. Review foundations | v1.7 | 0/0 | Not started | - |
+| 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |

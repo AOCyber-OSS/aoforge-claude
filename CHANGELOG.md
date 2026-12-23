@@ -18,6 +18,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   RTX 3090: Linux received the GGUF Q4_K_M build, setup reached ready in 276 s, Ollama held 55 of 65 layers on the GPU
   and ran the rest on the CPU, and answers took about 0.4 s once loaded (15.8 s for the first). The advice below
   32 GiB now says that instead of "fits with little to spare"; it is still advice, never a reason.
+- **A check that was skipped, missing or unknown can no longer merge as a pass** (objective 84, FND-05). The status
+  rank that `stack verify` uses to merge pack results is now `error > missing > skipped > fail > pass`: only `pass`
+  ranks 0, `skipped` ranks above `fail` (a check that could not run outranks a finding), and a status the rank does not
+  list merges as `error` where it used to read as `pass`. The exit codes do not change (0 pass, 1 fail, 2 for
+  everything else, so also `skipped`), and a pack's own verify output stays contract 1 (`pass|fail|missing|error`, with
+  steps that may be `skipped`), so no existing pack needs a change.
+- **`CLAUDE.md` stays inside its context budget while it documents the review family** (objective 84, FND-07). The
+  Core Tool list gained one `Review` bullet and `dispatch-completeness.test.cjs` now pins `review` in its FLOOR, so
+  removing the bullet or the dispatcher case fails CI. The room came from the "Where we left off" paragraph, which
+  dropped the objective 82 tier outcome (its record lives in that objective's files) and the stale "no milestone is
+  open"; the detail for review is in `docs/AOF-TOOLS-REFERENCE.md`.
 
 ### Added
 
@@ -59,6 +70,39 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and one 24 GB RTX 3090 are the only machines measured, so clef on Macs with 32 to 47 GiB, on other NVIDIA GPUs and
   CPU latency are unverified, and the Linux `install.sh` downloads its own tarball without a
   checksum (setup checks only the script itself). See "Set it up" in `docs/USER-GUIDE.md`.
+- **`aof-tools review plan|run|judge|report`, the first piece of PR review** (objective 84, FND-01). The family is
+  registered, its flags are validated (`--pr`, `--job`, `--local`, `--out`; an unknown flag is refused by the
+  dispatcher's guard) and every subcommand exits 2 with `status: "not_implemented"` and writes nothing, so a workflow
+  step cannot read success from a stub. `--out` is refused when it points inside `.aoforge/`. There is nothing to run
+  yet: objectives 85-92 build the subcommands, and they land without touching the dispatcher.
+- **Stack pack contract 2** (objective 84, FND-04). A pack that declares `contract: 2` may use the manifest keys
+  `impact`, `standup` and `ui.targets|replay|explore`, the hooks the review engine will call. The compatibility rule:
+  every contract-1 pack, the shipped Flutter and web packs included, loads unchanged on every core; a contract-1 pack
+  that declares a contract-2 key is refused with the key named; a core that does not support a pack's contract refuses
+  the pack (the released 3.1.1 core says `contract 2 is not supported (core supports 1)`, this core adds "update
+  AOForge core"). The release order follows: core ships contract 2 first, and a pack that moves to contract 2 names the
+  minimum core in its release notes. No shipped pack changes in this release.
+- **Impact and standup result schemas, with evidence and fingerprints on findings** (objective 84, FND-05).
+  `schemas/impact-result.schema.json` and `schemas/standup-result.schema.json` give a pack's review hooks one validated
+  output shape, and a verify finding may carry `evidence`, a stable `fingerprint` (never a line number) and a
+  `confidence`. A finding without them still validates.
+- **`review.*` configuration and health check W070** (objective 84, FND-08). `.aoforge/config.json` gains an optional
+  `review` section (review off, advisory, at most 10 findings, escalation off, model roles named by host). Endpoints
+  and API keys are refused anywhere under it: the gateway reads `AOFORGE_LLM_<HOST>_URL` and
+  `AOFORGE_LLM_<HOST>_API_KEY` from the environment instead. `validate health` reports each error as W070 (a warning,
+  never repaired), and no existing project gets an upgrade commit for the section.
+- **A vendored tree-sitter for the review fallback** (objective 84, FND-06). web-tree-sitter 0.27.1 and the official Go,
+  JavaScript, Python and TypeScript (with TSX) grammars are vendored under `bin/vendor/tree-sitter/`, and a Dart
+  grammar built from source at a pinned commit sits beside them, so review can read those languages from a checkout
+  with no install step and no network. Every file is content-addressed and pinned by sha256 in `VENDOR.json` (about
+  5.5 MB added); `node scripts/vendor-tree-sitter.cjs --work <empty dir>` reproduces the directory byte for byte.
+  There is no new npm dependency, and the stack neutrality guard now scans file names as well as contents.
+- **The review boundary guard and the empty-HOME proof** (objective 84, FND-02, FND-03).
+  `lib/review/boundary.repo.test.cjs` fails CI when a review module requires a hook, a skill, a home-directory builder,
+  a `.claude` path or a core module outside five named classes, which is what lets review run from a CI runner.
+  `ci-pack-loading.repo.test.cjs` proves it: with an empty `HOME` and no Claude Code, `mirrorCheckoutPacks` loads the
+  web and Flutter packs from the checkout (with `AOFORGE_STACKS_DIR` and `AOFORGE_CORE_LIB`), `stack discover` and
+  `review plan` run, and the `HOME` is still empty afterwards.
 
 ## [3.1.1] - 2026-12-11
 

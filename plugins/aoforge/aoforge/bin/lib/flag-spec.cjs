@@ -352,6 +352,17 @@ const FLAG_SPEC = deepFreeze({
     },
   },
 
+  // PR review family (objective 84, FND-01). Must equal lib/review/cli.cjs SUBCOMMANDS (cli.test.cjs holds the two
+  // together). No `default`, so `review --x` is refused where the subcommand would go.
+  review: {
+    subcommands: {
+      plan: { values: ['--pr', '--out'] },
+      run: { values: ['--job', '--out'], bools: ['--local'] },
+      judge: { values: ['--out'] },
+      report: { values: ['--out'] },
+    },
+  },
+
   // Planning verbs that are not entity writers: the sibling scan, the draft path, the import and the mode.
   planning: {
     subcommands: {
