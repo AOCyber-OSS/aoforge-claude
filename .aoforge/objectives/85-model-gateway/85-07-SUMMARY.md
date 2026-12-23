@@ -31,5 +31,5 @@ completed: 2026-12-23
 **Draft: checkpoint in progress.**
 
 ## Progress
-- [x] Task 1: Fixtures and the tools-mode session with loop fingerprinting — (this commit)
-- [ ] Task 2: Post-conditions and json mode — next step: add tests 9-11 to gateway-session.test.cjs, then replace judge() and the json-mode stub in gateway-session.cjs
+- [x] Task 1: Fixtures and the tools-mode session with loop fingerprinting — 867b8794
+- [x] Task 2: Post-conditions and json mode — (this commit)

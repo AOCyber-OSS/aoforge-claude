@@ -749,4 +749,22 @@ describe('the gateway applies to loop roles', () => {
     assert.equal(seen[0].request.role, 'ui-loop');
     assert.equal(typeof seen[0].hooks.inspect, 'function');
   });
+
+  test('13c. a gateway answer that is not ok, skipped or error is an internal error, never an action or a pass', async () => {
+    const answers = [
+      { status: 'pass' },
+      { status: 'ok' },
+      { status: 'ok', inspected: { ok: false } },
+      undefined,
+      'ok',
+    ];
+    for (const answer of answers) {
+      const stub = { roles: ['ui-loop'], complete: async () => answer };
+      const session = createSession(stub, { role: 'ui-loop', tools: sm.buildTools(), postcondition: () => true });
+      const out = await session.next('Home screen');
+      assert.equal(out.status, 'error', JSON.stringify(answer));
+      assert.equal(out.kind, 'internal', JSON.stringify(answer));
+      assert.equal(session.steps, 0);
+    }
+  });
 });

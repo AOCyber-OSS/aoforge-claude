@@ -36,11 +36,13 @@
 //   "Your tool call was not usable: <reason>. Reply with exactly one tool call that matches that tool's parameters." once,
 //     after a call with unusable or schema-invalid arguments (json mode: "Your reply was not usable: ...")
 
-const { extractToolCall } = require('./gateway-repair.cjs');
+const { extractToolCall, repairJson } = require('./gateway-repair.cjs');
 const { createLoopGuard } = require('./gateway-loop.cjs');
-const { lintFlatSchema, toolDefinition, schemaPrompt, validateValue } = require('./gateway-schema.cjs');
+const { lintFlatSchema, toolDefinition, responseFormat, schemaPrompt, validateValue } = require('./gateway-schema.cjs');
 
 const RAW_ECHO_MAX = 4000;
+const REASON_MAX = 300;
+const NOT_HOLDING = 'the post-condition does not hold';
 const NO_TEXT_REPLY = '(no text reply)';
 const PLAIN_TEXT_CORRECTION = 'Reply with exactly one tool call; plain text is not accepted.';
 const ISSUES_SHOWN = 3;
@@ -67,6 +69,12 @@ function describeIssues(issues) {
 
 function cut(text) {
   return text.length > RAW_ECHO_MAX ? text.slice(0, RAW_ECHO_MAX) : text;
+}
+
+/** A caller's reason as one short line without its closing full stop, so "Not done: <reason>. Continue." reads well. */
+function cleanReason(text) {
+  const line = String(text).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX)}...` : line;
 }
 
 /** The text of a message's content: a string, or the text parts of a list. */
@@ -169,7 +177,7 @@ function createSession(gateway, options) {
     ...(o.maxSteps === undefined ? {} : { maxSteps: o.maxSteps }),
   });
 
-  let driver = null;
+  let driver;
   let systemText;
   if (mode === 'tools') {
     const doneTool = o.doneTool === undefined ? 'done' : o.doneTool;
@@ -202,33 +210,79 @@ function createSession(gateway, options) {
       hasResults: true,
     };
   } else {
-    // json mode arrives with the post-condition work (task 2); the options are validated now.
     const actionKey = o.actionKey === undefined ? 'action' : o.actionKey;
     const doneValue = o.doneValue === undefined ? 'done' : o.doneValue;
+    const schemaName = o.schemaName === undefined ? 'action' : o.schemaName;
     const lint = lintFlatSchema(o.schema);
     if (lint.length > 0) refuse(`schema is not flat: ${describeIssues(lint)}`);
-    const prop = o.schema.properties[actionKey];
+    const schema = JSON.parse(JSON.stringify(o.schema));
+    const prop = schema.properties[actionKey];
     if (!isPlainObject(prop)) refuse(`the schema declares no property ${show(actionKey)}`);
     if (!Array.isArray(prop.enum) || !prop.enum.includes(doneValue)) {
       refuse(`the ${show(actionKey)} enum must list the done value ${show(doneValue)}`);
     }
-    systemText = `${system === '' ? '' : `${system}\n\n`}${schemaPrompt(o.schema)}`;
+    let format;
+    try {
+      format = responseFormat(schemaName, schema);
+    } catch (err) {
+      refuse(err.message);
+    }
+    systemText = `${system === '' ? '' : `${system}\n\n`}${schemaPrompt(schema)}`;
+    driver = {
+      request: (messages) => ({ role, messages, responseFormat: format, ...(maxTokens === undefined ? {} : { maxTokens }) }),
+      /** The inspect hook: the reply repaired into an object, then checked against the schema. */
+      inspect(message, finishReason) {
+        const text = contentText(message.content);
+        if (text.trim() === '' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+          return { ok: false, kind: 'malformed', reason: 'expected a JSON reply, got a tool call' };
+        }
+        const parsed = repairJson(text);
+        if (!parsed.ok) {
+          let reason = parsed.reason;
+          if (finishReason === 'length') reason += parsed.truncated ? ' (finish_reason length)' : ' (finish_reason length: the reply was cut off)';
+          return { ok: false, kind: 'malformed', reason };
+        }
+        const issues = validateValue(parsed.value, schema);
+        if (issues.length > 0) return { ok: false, kind: 'schema', reason: describeIssues(issues) };
+        return { ok: true, value: parsed.value, repaired: parsed.repaired === true };
+      },
+      isDone: (value) => value[actionKey] === doneValue,
+      assistant: (value) => ({ role: 'assistant', content: JSON.stringify(value) }),
+      result: (id, text) => ({ role: 'user', content: text }),
+      correction: (kind, reason) => `Your reply was not usable: ${reason}. Reply again with only one JSON object that matches the schema.`,
+      hasResults: false,
+    };
   }
 
   let history = [{ role: 'system', content: systemText }];
   let pending = null; // id of the assistant call whose tool result is the next observation (tools mode)
   let calls = 0; // assistant calls so far: call_<n>
+  let rejections = 0; // done claims the post-condition has rejected, over the whole session
   let busy = false;
 
-  /** The post-condition's answer as { ok: true } | { ok: false, reason }. */
+  /**
+   * The post-condition's answer as { ok: true } | { ok: false, reason }. true and { ok: true } hold; false and
+   * { ok: false, reason } do not; a post-condition that throws or rejects, or answers anything else, does not hold either:
+   * a checker that cannot say "yes" never says it by accident.
+   */
   async function judge(claim, observation) {
-    const answer = await postcondition(claim, observation);
+    let answer;
+    try {
+      answer = await postcondition(claim, observation);
+    } catch (err) {
+      const first = String(err !== null && typeof err === 'object' && err.message !== undefined ? err.message : err).split('\n')[0];
+      return { ok: false, reason: `postcondition threw: ${cleanReason(first)}` };
+    }
     if (answer === true || (isPlainObject(answer) && answer.ok === true)) return { ok: true };
-    return { ok: false, reason: 'the post-condition does not hold' };
+    if (answer === false) return { ok: false, reason: NOT_HOLDING };
+    if (isPlainObject(answer) && answer.ok === false) {
+      const reason = typeof answer.reason === 'string' ? cleanReason(answer.reason) : '';
+      return { ok: false, reason: reason === '' ? NOT_HOLDING : reason };
+    }
+    return { ok: false, reason: 'the post-condition answered in an unexpected shape' };
   }
 
   async function turn(observation) {
-    if (driver === null) throw new Error('createSession: json mode is not available yet');
     const work = { history: history.slice(), pending, calls };
     work.history.push(
       driver.hasResults && work.pending !== null
@@ -243,6 +297,14 @@ function createSession(gateway, options) {
       const out = await gateway.complete(driver.request(work.history.slice()), { inspect: driver.inspect, retry: reAsked });
       reAsked = false;
 
+      // The gateway is a parameter, so its answer is checked like any other input: nothing but ok, skipped and error
+      // exists, and an ok that carries no inspected reply is not an action.
+      if (!isPlainObject(out) || (out.status === 'ok' && !(isPlainObject(out.inspected) && out.inspected.ok === true))) {
+        return { status: 'error', kind: 'internal', reason: 'the gateway answered in an unexpected shape', step: guard.step };
+      }
+      if (out.status !== 'ok' && out.status !== 'skipped' && out.status !== 'error') {
+        return { status: 'error', kind: 'internal', reason: `the gateway answered with status ${show(out.status)}`, step: guard.step };
+      }
       if (out.status === 'skipped') return { status: 'skipped', reason: out.reason };
       if (out.status === 'error') {
         if (REPLY_KINDS.has(out.kind) && out.message !== undefined && correctiveLeft > 0) {
@@ -277,9 +339,17 @@ function createSession(gateway, options) {
       };
       if (driver.isDone(action)) {
         const held = await judge(action, observation);
-        if (!held.ok) return { status: 'error', kind: 'postcondition', reason: held.reason, step: verdict.step };
-        keep();
-        return { status: 'done', step: verdict.step, claim: action };
+        if (held.ok) {
+          keep();
+          return { status: 'done', step: verdict.step, claim: action };
+        }
+        rejections += 1;
+        if (rejections > maxDoneRejections) {
+          const claims = `${rejections} done claim${rejections === 1 ? '' : 's'}`;
+          return { status: 'error', kind: 'postcondition', reason: `the post-condition did not hold after ${claims}: ${held.reason}`, step: verdict.step };
+        }
+        work.history.push(driver.result(id, `Not done: ${held.reason}. Continue.`));
+        continue;
       }
       keep();
       return { status: 'action', step: verdict.step, action, fingerprint: verdict.fingerprint };
