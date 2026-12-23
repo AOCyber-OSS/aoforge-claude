@@ -31472,6 +31472,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 86]: buildSuperseded accepts both the TRD action's object form and the test list's two positional arguments
 - [Objective 86]: Finding text, evidence and fallback reasons go through md() — a literal comment opener becomes an entity, so a finding cannot forge a finding marker or the sticky marker
 - [Objective 86]: A report's own summary line is clipped to 2,000 characters so it cannot push the verdict out of the capped check summary
+- [Objective 86]: Every paged check-run PATCH repeats output.title, output.summary and output.text (user-approved plan-checker note) — real GitHub may not carry text over the way the fake does, and a test asserts each page carries it
+- [Objective 86]: findCheckRun lists with filter=all&per_page=100 and prefers external_id 'aoforge-review', then the highest id, so a duplicate left by an old race is seen and not created again
+- [Objective 86]: A 403 or 404 before any write is unavailable:true (the fallback signal); after a write it is partial:true, unavailable:false, so a caller never falls back as if nothing had been posted, and a re-run finishes the run by skipping the tags already on it
+- [Objective 86]: The App token is scrubbed out of every error string and held only in a non-enumerable identity.opts, so no result, JSON or inspect output can carry it
+- [Objective 86]: upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)
 
 ## Performance Metrics
 
@@ -31751,3 +31756,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 86 P01 | 5min | 3 tasks | 5 files |
 | Objective 86 P02 | 9min | 2 tasks | 2 files |
 | Objective 86 P03 | 10min | 2 tasks | 5 files |
+| Objective 86 P04 | 7min | 2 tasks | 3 files |
