@@ -101,8 +101,14 @@ function parsePayload(text) {
   }
 }
 
-/** Text from core or git on one line: ESC bytes become `?`, line breaks a space. */
-const clean = (s) => String(s == null ? '' : s).replace(/\x1b/g, '?').replace(/[\r\n]+/g, ' ').trim();
+/** Core's words may quote a field another session wrote: at most this many characters on a line. */
+const CORE_MAX = 240;
+
+/**
+ * Text from core or git on one line (review fix 7): controls `?`, line breaks a space, bidi and format characters
+ * removed, at most CORE_MAX characters. text-escape.cjs is loaded on first use (the cheap path requires nothing).
+ */
+const clean = (s) => require(path.join(LIB, 'text-escape.cjs')).untrustedText(s, CORE_MAX).trim();
 
 /** The per-call bound: AOFORGE_WORK_LEDGER_TIMEOUT_MS when it is a positive number, else `fallback`. */
 function perCallMs(env, fallback = DEFAULT_TIMEOUT_MS) {
@@ -177,14 +183,17 @@ function stop(ctx, message) {
   if (!ctx.errors.includes(line)) ctx.errors.push(line);
 }
 
-/** A refusal as one line: core's reason and message, the owner, the fix, then where to look. */
+/**
+ * A refusal as one line: core's reason and message, the owner, the fix, then where to look. It quotes what other
+ * sessions wrote, so it starts with the renderer's data label (review fix 7); the renderer cleans and caps each field.
+ */
 function refusalLine(r, verb, subject) {
   const render = require(path.join(LIB, 'work-ledger-render.cjs'));
   const text = render.renderRefusal(r.json, {
     verb, subject, session: r.identity && r.identity.name, verbs: clientVerbs(),
   });
   const parts = text.split('\n').map((l) => l.trim().replace(/\.+$/, '')).filter(Boolean);
-  return `${parts.join('; ')}${subject ? `; see aof-tools ledger show ${subject}` : ''}.`;
+  return `[${render.DATA_LABEL}] ${parts.join('; ')}${subject ? `; see aof-tools ledger show ${subject}` : ''}.`;
 }
 
 /**
