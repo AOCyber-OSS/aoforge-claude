@@ -29,5 +29,5 @@ completed: 2026-12-22
 **In progress.**
 
 ## Progress
-- [x] Task 1: Fixtures and gateway-repair.cjs — (this commit)
-- [ ] Task 2: gateway-loop.cjs (fingerprints and the loop guard) — next step: write gateway-loop.test.cjs (cases 13-18) and commit it RED
+- [x] Task 1: Fixtures and gateway-repair.cjs — 381f5715
+- [x] Task 2: gateway-loop.cjs (fingerprints and the loop guard) — (this commit)
