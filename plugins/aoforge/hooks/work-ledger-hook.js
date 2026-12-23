@@ -17,17 +17,28 @@
  *     --is-ancestor`, 2 s); then `update <LG-n> --link https://github.com/<R>/releases/tag/<T>`. A tag is a link, never a
  *     state: where the work runs (staging, verified, prod) is the session's own `update`. Branch pushes, deletions and
  *     dry runs say nothing.
+ *   Stop (TRD 83-09): one run of the binary's own `heartbeat` as this session, which renews every lease the session
+ *     holds (tasks 2 h), at most once every 15 minutes per session: the stamp `<stateDir>/stop-<session id>.json` is
+ *     written BEFORE the call, so two quick Stops make one heartbeat. A clean heartbeat is silent; a claim found in
+ *     another session's hands (`skipped`, reason `lost`), one that could not be renewed (`failed`), offline (exit 4,
+ *     R9: no spool, a later Stop is the retry), a refusal or an error is one systemMessage. The lane heartbeat (30 min
+ *     leases) is not this: the claiming session runs the binary's `heartbeat --every 5m --keys 'lane:*'` (83-11); no
+ *     hook starts or stops it.
  *
- * NEVER BLOCKS: exit 0 on every path and no decision key. Its output is one additionalContext, lines `work ledger: ...`:
- * a move, a refusal (core's reason and the owner, then `aof-tools ledger show`), or an outage with the exact command to
- * run later (R9: no spool; exit 4 means the ledger is unknown). A missing or incompatible binary, no sign-in, no session
- * id, or a merge it cannot read is one stderr line; a machine without the ledger is silent. Only this session's items
- * are touched (`--mine` and the payload's session id); a refusal is reported, never retried; nothing is ever claimed.
+ * NEVER BLOCKS: exit 0 on every path and no decision key. Its PostToolUse output is one additionalContext, lines `work
+ * ledger: ...`: a move, a refusal (core's reason and the owner, then `aof-tools ledger show`), or an outage with the
+ * exact command to run later (R9: no spool; exit 4 means the ledger is unknown). At Stop the same lines are one
+ * systemMessage. A missing or incompatible binary, no sign-in, no session id, or a merge it cannot read is one stderr
+ * line; a machine without the ledger is silent. Only this session's items are touched (`--mine`, the payload's session
+ * id); a refusal is reported, never retried; nothing is ever claimed.
  *
- * Cost: a payload with neither `merge` nor `push` returns before JSON.parse, and a command with no `gh … pr … merge`
- * and no `git … push` returns before any require. Each ledger call is bounded (10 s, or AOFORGE_WORK_LEDGER_TIMEOUT_MS) and the whole run
- * by a 35 s deadline, under the 45 s hooks.json gives it: past the deadline an action is a line with its command to run
- * later, never a silent drop.
+ * Cost: a PostToolUse payload with neither `merge` nor `push` returns before JSON.parse, and a command with no `gh … pr
+ * … merge` and no `git … push` returns before any require; a throttled Stop reads one stamp and spawns nothing. Each
+ * event has its own deadline (DEADLINES) at least 5 s under its hooks.json timeout, so the hook reports before Claude
+ * Code would drop it: PostToolUse 35 s (timeout 45), Stop 21 s (timeout 30). Each ledger call is bounded by the smaller
+ * of the per-call bound (PostToolUse and Stop 10 s, or AOFORGE_WORK_LEDGER_TIMEOUT_MS) and half of what is left of the
+ * deadline (the client may spawn the version handshake and the verb). Past the deadline an action is a line, never a
+ * silent drop. AOFORGE_WORK_LEDGER_DEADLINE_MS can only lower a deadline (tests).
  *
  * Escapes: AOFORGE_SKIP_WORK_LEDGER_HOOKS=1, AOFORGE_WORK_LEDGER=off.
  */
@@ -41,9 +52,23 @@ const LIB = path.join(__dirname, '..', 'aoforge', 'bin', 'lib');
 const MERGE_PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
 /** `git` and `push` on one line, where a backslash-newline continues the line. */
 const PUSH_PRECHECK = /\bgit\b(?:[^\n]|\\\r?\n)*\bpush\b/;
+/** A lifecycle event's payload, found before JSON.parse (the PostToolUse pre-check needs `merge` or `push`). */
+const LIFECYCLE_PRECHECK = /"hook_event_name"\s*:\s*"Stop"/;
 
 const DEFAULT_TIMEOUT_MS = 10000;
-const DEADLINE_MS = 35000;
+/**
+ * Each event's whole-run deadline, at least 5 s under its hooks.json timeout (row 16 of the lifecycle tests checks
+ * it). Stop: the handshake and the heartbeat may each take the 10 s per-call bound, plus a second.
+ */
+const DEADLINES = Object.freeze({ PostToolUse: 35000, Stop: 21000 });
+const DEADLINE_MS = DEADLINES.PostToolUse;
+/** The per-call bound when AOFORGE_WORK_LEDGER_TIMEOUT_MS is not set. */
+const PER_CALL_MS = Object.freeze({ PostToolUse: DEFAULT_TIMEOUT_MS, Stop: DEFAULT_TIMEOUT_MS });
+/** The Stop heartbeat runs at most once in this many minutes per session. */
+const STOP_MINUTES = 15;
+/** How far in the future a stamp may be before it is treated as a clock that moved back. */
+const CLOCK_SKEW_MS = 60000;
+const RETRY = `the next Stop after ${STOP_MINUTES} minutes tries again`;
 const GH_TIMEOUT_MS = 5000;
 const GIT_TIMEOUT_MS = 2000;
 const MAX_MERGE_UPDATES = 3;
@@ -52,7 +77,6 @@ const MAX_TAG_CANDIDATES = 3;
 const DEFAULT_TAG_PATTERNS = Object.freeze(['v*', 'ios-v*']);
 /** Ledger states between a merge to main and prod (core's task and batch lifecycles). */
 const ON_MAIN = new Set(['merged', 'staging', 'verified']);
-const LATE = `the hook's ${DEADLINE_MS / 1000} s limit was reached`;
 
 function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
@@ -70,10 +94,17 @@ function parsePayload(text) {
 /** Text from core or git on one line: ESC bytes become `?`, line breaks a space. */
 const clean = (s) => String(s == null ? '' : s).replace(/\x1b/g, '?').replace(/[\r\n]+/g, ' ').trim();
 
-/** The per-call bound: AOFORGE_WORK_LEDGER_TIMEOUT_MS when it is a positive number, else 10 s. */
-function perCallMs(env) {
+/** The per-call bound: AOFORGE_WORK_LEDGER_TIMEOUT_MS when it is a positive number, else `fallback`. */
+function perCallMs(env, fallback = DEFAULT_TIMEOUT_MS) {
   const v = Number(env.AOFORGE_WORK_LEDGER_TIMEOUT_MS);
-  return Number.isFinite(v) && v > 0 ? v : DEFAULT_TIMEOUT_MS;
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+/** `event`'s deadline; AOFORGE_WORK_LEDGER_DEADLINE_MS only lowers it (zero, junk or a higher value keep it). */
+function deadlineFor(event, env) {
+  const base = DEADLINES[event] || DEADLINE_MS;
+  const v = Number(env.AOFORGE_WORK_LEDGER_DEADLINE_MS);
+  return Number.isFinite(v) && v > 0 && v < base ? v : base;
 }
 
 /** The verbs `aof-tools ledger` runs, for the renderer's command rewrite; the three this hook names if the CLI won't load. */
@@ -85,13 +116,15 @@ function clientVerbs() {
   }
 }
 
-/** A run of the hook: the client, this session, the deadline, and what it has to say. */
-function makeContext(client, env, sessionId, now = Date.now) {
+/** A run of the hook for `event`: the client, this session, the event's deadline, and what it has to say. */
+function makeContext(client, env, sessionId, { event = 'PostToolUse', now = Date.now } = {}) {
   const start = now();
+  const deadline = deadlineFor(event, env);
   return {
-    client, env, home: env.HOME, sessionId, lines: [], errors: [], stopped: false, late: false,
-    perCall: perCallMs(env),
-    left: () => DEADLINE_MS - (now() - start),
+    client, env, home: env.HOME, sessionId, event, lines: [], errors: [], stopped: false, late: false,
+    perCall: perCallMs(env, PER_CALL_MS[event]),
+    lateText: `the hook's ${deadline / 1000} s limit was reached`,
+    left: () => deadline - (now() - start),
   };
 }
 
@@ -103,20 +136,27 @@ function isFatal(r) {
 }
 
 /**
- * One ledger call as this session (`--json` is added by the client), bounded by the per-call bound and what is left
- * of the deadline; a ledger call may spawn the handshake and the verb, so it gets half of what is left. Null when the
- * deadline has passed or cut this call short.
+ * The bound of the next ledger call: the per-call bound, or half of what is left of the deadline when that is less (a
+ * ledger call may spawn the handshake and the verb). `{timeoutMs, clamped}`, or null once the deadline has passed.
+ */
+function boundFor(ctx) {
+  const share = Math.floor(ctx.left() / 2);
+  if (share < 1) { ctx.late = true; return null; }
+  return share < ctx.perCall ? { timeoutMs: share, clamped: true } : { timeoutMs: ctx.perCall, clamped: false };
+}
+
+/**
+ * One ledger call as this session (`--json` is added by the client), bounded by boundFor. Null when the deadline has
+ * passed or cut this call short.
  */
 function ledger(ctx, verb, args) {
   if (ctx.stopped || ctx.late) return null;
-  const share = Math.floor(ctx.left() / 2);
-  if (share < 1) { ctx.late = true; return null; }
-  const clamped = share < ctx.perCall;
+  const bound = boundFor(ctx);
+  if (!bound) return null;
   const r = ctx.client.run(verb, args, {
-    env: ctx.env, home: ctx.home, flags: { sessionId: ctx.sessionId }, needsIdentity: true,
-    timeoutMs: clamped ? share : ctx.perCall,
+    env: ctx.env, home: ctx.home, flags: { sessionId: ctx.sessionId }, needsIdentity: true, timeoutMs: bound.timeoutMs,
   });
-  if (clamped && (r.timed_out || /timed out after/.test(String(r.message || '')))) { ctx.late = true; return null; }
+  if (bound.clamped && (r.timed_out || /timed out after/.test(String(r.message || '')))) { ctx.late = true; return null; }
   return r;
 }
 
@@ -143,7 +183,7 @@ function refusalLine(r, verb, subject) {
  */
 function succeeded(ctx, r, { what, cmd, verb, subject }) {
   if (r === null) {
-    if (ctx.late) ctx.lines.push(`could not record ${what} (${LATE}): run ${cmd} later`);
+    if (ctx.late) ctx.lines.push(`could not record ${what} (${ctx.lateText}): run ${cmd} later`);
     return false;
   }
   if (r.code === 0 && r.json && typeof r.json === 'object') return true;
@@ -384,7 +424,7 @@ const firstLine = (s) => clean(String(s || '').split('\n').find((l) => l.trim())
 /** The PR's merge commit: `{sha}` or `{why}` (gh missing, failing, slow or silent). */
 function mergeCommitOf(ctx, url) {
   const r = boundedSpawn(ctx, 'gh', ['pr', 'view', url, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], GH_TIMEOUT_MS);
-  if (!r) return { why: LATE };
+  if (!r) return { why: ctx.lateText };
   if (r.error) {
     if (r.error.code === 'ENOENT') return { why: 'gh is not installed or not on PATH' };
     if (r.error.code === 'ETIMEDOUT') return { why: `gh pr view timed out after ${GH_TIMEOUT_MS / 1000} s` };
@@ -401,7 +441,7 @@ function mergeCommitOf(ctx, url) {
 /** Whether tag `tag` contains commit `sha`: `{yes}`, or `{why}` when git cannot tell (the commit not fetched, slow). */
 function tagContains(ctx, dir, sha, tag) {
   const r = boundedSpawn(ctx, 'git', ['-C', dir, 'merge-base', '--is-ancestor', sha, `refs/tags/${tag}`], GIT_TIMEOUT_MS);
-  if (!r) return { why: LATE };
+  if (!r) return { why: ctx.lateText };
   if (!r.error && r.status === 0) return { yes: true };
   if (!r.error && r.status === 1) return { yes: false };
   const said = firstLine(r.stderr) || (r.error && clean(r.error.code));
@@ -446,22 +486,128 @@ function tagTrigger(ctx, command, cwd) {
   }
 }
 
+// ─── Stop: lease renewal ─────────────────────────────────────────────────────
+
+/**
+ * Whether this session's Stop may run the heartbeat now: its stamp `{at}` is missing, unreadable, at least `minutes`
+ * old, or more than a minute in the future (a clock that moved back never stops the renewals). Reads only.
+ */
+function shouldRunStop({ stampFile, now = Date.now(), minutes = STOP_MINUTES } = {}) {
+  const t = now instanceof Date ? now.getTime() : Number(now);
+  let at = NaN;
+  try {
+    const stamp = JSON.parse(fs.readFileSync(stampFile, 'utf8'));
+    if (stamp && typeof stamp === 'object' && !Array.isArray(stamp)) at = Date.parse(stamp.at);
+  } catch {
+    return true; // missing or unreadable: treated as expired, and overwritten
+  }
+  if (!Number.isFinite(at) || at - t > CLOCK_SKEW_MS) return true;
+  return t - at >= minutes * 60000;
+}
+
+/** The stamp `{at, session}`, through a tmp file and a rename. */
+function writeStamp(file, at, session) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ at, session })}\n`);
+  fs.renameSync(tmp, file);
+}
+
+/** A SessionRef's name, or `nobody` for a claim that was released. */
+function ownerName(owner) {
+  if (owner && typeof owner === 'object' && typeof owner.name === 'string' && owner.name) return clean(owner.name);
+  return owner ? 'another session' : 'nobody';
+}
+
+/** One heartbeat's answer (protocol.md §4) as lines: silent when it renewed everything it set out to. */
+function heartbeatLines(ctx, r) {
+  if (r === null) {
+    if (ctx.late) ctx.lines.push(`heartbeat failed: ${ctx.lateText}; ${RETRY}`);
+    return;
+  }
+  if (r.code === 3) {
+    ctx.lines.push(refusalLine(r, 'heartbeat'));
+    return;
+  }
+  const json = r.json && typeof r.json === 'object' ? r.json : {};
+  for (const s of Array.isArray(json.skipped) ? json.skipped : []) {
+    if (s && s.reason === 'lost') ctx.lines.push(`${clean(s.key)} is no longer yours (now ${ownerName(s.owner)})`);
+  }
+  const failed = (Array.isArray(json.failed) ? json.failed : []).filter((f) => f && typeof f === 'object');
+  for (const f of failed) ctx.lines.push(`could not renew ${clean(f.key)}: ${clean(f.error) || 'no reason given'}`);
+  if (r.code === 0 || failed.length) return;
+  if (r.code === 4) {
+    ctx.lines.push(`heartbeat could not reach GitHub (offline); ${RETRY}`);
+    return;
+  }
+  if (isFatal(r)) {
+    stop(ctx, r.message || 'the work ledger binary cannot be used');
+    return;
+  }
+  if (r.signin) {
+    stop(ctx, ctx.client.signInHint(r.bin, r.source));
+    return;
+  }
+  const reason = r.timed_out
+    ? `timed out after ${r.timeoutMs / 1000} s`
+    : clean(json.error || json.message || r.message || `exit ${r.code}`);
+  ctx.lines.push(`heartbeat failed: ${reason}; ${RETRY}`);
+}
+
+/**
+ * Stop: escape hatches (main) → the payload's session id → configured and the binary found (else silent, no stamp) →
+ * the 15-minute throttle → the stamp, written first → one `heartbeat` as this session.
+ */
+function stopEvent(payload, env) {
+  if (typeof payload.session_id !== 'string' || !payload.session_id) return;
+  const client = require(path.join(LIB, 'work-ledger-client.cjs'));
+  const home = env.HOME;
+  if (!client.isConfigured({ env, home }) || !client.discoverBinary({ env, home }).found) return;
+  const identity = client.resolveIdentity({ flags: { sessionId: payload.session_id }, env });
+  const dir = client.stateDir({ env, home });
+  if (!identity.sessionId || !dir) return;
+  const stampFile = path.join(dir, `stop-${identity.sessionId.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+  const now = Date.now();
+  if (!shouldRunStop({ stampFile, now })) return;
+
+  const ctx = makeContext(client, env, payload.session_id, { event: 'Stop' });
+  try {
+    writeStamp(stampFile, new Date(now).toISOString(), identity.name);
+  } catch (err) {
+    // Without the stamp every Stop would run the heartbeat; say so instead of renewing unthrottled.
+    emit('Stop', [`cannot write the heartbeat stamp ${stampFile} (${clean(err && err.message)}): this session's ` +
+      'leases were not renewed']);
+    return;
+  }
+  heartbeatLines(ctx, ledger(ctx, 'heartbeat', []));
+  emit('Stop', ctx.lines);
+  if (ctx.errors.length) process.stderr.write(`${ctx.errors.join('\n')}\n`);
+}
+
 // ─── Entry ───────────────────────────────────────────────────────────────────
 
-function emit(lines) {
+/** One output: Stop's systemMessage, else PostToolUse's additionalContext; lines prefixed `work ledger:`. */
+function emit(event, lines) {
   if (!lines.length) return;
-  process.stdout.write(`${JSON.stringify({
-    hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: lines.map((l) => `work ledger: ${l}`).join('\n') },
-  })}\n`);
+  const text = lines.map((l) => `work ledger: ${l}`).join('\n');
+  const out = event === 'Stop'
+    ? { systemMessage: text }
+    : { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } };
+  process.stdout.write(`${JSON.stringify(out)}\n`);
 }
 
 function main() {
   const env = process.env;
   if (env.AOFORGE_SKIP_WORK_LEDGER_HOOKS === '1' || env.AOFORGE_WORK_LEDGER === 'off') return;
   const stdin = readStdin();
-  if (!stdin.includes('merge') && !stdin.includes('push')) return;
+  if (!LIFECYCLE_PRECHECK.test(stdin) && !stdin.includes('merge') && !stdin.includes('push')) return;
   const payload = parsePayload(stdin);
-  if (!payload || payload.hook_event_name !== 'PostToolUse' || payload.tool_name !== 'Bash') return;
+  if (!payload) return;
+  if (payload.hook_event_name === 'Stop') {
+    stopEvent(payload, env);
+    return;
+  }
+  if (payload.hook_event_name !== 'PostToolUse' || payload.tool_name !== 'Bash') return;
   if (payload.tool_response && payload.tool_response.interrupted === true) return;
   const command = payload.tool_input && payload.tool_input.command;
   if (typeof command !== 'string') return;
@@ -480,7 +626,7 @@ function main() {
   const ctx = makeContext(client, env, payload.session_id);
   if (isMerge) mergeTrigger(ctx, command, cwd);
   if (isPush && !ctx.stopped) tagTrigger(ctx, command, cwd);
-  emit(ctx.lines);
+  emit('PostToolUse', ctx.lines);
   if (ctx.errors.length) process.stderr.write(`${ctx.errors.join('\n')}\n`);
 }
 
@@ -493,4 +639,6 @@ if (require.main === module) {
   process.exitCode = 0;
 }
 
-module.exports = { main, parseTagPush, globToRegExp, MERGE_PRECHECK, PUSH_PRECHECK, DEADLINE_MS, DEFAULT_TAG_PATTERNS };
+module.exports = {
+  main, parseTagPush, globToRegExp, shouldRunStop, MERGE_PRECHECK, PUSH_PRECHECK, DEADLINE_MS, DEADLINES, DEFAULT_TAG_PATTERNS,
+};
