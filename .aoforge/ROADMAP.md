@@ -144,7 +144,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 - [ ] **Objective 83: Shared work ledger: aoforge-claude integration** - (Mark, planned 2026-12-10, 12 TRDs) `aof-tools ledger` as a client of the core work ledger: claims, waits, approvals, merge/tag hooks, read views, release orchestration; independent of the PR review objectives below. Detail at the end of this file
 - [x] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour) (completed 2026-12-22)
 - [ ] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested)
-- [ ] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested)
+- [x] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested) (completed 2026-12-23)
 - [ ] **Objective 87: Diff-only review pipeline and workflow** - `plan`/`judge`/`report`/`run --local`, the reusable workflow, shadow mode, evidence gating, live smoke and precision measurement
 - [ ] **Objective 88: Plan-aware review, incremental re-review and escalation** - TRD `must_haves` check, stale-thread resolve, since-last-SHA review, opt-in Claude escalation
 - [ ] **Objective 89: Standup and sandbox** - nested-virt/gVisor spike, offline sandboxed builds, pack `standup`, ephemeral runners, provisioning scripts
@@ -209,7 +209,7 @@ TRDs:
 - [x] 86-03-report-compose-TRD.md — report input schema, conclusion rule, capped check-run, review, fallback and superseded payloads (POST-01, POST-02, POST-03, POST-05, QUAL-02)
 - [x] 86-04-gh-review-posting-TRD.md — `lib/gh-review.cjs`: one check run per SHA with 50-annotation paging, COMMENT-only review with 422 fold, App/workflow identity, status and sticky comment (POST-01, POST-02, POST-04, QUAL-02)
 - [x] 86-05-report-run-and-scenario-TRD.md — `runReport` with stale-head guard, visible fallback and dedupe; three-push scenario SC1-SC5 (POST-01 to POST-06, QUAL-02)
-- [ ] 86-06-report-cli-and-docs-TRD.md — `review report --input` wired, help, reference and CHANGELOG (POST-01 to POST-06, QUAL-02)
+- [x] 86-06-report-cli-and-docs-TRD.md — `review report --input` wired, help, reference and CHANGELOG (POST-01 to POST-06, QUAL-02)
 **Research flags**: none (fake-tested over `gh-client`'s `_setRunGh` seam). GITHUB_TOKEN check runs on EMU are confirmed in Objective 87's smoke.
 
 ### Objective 87: Diff-only review pipeline and workflow
@@ -320,7 +320,7 @@ TRDs:
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
 | 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
-| 86. GitHub review posting | v1.7 | 5/6 | In Progress | - |
+| 86. GitHub review posting | v1.7 | 6/6 | Complete | 2026-12-23 |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
 | 88. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
 | 89. Standup and sandbox | v1.7 | 0/0 | Not started | - |

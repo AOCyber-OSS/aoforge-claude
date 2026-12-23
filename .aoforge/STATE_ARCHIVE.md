@@ -31482,6 +31482,12 @@ STATE.md stays lean; this file grows over time.
 - [Objective 86]: repo defaults to input.repo; an explicit repo wins; both are checked against owner/name with no . or .. segment before any gh call
 - [Objective 86]: A failed re-read of the head before the review warns and still posts (the review is pinned to commit_id), where an explicit move discards it
 - [Objective 86]: A stale head whose check runs cannot be listed (403/404) is still superseded with exit 0 and a note that nothing could be closed
+- [Objective 86]: The App token comes from AOFORGE_REVIEW_APP_TOKEN (read by gh-review, never printed or recorded); a fallback exits 0 with a visible stderr Warning, and a failed fallback write is an error with exit 1 (user-confirmed, per 86-05)
+- [Objective 86]: review.required is read from the project's .aoforge/config.json only; the input schema rejects unknown top-level keys, so a `required` in the document would be refused as invalid anyway
+- [Objective 86]: stderr also carries Error — and Note: lines (the TRD named only Warning:), so a failing or superseded run explains itself with --raw, where the JSON is not printed
+- [Objective 86]: A JSON parse failure reports the file and the position only — the parser's own message quotes the first characters of the document, which is PR-influenced
+- [Objective 86]: A --out that cannot be written is exit 1 with the record still printed and its status unchanged — what was posted stays posted, and the failure is in errors
+- [Objective 86]: A config problem is the note `review config — <message>`; the TRD's `; using the default` suffix was dropped because the config messages already say what value is used
 
 ## Performance Metrics
 
@@ -31763,3 +31769,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 86 P03 | 10min | 2 tasks | 5 files |
 | Objective 86 P04 | 7min | 2 tasks | 3 files |
 | Objective 86 P05 | 20min | 2 tasks | 3 files |
+| Objective 86 P06 | 22min | 2 tasks | 7 files |

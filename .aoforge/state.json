@@ -1,9 +1,9 @@
 {
   "current_objective": "86",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 6,
   "progress_pct": 98,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-23",
   "metrics": {
     "jobs_completed": 0,
@@ -2410,6 +2410,36 @@
       "objective": "86",
       "summary": "A stale head whose check runs cannot be listed (403/404) is still superseded with exit 0 and a note that nothing could be closed",
       "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "The App token comes from AOFORGE_REVIEW_APP_TOKEN (read by gh-review, never printed or recorded); a fallback exits 0 with a visible stderr Warning, and a failed fallback write is an error with exit 1 (user-confirmed, per 86-05)",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "review.required is read from the project's .aoforge/config.json only; the input schema rejects unknown top-level keys, so a `required` in the document would be refused as invalid anyway",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "stderr also carries Error",
+      "rationale": "and Note: lines (the TRD named only Warning:), so a failing or superseded run explains itself with --raw, where the JSON is not printed"
+    },
+    {
+      "objective": "86",
+      "summary": "A JSON parse failure reports the file and the position only",
+      "rationale": "the parser's own message quotes the first characters of the document, which is PR-influenced"
+    },
+    {
+      "objective": "86",
+      "summary": "A --out that cannot be written is exit 1 with the record still printed and its status unchanged",
+      "rationale": "what was posted stays posted, and the failure is in errors"
+    },
+    {
+      "objective": "86",
+      "summary": "A config problem is the note `review config",
+      "rationale": "<message>`; the TRD's `; using the default` suffix was dropped because the config messages already say what value is used"
     }
   ],
   "blockers": [
