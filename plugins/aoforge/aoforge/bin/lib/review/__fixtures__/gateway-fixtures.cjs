@@ -203,8 +203,8 @@ function deferred() {
 }
 
 /**
- * fakeTransport(routes) -> { request, calls }. `request(req)` is async. It records { method, url, headers, body } (body
- * parsed when it is a JSON string) in `calls`, then looks up `${method} ${url}` and falls back to `${method} ${pathname}`.
+ * fakeTransport(routes) -> { request, calls }. `request(req)` is async. It records { method, url, headers, body, timeoutMs }
+ * (body parsed when it is a JSON string) in `calls`, then looks up `${method} ${url}` and falls back to `${method} ${pathname}`.
  * A route is a result object, an array (a queue consumed in order; an exhausted queue answers
  * unreachable('FAKE_SCRIPT_EXHAUSTED')) or a function (req, callIndex) => result | Promise<result>, where callIndex counts
  * the calls made so far to that route. An unknown route answers unreachable('NO_FAKE_ROUTE').
@@ -220,7 +220,7 @@ function fakeTransport(routes = {}) {
         body = JSON.parse(body);
       } catch { /* keep the raw string */ }
     }
-    calls.push({ method, url: req.url, headers: req.headers, body });
+    calls.push({ method, url: req.url, headers: req.headers, body, timeoutMs: req.timeoutMs });
     let pathname = String(req.url);
     try {
       pathname = new URL(req.url).pathname;
