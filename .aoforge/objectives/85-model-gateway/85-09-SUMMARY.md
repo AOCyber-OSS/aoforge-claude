@@ -31,5 +31,5 @@ completed: 2026-12-23
 **In progress.**
 
 ## Progress
-- [x] Task 1: session/batch on the facade and the success-criteria scenarios — (this commit)
-- [ ] Task 2: Reference bullet, CHANGELOG entry and the full suite — next step: add the Model gateway bullet after the Review bullet in docs/AOF-TOOLS-REFERENCE.md
+- [x] Task 1: session/batch on the facade and the success-criteria scenarios — eac758f3
+- [x] Task 2: Reference bullet, CHANGELOG entry and the full suite — (this commit)
