@@ -31477,6 +31477,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 86]: A 403 or 404 before any write is unavailable:true (the fallback signal); after a write it is partial:true, unavailable:false, so a caller never falls back as if nothing had been posted, and a re-run finishes the run by skipping the tags already on it
 - [Objective 86]: The App token is scrubbed out of every error string and held only in a non-enumerable identity.opts, so no result, JSON or inspect output can carry it
 - [Objective 86]: upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)
+- [Objective 86]: Plan-checker note (user-approved) — in fallback, a failed commit-status or sticky-comment write still lets the batched review post; the failed write is listed in errors, the record's status is error with exit_code 1, and fallback.status_posted / comment_posted say which one failed
+- [Objective 86]: A run that recorded any error is never reported as posted — settle() turns posted into error, so a review that posted does not hide a failed fallback write
+- [Objective 86]: repo defaults to input.repo; an explicit repo wins; both are checked against owner/name with no . or .. segment before any gh call
+- [Objective 86]: A failed re-read of the head before the review warns and still posts (the review is pinned to commit_id), where an explicit move discards it
+- [Objective 86]: A stale head whose check runs cannot be listed (403/404) is still superseded with exit 0 and a note that nothing could be closed
 
 ## Performance Metrics
 
@@ -31757,3 +31762,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 86 P02 | 9min | 2 tasks | 2 files |
 | Objective 86 P03 | 10min | 2 tasks | 5 files |
 | Objective 86 P04 | 7min | 2 tasks | 3 files |
+| Objective 86 P05 | 20min | 2 tasks | 3 files |

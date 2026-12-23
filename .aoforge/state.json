@@ -1,6 +1,6 @@
 {
   "current_objective": "86",
-  "current_job": 4,
+  "current_job": 5,
   "total_jobs": 6,
   "progress_pct": 98,
   "status": "executing",
@@ -2384,6 +2384,31 @@
     {
       "objective": "86",
       "summary": "upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Plan-checker note (user-approved)",
+      "rationale": "in fallback, a failed commit-status or sticky-comment write still lets the batched review post; the failed write is listed in errors, the record's status is error with exit_code 1, and fallback.status_posted / comment_posted say which one failed"
+    },
+    {
+      "objective": "86",
+      "summary": "A run that recorded any error is never reported as posted",
+      "rationale": "settle() turns posted into error, so a review that posted does not hide a failed fallback write"
+    },
+    {
+      "objective": "86",
+      "summary": "repo defaults to input.repo; an explicit repo wins; both are checked against owner/name with no . or .. segment before any gh call",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A failed re-read of the head before the review warns and still posts (the review is pinned to commit_id), where an explicit move discards it",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A stale head whose check runs cannot be listed (403/404) is still superseded with exit 0 and a note that nothing could be closed",
       "rationale": null
     }
   ],
