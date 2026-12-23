@@ -7,7 +7,7 @@
 const { describe, test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { runBatch } = require('./gateway-batch.cjs');
+const { runBatch, countSwaps } = require('./gateway-batch.cjs');
 const { createGateway } = require('../model-gateway.cjs');
 const { loadModelSchema } = require('./gateway-schema.cjs');
 const fx = require('./__fixtures__/gateway-fixtures.cjs');
@@ -388,5 +388,167 @@ describe('runBatch', () => {
     };
     await runBatch(spied, prAskCalls());
     assert.deepEqual(held.sort(), ['review', 'ui']);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// 2-5, 11-12. The multi-model PR proof: objective 85's success criterion 5, end to end over the fake transport.
+
+describe('the multi-model PR', () => {
+  test('2. review POSTs reviewer-model x3 then refuter-model x3: two swaps on host review and two on host ui', async () => {
+    const { gateway, transport } = world();
+    await runBatch(gateway, prAskCalls());
+    assert.deepEqual(postedModels(transport, 'review'), [...Array(3).fill('reviewer-model'), ...Array(3).fill('refuter-model')]);
+    assert.deepEqual(postedModels(transport, 'ui'), ['ui-model', 'ui-model', 'grounding-model']);
+    const report = gateway.report();
+    assert.equal(report.hosts.review.swaps, 2);
+    assert.equal(report.hosts.ui.swaps, 2);
+    // what the transport received agrees with what the gateway counted
+    const sequence = transport.calls
+      .filter((call) => call.method === 'POST')
+      .map((call) => ({ host: call.url.startsWith(REVIEW) ? 'review' : 'ui', model: call.body.model }));
+    assert.deepEqual(countSwaps(sequence), { review: 2, ui: 2 });
+  });
+
+  test('3. the same nine calls asked one by one in input order swap six times on review and three on ui', async () => {
+    const { gateway, transport } = world();
+    for (const { id, ...request } of prAskCalls()) {
+      const outcome = await gateway.ask(request);
+      assert.equal(outcome.status, 'ok', id);
+    }
+    assert.deepEqual(postedModels(transport, 'review'), ['reviewer-model', 'refuter-model', 'reviewer-model', 'refuter-model', 'reviewer-model', 'refuter-model']);
+    const report = gateway.report();
+    assert.equal(report.hosts.review.swaps, 6);
+    assert.equal(report.hosts.ui.swaps, 3);
+  });
+
+  test('4. across two phases the review host swaps twice, because the second phase starts with the model it already holds', async () => {
+    const { gateway, transport } = world();
+    const call = (id, role) => ({ id, role, messages: [{ role: 'user', content: `hunk ${id}` }], schema: SCHEMA, schemaName: 'refuter_verdict' });
+
+    const first = await runBatch(gateway, [call('p1-a', 'reviewer'), call('p1-b', 'reviewer'), call('p1-c', 'reviewer')]);
+    assert.deepEqual(first.map((r) => r.status), ['ok', 'ok', 'ok']);
+    assert.deepEqual(postedModels(transport, 'review'), Array(3).fill('reviewer-model'));
+    assert.equal(gateway.report().hosts.review.swaps, 1);
+
+    const second = await runBatch(gateway, [call('p2-x', 'refuter'), call('p2-y', 'refuter'), call('p2-z', 'refuter'), call('p2-re', 'reviewer')]);
+    assert.deepEqual(second.map((r) => r.id), ['p2-x', 'p2-y', 'p2-z', 'p2-re']);
+    assert.deepEqual(second.map((r) => r.status), ['ok', 'ok', 'ok', 'ok']);
+    // the re-review goes first: the host already holds the reviewer model, so only the refuter group swaps
+    assert.deepEqual(postedModels(transport, 'review').slice(3), ['reviewer-model', 'refuter-model', 'refuter-model', 'refuter-model']);
+    assert.equal(gateway.report().hosts.review.swaps, 2);
+  });
+
+  test('5. while a batch holds host review, another gateway\'s call to it waits: its POST comes after all six of the batch\'s', { timeout: 5000 }, async () => {
+    const lockDir = newLockDir();
+    const firstReview = fx.deferred(); // the batch's first review POST has arrived: the batch holds the host
+    const release = fx.deferred(); // holds that POST, and with it the whole batch on host review
+    const { gateway, transport } = world({
+      lockDir,
+      routes: (answer) => ({
+        [CHAT_REVIEW]: async (req, index) => {
+          if (index === 0) {
+            firstReview.resolve();
+            await release.promise;
+          }
+          return answer(req, index);
+        },
+      }),
+    });
+    // a second gateway: its own clock and sleep, the same lock directory and the same transport
+    const otherClock = lockFx.fakeClock();
+    const other = createGateway({
+      config: fx.reviewConfig(),
+      env: fx.gatewayEnv(),
+      transport,
+      now: otherClock.now,
+      sleep: lockFx.fakeSleep(otherClock),
+      lockDir,
+      owner: 'other-gateway',
+    });
+
+    const batch = runBatch(gateway, prAskCalls());
+    await firstReview.promise;
+    const late = other.ask({ role: 'reviewer', messages: [{ role: 'user', content: 'late call' }], schema: SCHEMA, schemaName: 'refuter_verdict' });
+    await ticks(25);
+    assert.equal(postedModels(transport, 'review').length, 1, 'only the held POST has been issued; the other gateway is waiting');
+
+    release.resolve();
+    const [results, lateResult] = await Promise.all([batch, late]);
+    assert.equal(results.filter((r) => r.status === 'ok').length, 9);
+    assert.equal(lateResult.status, 'ok');
+
+    const reviewPosts = transport.calls.filter((call) => call.method === 'POST' && call.url.startsWith(REVIEW));
+    assert.equal(reviewPosts.length, 7);
+    assert.deepEqual(reviewPosts.map((call) => call.body.messages.at(-1).content), [
+      'hunk h1-review',
+      'hunk h2-review',
+      'hunk h3-review',
+      'hunk h1-refute',
+      'hunk h2-refute',
+      'hunk h3-refute',
+      'late call',
+    ]);
+    assert.ok(other.report().hosts.review.lock_wait_ms > 0, 'the waiting gateway reports the time it waited');
+  });
+
+  test('11. after the batch the report states per-role wall time and tokens and per-host swaps, and formatReport carries them', async () => {
+    const { gateway } = world();
+    await runBatch(gateway, prAskCalls());
+    const { roles, hosts, totals } = gateway.report();
+
+    const expected = {
+      reviewer: { calls: 3, wall_ms: 12000, prompt_tokens: 3600, completion_tokens: 450 },
+      refuter: { calls: 3, wall_ms: 6000, prompt_tokens: 2700, completion_tokens: 180 },
+      triage: { calls: 1, wall_ms: 1000, prompt_tokens: 400, completion_tokens: 40 },
+      'ui-loop': { calls: 1, wall_ms: 1000, prompt_tokens: 400, completion_tokens: 40 },
+      grounding: { calls: 1, wall_ms: 1500, prompt_tokens: 300, completion_tokens: 20 },
+    };
+    for (const [role, want] of Object.entries(expected)) {
+      const got = roles[role];
+      assert.equal(got.calls, want.calls, `${role} calls`);
+      assert.equal(got.ok, want.calls, `${role} ok`);
+      assert.equal(got.wall_ms, want.wall_ms, `${role} wall_ms`);
+      assert.equal(got.prompt_tokens, want.prompt_tokens, `${role} prompt_tokens`);
+      assert.equal(got.completion_tokens, want.completion_tokens, `${role} completion_tokens`);
+      assert.equal(got.tokens_reported, 'all', `${role} tokens_reported`);
+    }
+    assert.equal(hosts.review.swaps, 2);
+    assert.equal(hosts.ui.swaps, 2);
+    assert.deepEqual(hosts.review.models_used, REVIEW_MODELS);
+    assert.deepEqual(hosts.ui.models_used, UI_MODELS);
+    assert.equal(totals.calls, 9);
+    assert.equal(totals.prompt_tokens, 7400);
+    assert.equal(totals.completion_tokens, 730);
+
+    const text = gateway.formatReport();
+    assert.ok(text.includes('| reviewer | 3 | 3 | 0 | 0 | 12.0 s | 3600 | 450 |'), text);
+    assert.ok(text.includes('| refuter | 3 | 3 | 0 | 0 | 6.0 s | 2700 | 180 |'), text);
+    assert.ok(text.includes('| triage | 1 | 1 | 0 | 0 | 1.0 s | 400 | 40 |'), text);
+    assert.ok(text.includes('| ui-loop | 1 | 1 | 0 | 0 | 1.0 s | 400 | 40 |'), text);
+    assert.ok(text.includes('| grounding | 1 | 1 | 0 | 0 | 1.5 s | 300 | 20 |'), text);
+    assert.ok(text.includes('- review: up, 2 model swaps, lock wait '), text);
+    assert.ok(text.includes('- ui: up, 2 model swaps, lock wait '), text);
+  });
+
+  test('12. no result, report or report text says pass, carries the key, or names a fixture endpoint', async () => {
+    const leaky = (host) => `connect failed to ${fx.FIXTURE_URLS[host]} with ${fx.PLANTED_KEY}-${host}`;
+    const { gateway } = world({
+      routes: (answer) => ({
+        [`GET ${UI}/v1/models`]: { ...fx.unreachable(), error: leaky('ui') },
+        [CHAT_REVIEW]: (req, index) =>
+          holds(req, 'h2-refute') ? fx.httpError(500, { error: { message: leaky('review') } }) : answer(req, index),
+      }),
+    });
+    const results = await runBatch(gateway, prAskCalls());
+    assert.deepEqual(results.map((r) => r.status), ['ok', 'skipped', 'ok', 'ok', 'skipped', 'error', 'ok', 'skipped', 'ok']);
+    assert.ok(results.every((r) => ['ok', 'skipped', 'error'].includes(r.status)));
+    const report = gateway.report();
+    const text = gateway.formatReport();
+    for (const part of [results, report, text]) {
+      assert.deepEqual(leaks(part), []);
+      assert.ok(!/"pass"/.test(JSON.stringify(part)), 'no pass status');
+    }
+    assert.ok(!/\bpass\b/i.test(text), text);
   });
 });
