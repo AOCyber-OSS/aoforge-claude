@@ -201,7 +201,15 @@ TRDs:
   3. The check concludes neutral/success by default; `review.required: true` makes high-severity evidenced findings conclude `failure`; skipped or missing targets never conclude `success`.
   4. Posting works with the workflow `GITHUB_TOKEN` and with an App token; when check runs are unavailable the commit status plus sticky comment fallback is visible in the output.
   5. In a three-push fake-GitHub scenario, a re-push does not duplicate an existing finding comment (fingerprint marker, not line number), and a result whose pinned head SHA is no longer the PR head is discarded with a note.
-**Plans**: TBD
+**TRDs:** 6 plans (4 waves)
+
+TRDs:
+- [ ] 86-01-fingerprint-and-diff-hunks-TRD.md — stable finding fingerprint, hidden markers and the diff-hunk mapper, plus report fixture builders (QUAL-02, POST-02)
+- [ ] 86-02-review-github-fake-TRD.md — stateful fake GitHub for check runs, reviews, statuses and comments with GitHub's limits and identity knobs (POST-01, POST-04, POST-06)
+- [ ] 86-03-report-compose-TRD.md — report input schema, conclusion rule, capped check-run, review, fallback and superseded payloads (POST-01, POST-02, POST-03, POST-05, QUAL-02)
+- [ ] 86-04-gh-review-posting-TRD.md — `lib/gh-review.cjs`: one check run per SHA with 50-annotation paging, COMMENT-only review with 422 fold, App/workflow identity, status and sticky comment (POST-01, POST-02, POST-04, QUAL-02)
+- [ ] 86-05-report-run-and-scenario-TRD.md — `runReport` with stale-head guard, visible fallback and dedupe; three-push scenario SC1-SC5 (POST-01 to POST-06, QUAL-02)
+- [ ] 86-06-report-cli-and-docs-TRD.md — `review report --input` wired, help, reference and CHANGELOG (POST-01 to POST-06, QUAL-02)
 **Research flags**: none (fake-tested over `gh-client`'s `_setRunGh` seam). GITHUB_TOKEN check runs on EMU are confirmed in Objective 87's smoke.
 
 ### Objective 87: Diff-only review pipeline and workflow
