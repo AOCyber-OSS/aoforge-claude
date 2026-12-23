@@ -433,6 +433,8 @@ const FLAG_SPEC = deepFreeze({
       show: { values: [...LEDGER_CLIENT], bools: ['--json'] },
       board: { values: [...LEDGER_CLIENT], bools: ['--json', '--publish'] },
       import: { values: [...LEDGER_CLIENT, '--from'], bools: ['--json', '--dry-run'] },
+      // TRD 83-11 (core cmd_heartbeat.go after 01-14): --every runs the binary's own loop in passthrough.
+      heartbeat: { values: ['--every', '--keys', '--while-pid', ...LEDGER_CLIENT], bools: ['--json'] },
     },
     default: {},
   },

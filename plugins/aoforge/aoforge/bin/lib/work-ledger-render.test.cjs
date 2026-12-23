@@ -182,12 +182,16 @@ describe('work-ledger-render', () => {
       ],
       warnings: ['claims/LG-7.json is not a claim'],
     });
+    // TRD 83-11: what core calls stale moves into Claimable now, first; the live item and claim keep 83-02's lines.
     const expected = [
+      'Claimable now (2):',
+      'LG-198 — holder b7, last heartbeat 2026-12-10T16:30:00Z',
+      '  take over: aof-tools ledger claim LG-198 --takeover --reason "<why>"',
+      'lane:AOCyberAI/eden-biz@main — holder a5, last heartbeat 2026-12-10T16:30:00Z',
+      '  take over: aof-tools ledger claim lane:AOCyberAI/eden-biz@main --takeover --operator <human> --reason "<why>"',
       'LG-212 [task in-ci] AOCyberAI/aodex — aodex#1626 paused UI (b7)',
-      'LG-198 [task in-ci] AOCyberAI/aodex — eden-biz#1400 tax table (b7, stale)',
       'claims:',
       '  eden-biz:migration:0412 (b7) lease until 2026-12-10T18:30:00Z',
-      '  lane:AOCyberAI/eden-biz@main (a5, stale) lease until 2026-12-10T18:30:00Z',
       'warning: claims/LG-7.json is not a claim',
     ].join('\n');
     assert.equal(render.renderList(listed.json), expected);

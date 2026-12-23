@@ -100,7 +100,24 @@ function renderItemLine(it) {
     const holder = sessionName(i.mismatch.holder);
     line += ` · record behind: ${holder ? `${holder} holds it` : 'nobody holds it'}`;
   }
+  const ci = ciOf(i);
+  if (ci) line += ci.overdue ? ` · CI OVERDUE: no result by ${ci.end} (not passed)` : ` · CI running until ${ci.end}`;
   return line;
+}
+
+/**
+ * The running CI of an item, as core reports it (TRD 83-11): its `run` (the holder's running test-run), or a test-run
+ * item's own `expected_end` and `overdue`. `{id, end, overdue}` or null. Overdue is core's flag, never computed here; an
+ * overdue run has no result, so it is never shown as passed.
+ */
+function ciOf(it) {
+  const i = asObject(it);
+  const run = asObject(i.run);
+  if (text(run.expected_end)) return { id: text(run.id), end: text(run.expected_end), overdue: run.overdue === true };
+  if (text(i.type) === 'test-run' && text(i.expected_end)) {
+    return { id: text(i.id), end: text(i.expected_end), overdue: i.overdue === true };
+  }
+  return null;
 }
 
 /** One resource claim: `<key> (<owner>[, stale]) lease until <t>`. */
@@ -116,16 +133,87 @@ function warningLines(json, verbs) {
   return list(json.warnings).map((w) => said(w, verbs)).filter(Boolean).map((w) => `warning: ${w}`);
 }
 
-/** `list`: one line per item, then `claims:` and one line per resource claim, then core's warnings. */
+/**
+ * `list`: what core calls stale first, under `Claimable now` (TRD 83-11); then one line per live item, then `claims:`
+ * and one line per live resource claim, then core's warnings.
+ */
 function renderList(json, opts = {}) {
   const j = asObject(json);
   const verbs = (opts || {}).verbs;
   const items = list(j.items);
   const claims = list(j.resource_claims);
-  const lines = items.map(renderItemLine);
-  if (claims.length) lines.push('claims:', ...claims.map((c) => `  ${renderClaimLine(c)}`));
+  const isStale = (x) => asObject(x).stale === true;
+  const lines = renderClaimable([...items.filter(isStale), ...claims.filter(isStale)]);
+  lines.push(...items.filter((x) => !isStale(x)).map(renderItemLine));
+  const live = claims.filter((x) => !isStale(x));
+  if (live.length) lines.push('claims:', ...live.map((c) => `  ${renderClaimLine(c)}`));
   if (!items.length && !claims.length) lines.push('no items match.');
   lines.push(...warningLines(j, verbs));
+  return lines.join('\n');
+}
+
+/**
+ * The takeover command for a key (TRD 83-11), in core's own words (service/board.go takeoverCommand): a lane or train
+ * key needs the human operator who puts the session in the role (§12.4); an item or any other key does not.
+ */
+function takeoverCommand(key) {
+  const k = text(key) || '<key>';
+  return `aof-tools ledger claim ${k} --takeover${needsOperator(k) ? ' --operator <human>' : ''} --reason "<why>"`;
+}
+
+/**
+ * `Claimable now (<n>):` and, per stale item or claim, `<id> — holder <name>[, operator <h>], last heartbeat <t>` and
+ * `  take over: <command>` (TRD 83-11). Lines (array); `[]` for none. Which entries are stale is core's `stale`; the
+ * caller passes only those.
+ */
+function renderClaimable(entries) {
+  const all = list(entries).map(asObject);
+  if (!all.length) return [];
+  const lines = [`Claimable now (${all.length}):`];
+  for (const e of all) {
+    const id = text(e.id) || text(e.key);
+    const holder = sessionName(e.owner) || 'nobody';
+    const op = text(asObject(e.operator).human);
+    const beat = text(e.heartbeat_at);
+    lines.push(`${id} — holder ${holder}${op ? `, operator ${op}` : ''}${beat ? `, last heartbeat ${beat}` : ''}`);
+    lines.push(`  take over: ${takeoverCommand(id)}`);
+  }
+  return lines;
+}
+
+/**
+ * What a claim with --touches found in the other work of the repository (TRD 83-11; service/overlap.go): one line per
+ * overlap, `[]` for none. The overlap is core's; the client never compares footprints.
+ */
+function renderOverlaps(overlaps) {
+  return list(overlaps).map(asObject).map((o) => {
+    const owner = sessionName(o.owner) || 'unclaimed';
+    const state = text(o.state);
+    const join = (v) => list(v).map(text).filter(Boolean).join(', ');
+    const values = join(o.values);
+    const barriers = join(o.barriers);
+    return `overlap: ${text(o.with)} (${owner}${state ? `, ${state}` : ''}) also touches ${join(o.subsystems) || 'nothing named'}` +
+      `${values ? `; values ${values}` : ''}${barriers ? `; barriers ${barriers}` : ''}: talk to them before building`;
+  });
+}
+
+/**
+ * One `heartbeat` (TRD 83-11; service/heartbeat.go HeartbeatView): every renewed key with its new lease on one line,
+ * then a line per lost or skipped claim and per failed renewal; `heartbeat: nothing to renew` when nothing was held.
+ */
+function renderBeat(json) {
+  const j = asObject(json);
+  const lines = [];
+  const renewed = list(j.renewed).map(asObject);
+  if (renewed.length) {
+    lines.push(`heartbeat: renewed ${renewed.map((c) => `${text(c.key)} until ${text(c.lease_until)}`).join(', ')}`);
+  }
+  for (const s of list(j.skipped).map(asObject)) {
+    if (text(s.reason) === 'lost') lines.push(`heartbeat: ${text(s.key)} is no longer yours (now ${sessionName(s.owner) || 'nobody'})`);
+    else lines.push(`heartbeat: ${text(s.key)} skipped (${text(s.reason) || 'no reason given'})`);
+  }
+  for (const f of list(j.failed).map(asObject)) lines.push(`heartbeat: could not renew ${text(f.key)}: ${text(f.error)}`);
+  if (!lines.length) lines.push('heartbeat: nothing to renew');
   return lines.join('\n');
 }
 
@@ -189,6 +277,12 @@ function renderShow(json, opts = {}) {
   const lines = [renderItemLine(it), `owner: ${sessionLong(it.owner) || 'none'}`];
   const lease = text(it.lease_until);
   if (lease) lines.push(`lease until ${lease}${it.stale === true ? ', stale' : ''}`);
+  const ci = ciOf(it);
+  if (ci) {
+    lines.push(ci.overdue
+      ? `ci: ${ci.id} OVERDUE: expected end ${ci.end} passed with no result (not passed)`
+      : `ci: ${ci.id} running, expected end ${ci.end}`);
+  }
   if (it.mismatch && typeof it.mismatch === 'object') {
     const holder = sessionName(it.mismatch.holder);
     const repair = said(it.mismatch.repair, verbs);
@@ -213,9 +307,28 @@ function renderShow(json, opts = {}) {
 function renderSuccess(verb, json, verbs) {
   switch (verb) {
     case 'claim': {
-      const lease = text(asObject(json.claim).lease_until);
-      const what = `${text(json.key)}${lease ? ` (lease until ${lease})` : ''}`;
-      return [json.already_mine === true ? `already yours: ${what}` : `claimed ${what}`];
+      // TRD 83-11: a lane or train claim's operator and takeover, who core pinged, the overlaps it found, and the
+      // heartbeat that keeps a lane live (a lane goes stale 30 minutes after its last beat).
+      const claim = asObject(json.claim);
+      const key = text(json.key) || text(claim.key);
+      const lease = text(claim.lease_until);
+      const op = text(asObject(claim.operator).human);
+      const detail = [op ? `operator ${op}` : '', lease ? `lease until ${lease}` : ''].filter(Boolean).join('; ');
+      const what = `${key}${detail ? ` (${detail})` : ''}`;
+      const takeover = asObject(claim.takeover);
+      const previous = sessionName(takeover.previous);
+      let head = `claimed ${what}`;
+      if (json.already_mine === true) head = `already yours: ${what}`;
+      else if (claim.takeover && typeof claim.takeover === 'object') head = `took over ${key}${previous ? ` from ${previous}` : ''}${detail ? ` (${detail})` : ''}`;
+      const out = [head];
+      const pinged = list(json.pinged).map(text).filter(Boolean);
+      if (pinged.length) out.push(`pinged ${pinged.join(', ')}`);
+      out.push(...renderOverlaps(json.overlaps));
+      const role = /^(lane|train):/.exec(key);
+      if (role) {
+        out.push(`keep the ${role[1]} live: run in the background: aof-tools ledger heartbeat --every 5m --keys '${role[1]}:*'`);
+      }
+      return out;
     }
     case 'update': {
       const it = asObject(json.item);
@@ -262,9 +375,12 @@ function refusalFix(reason, json, subject, session) {
   switch (reason) {
     case 'already-owned': {
       const key = subject || '<key>';
-      const operator = needsOperator(key) ? ' --operator <human>' : '';
-      return [`take it over only once it is stale: aof-tools ledger claim ${key} --takeover${operator} --reason "<why>"`];
+      const lines = [`take it over only once it is stale: ${takeoverCommand(key)}`];
+      if (/^lane:/.test(key)) lines.push(`see who operates it: aof-tools ledger queue --lane ${key}`);
+      return lines;
     }
+    case 'operator-required':
+      return [`Ask the human to confirm in this session, then run: aof-tools ledger claim ${subject || '<key>'} --operator <human>`];
     case 'not-owner':
       return session ? [`this session is ${session}.`] : [];
     case 'bad-transition':
@@ -350,6 +466,11 @@ function renderResult(verb, result, opts = {}) {
   const o = opts || {};
   const verbs = o.verbs;
   const json = asObject(r.json);
+  // TRD 83-11: one beat is the beat view; any other answer is the generic line, said to be the heartbeat's.
+  if (verb === 'heartbeat') {
+    if (r.code === 0) return [renderBeat(json), ...warningLines(json, verbs)].join('\n');
+    return renderResult('heartbeat-failure', r, o).split('\n').map((l) => `heartbeat: ${l}`).join('\n');
+  }
   switch (r.code) {
     case 0: {
       if (verb === 'list') return renderList(json, { verbs });
@@ -375,4 +496,5 @@ function renderResult(verb, result, opts = {}) {
 module.exports = {
   renderResult, renderItemLine, renderList, renderShow, renderBoard, renderImport, renderRefusal, renderOffline,
   renderUnavailable, renderSnapshotLines, toClientCommand,
+  renderClaimable, renderOverlaps, renderBeat,
 };

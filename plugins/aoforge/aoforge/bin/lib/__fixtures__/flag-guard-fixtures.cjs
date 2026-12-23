@@ -331,6 +331,7 @@ const PROBES = {
   'ledger show': ['ledger', 'show', 'LG-1'],
   'ledger board': ['ledger', 'board'],
   'ledger import': ['ledger', 'import', '--from', 'items.yaml'],
+  'ledger heartbeat': ['ledger', 'heartbeat', '--every', '5m'],
 };
 
 /**

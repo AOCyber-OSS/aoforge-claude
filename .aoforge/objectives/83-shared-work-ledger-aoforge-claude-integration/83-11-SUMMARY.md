@@ -29,6 +29,6 @@ completed: 2026-12-22
 # Objective 83 TRD 11: lane claims and queue requests Summary
 
 ## Progress
-- [x] Task 1: Orchestration fixture builders in core 1.1's shapes (rows F1-F6) — (this commit)
-- [ ] Task 2: Lane claims, takeover hints, Claimable now, CI, and the heartbeat passthrough (rows L1-L15, R1-R2)
+- [x] Task 1: Orchestration fixture builders in core 1.1's shapes (rows F1-F6) — 2409a0cc
+- [x] Task 2: Lane claims, takeover hints, Claimable now, CI, and the heartbeat passthrough (rows L1-L15, R1-R2) — (this commit)
 - [ ] Task 3: Requests, decisions, gates refusals, queue and footprint (rows L16-L26, R3)

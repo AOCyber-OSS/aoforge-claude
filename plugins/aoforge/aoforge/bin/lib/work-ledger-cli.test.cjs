@@ -433,11 +433,12 @@ describe('aof-tools ledger: spawned against the fake aoforge-ledger', () => {
 
     const unknown = ledger(fake, ['frobnicate', '--session-id', A5]);
     assert.equal(unknown.status, 1);
-    assert.equal(unknown.stderr, 'Unknown ledger verb: frobnicate. Available: new, claim, update, release, list, show, board, import\n');
+    // TRD 83-11 added verbs: the slice-1 item verbs are listed first, in order, and later TRDs may add more.
+    assert.match(unknown.stderr, /^Unknown ledger verb: frobnicate\. Available: new, claim, update, release, list, show, board, import(, [a-z]+)*\n$/);
 
     const none = ledger(fake, []);
     assert.equal(none.status, 1);
-    assert.match(none.stderr, /^Usage: aof-tools ledger <new\|claim\|update\|release\|list\|show\|board\|import>/);
+    assert.match(none.stderr, /^Usage: aof-tools ledger <new\|claim\|update\|release\|list\|show\|board\|import(\|[a-z]+)*>/);
     assert.deepEqual(argvs(fake), [], 'nothing was spawned');
   });
 

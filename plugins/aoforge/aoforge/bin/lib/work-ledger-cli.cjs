@@ -85,7 +85,23 @@ const VERBS = Object.freeze({
     needsIdentity: true,
     timeoutMs: 0,
   }),
+  // TRD 83-11 (core cmd_heartbeat.go, 01-14): one beat, rendered; with `--every D` the binary's own loop, run in
+  // passthrough (flags as typed, no --json, stdio inherited, no client timeout). The binary signs in afresh each beat
+  // and stops when CLAUDE_PID or --while-pid ends; the client never loops, sleeps or handles signals.
+  heartbeat: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze(['--keys', '--every', '--while-pid']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+    passthroughWhen: '--every',
+  }),
 });
+
+/** Whether value flag `name` was given in the forwarded argv (`--every 5m` or `--every=5m`). */
+function hasValue(forward, name) {
+  return forward.some((token) => token === name || token.startsWith(`${name}=`));
+}
 
 /**
  * Whether bool flag `name` is in the forwarded argv as a flag (`--mine`, `--mine=true`), not as the value of one of
@@ -158,6 +174,16 @@ async function cmdLedgerRoute(cwd, args, raw) {
   const needsIdentity = typeof spec.needsIdentity === 'function' ? spec.needsIdentity(parsed.forward) : spec.needsIdentity;
   const opts = { flags: parsed.flags, needsIdentity };
   if (spec.timeoutMs !== undefined) opts.timeoutMs = spec.timeoutMs;
+
+  // The binary's own long-running form (heartbeat --every): its lines and its exit code are the result. Only a failure
+  // of the client itself (no identity, no binary, the handshake) has anything left to say.
+  if (spec.passthroughWhen && hasValue(parsed.forward, spec.passthroughWhen)) {
+    const p = client.run(parsed.verb, parsed.forward, { ...opts, passthrough: true });
+    process.exitCode = p.code;
+    if (p.message) process.stderr.write(`error: ${p.message}\n`);
+    return;
+  }
+
   const result = client.run(parsed.verb, parsed.forward, opts);
 
   process.exitCode = result.code;
