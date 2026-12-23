@@ -275,6 +275,7 @@ describe('a request that is refused before any fetch', () => {
     ['a file URL', { method: 'GET', url: 'file:///Users/example/x' }],
     ['an ftp URL', { method: 'GET', url: 'ftp://192.0.2.10/x' }],
     ['a URL that does not parse', { method: 'GET', url: 'not a url' }],
+    ['a URL with credentials', { method: 'GET', url: 'http://user:pw@192.0.2.10:9301/v1/models' }],
     ['no URL', { method: 'GET' }],
     ['null', null],
     ['a string', 'GET http://192.0.2.10:9301/'],

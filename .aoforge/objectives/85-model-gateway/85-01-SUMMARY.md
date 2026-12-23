@@ -32,5 +32,5 @@ completed: 2026-12-22
 
 ## Progress
 - [x] Task 1: Shared gateway fixtures (hand-built) — 65f1326f
-- [x] Task 2: gateway-roles.cjs (role routing from env) — (this commit)
-- [ ] Task 3: gateway-transport.cjs and the network guard — next step: write gateway-transport.test.cjs (cases 11-20) and gateway-network.repo.test.cjs (21-22), run red, commit, then write gateway-transport.cjs
+- [x] Task 2: gateway-roles.cjs (role routing from env) — 5716ce94
+- [x] Task 3: gateway-transport.cjs and the network guard — (this commit)
