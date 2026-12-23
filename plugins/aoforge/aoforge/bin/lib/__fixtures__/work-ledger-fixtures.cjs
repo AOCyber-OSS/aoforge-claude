@@ -598,6 +598,169 @@ const BOARD_MARKDOWN = [
   '',
 ].join('\n');
 
+// ─── Contract 1.1 orchestration (TRD 83-11) ──────────────────────────────────
+// Lanes, the heartbeat, queue requests, decisions, the queue view and footprints, in core's shapes (protocol.md §4
+// "Contract 1.1 commands"; service/{views,request,decide,queueview,board,overlap,heartbeat}.go; footprint/compute.go;
+// cmd/aoforge-ledger/cmd_footprint.go). Every value is written by hand; times are FIXED_NOW plus a fixed offset.
+
+/** eden-biz pull request `n`'s URL (the queue tests use #1402, #1405, #1410 and #1411). */
+const edenPull = (n) => `https://github.com/AOCyberAI/eden-biz/pull/${n}`;
+
+/** #1402's head (the gates file's sha is a different commit, so a stale-gates refusal can name both). */
+const HEAD_1402 = '1402c0ffee5ba11ad0d15ea5e1c0de0b5e55ed42';
+
+/** A lane claim's operator (contract/queue.go Operator): the human who put the session in the role, as 1.1 records it. */
+function operator(o = {}) {
+  return { human: 'mark', channel: 'session-direct', verified: false, confirmed_at: FIXED_NOW, ...o };
+}
+
+/** a5's live lane claim on eden-biz (ClaimView with operator): claimed and beaten at FIXED_NOW, a 30-minute lane lease. */
+function laneClaimView(o = {}) {
+  return claimView({
+    key: LANE_KEY,
+    owner: session('a5'),
+    claimed_at: FIXED_NOW,
+    lease_until: fixedTime(30),
+    heartbeat_at: FIXED_NOW,
+    operator: operator(),
+    ...o,
+  });
+}
+
+/** A running test-run (service/views.go RunView): LG-410, started 20 minutes ago, expected one full CI later (18:10). */
+function runView(o = {}) {
+  return { id: 'LG-410', state: 'running', started_at: fixedTime(-20), expected_end: fixedTime(70), overdue: false, ...o };
+}
+
+/** What a claim with --touches found (service/overlap.go OverlapView): 3f's LG-405, building, also on dashboard. */
+function overlapView(o = {}) {
+  return { with: 'LG-405', owner: session('3f'), state: 'building', subsystems: ['dashboard'], values: [], barriers: [], ...o };
+}
+
+/** `heartbeat` (service/heartbeat.go HeartbeatView): `{ok, renewed, skipped, failed?, warnings?}`. */
+function okHeartbeat(renewed = [laneClaimView()], o = {}) {
+  return { code: 0, json: { ok: true, renewed, skipped: [], ...o } };
+}
+
+/** One request event (service/request.go RequestEvent): 7e's submit of #1402 at its head, priority normal. */
+function request(o = {}) {
+  return { id: 'R-17', op: 'submit', pr: edenPull(1402), by: session('7e'), head: HEAD_1402, priority: 'normal', ...o };
+}
+
+/**
+ * submit, withdraw, bump, pair, hold (service/request.go RequestView): `{ok, lane, queue, request, orchestrator,
+ * footprint?, overlaps?, warnings?}`; `orchestrator` is `{holder, operator, stale}` or null when nobody holds the lane.
+ */
+function okRequest(req = request(), o = {}) {
+  return {
+    code: 0,
+    json: {
+      ok: true, lane: LANE_KEY, queue: 'LG-300', request: req,
+      orchestrator: { holder: session('a5'), operator: operator(), stale: false },
+      ...o,
+    },
+  };
+}
+
+/** One queue candidate (service/decide.go CandidateView): 7e's #1402, accepted 10 minutes ago, billing and dashboard. */
+function candidate(o = {}) {
+  return {
+    position: 1,
+    pr: edenPull(1402),
+    head: HEAD_1402,
+    priority: 'normal',
+    submitted_by: session('7e'),
+    accepted_at: fixedTime(-10),
+    footprint: { subsystems: ['billing', 'dashboard'], barriers: [], risk: [], tests: [], full: false, blast: 2 },
+    ...o,
+  };
+}
+
+/** `decide` (service/decide.go DecisionView): a5's D-31 accepts #1402, answering R-17. */
+function okDecide(o = {}) {
+  return {
+    code: 0,
+    json: {
+      ok: true, lane: LANE_KEY, queue: 'LG-300',
+      decision: { id: 'D-31', op: 'accept', pr: edenPull(1402), answers: ['R-17'] },
+      candidates: [candidate()],
+      ...o,
+    },
+  };
+}
+
+/**
+ * A queue lane's orchestrator row (service/board.go LaneRow as JSON): a5 holds the lane live, operator mark. Core
+ * omits `run` and `takeover` when empty; `takeover` is core's own command when overdue or unclaimed.
+ */
+function laneRow(o = {}) {
+  return {
+    holder: session('a5'),
+    operator: operator(),
+    lease_until: fixedTime(30),
+    heartbeat_at: FIXED_NOW,
+    status: 'live',
+    queue_owner: session('a5'),
+    mismatch: false,
+    ...o,
+  };
+}
+
+/** One lane of the queue view (service/queueview.go QueueLaneView); core omits `warnings` when empty. */
+function queueLane(o = {}) {
+  return {
+    lane: LANE_KEY,
+    queue: 'LG-300',
+    orchestrator: laneRow(),
+    candidates: [candidate()],
+    batches: [],
+    pending: [],
+    unanswered: [],
+    withdrawals: [],
+    ...o,
+  };
+}
+
+/** `queue` (service/queueview.go QueueView): `{ok, checked_at, lane_minutes, lanes, incomplete?, pr?, nothing_recorded?}`. */
+function okQueue(lanes = [queueLane()], o = {}) {
+  return { code: 0, json: { ok: true, checked_at: FIXED_NOW, lane_minutes: 30, lanes, ...o } };
+}
+
+/** A footprint (footprint/compute.go Footprint): #1402 touches billing and dashboard, 7 files, blast 2. */
+function footprintObj(o = {}) {
+  return {
+    subsystems: ['billing', 'dashboard'],
+    barriers: [],
+    risk: [],
+    writes: [],
+    reads: [],
+    tests: [],
+    full: false,
+    cross_repo: [],
+    size: { files: 7, added: 180, deleted: 32 },
+    blast: 2,
+    map: '.aoforge/footprint.yml',
+    ...o,
+  };
+}
+
+/** `footprint` (cmd/aoforge-ledger/cmd_footprint.go footprintView): `{ok, pr, head, base, footprint, value_map}`. */
+function okFootprint(fp = footprintObj(), o = {}) {
+  return { code: 0, json: { ok: true, pr: edenPull(1402), head: HEAD_1402, base: 'main', footprint: fp, value_map: false, ...o } };
+}
+
+/**
+ * The gates file a session writes after running the full gates on the PR's head (cmd_submit.go --gates): `{sha,
+ * commands: [{cmd, exit, seconds}], at}`. Writes `<dir>/gates.json` and returns its path; the only builder that
+ * writes a file. The client forwards the path and never reads it.
+ */
+function gatesFile(dir, o = {}) {
+  const file = path.join(dir, 'gates.json');
+  const body = { sha: GATES_SHA, commands: [{ cmd: 'go test ./...', exit: 0, seconds: 412 }], at: FIXED_NOW, ...o };
+  fs.writeFileSync(file, JSON.stringify(body, null, 2) + '\n');
+  return file;
+}
+
 /** `resp`, answered after `ms` milliseconds (drives a caller's timeout). */
 function slow(resp, ms) {
   return { ...resp, delay_ms: ms };
@@ -719,6 +882,41 @@ const CONTRACT_ASSUMPTIONS = Object.freeze([
     'core slice 3 (WL-09); protocol.md §7 defines which /approve comments count, not this record'),
   unconfirmed('operator evidence flag', ['--operator-evidence'],
     '83-CONTEXT decision 7; core claim takes --operator only (cmd/aoforge-ledger/cmd_claim.go)'),
+  // TRD 83-11: contract 1.1 orchestration, checked against core feat/workledger-obj1 on 2026-12-22.
+  confirmed('lane claim view', ['key', 'owner', 'claimed_at', 'lease_until', 'heartbeat_at', 'stale', 'operator'],
+    'protocol.md §4 ClaimView; service/views.go: operator on a lane or train claim; takeover {reason, previous} and run only when set'),
+  confirmed('operator', ['human', 'channel', 'verified', 'confirmed_at'],
+    'contract/queue.go Operator: channel session-direct and verified false in 1.1'),
+  confirmed('run view', ['id', 'state', 'started_at', 'expected_end', 'overdue'],
+    'service/views.go RunView: a running test-run; overdue past expected_end, never passed'),
+  confirmed('overlap view', ['with', 'owner', 'state', 'subsystems', 'values', 'barriers'],
+    'service/overlap.go OverlapView: owner null when unclaimed, state only when set'),
+  confirmed('heartbeat', ['ok', 'renewed', 'skipped'],
+    'protocol.md §4 Heartbeat; service/heartbeat.go HeartbeatView: failed and warnings only when set; skipped {key, reason, owner}'),
+  confirmed('request', ['ok', 'lane', 'queue', 'request', 'orchestrator'],
+    'protocol.md §4 Queue requests; service/request.go RequestView: footprint, overlaps and warnings only when set; orchestrator {holder, operator, stale} or null'),
+  confirmed('request event', ['id', 'op', 'pr', 'by', 'head', 'priority'],
+    'service/request.go RequestEvent: head, priority, reason, with and until only when set'),
+  confirmed('decide', ['ok', 'lane', 'queue', 'decision', 'candidates'],
+    'protocol.md §4 Queue decisions; service/decide.go DecisionView: decision {id, op, pr, reason?, position?, answers?}; warnings only when set'),
+  confirmed('candidate', ['position', 'pr', 'head', 'priority', 'submitted_by', 'accepted_at', 'footprint'],
+    'service/decide.go CandidateView: held_until, paired_with, footprint and withdrawal_requested {id, by, at, age} only when set; footprint {subsystems, barriers, risk, tests, full, blast}'),
+  confirmed('queue', ['ok', 'checked_at', 'lane_minutes', 'lanes'],
+    'protocol.md §4 Queue view; service/queueview.go QueueView: incomplete [{id, error}], pr and nothing_recorded only when set'),
+  confirmed('queue lane', ['lane', 'queue', 'orchestrator', 'candidates', 'batches', 'pending', 'unanswered', 'withdrawals'],
+    'service/queueview.go QueueLaneView: warnings only when set'),
+  confirmed('lane row', ['holder', 'operator', 'lease_until', 'heartbeat_at', 'status', 'queue_owner', 'mismatch'],
+    'service/board.go LaneRow: status live, overdue, unclaimed or unknown; run and takeover only when set; takeover is core\'s command'),
+  confirmed('pending', ['id', 'op', 'pr', 'by', 'at', 'age'],
+    'service/queueview.go PendingView: priority, reason, with and until only when set; age is service/board.go Age ("40m", "2h 5m")'),
+  confirmed('withdrawal', ['id', 'pr', 'by', 'at', 'age', 'paired'],
+    'service/queueview.go WithdrawalView: paired [{pr, submitted_by}], answer {id, outcome, reason?, by, at} only when answered'),
+  confirmed('footprint', ['ok', 'pr', 'head', 'base', 'footprint', 'value_map'], 'cmd/aoforge-ledger/cmd_footprint.go footprintView'),
+  confirmed('footprint object', ['subsystems', 'barriers', 'risk', 'writes', 'reads', 'tests', 'full', 'cross_repo', 'size', 'blast', 'map'],
+    'footprint/compute.go Footprint: size {files, added, deleted}; migrations only when set (03-02)'),
+  confirmed('gates file', ['sha', 'commands', 'at'], 'cmd/aoforge-ledger/cmd_submit.go --gates: {sha, commands: [{cmd, exit, seconds}], at}'),
+  confirmed('refusal orchestration extras', ['not-orchestrator owner', 'gates-stale head gates_sha', 'gates-red failed', 'barrier-not-alone barriers'],
+    'protocol.md §5; service/errors.go Fields(); operator-required carries none'),
 ]);
 
 // ─── Real-binary e2e gate ────────────────────────────────────────────────────
@@ -749,6 +947,8 @@ module.exports = {
   refusal, REFUSAL_REASONS, RESERVED_REFUSAL_REASONS, offline, failure, usage,
   versionOk, versionTooNew, versionTooOld,
   slow, garbled,
+  operator, laneClaimView, runView, overlapView, okHeartbeat, request, okRequest, okDecide, candidate, laneRow,
+  queueLane, okQueue, footprintObj, okFootprint, gatesFile,
   realBinaryEnv,
   postBashPayload, stopPayload, sessionStartPayload, promptPayload,
   CONTRACT_ASSUMPTIONS,
