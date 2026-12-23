@@ -374,7 +374,7 @@ describe('conclude', () => {
   });
 
   for (const status of ['skipped', 'missing', 'error', 'fail']) {
-    test(`a ${status} target with no findings is neutral and incomplete, naming the target`, () => {
+    test(`a target with status ${status} and no findings is neutral and incomplete, naming the target`, () => {
       const v = conclude({ posted: [], targets: [target(), target({ id: 'e2e', status, reason: 'review host down' })] });
       assert.equal(v.conclusion, 'neutral');
       assert.equal(v.incomplete, true);
