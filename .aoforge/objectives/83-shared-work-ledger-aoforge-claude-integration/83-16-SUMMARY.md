@@ -337,6 +337,70 @@ An independent review of `feat/ledger-client-83` confirmed the findings below. T
 
 Docs: HOOKS-REFERENCE.md, USER-GUIDE.md and gen-docs-data.cjs describe the new behavior (957ec173). CLAUDE.md is unchanged at 19,990 characters.
 
+## Review fixes, round 2 (2026-12-22)
+
+A second independent review confirmed new silent passes and supplied a probe (`probe.js`, run against `cases.txt` in a checkout of `acme/a`). The rule: when the hook is not sure, it asks. Every case went into the bypass corpus first (RED 4b383070), then the fix (GREEN ce050ece), then the docs (66eebf80).
+
+| # | Finding | Fix | Test (file) |
+|---|---|---|---|
+| 1 (blocker) | The pre-check matched literal text only. These merge in zsh and passed silently: `g"h" pr merge 5`, `g\h pr merge 5`, `gh p'r' merge 5`, `gh pr mer""ge 5`, `c=merge; gh pr $c 5`, `gh pr "$c" 5`, `/opt/homebrew/bin/g? pr merge 5`, `GH pr merge 5` | **New `hooks/lib/merge-precheck.js`, which requires nothing.** It removes quotes and backslashes, decodes `$'...'` and lowercases. Then it matches a gh-like word, or `merge` beside a `$`, a backtick, a glob or a brace. The raw-stdin substring shortcut is gone: in JSON, `g\h pr mer\ge` and `gh mm` contain neither word.<br>**The parser now reads words as the shell joins them.** `GH` matches in any case (macOS), and so do evaluators and wrappers.<br>**A word the shell expands asks** (`$c`, `${IFS}`, `$'\x67\x68'`, a glob, `{gh,pr}`). In the gh command and pr command positions it always asks. In the command position it asks only when the command mentions merge.<br>**Text the shell runs later is parsed as a command of its own** (`mayMerge`, depth 3): a quoted word, a balanced substitution body, an alias value. So `sudo $G pr merge`, `bash -c "$G pr merge"` and `"$($G pr merge)"` ask.<br>**Silent on purpose, with corpus rows:** `git merge ...`, `git merge "$BRANCH"`, `git log --merges ...`, `git diff "$(git merge-base "$BASE" HEAD)"`, `[ ]` and `[[ ]]` tests, `alias gm='git merge'`, and `aof-tools commit "..."` messages that name the bypasses | RF1 `BYPASS_CORPUS` rows (both files).<br>R2-1 in merge-command.test.js: the pre-check passes every row that may merge and no plain command.<br>R2-1 in merge-preflight.test.js, spawned: `gh mm 1429` asks, and `g\h pr mer\ge` denies on a stale base |
+| 2 (blocker) | zsh `=gh pr merge 5` | `ghName` strips a leading `=`. A command word `=cmd` is read as `cmd` | RF1 row |
+| 3 | `gh alias set mm 'pr merge'; gh mm 5`, and an earlier alias (`gh mm 5`) | `gh alias set` or `import` asks when the command mentions merge, and so does an operation the shell expands. A first gh word outside the 29 commands gh ships (`pr` ... `version`) asks, because it may be an alias or an extension. No `gh alias list` call. A shell `alias` whose value runs a merge asks too | RF1 rows |
+| 4 | `gh api -X PUT 'repos/acme/a/pulls/5/merge?x=1'` and `https://api.github.com/repos/...` | The endpoint is read without `?…`, `#…`, `https://api.github.com/` and `api.github.com/`. A merge path that is not an endpoint (a GHE host, `/merge/x`) asks | RF4 `API_CORPUS` rows |
+| 5 | `Q='mutation{mergePullRequest(...)}'; gh api graphql -f query="$Q"` | For `graphql`, any of these asks: a mutation named anywhere in the normalized command, a `-f`/`-F`/`--field`/`--raw-field` value that is not literal or reads `@file` or `@-`, and `--input` that is not a heredoc. A single-quoted `$n` counts as literal. An endpoint that is not literal asks when the call has fields, uses a method other than GET, or the command names a mutation | RF4 rows |
+| 6 | `GIT_DIR=../repoB/.git gh pr merge 5` was checked against the cwd's repository | `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG*`, `GIT_CEILING_DIRECTORIES` and `GIT_NAMESPACE` make the checkout unknown, so the merge asks. They count from a prefix, `env`, `export`, a bare assignment or the process environment. `-R`, `GH_REPO` or a PR URL decide the repository by themselves. `env -u`, `env -i` and `unset` clear the variables, and `( )` scopes them. The remotes read runs without them | RF1 rows; R2-6 (merge-command.test.js, process environment) |
+| 7 (nit) | `MERGE_PREFLIGHT_ACK` in a pasted `--body`, a `--subject` or a comment skipped the check | `ackGiven` counts only a bare word or an assignment outside quotes, comments and heredoc bodies. It reads shell-words' masked words | RF1 rows (they deny); R2-7 (both files: the `ACK_QUIET` forms stay quiet, quoted forms deny) |
+
+**The probe, re-run.** These outcomes changed (before → after):
+
+| Case | Before | After |
+|---|---|---|
+| `g"h" pr merge 5`, `g\h pr merge 5`, `gh p'r' merge 5`, `gh pr mer""ge 5`, `GH pr merge 5` | silent (pre-check) | checked acme/a#5 |
+| `=gh pr merge 5` | silent (parser) | checked acme/a#5 |
+| `/opt/homebrew/bin/g? pr merge 5`, `gh${IFS}pr${IFS}merge 5` | silent | ask: the command word is not literal |
+| `c=merge; gh pr $c 5`, `gh pr "$c" 5` | silent (pre-check) | ask: the gh pr command is not literal |
+| `alias m='gh pr merge'; m 5` | silent (parser) | ask: `alias` defines a command that runs gh pr merge |
+| `gh alias set mm 'pr merge'; gh mm 5` | silent (parser) | ask twice: gh alias set, and gh mm is not a gh command |
+| `GIT_DIR=../repoB/.git gh pr merge 5` | checked acme/a#5 (wrong repo) | ask: GIT_DIR is set |
+| `gh api -X PUT 'repos/acme/a/pulls/5/merge?x=1'`, `gh api -X PUT https://api.github.com/repos/acme/a/pulls/5/merge` | silent (parser) | checked acme/a#5 |
+| `Q='mutation{...}'; gh api graphql -f query="$Q"` | silent (parser) | ask: names mergePullRequest |
+| `gh pr merge 5 # MERGE_PREFLIGHT_ACK` | parser: checked; hook: skipped (the ACK counted anywhere) | checked by the parser and by the hook |
+
+These were already right and are unchanged:
+- **Checked:** `'gh'`, `\gh`, `f(){ gh pr merge 5; }; f`, `/opt/homebrew/bin/gh`, `gh --repo acme/x`, `--repo=acme/y`, `GH_REPO=acme/z`, `-XPUT`, `--method PUT --input body.json`, five merges after `;`, `-t "x" -b`, `--subject=x --body=y -sd`, `x=$(...)`, `echo $(...)`, `&> /dev/null`, the three `cd ../repoB` forms (evil/b) and `cd ../repoB | true; ...` (acme/a).
+- **Ask:** `function f { ... }`, `gh -C`, `graphql -F x=mergePullRequest`, `graphql -F query=@- <<'Q'`, `-- 6`, `-- -5`, `case ... esac`, the zero-width space before `5`, and `eval "$(printf ...)"`.
+
+`g<U+200B>h pr merge 5`, with a zero-width space inside the word, stays silent at the pre-check. No binary has that name, so the shell runs no gh.
+
+**Mark should change the global runbook:** the Escape hatch in `~/.claude/CLAUDE.md` says to include `MERGE_PREFLIGHT_ACK` in the command. It should say a bare word or an assignment (`MERGE_PREFLIGHT_ACK=1 gh pr merge ...`), not inside quotes, a comment or a heredoc. This run did not edit that file.
+
+**Interface:**
+- `merge-command.js` also exports `mergePrecheck`, `ackGiven`, `normalize` and `GH_COMMANDS`.
+- `parseMergeCommands` takes `opts.depth`.
+- `merge-preflight.js` `PRECHECK` is `{test: mergePrecheck}`; the probe calls `.test`. `API_PATH_RE` and `API_MUTATION_RE` come from merge-precheck.js.
+- `MERGE_PRECHECK` is unchanged, so work-ledger-hook.js's copy still matches.
+
+**Known limits:**
+- **Asks every time** (deliberate, on the ask side):
+  - A gh extension or built-in alias (`gh co`, `gh copilot`).
+  - A command word from a variable in any command that mentions merge (`$EDITOR notes && git merge x`).
+- **Silent, outside any parser:**
+  - A shell alias defined in an rc file or the shell snapshot (`m 5`).
+  - An encoded command with neither gh nor merge in its text (`eval "$(base64 -d <<< ...)"`).
+  - Interpreter code that builds the command from pieces.
+- **A missed ledger record, not an unchecked merge:** the 83-08 merge trigger keeps the literal pre-check. After the person approves the ask for `GH pr merge` or `g"h" pr merge`, it does not record the merge.
+- **Resolved from round 1:** `"$(date) gh pr merge"` no longer asks unless something runs the text, because substitution bodies are now balanced.
+
+Gates: merge-command.test.js 10/10 and merge-preflight.test.js 25/25 (35/35 together). work-ledger-hook.test.js and pre-bash-equivalence.test.js pass 86/86. The planning-writes audit, hook inventory and doctor 11-12 pass 96/96. doc-refs, context-budget and rename-guard pass 48/48.
+
+The full `npm test` (through `heavy`) exits 1: 15190 tests, 15088 pass, 15 fail, 87 skipped. The failures:
+- The known base failures: aoforge-watch.test.cjs (7) and handoff-e2e.test.cjs (6).
+- org-awareness-cli CLI1 and CLI2 (2), which timed out at 10 s under load with exit null. Alone they pass 5/5.
+
+Round 2 self-check: merge-precheck.js, merge-command.js and merge-preflight.js exist, and 4b383070, ce050ece and 66eebf80 are in `git log`. The token stamp was not re-run: the frontmatter describes the TRD's own execution, not this addendum.
+
+CLAUDE.md is unchanged at 19,990 characters.
+
 ## Self-Check: PASSED
 
 - Files: all five created files exist: merge-command.js, merge-command.test.js, merge-preflight-fixtures.js, merge-preflight.js and merge-preflight.test.js.
