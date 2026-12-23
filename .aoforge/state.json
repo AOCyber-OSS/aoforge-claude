@@ -1,9 +1,9 @@
 {
-  "current_objective": "84",
-  "current_job": 9,
+  "current_objective": "85",
+  "current_job": 1,
   "total_jobs": 9,
-  "progress_pct": 98,
-  "status": "ready_for_verification",
+  "progress_pct": 97,
+  "status": "executing",
   "last_activity": "2026-12-22",
   "metrics": {
     "jobs_completed": 0,
@@ -2299,6 +2299,26 @@
     {
       "objective": "84",
       "summary": "The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A refused lock directory surfaces from acquire() as { ok",
+      "rationale": "false, reason: 'error' }, never as a throw, so a bad AOFORGE_REVIEW_LOCK_DIR skips a role instead of crashing the run"
+    },
+    {
+      "objective": "85",
+      "summary": "Takeover deletes the tombstone only when it is the record that was seen and it is still expired; a renewed or replaced lock is linked back",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "withHostLock returns fn's result untouched and an acquire failure as-is, so 85-06 must give fn a result shape that cannot be mistaken for { ok",
+      "rationale": "false, reason }"
+    },
+    {
+      "objective": "85",
+      "summary": "planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps",
       "rationale": null
     }
   ],
