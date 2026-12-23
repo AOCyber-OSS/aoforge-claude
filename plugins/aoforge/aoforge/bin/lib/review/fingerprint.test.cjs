@@ -49,6 +49,12 @@ describe('fingerprint', () => {
       same('returns NaN at lines 3 to 9', 'returns NaN at lines 30 to 90');
     });
 
+    test('a trailing period after a removed reference does not leave a trailing space', () => {
+      same('returns NaN at line 10.', 'returns NaN at line 44');
+      same('returns NaN at line 10!', 'returns NaN at lines 10-12');
+      assert.equal(fp.normaliseClaim('returns NaN at line 10.'), fp.normaliseClaim('returns NaN at line 44'));
+    });
+
     test('L44 and L10-L12', () => {
       same('returns NaN (L44)', 'returns NaN (L12)');
       same('returns NaN (L10-L12)', 'returns NaN (L44)');
