@@ -32,5 +32,5 @@ completed: 2026-12-23
 
 ## Progress
 - [x] Task 1: createGateway, health checks and preflight — c9a5ede2
-- [x] Task 2: complete() under the per-host lock, with the ledger — (this commit)
-- [ ] Task 3: ask() with flat schemas, repair, validation and one retry — next step: append tests 20-27 to /Users/justin/dev/aoforge-claude/plugins/aoforge/aoforge/bin/lib/model-gateway.test.cjs (RED), then add ask() to model-gateway.cjs
+- [x] Task 2: complete() under the per-host lock, with the ledger — aac16e55
+- [x] Task 3: ask() with flat schemas, repair, validation and one retry — (this commit)

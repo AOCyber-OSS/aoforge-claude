@@ -497,6 +497,17 @@ describe('complete', () => {
     assert.equal(out.finishReason, null);
   });
 
+  test('9e. a token cap that is not a positive integer is refused before any request, and so is a bad gateway default', async () => {
+    const { gateway, transport } = world();
+    for (const maxTokens of [0, -5, 1.5, '100', NaN]) {
+      const out = await gateway.complete({ role: 'reviewer', messages: MESSAGES, maxTokens });
+      assert.equal(out.kind, 'refused', String(maxTokens));
+      assert.match(out.reason, /maxTokens/);
+    }
+    assert.equal(transport.calls.length, 0);
+    assert.throws(() => createGateway({ config: fx.reviewConfig(), env: {}, lockDir: newLockDir(), maxTokens: 0 }), TypeError);
+  });
+
   test('10. a skipped role answers skipped with its reason, sends no POST and reaches the ledger', async () => {
     const { gateway, transport } = world({ routes: { [`GET ${UI}/v1/models`]: fx.unreachable('ECONNREFUSED') } });
     const out = await gateway.complete({ role: 'triage', messages: MESSAGES });

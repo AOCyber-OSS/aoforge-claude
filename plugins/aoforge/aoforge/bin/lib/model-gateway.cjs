@@ -39,7 +39,8 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { GATEWAY_ROLES, resolveRole } = require('./review/gateway-roles.cjs');
 const defaultTransport = require('./review/gateway-transport.cjs');
-const { lintFlatSchema } = require('./review/gateway-schema.cjs');
+const { lintFlatSchema, responseFormat, schemaPrompt, validateValue } = require('./review/gateway-schema.cjs');
+const { repairJson } = require('./review/gateway-repair.cjs');
 const { resolveLockDir, createHostLock, DEFAULT_ACQUIRE_TIMEOUT_MS } = require('./review/gateway-lock.cjs');
 const { createLedger, formatReport: renderReport } = require('./review/gateway-ledger.cjs');
 
@@ -47,6 +48,9 @@ const DEFAULT_HEALTH_MS = 5000;
 const DEFAULT_CALL_MS = 300000;
 /** Longest piece of transport text a reason repeats. */
 const DETAIL_MAX = 160;
+/** How much of a malformed reply is quoted back to the model on the retry. */
+const RAW_ECHO_MAX = 4000;
+const NO_TEXT_REPLY = '(no text reply)';
 
 function realSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -102,9 +106,27 @@ function modelIds(json) {
   return ids;
 }
 
+/** The text of a reply's content: a string, or the text parts of a list of parts; null when there is none. */
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return null;
+  const parts = content
+    .map((part) => (typeof part === 'string' ? part : isPlainObject(part) && typeof part.text === 'string' ? part.text : null))
+    .filter((text) => text !== null);
+  return parts.length > 0 ? parts.join('') : null;
+}
+
 /** A non-negative safe integer: a token count a server really reported. */
 function isCount(n) {
   return Number.isSafeInteger(n) && n >= 0;
+}
+
+/** What a transport that returned nothing usable (or threw) is taken to have answered. */
+const TRANSPORT_FAULT = Object.freeze({ ok: false, status: 0, json: null, error: 'transport error', timedOut: false, thrown: true });
+
+/** The transport's answer, or TRANSPORT_FAULT when it is not an object. */
+function asResult(res) {
+  return isPlainObject(res) ? res : TRANSPORT_FAULT;
 }
 
 /** The usage block of a reply when its counts are usable, else null (never a guess, never 0). */
@@ -120,20 +142,37 @@ function cleanUsage(usage) {
   });
 }
 
-/** The first three lint errors as one line, with the count of the rest. */
-function describeLint(errors) {
+/** Adds two cleaned usage blocks; only the reported ones count, and null means no attempt reported any. */
+function addUsage(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return Object.freeze({
+    prompt_tokens: a.prompt_tokens + b.prompt_tokens,
+    completion_tokens: a.completion_tokens + b.completion_tokens,
+    total_tokens: a.total_tokens + b.total_tokens,
+  });
+}
+
+/** The first three lint or validation errors as one line, with the count of the rest. */
+function describeIssues(errors) {
   const shown = errors.slice(0, 3).map((e) => `${e.path === '' ? '(root)' : e.path}: ${e.msg}`);
   const more = errors.length > 3 ? ` and ${errors.length - 3} more` : '';
   return `${shown.join('; ')}${more}`;
 }
 
+/** A usable token cap: a positive safe integer. */
+function isTokenCap(n) {
+  return Number.isSafeInteger(n) && n > 0;
+}
+
 /** Why a complete() request must not be sent at all, or null. Runs before any request, the health check included. */
-function refusalOf({ messages, responseFormat: format, tools }) {
+function refusalOf({ messages, responseFormat: format, tools, maxTokens: cap }) {
   if (!Array.isArray(messages) || messages.length === 0) return 'messages must be a non-empty array';
+  if (cap !== undefined && !isTokenCap(cap)) return 'maxTokens must be a positive integer';
   if (format !== undefined) {
     const schema = isPlainObject(format) && isPlainObject(format.json_schema) ? format.json_schema.schema : undefined;
     const errors = lintFlatSchema(schema);
-    if (errors.length > 0) return `the response format schema is not flat: ${describeLint(errors)}`;
+    if (errors.length > 0) return `the response format schema is not flat: ${describeIssues(errors)}`;
   }
   if (tools !== undefined) {
     if (!Array.isArray(tools)) return 'tools must be an array';
@@ -142,7 +181,7 @@ function refusalOf({ messages, responseFormat: format, tools }) {
       const errors = lintFlatSchema(fn.parameters);
       if (errors.length > 0) {
         const name = typeof fn.name === 'string' && fn.name !== '' ? oneLine(fn.name, 64) : `#${index}`;
-        return `the parameters of tool ${name} are not flat: ${describeLint(errors)}`;
+        return `the parameters of tool ${name} are not flat: ${describeIssues(errors)}`;
       }
     }
   }
@@ -171,6 +210,7 @@ function createGateway(options = {}) {
   if (typeof sleep !== 'function') throw new TypeError('createGateway: sleep must be a function');
   const healthMs = positive('timeouts.healthMs', timeouts.healthMs === undefined ? DEFAULT_HEALTH_MS : timeouts.healthMs);
   const callMs = positive('timeouts.callMs', timeouts.callMs === undefined ? DEFAULT_CALL_MS : timeouts.callMs);
+  if (!isTokenCap(maxTokens)) throw new TypeError('createGateway: maxTokens must be a positive integer');
   const resolvedDir = resolveLockDir({ env, dir: lockDir });
   if (!resolvedDir.ok) throw new TypeError(`createGateway: ${resolvedDir.reason}`);
   if (!isPlainObject(lockOptions)) throw new TypeError('createGateway: lock must be an object of { ttlMs, pollMs, acquireTimeoutMs }');
@@ -227,14 +267,16 @@ function createGateway(options = {}) {
 
     let res;
     try {
-      res = await transport.request({
-        method: 'GET',
-        url: `${usable.baseUrl}/v1/models`,
-        headers: headersFor(usable),
-        timeoutMs: healthMs,
-      });
+      res = asResult(
+        await transport.request({
+          method: 'GET',
+          url: `${usable.baseUrl}/v1/models`,
+          headers: headersFor(usable),
+          timeoutMs: healthMs,
+        }),
+      );
     } catch {
-      res = { ok: false, status: 0, json: null, error: 'transport error', timedOut: false };
+      res = TRANSPORT_FAULT;
     }
 
     if (res.timedOut) return down(`health check timed out after ${healthMs} ms`);
@@ -436,15 +478,17 @@ function createGateway(options = {}) {
     const token = ledger.start(role, host, model);
     let res;
     try {
-      res = await transport.request({
-        method: 'POST',
-        url: `${prepared.baseUrl}/v1/chat/completions`,
-        headers: { ...prepared.headers },
-        body,
-        timeoutMs: callMs,
-      });
+      res = asResult(
+        await transport.request({
+          method: 'POST',
+          url: `${prepared.baseUrl}/v1/chat/completions`,
+          headers: { ...prepared.headers },
+          body,
+          timeoutMs: callMs,
+        }),
+      );
     } catch {
-      res = { thrown: true };
+      res = TRANSPORT_FAULT;
     }
     const entry = resolve(role);
     const verdict = classify(res, entry);
@@ -492,6 +536,101 @@ function createGateway(options = {}) {
     return locked.value;
   }
 
+  // -------------------------------------------------------------------------------------------------------------
+  // ask(): complete() with a flat schema, the repair shim, validation and one retry.
+
+  /**
+   * ask({ role, messages, schema, schemaName = 'response', system = '', maxTokens }) -> an outcome:
+   *   { status: 'ok', role, host, model, value, repaired, attempts, usage, ms }
+   *   { status: 'skipped', role, host, reason }
+   *   { status: 'error', kind: 'refused' | 'malformed' | 'schema' | 'http' | 'timeout' | 'lock', reason, attempts, ... }
+   * The schema goes out twice, as the request's json_schema response format and in the system prompt, because a local
+   * server does not always enforce the first. The reply is repaired (think blocks, fences, trailing commas) and checked
+   * against the schema. A reply the model wrote but that is malformed or schema-invalid gets one retry, with the reason
+   * and the reply fed back; anything else (a down host, a timeout, an HTTP error, a server that sent no reply) does
+   * not, because retrying a 27B model that already took minutes does not help. Both attempts run under one hold of the
+   * host lock, so no other caller can swap the model between them. `usage` and `ms` are summed over the attempts.
+   */
+  async function ask(request = {}) {
+    const asked = isPlainObject(request) ? request : {};
+    const { role, messages, schema, schemaName = 'response', system = '', maxTokens: cap } = asked;
+    const refuse = (reason) => ({ status: 'error', kind: 'refused', reason, role, attempts: 0 });
+    if (!Array.isArray(messages) || messages.length === 0) return refuse('messages must be a non-empty array');
+    if (typeof system !== 'string') return refuse('system must be a string');
+    const lint = lintFlatSchema(schema);
+    if (lint.length > 0) return refuse(`the schema is not flat: ${describeIssues(lint)}`);
+    let format;
+    try {
+      format = responseFormat(schemaName, schema);
+    } catch (err) {
+      return refuse(oneLine(err.message, 300));
+    }
+
+    const prepared = await prepare(role);
+    if (prepared.status !== 'ready') {
+      ledger.skip(role, prepared.host, prepared.reason);
+      return { status: 'skipped', role, host: prepared.host, reason: prepared.reason };
+    }
+
+    let raw = '';
+    const inspect = (message, finishReason) => {
+      const text = contentText(message.content);
+      raw = text === null ? '' : text;
+      if (text === null && Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+        return { ok: false, kind: 'malformed', reason: 'expected a JSON reply, got a tool call' };
+      }
+      const parsed = repairJson(raw);
+      if (!parsed.ok) {
+        let reason = parsed.reason;
+        if (finishReason === 'length') reason += parsed.truncated ? ' (finish_reason length)' : ' (finish_reason length: the reply was cut off)';
+        return { ok: false, kind: 'malformed', reason };
+      }
+      const issues = validateValue(parsed.value, schema);
+      if (issues.length > 0) return { ok: false, kind: 'schema', reason: describeIssues(issues) };
+      return { ok: true, value: parsed.value, repaired: parsed.repaired === true };
+    };
+
+    const attempts = async () => {
+      let convo = [{ role: 'system', content: `${system ? `${system}\n\n` : ''}${schemaPrompt(schema)}` }, ...messages];
+      let usage = null;
+      let ms = 0;
+      let first = null;
+      for (let attempt = 1; ; attempt += 1) {
+        const out = await complete(
+          { role, messages: convo, responseFormat: format, ...(cap === undefined ? {} : { maxTokens: cap }) },
+          { inspect, retry: attempt === 2 },
+        );
+        // The host went away between the attempts: report the first failure, which is what the model actually did.
+        if (out.status === 'skipped') return attempt === 1 || first === null ? out : first;
+        usage = addUsage(usage, out.usage);
+        ms += typeof out.ms === 'number' ? out.ms : 0;
+        const head = { role, host: out.host, model: out.model };
+        if (out.status === 'ok') {
+          return { status: 'ok', ...head, value: out.inspected.value, repaired: out.inspected.repaired === true, attempts: attempt, usage, ms };
+        }
+        const failure = { status: 'error', kind: out.kind, reason: out.reason, ...head, attempts: attempt, usage, ms };
+        const modelReply = (out.kind === 'malformed' || out.kind === 'schema') && out.message !== undefined;
+        if (attempt === 1 && modelReply) {
+          first = failure;
+          convo = [
+            ...convo,
+            { role: 'assistant', content: raw.slice(0, RAW_ECHO_MAX) || NO_TEXT_REPLY },
+            { role: 'user', content: `Your reply was not usable: ${out.reason}. Reply again with only one JSON object that matches the schema.` },
+          ];
+          continue;
+        }
+        return failure;
+      }
+    };
+
+    const locked = await withHostLock(prepared.host, attempts);
+    if (!locked.ok) {
+      ledger.skip(role, prepared.host, locked.reason);
+      return { status: 'skipped', role, host: prepared.host, reason: locked.reason };
+    }
+    return locked.value;
+  }
+
   function lastModel(host) {
     return ledger.lastModel(host);
   }
@@ -512,6 +651,7 @@ function createGateway(options = {}) {
     preflight,
     withHostLock,
     complete,
+    ask,
     lastModel,
     report,
     formatReport,
