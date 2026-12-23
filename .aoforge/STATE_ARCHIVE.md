@@ -31460,6 +31460,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
 - [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
 - [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
+- [Objective 85]: A call reports usage only when prompt_tokens and completion_tokens are both non-negative integers; total_tokens falls back to prompt + completion. Anything else is not reported, so the role reads partial or none, never 0
+- [Objective 85]: finish accepts only status ok or error and throws a TypeError for anything else (pass included), so no status in a report can be pass
+- [Objective 85]: Host health defaults to up; a skip never creates a host entry, and a later ok call never undoes a hostStatus down
+- [Objective 85]: calls counts finished calls only; a call started and never finished is not in the report
+- [Objective 85]: formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist
 
 ## Performance Metrics
 
@@ -31736,3 +31741,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P08 | 16min | 2 tasks | 3 files |
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
+| Objective 85 P05 | 23min | 2 tasks | 4 files |
