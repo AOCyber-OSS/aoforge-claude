@@ -28,6 +28,9 @@
  *   gateway.withHostLock(host, fn)   -> { ok: true, value } | { ok: false, reason }
  *   gateway.complete(request, hooks) one chat completion under the host lock
  *   gateway.ask(request)             complete() with a flat schema, repair, validation and one retry
+ *   gateway.session(options)         a tool-loop session on a loop role: createSession(gateway, options) (review/gateway-session.cjs)
+ *   gateway.batch(calls)             a phase of ask calls grouped by host and model, one hold of each host's lock, hosts side by
+ *                                    side: runBatch(gateway, calls) (review/gateway-batch.cjs); every skip lands in the report
  *   gateway.lastModel(host)          the model the host served last (the ledger's answer)
  *   gateway.report() / formatReport()  per-role wall time and tokens; per-host health, swaps and lock wait
  *
@@ -43,6 +46,9 @@ const { lintFlatSchema, responseFormat, schemaPrompt, validateValue } = require(
 const { repairJson } = require('./review/gateway-repair.cjs');
 const { resolveLockDir, createHostLock, DEFAULT_ACQUIRE_TIMEOUT_MS } = require('./review/gateway-lock.cjs');
 const { createLedger, formatReport: renderReport } = require('./review/gateway-ledger.cjs');
+// Both take the gateway as a parameter and never require this file, so wiring them in below makes no cycle.
+const { createSession } = require('./review/gateway-session.cjs');
+const { runBatch } = require('./review/gateway-batch.cjs');
 
 const DEFAULT_HEALTH_MS = 5000;
 const DEFAULT_CALL_MS = 300000;
@@ -643,7 +649,16 @@ function createGateway(options = {}) {
     return renderReport(ledger.report());
   }
 
-  return {
+  /**
+   * recordSkip(role, host, reason): a call that did not run because its host's lock was busy. runBatch skips such a call
+   * without asking, so nothing else would write it into the ledger. It is handed to runBatch below and is not a member of
+   * the gateway: a caller cannot write a skip the gateway did not see.
+   */
+  function recordSkip(role, host, reason) {
+    ledger.skip(role, host, reason);
+  }
+
+  const gateway = {
     roles: GATEWAY_ROLES,
     resolve,
     health,
@@ -656,6 +671,9 @@ function createGateway(options = {}) {
     report,
     formatReport,
   };
+  gateway.session = (sessionOptions) => createSession(gateway, sessionOptions);
+  gateway.batch = (calls) => runBatch({ ...gateway, recordSkip }, calls);
+  return gateway;
 }
 
 module.exports = { createGateway };

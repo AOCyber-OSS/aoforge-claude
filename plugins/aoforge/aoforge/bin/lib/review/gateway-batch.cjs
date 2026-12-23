@@ -169,6 +169,22 @@ async function askOne(gateway, call) {
   }
 }
 
+/**
+ * A call that was skipped because its host's lock could not be had never reaches `gateway.ask`, so the gateway's own
+ * ledger writes (a skip in preflight, a skip in ask) do not cover it. When the gateway offers `recordSkip(role, host,
+ * reason)` (createGateway hands it to `gateway.batch`) the skip is written there, so the report's `skipped` count and
+ * reasons include it. A gateway without one, or a recordSkip that throws, changes no result: the ledger is a report, not
+ * a part of the answer.
+ */
+function recordSkip(gateway, role, host, reason) {
+  if (typeof gateway.recordSkip !== 'function') return;
+  try {
+    gateway.recordSkip(role, host, reason);
+  } catch {
+    // a ledger fault must not turn a skipped call into anything else, nor put its message into a result
+  }
+}
+
 /** One host's groups, back to back under a single hold of its lock. Sets a result for every call it was given. */
 async function runHost(gateway, host, groups, results) {
   const mine = flattenBatches(groups);
@@ -184,6 +200,7 @@ async function runHost(gateway, host, groups, results) {
     if (results.has(call.id)) continue;
     if (locked !== null && locked.ok === false) {
       results.set(call.id, { id: call.id, status: 'skipped', role: call.role, host, reason: locked.reason });
+      recordSkip(gateway, call.role, host, locked.reason);
     } else {
       results.set(call.id, internalError(call, null));
     }
@@ -202,7 +219,8 @@ async function runHost(gateway, host, groups, results) {
  *   2. group the rest by host and model (planBatches); the hosts run side by side, one chain each
  *   3. a host's chain takes the host lock once (gateway.withHostLock) and asks its calls group by group, in order, inside
  *      it: no other caller can load a third model between two groups, and the lock is re-entrant so each ask reuses it
- *   4. a lock that cannot be had skips each of that host's calls with the gateway's reason; a down host mid-run skips
+ *   4. a lock that cannot be had skips each of that host's calls with the gateway's reason (and, when the gateway has
+ *      recordSkip, writes each skip into its ledger); a down host mid-run skips
  *      the calls after it (the gateway's own answer); a call that fails, or throws, is an error of its own and the
  *      group goes on
  *
