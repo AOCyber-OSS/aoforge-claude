@@ -316,7 +316,7 @@ describe('runReport: the check run, the review and the conclusion (TRD 86-05 Tas
     assert.equal(result.status, 'superseded');
     assert.equal(result.exit_code, 0);
     assert.equal(fake.writes().length, 0);
-    assert.match(result.notes.join('\n'), /could not look for an unfinished check run/);
+    assert.match(result.notes.join('\n'), /could not look for an unfinished AOForge Review check run/);
   });
 
   it('11: a head that moves after the check run is posted discards the review and says so', () => {
@@ -468,6 +468,20 @@ describe('runReport: the check run, the review and the conclusion (TRD 86-05 Tas
     assert.equal(fake.checkRuns[0].annotations.length, 2, 'annotations are not duplicated');
     assert.equal(again.check_run.annotations_posted, 0);
     assert.equal(again.check_run.annotations_skipped, 2);
+  });
+
+  it('16b: a review that GitHub refuses outright is an error, and the check run it follows stays', () => {
+    install();
+    fake.failNext(/--method POST .*pulls\/7\/reviews/, { status: 500, message: 'Server Error' });
+    const result = run(reportInput({ findings: [F1()] }));
+
+    assert.equal(result.status, 'error');
+    assert.equal(result.exit_code, 1);
+    assert.equal(result.mode, 'check-run');
+    assert.equal(result.review, null);
+    assert.ok(result.errors.some((e) => /review/.test(e)), result.errors.join('\n'));
+    assert.equal(fake.reviews.length, 0);
+    assert.equal(runsOn(sha('a')).length, 1);
   });
 
   it('17: a check run that is only partly written is an error naming the failure, with no review', () => {

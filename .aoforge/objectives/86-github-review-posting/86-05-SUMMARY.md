@@ -32,5 +32,5 @@ completed: 2026-12-23
 
 ## Progress
 
-- [ ] Task 1: runReport with the stale-head guard, the visible fallback and dedupe — next step: implement `runReport` in plugins/aoforge/aoforge/bin/lib/review/report.cjs until report.test.cjs is green (RED test file written)
-- [ ] Task 2: The three-push fake-GitHub scenario (SC1-SC5)
+- [x] Task 1: runReport with the stale-head guard, the visible fallback and dedupe — (this commit)
+- [ ] Task 2: The three-push fake-GitHub scenario (SC1-SC5) — next step: write plugins/aoforge/aoforge/bin/lib/review/report-scenario.test.cjs with tests SC1 to SC5 over a runScenario() helper, then run the full suite
