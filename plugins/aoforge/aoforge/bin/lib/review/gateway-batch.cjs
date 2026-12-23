@@ -225,8 +225,14 @@ async function runBatch(gateway, calls) {
     }
   }
 
-  const groups = planBatches(ready);
+  // Each host starts with the model it already holds: a second phase on the same gateway then costs no swap to begin.
   const hosts = [...new Set(ready.map((call) => call.host))];
+  const loaded = {};
+  for (const host of hosts) {
+    const resident = gateway.lastModel(host);
+    if (typeof resident === 'string' && resident !== '') loaded[host] = resident;
+  }
+  const groups = planBatches(ready, { loaded });
   await Promise.all(
     hosts.map((host) =>
       runHost(

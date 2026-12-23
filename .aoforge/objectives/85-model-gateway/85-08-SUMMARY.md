@@ -34,5 +34,5 @@ completed: 2026-12-23
 **In progress.**
 
 ## Progress
-- [x] Task 1: runBatch (grouped execution under each host's lock) — (this commit)
-- [ ] Task 2: The loaded-model hint and the multi-model PR proof (swaps, contention, report) — next step: add test 4 (two phases) to gateway-batch-run.test.cjs, see it fail on 3 swaps, then pass `loaded` from gateway.lastModel into planBatches in runBatch
+- [x] Task 1: runBatch (grouped execution under each host's lock) — 18d13262
+- [x] Task 2: The loaded-model hint and the multi-model PR proof (swaps, contention, report) — (this commit)
