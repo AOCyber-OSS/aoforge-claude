@@ -552,3 +552,42 @@ describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
     }
   });
 });
+
+describe('merge-preflight: review fix 2, every merge in the command is checked (spawned)', () => {
+  const pr1430 = (o = {}) => mf.prFacts({ number: 1430, url: 'https://github.com/AOCyberAI/eden-biz/pull/1430', ...o });
+  const twoPrs = (first, second, o = {}) => ({ ...mf.ghTable({ facts: first, ...o }), ...mf.ghTable({ facts: second, ...o }) });
+
+  it('RF2. a later merge is checked: --disable-auto then a stale merge denies; a clean then a BEHIND merge denies the second', () => {
+    const stale = sandbox({ table: twoPrs(mf.prFacts(), pr1430(), { tip: mf.OTHER_TIP }) });
+    const d1 = decisionOf(runHook(payload(`gh pr merge 1429 --disable-auto -R ${R}; gh pr merge 1430 -R ${R}`, stale.dir),
+      hookEnv(stale, { ledger: 'none' }), stale.dir));
+    assert.equal(d1?.decision, 'deny', 'the merge after --disable-auto is checked');
+    assert.match(d1.lines[0], /refused AOCyberAI\/eden-biz#1430: the PR's base /);
+
+    const behind = sandbox({ table: twoPrs(mf.prFacts(), pr1430({ mergeStateStatus: 'BEHIND' })) });
+    const d2 = decisionOf(runHook(payload(`gh pr merge 1429 -R ${R} && gh pr merge 1430 -R ${R}`, behind.dir),
+      hookEnv(behind, { ledger: 'none' }), behind.dir));
+    assert.equal(d2.decision, 'deny', 'the strongest decision: the second merge is BEHIND');
+    assert.equal(d2.lines[0], `merge preflight (runbook Stage A) refused ${R}#1430: mergeStateStatus is BEHIND. Merge main ` +
+      'into the branch, re-run the gates locally on the merged tree, push, let CI re-run, then merge. Nothing was merged.');
+    assert.equal(d2.lines.at(-1), ACK_LINE);
+  });
+
+  it('RF2b. two clean merges ask once, with both Stage A lines; one it cannot read beside a clean one still asks', () => {
+    const box = sandbox({ table: twoPrs(mf.prFacts(), pr1430()) });
+    const d = decisionOf(runHook(payload(`gh pr merge 1429 -R ${R} && gh pr merge 1430 -R ${R}`, box.dir),
+      hookEnv(box, { ledger: 'none' }), box.dir));
+    assert.equal(d.decision, 'ask');
+    const base12 = mf.BASE_SHA.slice(0, 12);
+    assert.equal(d.lines[0], `merge preflight: ${R}#1429 Stage A passed (base current at ${base12}, CLEAN).`);
+    assert.ok(d.lines.includes(`merge preflight: ${R}#1430 Stage A passed (base current at ${base12}, CLEAN).`), d.reason);
+    assert.ok(d.lines.includes(STAGE_B_QUESTION), d.reason);
+    assert.equal(d.lines.at(-1), ACK_LINE);
+    assert.ok(!d.reason.includes('\n\n'), 'one reason: no blank line for pre-bash to split on');
+
+    const mixed = decisionOf(runHook(payload(`gh pr merge 1429 -R ${R}; sudo gh pr merge 1430 -R ${R}`, box.dir),
+      hookEnv(box, { ledger: 'none' }), box.dir));
+    assert.equal(mixed.decision, 'ask');
+    assert.ok(mixed.lines.some((l) => /could not check Stage A: `sudo` runs gh pr merge/.test(l)), mixed.reason);
+  });
+});

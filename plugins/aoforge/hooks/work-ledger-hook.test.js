@@ -559,3 +559,18 @@ describe('work-ledger-hook: registration', () => {
     }
   });
 });
+
+describe('work-ledger-hook: review fixes 2026-12-22 (spawned)', () => {
+  it('RF2. every merge in the command is read: && records both, ; records only the last (its outcome is the command\'s)', () => {
+    const box = sandbox({ scenario: { list: fx.okList([]) } });
+    const env = hookEnv(box);
+    const both = runHook(payload('gh pr merge 1626 --repo AOCyberAI/aodex && gh pr merge 1627 --repo AOCyberAI/aodex', os.tmpdir()), env);
+    assert.equal(contextOf(both), null);
+    assert.deepEqual(argvs(box, 'list').map((a) => a[3]), [AODEX_1626, 'https://github.com/AOCyberAI/aodex/pull/1627']);
+
+    const before = argvs(box, 'list').length;
+    const semi = runHook(payload('gh pr merge 1626 --repo AOCyberAI/aodex; gh pr merge 1627 --repo AOCyberAI/aodex', os.tmpdir()), env);
+    assert.deepEqual(argvs(box, 'list').slice(before).map((a) => a[3]), ['https://github.com/AOCyberAI/aodex/pull/1627']);
+    assert.match(semi.stderr, /merge outcome ambiguous \(`;` after gh pr merge\)/);
+  });
+});
