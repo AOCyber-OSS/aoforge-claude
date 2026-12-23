@@ -31460,6 +31460,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
 - [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
 - [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
+- [Objective 85]: A reply that is valid JSON but not an object (array, scalar) fails at once as 'not an object'; the shim never lifts an inner object out of an array
+- [Objective 85]: strip-fences takes the first fence whose body starts with { or [, so a fenced code sample before the verdict is skipped
+- [Objective 85]: An orphan </think> keeps what follows it and an unclosed <think> drops what follows it; a reply that is only a think block is a failure, not an empty object
+- [Objective 85]: A bare-content reply needs an arguments or parameters key to count as a tool call; inside <tool_call> tags a name alone is enough
+- [Objective 85]: Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7
 
 ## Performance Metrics
 
@@ -31736,3 +31741,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P08 | 16min | 2 tasks | 3 files |
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
+| Objective 85 P03 | 27min | 2 tasks | 5 files |

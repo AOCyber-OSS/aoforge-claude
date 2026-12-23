@@ -1,9 +1,9 @@
 {
-  "current_objective": "84",
-  "current_job": 9,
+  "current_objective": "85",
+  "current_job": 1,
   "total_jobs": 9,
-  "progress_pct": 98,
-  "status": "ready_for_verification",
+  "progress_pct": 97,
+  "status": "executing",
   "last_activity": "2026-12-22",
   "metrics": {
     "jobs_completed": 0,
@@ -2299,6 +2299,31 @@
     {
       "objective": "84",
       "summary": "The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A reply that is valid JSON but not an object (array, scalar) fails at once as 'not an object'; the shim never lifts an inner object out of an array",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "strip-fences takes the first fence whose body starts with { or [, so a fenced code sample before the verdict is skipped",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "An orphan </think> keeps what follows it and an unclosed <think> drops what follows it; a reply that is only a think block is a failure, not an empty object",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A bare-content reply needs an arguments or parameters key to count as a tool call; inside <tool_call> tags a name alone is enough",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7",
       "rationale": null
     }
   ],

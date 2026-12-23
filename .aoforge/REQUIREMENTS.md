@@ -22,7 +22,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 
 - [ ] **GW-01**: The gateway is the only module that calls a model; it routes by role (triage, reviewer, refuter, ui-loop, grounding, escalation) to OpenAI-compatible endpoints from env, behind an injectable transport, and `npm test` never touches a network.
 - [ ] **GW-02**: Requests use `response_format` `json_schema` with flat schemas; a lint test rejects nested `anyOf`/objects in any review schema; responses are validated with `json-schema-lite`.
-- [ ] **GW-03**: Malformed tool or JSON output is repaired by a shim or retried once, then reported; repeated identical calls are fingerprinted and stopped.
+- [x] **GW-03**: Malformed tool or JSON output is repaired by a shim or retried once, then reported; repeated identical calls are fingerprinted and stopped.
 - [ ] **GW-04**: A health check (`GET /v1/models`) runs before work; an unreachable host marks its role's work `skipped` with the reason, never pass.
 - [ ] **GW-05**: A per-host lock with a TTL serialises calls to one GPU host, and calls are batched by model so a PR causes at most two model swaps per host.
 - [ ] **GW-06**: Each report states per-role wall time and token counts.
@@ -133,7 +133,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | FND-08 | Objective 84 | Complete |
 | GW-01 | Objective 85 | Pending |
 | GW-02 | Objective 85 | Pending |
-| GW-03 | Objective 85 | Pending |
+| GW-03 | Objective 85 | Complete |
 | GW-04 | Objective 85 | Pending |
 | GW-05 | Objective 85 | Pending |
 | GW-06 | Objective 85 | Pending |

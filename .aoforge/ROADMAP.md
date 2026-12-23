@@ -192,7 +192,7 @@ TRDs:
 TRDs:
 - [ ] 85-01-roles-and-transport-TRD.md — (W1) shared fixtures, role routing from env, the fetch transport (no network under node --test), network guard (GW-01)
 - [ ] 85-02-flat-schemas-TRD.md — (W1) flat-schema lint, response_format/tool helpers, `schemas/model/` refuter verdict, repo lint (GW-02)
-- [ ] 85-03-repair-shim-and-loop-guard-TRD.md — (W1) JSON and tool-call repair shim, loop fingerprinting with "already applied" (GW-03)
+- [x] 85-03-repair-shim-and-loop-guard-TRD.md — (W1) JSON and tool-call repair shim, loop fingerprinting with "already applied" (GW-03)
 - [ ] 85-04-host-lock-and-batching-TRD.md — (W1) per-host TTL lock file outside `.aoforge/`, batch planner bounding model swaps (GW-05)
 - [ ] 85-05-usage-ledger-TRD.md — (W1) per-role wall time and token ledger, per-host swaps and lock wait, report table (GW-06)
 - [ ] 85-06-gateway-core-TRD.md — (W2) `lib/model-gateway.cjs`: health before work, skipped roles, calls under the lock, schema-valid ask with one retry (GW-01..GW-06)
@@ -321,7 +321,7 @@ TRDs:
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
 | 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
-| 85. Model gateway | v1.7 | 0/0 | Not started | - |
+| 85. Model gateway | v1.7 | 1/9 | In Progress | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
 | 88. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
