@@ -32,5 +32,5 @@ completed: 2026-12-23
 
 ## Progress
 
-- [x] Task 1: Input schema, classification and the conclusion — (this commit)
-- [ ] Task 2: Check-run, review, fallback and superseded payloads with caps — next step: append cases 5-10 to report-compose.test.cjs (RED), then capText, buildCheckRun, buildReview, buildFallback, buildSuperseded and the constants in report-compose.cjs
+- [x] Task 1: Input schema, classification and the conclusion — adc8704b
+- [x] Task 2: Check-run, review, fallback and superseded payloads with caps — (this commit)
