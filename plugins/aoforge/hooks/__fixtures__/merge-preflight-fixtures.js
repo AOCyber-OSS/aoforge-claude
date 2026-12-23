@@ -80,4 +80,69 @@ function checkout(origin) {
   return dir;
 }
 
-module.exports = { prFacts, ghTable, checkout, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP };
+/** The repository and PR every corpus row merges (the gh shim answers these). */
+const CORPUS_REPO = 'AOCyberAI/eden-biz';
+
+/**
+ * Review fix 1 (2026-12-22): every command the review found passing silently, and the data that must stay quiet.
+ * `expect`: 'checked' (the parser reads CORPUS_REPO#1429 and Stage A runs), 'ask' (it may merge and cannot be read),
+ * 'quiet' (proven data: no merge runs). `why` matches an ask's reason.
+ */
+const R = CORPUS_REPO;
+const BYPASS_CORPUS = Object.freeze([
+  // Wrappers and shell structure the parser now reads, so the right PR is checked.
+  { command: `timeout 60 gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `timeout -s KILL --preserve-status 5m gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `nice gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `nice -n 10 gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `env -u FOO gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `env -i PATH=/usr/bin gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `command -p gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `time -p gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `nohup gh pr merge 1429 -R ${R} &`, expect: 'checked' },
+  { command: `if gh pr merge 1429 -R ${R}; then echo merged; fi`, expect: 'checked' },
+  { command: `if true; then gh pr merge 1429 -R ${R}; fi`, expect: 'checked' },
+  { command: `{ gh pr merge 1429 -R ${R}; }`, expect: 'checked' },
+  { command: `for i in 1; do gh pr merge 1429 -R ${R}; done`, expect: 'checked' },
+  { command: `while ! gh pr merge 1429 -R ${R}; do sleep 5; done`, expect: 'checked' },
+  { command: `! gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `gh --repo ${R} pr merge 1429`, expect: 'checked' },
+  { command: `gh -R ${R} pr merge 1429 --squash`, expect: 'checked' },
+  { command: `gh pr --repo=${R} merge 1429`, expect: 'checked' },
+  { command: `x=$(gh pr merge 1429 -R ${R})`, expect: 'checked' },
+  { command: `( gh pr merge 1429 -R ${R} )`, expect: 'checked' },
+  { command: `gh pr merge -R ${R} -- 1429`, expect: 'checked' },
+  { command: `gh pr merge -ds 1429 -R ${R}`, expect: 'checked' },
+  { command: `gh pr merge 1429 -R ${R} > merge.log 2>&1`, expect: 'checked' },
+  { command: `"gh" pr merge 1429 -R ${R}`, expect: 'checked' },
+  { command: `true | gh pr merge 1429 -R ${R}`, expect: 'checked' },
+  // It may merge and the parser cannot read it: ask.
+  { command: `sudo gh pr merge 1429 -R ${R}`, expect: 'ask', why: /`sudo` runs gh pr merge/ },
+  { command: `bash -c "gh pr merge 1429 -R ${R}"`, expect: 'ask', why: /`bash` may run/ },
+  { command: `sh -c 'gh pr merge 1429 -R ${R}'`, expect: 'ask', why: /`sh` may run/ },
+  { command: `eval "gh pr merge 1429 -R ${R}"`, expect: 'ask', why: /`eval` may run/ },
+  { command: `xargs gh pr merge -R ${R} <<< 1429`, expect: 'ask', why: /`xargs` runs gh pr merge/ },
+  { command: `echo 1429 | xargs gh pr merge -R ${R}`, expect: 'ask', why: /`xargs` runs gh pr merge/ },
+  { command: `ssh build-host gh pr merge 1429 -R ${R}`, expect: 'ask', why: /`ssh` runs gh pr merge/ },
+  { command: `echo "gh pr merge 1429 -R ${R}" | bash`, expect: 'ask', why: /`bash` may run/ },
+  { command: `bash <<'EOF'\ngh pr merge 1429 -R ${R}\nEOF`, expect: 'ask', why: /`bash` may run/ },
+  { command: `node -e "require('child_process').execSync('gh pr merge 1429 -R ${R}')"`, expect: 'ask', why: /`node` may run/ },
+  { command: `echo "$(gh pr merge 1429 -R ${R})"`, expect: 'ask', why: /command substitution/ },
+  { command: `echo \`gh pr merge 1429 -R ${R}\``, expect: 'ask', why: /command substitution/ },
+  { command: `env -S 'gh pr merge 1429 -R ${R}'`, expect: 'ask', why: /env -S/ },
+  { command: `$gh pr merge 1429 -R ${R}`, expect: 'ask', why: /not literal/ },
+  { command: `gh pr merge 1429 --frobnicate -R ${R}`, expect: 'ask', why: /--frobnicate/ },
+  // Proven data: no merge runs.
+  { command: 'echo "gh pr merge 1429"', expect: 'quiet' },
+  { command: 'echo gh pr merge 1429', expect: 'quiet' },
+  { command: "cat > notes.md <<'EOF'\ngh pr merge 1429 --squash\nEOF", expect: 'quiet' },
+  { command: `gh pr view 1429 --repo ${R}`, expect: 'quiet' },
+  { command: `gh pr merge 1429 --disable-auto -R ${R}`, expect: 'quiet' },
+  { command: 'rg -n "gh pr merge" docs', expect: 'quiet' },
+  { command: 'gh pr list --search "gh pr merge"', expect: 'quiet' },
+  { command: 'gh pr checks 1429; echo merge when green', expect: 'quiet' },
+  { command: 'node ~/.claude/aoforge/bin/aof-tools.cjs commit "fix(83-16): gh pr merge in a subshell" --files a.js', expect: 'quiet' },
+  { command: "node ~/.claude/aoforge/bin/aof-tools.cjs summary post 83-16 --from - <<'EOF'\nran gh pr merge 1429\nEOF", expect: 'quiet' },
+]);
+
+module.exports = { prFacts, ghTable, checkout, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP, CORPUS_REPO, BYPASS_CORPUS };

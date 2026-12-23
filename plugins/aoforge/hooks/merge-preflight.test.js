@@ -526,3 +526,29 @@ describe('merge-preflight: decide (pure)', () => {
     assert.equal(PRECHECK.source, MERGE_PRECHECK.source, 'the hook keeps the parser\'s pre-check');
   });
 });
+
+describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
+  it('RF1. every corpus row: a read merge is checked (a stale base denies), one it cannot read asks, data is quiet', () => {
+    const box = sandbox({ table: mf.ghTable({ tip: mf.OTHER_TIP }) });
+    const env = hookEnv(box, { ledger: 'none' });
+    for (const row of mf.BYPASS_CORPUS) {
+      const label = JSON.stringify(row.command);
+      const r = runHook(payload(row.command, box.dir), env, box.dir);
+      assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+      const d = decisionOf(r);
+      if (row.expect === 'quiet') {
+        assert.equal(d, null, `${label}: proven data stays quiet`);
+        continue;
+      }
+      assert.ok(d, `${label}: never silent`);
+      if (row.expect === 'checked') {
+        assert.equal(d.decision, 'deny', `${label}: Stage A ran on ${R}#1429 (${d.reason})`);
+        assert.match(d.lines[0], /^merge preflight \(runbook Stage A\) refused AOCyberAI\/eden-biz#1429: the PR's base /, label);
+      } else {
+        assert.equal(d.decision, 'ask', `${label}: ${d.reason}`);
+        assert.match(d.lines[0], /^merge preflight could not check Stage A: /, label);
+        if (row.why) assert.match(d.lines[0], row.why, label);
+      }
+    }
+  });
+});

@@ -144,3 +144,35 @@ describe('parseMergeCommand: a gh pr merge', () => {
       'an unparseable command that may merge is a merge it cannot read');
   });
 });
+
+describe('parseMergeCommands: review fixes 2026-12-22', () => {
+  const { parseMergeCommands } = require('./merge-command.js');
+  const checkout = (origin) => {
+    const dir = fx.checkout(origin);
+    made.push(dir);
+    return dir;
+  };
+
+  it('RF1. every corpus row: a wrapper or shell structure is read, what cannot be read asks, proven data is quiet', () => {
+    const cwd = checkout(`git@github.com:${fx.CORPUS_REPO}.git`);
+    for (const row of fx.BYPASS_CORPUS) {
+      const { merges } = parseMergeCommands(row.command, { cwd, env: {} });
+      const label = JSON.stringify(row.command);
+      if (row.expect === 'quiet') {
+        assert.deepEqual(merges, [], `${label}: proven data, no merge`);
+        continue;
+      }
+      assert.ok(merges.length >= 1, `${label}: a merge, never silent`);
+      if (row.expect === 'checked') {
+        assert.equal(merges[0].skip, undefined, `${label}: read, not skipped (${merges[0].skip})`);
+        assert.equal(merges[0].repo, fx.CORPUS_REPO, label);
+        assert.equal(merges[0].pr, 1429, label);
+      } else {
+        const ask = merges.find((m) => m.skip);
+        assert.ok(ask, `${label}: asks (${JSON.stringify(merges)})`);
+        assert.equal(ask.merge, true, label);
+        if (row.why) assert.match(ask.skip, row.why, label);
+      }
+    }
+  });
+});
