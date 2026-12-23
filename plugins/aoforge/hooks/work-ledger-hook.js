@@ -221,23 +221,33 @@ function succeeded(ctx, r, { what, cmd, verb, subject }) {
 
 // ─── Merge trigger ───────────────────────────────────────────────────────────
 
-/** After a successful `gh pr merge`: this session's items linked to the PR move to merged, at most 3. */
+/**
+ * After a successful command: each `gh pr merge` in it whose outcome is the command's (every separator after it is
+ * `&&`) moves this session's items linked to that PR to merged, at most 3 per PR. Review fix 2 (2026-12-22): every
+ * merge in the command, not only the first.
+ */
 function mergeTrigger(ctx, command, cwd) {
-  const { parseMergeCommand } = require(path.join(__dirname, 'lib', 'merge-command.js'));
-  const m = parseMergeCommand(command, { cwd, env: ctx.env });
-  if (m.skip) {
-    if (m.merge) ctx.errors.push(`work ledger: merge not recorded: ${clean(m.skip)}`);
-    return;
+  const { parseMergeCommands } = require(path.join(__dirname, 'lib', 'merge-command.js'));
+  for (const m of parseMergeCommands(command, { cwd, env: ctx.env }).merges) {
+    if (ctx.stopped) return;
+    if (m.skip) {
+      ctx.errors.push(`work ledger: merge not recorded: ${clean(m.skip)}`);
+      continue;
+    }
+    if (m.auto) {
+      ctx.errors.push(`work ledger: merge not recorded: gh pr merge --auto only queues it (auto-merge only queues; record it once it merges)`);
+      continue;
+    }
+    if (!m.certain) {
+      ctx.errors.push(`work ledger: merge outcome ambiguous (\`${m.unsure}\` after gh pr merge): nothing recorded`);
+      continue;
+    }
+    recordMerge(ctx, m);
   }
-  if (m.auto) {
-    ctx.errors.push(`work ledger: merge not recorded: gh pr merge --auto only queues it (auto-merge only queues; record it once it merges)`);
-    return;
-  }
-  if (m.after !== '&&' && m.after !== 'end') {
-    ctx.errors.push(`work ledger: merge outcome ambiguous (\`${m.after}\` after gh pr merge): nothing recorded`);
-    return;
-  }
+}
 
+/** One merge whose outcome is known: this session's items linked to the PR move to merged, at most 3. */
+function recordMerge(ctx, m) {
   const subject = `${m.repo}#${m.pr}`;
   const ls = ledger(ctx, 'list', ['--mine', '--link', m.url]);
   if (!succeeded(ctx, ls, { what: `${subject} as merged`, cmd: `aof-tools ledger list --mine --link ${m.url}`, verb: 'list' })) return;

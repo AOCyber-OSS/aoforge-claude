@@ -52,6 +52,8 @@ const PASS_STATUSES = new Set(['CLEAN', 'HAS_HOOKS']);
 /** Ledger states between a merge to main and prod (core's task and batch lifecycles). */
 const ON_MAIN = new Set(['merged', 'staging', 'verified']);
 const MAX_WINDOW_LINES = 8;
+/** At most this many merges in one command are read; more ask for the rest. */
+const MAX_MERGES = 4;
 
 const STAGE_B_QUESTION = 'Stage B: does this PR change who writes a value someone else reads (ownership transfer), or ' +
   'remove the last path that sets a field (last writer)? Justify against the composed behavior.';
@@ -121,14 +123,25 @@ function stageA(facts) {
  * never a blank one (pre-bash splits reasons on blank lines).
  */
 function decide(facts, ledger) {
-  const a = stageA(facts);
-  const lines = [a.line];
-  if (a.decision === 'ask') {
-    if (Array.isArray(ledger)) lines.push(...ledger);
-    lines.push(STAGE_B_QUESTION, STAGE_C_LINE);
+  return decideAll([{ facts, ledger }]);
+}
+
+/**
+ * The answer for every merge in the command (review fix 2), pure: `entries` are `{facts, ledger}`, one per merge, in
+ * order; `extra` lines follow them on an ask. The strongest decision wins: the first deny is the answer (its Stage A
+ * line and the ACK line); otherwise one ask with each merge's Stage A line and Stage B window, then the questions.
+ */
+function decideAll(entries, extra = []) {
+  const results = entries.map((e) => ({ a: stageA(e.facts), ledger: e.ledger }));
+  const denied = results.find((r) => r.a.decision === 'deny');
+  if (denied) return { decision: 'deny', reason: [denied.a.line, ACK_LINE].join('\n') };
+  const lines = [];
+  for (const r of results) {
+    lines.push(r.a.line);
+    if (Array.isArray(r.ledger)) lines.push(...r.ledger);
   }
-  lines.push(ACK_LINE);
-  return { decision: a.decision, reason: lines.join('\n') };
+  lines.push(...extra, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE);
+  return { decision: 'ask', reason: lines.join('\n') };
 }
 
 /** The bound for one gh or ledger call. */
@@ -238,9 +251,13 @@ function footprintLine(fp) {
  * set up here, one line says so; when the deadline cuts a call short (or passes before one starts), one line says so
  * and nothing after it is called.
  */
-function stageBLines(merge, env, budget) {
+function stageBLines(merge, env, budget, listed = new Set()) {
   const client = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'work-ledger-client.cjs'));
-  if (!client.isConfigured({ env, home: env.HOME })) return ['no work ledger on this machine: no Stage B window'];
+  if (!client.isConfigured({ env, home: env.HOME })) {
+    if (listed.has('')) return [];
+    listed.add('');
+    return ['no work ledger on this machine: no Stage B window'];
+  }
   const render = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'work-ledger-render.cjs'));
   const lines = [];
   // A ledger call may spawn twice (the handshake, then the verb), each with the bound: it gets half of what is left.
@@ -257,7 +274,9 @@ function stageBLines(merge, env, budget) {
     if (!fp) return cutShort('footprint');
     lines.push(footprintLine(fp));
   }
-  if (!merge.repo) return lines;
+  // One list per repository: a second merge in the same repo shares the first one's window.
+  if (!merge.repo || listed.has(merge.repo)) return lines;
+  listed.add(merge.repo);
   const ls = call('list', ['--repo', merge.repo]);
   if (!ls) return cutShort('list');
   if (ls.code !== 0 || !ls.json || !Array.isArray(ls.json.items)) {
@@ -299,21 +318,33 @@ function run() {
 
   const env = process.env;
   const cwd = typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : process.cwd();
-  const { parseMergeCommand } = require(path.join(__dirname, 'lib', 'merge-command.js'));
-  const merge = parseMergeCommand(command, { cwd, env });
-  if (merge.skip && !merge.merge) return;
+  const { parseMergeCommands } = require(path.join(__dirname, 'lib', 'merge-command.js'));
+  const { merges } = parseMergeCommands(command, { cwd, env });
+  if (!merges.length) return;
 
-  // A merge whose facts cannot be read (no number, no origin, ...) still asks: never a silent allow.
-  const facts = merge.skip
-    ? { ok: false, why: merge.skip, repo: merge.repo, number: merge.pr, auto: merge.auto === true }
-    : readFacts(merge, env, budget);
-  const a = stageA(facts);
-  let ledger = null;
-  if (a.decision === 'ask') {
-    // Stage B only informs: a failure in it is one line, and Stage A's ask still reaches the person.
-    try { ledger = stageBLines(merge, env, budget); } catch (err) { ledger = [`work ledger unavailable: ${clean(err && err.message)}`]; }
+  // Every merge in the command (review fix 2), in order; the first deny is the answer and nothing after it is read.
+  const entries = [];
+  for (const merge of merges.slice(0, MAX_MERGES)) {
+    // A merge whose facts cannot be read (no number, no origin, ...) still asks: never a silent allow.
+    const facts = merge.skip
+      ? { ok: false, why: merge.skip, repo: merge.repo, number: merge.pr, auto: merge.auto === true }
+      : readFacts(merge, env, budget);
+    if (stageA(facts).decision === 'deny') {
+      const out = decide(facts, null);
+      emit(out.decision, out.reason);
+      return;
+    }
+    entries.push({ merge, facts });
   }
-  const out = decide(facts, ledger);
+  const listed = new Set();
+  for (const e of entries) {
+    // Stage B only informs: a failure in it is one line, and Stage A's ask still reaches the person.
+    try { e.ledger = stageBLines(e.merge, env, budget, listed); } catch (err) { e.ledger = [`work ledger unavailable: ${clean(err && err.message)}`]; }
+  }
+  const extra = merges.length > MAX_MERGES
+    ? [`merge preflight could not check Stage A: ${merges.length - MAX_MERGES} more merges in this command were not read. Check them by hand before merging.`]
+    : [];
+  const out = decideAll(entries, extra);
   emit(out.decision, out.reason);
 }
 
@@ -328,6 +359,6 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  main, decide, stageA, deadlineMs, startBudget, boundFor,
+  main, decide, decideAll, stageA, deadlineMs, startBudget, boundFor,
   PRECHECK, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE, DEFAULT_DEADLINE_MS,
 };

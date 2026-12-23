@@ -28,7 +28,7 @@
  *     auto     `--auto` was given;  admin  `--admin` was given
  *     after    the separator after the merge: '&&', '||', ';', '|', '&' or 'end'
  *     certain  every separator from the merge to the end is '&&' (or there is none): the command's success is the
- *              merge's (the work ledger trigger records only these)
+ *              merge's (the work ledger trigger records only these); `unsure` is the first other separator
  *   or {skip: <why>, merge: true, ...what was read}: it runs, or may run, a merge whose facts cannot be read. A gate
  *   asks for these and never allows them silently; a trigger skips them.
  * `notes` say why a gh pr merge it found merges nothing (`--disable-auto`).
@@ -372,8 +372,10 @@ function readMerge(args, repoFlag, seg, index, ctx) {
   if (a.disableAuto) return { note: 'gh pr merge --disable-auto turns auto-merge off; it merges nothing' };
   if (a.help) return { note: 'gh pr merge --help prints the help; it merges nothing' };
 
-  const { certain } = outcome(ctx, index);
-  const read = { auto: a.auto, admin: a.admin, after: separatorAfter(ctx.text, seg.end), certain, dir: ctx.dir };
+  const { certain, unsure } = outcome(ctx, index);
+  const read = {
+    auto: a.auto, admin: a.admin, after: separatorAfter(ctx.text, seg.end), certain, ...(certain ? {} : { unsure }), dir: ctx.dir,
+  };
   const skip = (why, more = {}) => ({ entry: { skip: why, merge: true, ...more, ...read } });
   if (a.unknown) return skip(`gh pr merge ${a.unknown} is not a flag this check reads`);
   if (a.extra.length) return skip(`gh pr merge was given more than one PR (${[a.positional, ...a.extra].map((w) => w.raw).join(' ')})`);
