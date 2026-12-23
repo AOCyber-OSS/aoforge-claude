@@ -1,6 +1,6 @@
 {
   "current_objective": "86",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 6,
   "progress_pct": 98,
   "status": "executing",
@@ -2334,6 +2334,31 @@
     {
       "objective": "86",
       "summary": "The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "capText measures its budget in UTF-16 units but cuts only on a code point",
+      "rationale": "the TRD's 'first max-note code points' can exceed max when the text is astral, and GitHub counts characters"
+    },
+    {
+      "objective": "86",
+      "summary": "A body that cannot hold every outside-the-diff bullet keeps whole bullets from the front and reduces the rest to their 45-character markers behind a pointer to the check run, so a later run still dedupes them",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "buildSuperseded accepts both the TRD action's object form and the test list's two positional arguments",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Finding text, evidence and fallback reasons go through md()",
+      "rationale": "a literal comment opener becomes an entity, so a finding cannot forge a finding marker or the sticky marker"
+    },
+    {
+      "objective": "86",
+      "summary": "A report's own summary line is clipped to 2,000 characters so it cannot push the verdict out of the capped check summary",
       "rationale": null
     }
   ],

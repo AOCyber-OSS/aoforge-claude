@@ -36,7 +36,9 @@ function normaliseClaim(message) {
   s = s.replace(/\bL\d+(?:-L?\d+)?\b/g, ' '); // case-sensitive, so it runs before lowercasing
   s = s.toLowerCase();
   s = s.replace(/\blines?\s+\d+(?:\s*(?:-|\u2013|to|:)\s*\d+)?\b/g, ' ');
-  s = s.replace(/([\w./-]+):\d+(?::\d+)?\b/g, '$1');
+  // A one-character lookbehind, not a captured run of path characters: the run was rescanned from every start, so one
+  // enormous token took quadratic time.
+  s = s.replace(/(?<=[\w./-]):\d+(?::\d+)?\b/g, '');
   // Trailing punctuation may follow a removed reference ("at line 10."), so whitespace goes with it.
   return s.replace(/`/g, '').replace(/\s+/g, ' ').trim().replace(/[\s.!;:,]+$/, '');
 }

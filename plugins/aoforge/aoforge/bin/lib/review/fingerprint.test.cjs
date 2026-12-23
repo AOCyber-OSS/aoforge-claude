@@ -134,6 +134,16 @@ describe('normaliseClaim', () => {
     assert.equal(fp.normaliseClaim(undefined), '');
     assert.equal(fp.normaliseClaim(null), '');
   });
+
+  // A pack's message is untrusted input and can be one enormous token. The path:line pattern once rescanned a long run
+  // of word characters from every start, so 200,000 characters took about 25 seconds (found by TRD 86-03).
+  test('a very long message with no spaces is normalised in linear time, and path:line still drops out', () => {
+    const started = process.hrtime.bigint();
+    const out = fp.normaliseClaim(`${'m'.repeat(200000)} at src/a.js:10:4`);
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(ms < 3000, `took ${Math.round(ms)} ms`);
+    assert.equal(out, `${'m'.repeat(200000)} at src/a.js`);
+  });
 });
 
 describe('finding markers', () => {
