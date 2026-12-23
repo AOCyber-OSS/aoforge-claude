@@ -406,11 +406,13 @@ function readMerge(args, repoFlag, seg, index, ctx) {
   } else if (positional && /^\d+$/.test(positional)) {
     pr = Number(positional);
   }
+  if (!repo) {
+    const host = hostProblem(ctx.vars);
+    if (host) return skip(host, { pr });
+  }
   if (!repo && a.repo) {
-    if (/[$`]/.test(a.repo.raw) || !REPO_RE.test(a.repo.value)) {
-      return skip(`the --repo value ${a.repo.value || '(none)'} is not a literal owner/name`, { pr });
-    }
-    repo = a.repo.value;
+    repo = /[$`]/.test(a.repo.raw) ? null : repoValue(a.repo.value);
+    if (!repo) return skip(`the --repo value ${a.repo.value || '(none)'} is not a literal owner/name`, { pr });
   }
   if (!repo) {
     const d = defaultRepo(ctx);
@@ -424,14 +426,108 @@ function readMerge(args, repoFlag, seg, index, ctx) {
   return { entry: { repo, pr, url: `https://github.com/${repo}/pull/${pr}`, ...read } };
 }
 
+/** `owner/name` of a `-R` or GH_REPO value gh reads (`owner/name`, `github.com/owner/name`, a github.com URL), or null. */
+function repoValue(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (REPO_RE.test(s)) return s;
+  const m = /^(?:https?:\/\/)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(s);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
 /**
- * The repository a gh command targets when it names none: the origin remote of the checkout it runs in. `{repo}` or
- * `{why}`.
+ * A variable gh reads (GH_REPO, GH_HOST) as this command sees it: `{set: false}`, `{set: true, value, literal}`, or
+ * `{set: true, why}` when whether or how it is set cannot be read.
+ */
+function envVar(env, name) {
+  const v = env && env[name];
+  return typeof v === 'string' && v !== '' ? { set: true, value: v, literal: true } : { set: false };
+}
+
+/** A `NAME=value` word's value: `{set: true, value, literal}` (literal when it has no expansion). */
+function assigned(word) {
+  const raw = word.raw.slice(word.raw.indexOf('=') + 1);
+  return { set: true, value: shellWords().unquoteWord(raw), literal: !/[$`]/.test(raw), raw };
+}
+
+/** The GH_REPO and GH_HOST a command sees: the shell's, then its prefixes (`env -i`, `env -u`, `NAME=value`). */
+function commandVars(ctx, pre) {
+  const vars = { GH_REPO: ctx.shellVars.GH_REPO, GH_HOST: ctx.shellVars.GH_HOST };
+  for (const name of Object.keys(vars)) {
+    if (pre.cleared || pre.unset.includes(name)) vars[name] = { set: false };
+  }
+  for (const w of pre.assigns) {
+    const name = w.raw.slice(0, w.raw.indexOf('='));
+    if (name in vars) vars[name] = assigned(w);
+  }
+  return vars;
+}
+
+/** Why GH_HOST sends gh to another host than github.com, or null. */
+function hostProblem(vars) {
+  const h = vars && vars.GH_HOST;
+  if (!h || !h.set) return null;
+  if (h.why) return h.why;
+  if (h.literal && h.value === 'github.com') return null;
+  return `GH_HOST=${h.literal ? h.value : h.raw} is not github.com: the PR is on another host, or one this check cannot read`;
+}
+
+/**
+ * The repository a gh command targets when it names none (review fix 5), as gh resolves it: GH_REPO, else the
+ * checkout's one GitHub repository (a `gh repo set-default` choice first). `{repo}` or `{why}`: GH_REPO not
+ * literal or not a repository, a checkout pushd/popd or a variable moved, no GitHub remote, or several.
  */
 function defaultRepo(ctx) {
-  if (ctx.dir === null) return { why: 'the checkout it runs in is not literal (a cd through a variable)' };
-  const repo = originRepo(ctx.dir, { env: ctx.env });
-  return repo ? { repo } : { why: `no GitHub origin remote in ${ctx.dir}` };
+  const r = ctx.vars ? ctx.vars.GH_REPO : { set: false };
+  if (r.set) {
+    if (r.why) return { why: r.why };
+    if (!r.literal) return { why: `GH_REPO=${r.raw} is not literal` };
+    const repo = repoValue(r.value);
+    return repo ? { repo } : { why: `GH_REPO=${r.value} is not an owner/name this check reads` };
+  }
+  if (ctx.dir === null) return { why: ctx.dirWhy || 'the checkout it runs in is not known' };
+  return githubRemote(ctx.dir, { env: ctx.env });
+}
+
+/**
+ * The GitHub repository of `dir` as gh picks it with no -R and no GH_REPO: the remote `gh repo set-default` marked
+ * (`remote.<name>.gh-resolved`), else the one GitHub repository among the remotes. `{repo}`, or `{why}` with none or
+ * with several (a fork checkout: origin and upstream), since which one gh would merge in is not certain. One bounded
+ * (2 s) `git config` read; never throws.
+ */
+function githubRemote(dir, { timeoutMs = 2000, env } = {}) {
+  let r = null;
+  try {
+    const { spawnSync } = require('child_process');
+    r = spawnSync('git', ['-C', dir, 'config', '--get-regexp', '^remote\\.'], {
+      encoding: 'utf8', timeout: timeoutMs, env: env || process.env, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    r = null;
+  }
+  if (!r || r.error || (r.status !== 0 && r.status !== 1)) return { why: `git could not read the remotes of ${dir}` };
+  const remotes = new Map();
+  for (const line of String(r.stdout || '').split('\n')) {
+    const m = /^remote\.(.+)\.(url|gh-resolved) (.*)$/.exec(line.trim());
+    if (!m) continue;
+    const rec = remotes.get(m[1]) || {};
+    if (m[2] === 'url' && rec.url === undefined) rec.url = m[3];
+    if (m[2] === 'gh-resolved') rec.resolved = m[3];
+    remotes.set(m[1], rec);
+  }
+  const hub = [...remotes].map(([name, rec]) => ({ name, repo: parseRemoteUrl(rec.url), resolved: rec.resolved })).filter((x) => x.repo);
+  const chosen = hub.filter((x) => x.resolved);
+  if (chosen.length === 1) {
+    const v = chosen[0].resolved;
+    const repo = v === 'base' ? chosen[0].repo : repoValue(v);
+    if (repo) return { repo };
+  }
+  const repos = [...new Set(hub.map((x) => x.repo))];
+  if (repos.length === 1) return { repo: repos[0] };
+  if (!repos.length) return { why: `no GitHub remote in ${dir}` };
+  return {
+    why: `more than one GitHub remote in ${dir} (${hub.map((x) => x.name).join(', ')}) and no -R, GH_REPO or gh repo ` +
+      'set-default: which repository gh merges in is not certain',
+  };
 }
 
 /** `gh api` flags that take the next word as their value. */
@@ -490,6 +586,7 @@ function readApi(args, seg, index, ctx) {
   if (verb === 'GET') return { note: 'gh api GET on a merge endpoint reads whether the PR is merged; it merges nothing' };
   if (verb !== 'PUT') return ask(`gh api ${verb} on a pull request's merge endpoint: only PUT merges, so this check cannot read it`);
   if (hostname !== null && hostname !== 'github.com') return ask(`gh api --hostname ${hostname || '(none)'} is not github.com`);
+  if (hostname === null && hostProblem(ctx.vars)) return ask(hostProblem(ctx.vars));
 
   let repo;
   if (/^(?:\{owner\}|:owner)$/.test(m[1]) || /^(?:\{repo\}|:repo)$/.test(m[2])) {
@@ -556,6 +653,7 @@ function readSegment(seg, index, ctx) {
     return out;
   }
   const pre = skipPrefixes(words, k);
+  ctx.vars = commandVars(ctx, pre);
   if (pre.why) {
     out.evaluator = uq(words[k]);
     return mentions(segRaw) ? ask(pre.why) : out;
@@ -565,7 +663,18 @@ function readSegment(seg, index, ctx) {
     return out;
   }
   k = pre.k;
-  if (k >= words.length) return out;
+  if (k >= words.length) {
+    // Assignments alone set shell variables: gh sees one only if it is exported, which this check cannot tell
+    // unless the variable came from the environment (then it is exported already).
+    for (const w of pre.assigns) {
+      const name = w.raw.slice(0, w.raw.indexOf('='));
+      if (!(name in ctx.shellVars)) continue;
+      ctx.shellVars[name] = ctx.shellVars[name].set && !ctx.shellVars[name].why
+        ? assigned(w)
+        : { set: true, why: `${name} is assigned in this command without export: whether gh sees it is not known` };
+    }
+    return out;
+  }
 
   const cmd = words[k];
   const args = words.slice(k + 1);
@@ -576,7 +685,15 @@ function readSegment(seg, index, ctx) {
   const name = uq(cmd);
   if (name === 'cd') {
     const target = args.find((w) => !/^-[LPe@]+$/.test(uq(w)));
-    ctx.dir = ctx.dir === null ? null : shellWords().resolvePathWord(target ? target.raw : '~', ctx.dir);
+    if (target && uq(target) === '-') return moved(ctx, 'cd - returns to a directory this check does not track');
+    const dir = ctx.dir === null ? null : shellWords().resolvePathWord(target ? target.raw : '~', ctx.dir);
+    if (dir === null) return moved(ctx, ctx.dirWhy || 'the checkout it runs in is not literal (a cd through a variable)');
+    ctx.dir = dir;
+    return out;
+  }
+  if (name === 'pushd' || name === 'popd') return moved(ctx, `${name} moves the checkout: which repository gh merges in is not known`);
+  if (['export', 'unset', 'declare', 'typeset', 'local', 'readonly'].includes(name)) {
+    setsVars(ctx, name, args);
     return out;
   }
   if (isGh(cmd)) {
@@ -593,6 +710,27 @@ function readSegment(seg, index, ctx) {
   return out;
 }
 
+/** The checkout is no longer known from here on: `why` is what a merge that needs it says. */
+function moved(ctx, why) {
+  ctx.dir = null;
+  ctx.dirWhy = why;
+  return { entries: [], note: null, data: false, evaluator: null };
+}
+
+/** `export`, `unset` and the declaring builtins change GH_REPO and GH_HOST for the commands after them. */
+function setsVars(ctx, builtin, args) {
+  for (const w of args) {
+    const t = uq(w);
+    const name = t.includes('=') ? t.slice(0, t.indexOf('=')) : t;
+    if (!(name in ctx.shellVars)) continue;
+    if (builtin === 'unset') ctx.shellVars[name] = { set: false };
+    else if (builtin === 'export' && t.includes('=') && args.every((a) => uq(a) !== '-n')) ctx.shellVars[name] = assigned(w);
+    else if (!(builtin === 'export' && ctx.shellVars[name].set && !t.includes('='))) {
+      ctx.shellVars[name] = { set: true, why: `${builtin} ${t} in this command: what gh sees as ${name} is not known` };
+    }
+  }
+}
+
 /** Every merge in `command`, read as described at the top of this file. `opts.cwd` (default process.cwd()), `opts.env`. */
 function parseMergeCommands(command, opts = {}) {
   const text = String(command == null ? '' : command);
@@ -603,7 +741,11 @@ function parseMergeCommands(command, opts = {}) {
       ? { merges: [{ skip: 'the command could not be parsed (an unterminated quote)', merge: true }], notes: [] }
       : { merges: [], notes: [] };
   }
-  const ctx = { text: parsed.text, segments: parsed.segments, dir: opts.cwd || process.cwd(), env: opts.env };
+  const env = opts.env || process.env;
+  const ctx = {
+    text: parsed.text, segments: parsed.segments, dir: opts.cwd || process.cwd(), dirWhy: null, env, vars: null,
+    shellVars: { GH_REPO: envVar(env, 'GH_REPO'), GH_HOST: envVar(env, 'GH_HOST') },
+  };
   const merges = [];
   const notes = [];
   let data = false;
