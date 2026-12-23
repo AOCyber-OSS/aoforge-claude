@@ -2,7 +2,9 @@
 
 /**
  * merge-command: the one `gh pr merge` parser (TRD 83-16), shared by the merge preflight (merge-preflight.js,
- * PreToolUse) and the work ledger's merge trigger (83-08, PostToolUse). Pure but for `originRepo`, which runs git.
+ * PreToolUse) and the work ledger's merge trigger (83-08, PostToolUse). It also reads `gh api` merges: a REST PUT to
+ * `repos/<o>/<r>/pulls/<n>/merge` is a merge entry, a GraphQL merge mutation asks (review fix 4). Pure but for
+ * `githubRemote` and `originRepo`, which run git (bounded, never throwing).
  *
  * The default is inverted (review fix 1, 2026-12-22). Once the cheap pre-check has matched, a command is a merge to
  * check, or one to ask about, unless the parser proves the text is data. Proven data:
@@ -13,7 +15,8 @@
  * Read, so the right PR is checked: leading `NAME=value` assignments; `env` (-i, -u NAME, NAME=value), `command -p`,
  * `exec`, `time -p`, `nohup`, `nice`, `timeout`, `coproc`; the reserved words `!`, `{`, `if`, `then`, `elif`, `else`,
  * `while`, `until`, `do` (a `for`, `select` or `case` header runs nothing); subshells and `$( )`, which shell-words
- * splits into commands of their own; `gh --repo X pr merge N`; every merge in the command, not just the first.
+ * splits into commands of their own, with a cd, pushd or export inside one ending with it (review fix 8);
+ * `gh --repo X pr merge N`; every merge in the command, not just the first (review fix 2).
  * Asked about, because it may merge and cannot be read: `sudo`, `xargs`, `ssh` and the other runners with gh pr merge
  * in their arguments; `bash -c`, `eval`, `node -e` and the other evaluators with the text in a quoted argument or a
  * heredoc, or anywhere in a command that also runs a shell; a command substitution in quotes or backticks; a command
@@ -21,14 +24,17 @@
  *
  * `parseMergeCommands(command, {cwd, env})` returns `{merges, notes}`, one entry per merge, in order:
  *   {repo, pr, url, dir, auto, admin, after, certain}
- *     repo     `owner/name`: the PR URL's, else `--repo`/`-R`, else the origin remote of `dir`
+ *     repo     `owner/name`: the PR URL's, else `--repo`/`-R`, else GH_REPO (an assignment, env, an export or the
+ *              environment), else the one GitHub repository among `dir`'s remotes (a `gh repo set-default` choice
+ *              first). Several, none, pushd/popd or a GH_HOST other than github.com ask (review fix 5)
  *     pr       the number (the positional when it is digits, or the PR URL's)
  *     url      `https://github.com/<repo>/pull/<pr>`
  *     dir      where the merge runs: `cwd`, moved by every literal `cd <dir>` before the merge
  *     auto     `--auto` was given;  admin  `--admin` was given
  *     after    the separator after the merge: '&&', '||', ';', '|', '&' or 'end'
- *     certain  every separator from the merge to the end is '&&' (or there is none): the command's success is the
- *              merge's (the work ledger trigger records only these); `unsure` is the first other separator
+ *     certain  every separator from the merge to the end is '&&' (or there is none), it is not negated with `!`
+ *              and not inside `$( )` or `<( )`: the command's success is the merge's (the work ledger trigger records
+ *              only these); otherwise `unsure` is the first other separator, `!` or `$(`
  *   or {skip: <why>, merge: true, ...what was read}: it runs, or may run, a merge whose facts cannot be read. A gate
  *   asks for these and never allows them silently; a trigger skips them.
  * `notes` say why a gh pr merge it found merges nothing (`--disable-auto`).
