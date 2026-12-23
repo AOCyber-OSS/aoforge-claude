@@ -574,3 +574,33 @@ describe('work-ledger-hook: review fixes 2026-12-22 (spawned)', () => {
     assert.match(semi.stderr, /merge outcome ambiguous \(`;` after gh pr merge\)/);
   });
 });
+
+describe('work-ledger-hook: review fix 9, only a merge that worked moves items (spawned)', () => {
+  it('RF9. a failed, backgrounded or unread Bash result records nothing; a plain success still records', () => {
+    const box = sandbox({ scenario: { list: fx.okList([fx.item()]), update: fx.okUpdate(fx.item({ state: 'merged' })) } });
+    const env = hookEnv(box);
+    const merge = 'gh pr merge 1626 --squash --repo AOCyberAI/aodex';
+    const base = payload(merge, os.tmpdir());
+    // Claude Code's Bash tool_response (read from session transcripts, 2026-12-22): {stdout, stderr, interrupted, isImage,
+    // noOutputExpected}, plus backgroundTaskId when the command was sent to the background and returnCodeInterpretation
+    // when a non-zero exit was read as not an error. It carries no exit code; a failed call is PostToolUseFailure.
+    const failures = [
+      ['backgrounded', { ...base, tool_response: { ...base.tool_response, backgroundTaskId: 'bash_7' } }, /background/],
+      ['a non-zero exit read as no error', { ...base, tool_response: { ...base.tool_response, returnCodeInterpretation: 'exit 1' } }, /exit/],
+      ['an error string', { ...base, tool_response: 'Error: Exit code 1\nX Pull request #1626 is not mergeable' }, /error/],
+      ['an exit code (a future shape)', { ...base, tool_response: { ...base.tool_response, exitCode: 1 } }, /exit code 1/],
+      ['success false (a future shape)', { ...base, tool_response: { ...base.tool_response, success: false } }, /success/],
+      ['no tool_response', (({ tool_response: _drop, ...rest }) => rest)(base), /no tool_response/],
+      ['PostToolUseFailure', { ...base, hook_event_name: 'PostToolUseFailure', error: 'Exit code 1' }, null],
+    ];
+    for (const [label, input, why] of failures) {
+      const r = runHook(input, env);
+      assert.equal(contextOf(r), null, label);
+      if (why) assert.match(r.stderr, why, label);
+    }
+    assert.deepEqual(box.fake.readCalls(), [], 'nothing asked of the ledger for a merge that may not have happened');
+
+    const ok = runHook(base, env);
+    assert.deepEqual(contextOf(ok), ['work ledger: LG-212 → merged (AOCyberAI/aodex#1626)'], 'a plain success records');
+  });
+});
