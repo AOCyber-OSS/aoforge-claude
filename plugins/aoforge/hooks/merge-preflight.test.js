@@ -528,10 +528,11 @@ describe('merge-preflight: decide (pure)', () => {
 });
 
 describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
-  it('RF1. every corpus row: a read merge is checked (a stale base denies), one it cannot read asks, data is quiet', () => {
+  /** Each row of `corpus`, spawned in a checkout of CORPUS_REPO whose base moved on: checked rows deny, ask rows ask, quiet rows say nothing. */
+  const expectCorpus = (corpus) => {
     const box = sandbox({ table: mf.ghTable({ tip: mf.OTHER_TIP }) });
     const env = hookEnv(box, { ledger: 'none' });
-    for (const row of mf.BYPASS_CORPUS) {
+    for (const row of corpus) {
       const label = JSON.stringify(row.command);
       const r = runHook(payload(row.command, box.dir), env, box.dir);
       assert.equal(r.status, 0, `${label}: ${r.stderr}`);
@@ -550,6 +551,18 @@ describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
         if (row.why) assert.match(d.lines[0], row.why, label);
       }
     }
+  };
+
+  it('RF1. every corpus row: a read merge is checked (a stale base denies), one it cannot read asks, data is quiet', () => {
+    expectCorpus(mf.BYPASS_CORPUS);
+  });
+
+  it('RF4. gh api merges run Stage A (a REST PUT) or ask (a GraphQL mutation); a GET is quiet; the pre-check copies match', () => {
+    expectCorpus(mf.API_CORPUS);
+    const { API_PATH_RE, API_MUTATION_RE } = require('./lib/merge-command.js');
+    const hook = require('./merge-preflight.js');
+    assert.equal(hook.API_PATH_RE.source, API_PATH_RE.source, 'the hook keeps the parser\'s api pre-check');
+    assert.equal(hook.API_MUTATION_RE.source, API_MUTATION_RE.source);
   });
 });
 

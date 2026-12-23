@@ -145,4 +145,30 @@ const BYPASS_CORPUS = Object.freeze([
   { command: "node ~/.claude/aoforge/bin/aof-tools.cjs summary post 83-16 --from - <<'EOF'\nran gh pr merge 1429\nEOF", expect: 'quiet' },
 ]);
 
-module.exports = { prFacts, ghTable, checkout, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP, CORPUS_REPO, BYPASS_CORPUS };
+/** Review fix 4 (2026-12-22): merges through `gh api` (REST PUT .../pulls/N/merge and the GraphQL mutations). */
+const MUTATION = 'mutation { mergePullRequest(input: {pullRequestId: "PR_kwDOAbc"}) { clientMutationId } }';
+const API_CORPUS = Object.freeze([
+  { command: `gh api -X PUT repos/${R}/pulls/1429/merge`, expect: 'checked' },
+  { command: `gh api --method=PUT repos/${R}/pulls/1429/merge -f merge_method=squash`, expect: 'checked' },
+  { command: `gh api --method PUT "/repos/${R}/pulls/1429/merge" --field commit_title=release`, expect: 'checked' },
+  { command: 'gh api -XPUT repos/{owner}/{repo}/pulls/1429/merge', expect: 'checked' },
+  { command: `timeout 30 gh api -X PUT repos/${R}/pulls/1429/merge --silent`, expect: 'checked' },
+  { command: `gh api graphql -f query='${MUTATION}'`, expect: 'ask', why: /gh api graphql runs mergePullRequest/ },
+  { command: `gh api graphql -f query='${MUTATION.replace('mergePullRequest', 'enablePullRequestAutoMerge')}'`, expect: 'ask',
+    why: /gh api graphql runs enablePullRequestAutoMerge/ },
+  { command: `gh api graphql -f query='\nmutation {\n  mergePullRequest(input: {pullRequestId: "PR_x"}) { clientMutationId }\n}'`,
+    expect: 'ask', why: /mergePullRequest/ },
+  { command: `gh api graphql --input - <<'EOF'\n{"query": "${MUTATION.replace(/"/g, '\\"')}"}\nEOF`, expect: 'ask', why: /mergePullRequest/ },
+  { command: `gh api -X PUT repos/${R}/pulls/$N/merge`, expect: 'ask', why: /not literal/ },
+  { command: `gh api -X $VERB repos/${R}/pulls/1429/merge`, expect: 'ask', why: /not literal/ },
+  { command: `gh api -X POST repos/${R}/pulls/1429/merge`, expect: 'ask', why: /only PUT merges/ },
+  { command: `sudo gh api -X PUT repos/${R}/pulls/1429/merge`, expect: 'ask', why: /`sudo` runs gh/ },
+  { command: `gh api repos/${R}/pulls/1429/merge`, expect: 'quiet' },
+  { command: `gh api repos/${R}/pulls/1429 --jq .mergeable`, expect: 'quiet' },
+  { command: "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 5) { mergeable } } }'", expect: 'quiet' },
+  { command: `echo "gh api -X PUT repos/${R}/pulls/1429/merge"`, expect: 'quiet' },
+]);
+
+module.exports = {
+  prFacts, ghTable, checkout, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP, CORPUS_REPO, BYPASS_CORPUS, API_CORPUS,
+};

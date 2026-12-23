@@ -153,10 +153,10 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
     return dir;
   };
 
-  it('RF1. every corpus row: a wrapper or shell structure is read, what cannot be read asks, proven data is quiet', () => {
-    const cwd = checkout(`git@github.com:${fx.CORPUS_REPO}.git`);
-    for (const row of fx.BYPASS_CORPUS) {
-      const { merges } = parseMergeCommands(row.command, { cwd, env: { PATH: process.env.PATH } });
+  /** Each row of `corpus` (merge-preflight-fixtures.js): checked rows read CORPUS_REPO#1429, ask rows ask, quiet rows are no merge. */
+  const expectCorpus = (corpus, cwd, env = { PATH: process.env.PATH }) => {
+    for (const row of corpus) {
+      const { merges } = parseMergeCommands(row.command, { cwd, env });
       const label = JSON.stringify(row.command);
       if (row.expect === 'quiet') {
         assert.deepEqual(merges, [], `${label}: proven data, no merge`);
@@ -174,5 +174,13 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
         if (row.why) assert.match(ask.skip, row.why, label);
       }
     }
+  };
+
+  it('RF1. every corpus row: a wrapper or shell structure is read, what cannot be read asks, proven data is quiet', () => {
+    expectCorpus(fx.BYPASS_CORPUS, checkout(`git@github.com:${fx.CORPUS_REPO}.git`));
+  });
+
+  it('RF4. gh api: a REST PUT to a PR\'s merge endpoint is read, a GraphQL merge mutation asks, a GET is quiet', () => {
+    expectCorpus(fx.API_CORPUS, checkout(`git@github.com:${fx.CORPUS_REPO}.git`));
   });
 });
