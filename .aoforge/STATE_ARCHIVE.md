@@ -31474,6 +31474,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: An orphan </think> keeps what follows it and an unclosed <think> drops what follows it; a reply that is only a think block is a failure, not an empty object
 - [Objective 85]: A bare-content reply needs an arguments or parameters key to count as a tool call; inside <tool_call> tags a name alone is enough
 - [Objective 85]: Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7
+- [Objective 85]: A refused lock directory surfaces from acquire() as { ok — false, reason: 'error' }, never as a throw, so a bad AOFORGE_REVIEW_LOCK_DIR skips a role instead of crashing the run
+- [Objective 85]: Takeover deletes the tombstone only when it is the record that was seen and it is still expired; a renewed or replaced lock is linked back
+- [Objective 85]: withHostLock returns fn's result untouched and an acquire failure as-is, so 85-06 must give fn a result shape that cannot be mistaken for { ok — false, reason }
+- [Objective 85]: planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps
 
 ## Performance Metrics
 
@@ -31753,3 +31757,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P01 | 31min | 3 tasks | 6 files |
 | Objective 85 P02 | 32min | 2 tasks | 5 files |
 | Objective 85 P03 | 27min | 2 tasks | 5 files |
+| Objective 85 P04 | 31min | 2 tasks | 5 files |

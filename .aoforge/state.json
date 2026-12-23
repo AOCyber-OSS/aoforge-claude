@@ -2370,6 +2370,26 @@
       "objective": "85",
       "summary": "Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7",
       "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A refused lock directory surfaces from acquire() as { ok",
+      "rationale": "false, reason: 'error' }, never as a throw, so a bad AOFORGE_REVIEW_LOCK_DIR skips a role instead of crashing the run"
+    },
+    {
+      "objective": "85",
+      "summary": "Takeover deletes the tombstone only when it is the record that was seen and it is still expired; a renewed or replaced lock is linked back",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "withHostLock returns fn's result untouched and an acquire failure as-is, so 85-06 must give fn a result shape that cannot be mistaken for { ok",
+      "rationale": "false, reason }"
+    },
+    {
+      "objective": "85",
+      "summary": "planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps",
+      "rationale": null
     }
   ],
   "blockers": [
