@@ -706,6 +706,20 @@ describe('aof-tools review report (spawned, gh shim)', () => {
     assert.deepEqual(fs.readdirSync(out), ['report.json']);
   });
 
+  test('R8b. an --out that cannot be written is exit 1, the record is still printed and what was posted stays posted', () => {
+    const shim = newShim(table());
+    const blocker = path.join(root, 'out-blocker');
+    fs.writeFileSync(blocker, 'a file, not a directory');
+    const r = report(['--input', inputFile(reportInput({ findings: [] })), '--out', path.join(blocker, 'rev')], { shim });
+    assert.equal(r.status, 1, r.stderr);
+    const record = JSON.parse(r.stdout);
+    assert.equal(record.status, 'posted');
+    assert.equal(record.exit_code, 1);
+    assert.equal(writes(shim).length, 1);
+    assert.ok(record.errors.some((e) => /^could not write .*report\.json/.test(e)), JSON.stringify(record.errors));
+    assert.match(r.stderr, /^Error: could not write /m);
+  });
+
   test('R9. an input that is not JSON, and one that fails the schema, exit 1 naming the problem and call gh not at all', () => {
     const missing = path.join(root, 'no-such-input.json');
     const shim = newShim(table());
@@ -718,14 +732,23 @@ describe('aof-tools review report (spawned, gh shim)', () => {
     assert.match(a.stderr, /JSON/);
     assert.equal(a.stdout, '');
 
+    // Node's own message quotes the first characters of the document ('Unexpected token ..., "secretbody"... is not valid JSON').
+    const quoted = report(['--input', inputFile('secretbody: the rest of a document')], { shim });
+    assert.equal(quoted.status, 1);
+    assert.match(quoted.stderr, /not valid JSON/);
+    assert.equal(quoted.stderr.includes('secretbody'), false, 'the parser message can quote the document; it is not repeated');
+
     const b = report(['--input', missing], { shim });
     assert.equal(b.status, 1);
     assert.ok(b.stderr.includes(missing), b.stderr);
 
-    const c = report(['--input', inputFile({ schema_version: 2, pr: 'seven' })], { shim });
+    const body = 'a finding message that must not be echoed';
+    const bad = reportInput({ schema_version: 2, pr: 'seven', findings: [{ severity: 'error', message: body, file: 7 }] });
+    const c = report(['--input', inputFile(bad)], { shim });
     assert.equal(c.status, 1, c.stdout);
     assert.equal(JSON.parse(c.stdout).status, 'invalid');
     assert.match(c.stderr, /^Error: .*schema_version/m);
+    assert.equal((c.stdout + c.stderr).includes(body), false, 'a finding body is never printed');
 
     const d = report(['--input', inputFile('[1, 2]')], { shim });
     assert.equal(d.status, 1);

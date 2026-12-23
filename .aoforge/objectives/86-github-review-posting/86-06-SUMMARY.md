@@ -32,5 +32,5 @@ completed: 2026-12-23
 
 ## Progress
 
-- [ ] Task 1: Wire `review report --input` to runReport — next step: edit plugins/aoforge/aoforge/bin/lib/review/cli.cjs (SUBCOMMANDS.report, parseReviewArgs --input, reportSettings, cmdReviewRoute report branch) and flag-spec.cjs until cli.test.cjs is green
-- [ ] Task 2: Help text, usage comment, reference and changelog
+- [x] Task 1: Wire `review report --input` to runReport — (this commit)
+- [ ] Task 2: Help text, usage comment, reference and changelog — next step: edit the review entry in plugins/aoforge/aoforge/bin/lib/help.cjs, then the usage comment in aof-tools.cjs, the Review bullet of docs/AOF-TOOLS-REFERENCE.md and CHANGELOG.md Unreleased
