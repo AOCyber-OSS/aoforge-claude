@@ -12,7 +12,9 @@ const { GATEWAY_ROLES } = require('./review/gateway-roles.cjs');
 const fx = require('./review/__fixtures__/gateway-fixtures.cjs');
 const lockFx = require('./review/__fixtures__/host-lock-fixtures.cjs');
 const flat = require('./review/__fixtures__/flat-schemas.cjs');
-const { toolDefinition, responseFormat } = require('./review/gateway-schema.cjs');
+const outputs = require('./review/__fixtures__/model-outputs.cjs');
+const { toolDefinition, responseFormat, loadModelSchema, schemaPrompt } = require('./review/gateway-schema.cjs');
+const { repairJson } = require('./review/gateway-repair.cjs');
 
 const REVIEW = fx.FIXTURE_URLS.review;
 const UI = fx.FIXTURE_URLS.ui;
@@ -966,5 +968,382 @@ describe('the ledger', () => {
     ];
     assert.deepEqual(outcomes.map((o) => o.status), ['ok', 'error', 'skipped']);
     assert.equal(JSON.stringify([outcomes, gateway.report(), gateway.formatReport()]).includes('pass'), false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// 20-28. ask(): a flat schema, repair, validation and one retry. The shipped refuter-verdict schema throughout.
+
+const SCHEMA = loadModelSchema('refuter-verdict');
+const VERDICT = { decision: 'keep', reason: 'real bug', confidence: 0.7 };
+const DROP = { decision: 'drop', reason: 'style only', confidence: 0.9 };
+const RETRY_TAIL = 'Reply again with only one JSON object that matches the schema.';
+
+function askRequest(extra = {}) {
+  return { role: 'refuter', messages: MESSAGES, schema: SCHEMA, schemaName: 'refuter_verdict', ...extra };
+}
+
+const retryMessage = (reason) => `Your reply was not usable: ${reason}. ${RETRY_TAIL}`;
+
+describe('ask', () => {
+  test('20a. a clean reply is ok with the value, no repair and one attempt; the request carries the flat schema twice', async () => {
+    const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: fx.ok(fx.chatJson(VERDICT)) } });
+    const out = await gateway.ask(askRequest());
+    assert.deepEqual({ ...out, usage: { ...out.usage } }, {
+      status: 'ok',
+      role: 'refuter',
+      host: 'review',
+      model: 'refuter-model',
+      value: VERDICT,
+      repaired: false,
+      attempts: 1,
+      usage: fx.usage(10, 5),
+      ms: 0,
+    });
+    const [sent, ...rest] = posts(transport);
+    assert.equal(rest.length, 0);
+    assert.deepEqual(sent.body.response_format, {
+      type: 'json_schema',
+      json_schema: { name: 'refuter_verdict', strict: true, schema: SCHEMA },
+    });
+    assert.deepEqual(sent.body.messages, [{ role: 'system', content: schemaPrompt(SCHEMA) }, ...MESSAGES]);
+    assert.equal(sent.body.model, 'refuter-model');
+  });
+
+  test('20b. the caller\'s system text comes first, a blank line, then the schema prompt', async () => {
+    const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: fx.ok(fx.chatJson(VERDICT)) } });
+    await gateway.ask(askRequest({ system: 'You are the refuter.' }));
+    const [sent] = posts(transport);
+    assert.equal(sent.body.messages[0].role, 'system');
+    assert.equal(sent.body.messages[0].content, `You are the refuter.\n\n${schemaPrompt(SCHEMA)}`);
+    assert.deepEqual(sent.body.messages.slice(1), MESSAGES);
+  });
+
+  test('20c. a reply whose content is a list of text parts is read as its text', async () => {
+    const reply = fx.chatJson(VERDICT);
+    reply.choices[0].message.content = [{ type: 'text', text: JSON.stringify(VERDICT) }];
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: fx.ok(reply) } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'ok');
+    assert.deepEqual(out.value, VERDICT);
+  });
+
+  test('20d. maxTokens reaches the request', async () => {
+    const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: fx.ok(fx.chatJson(VERDICT)) } });
+    await gateway.ask(askRequest({ maxTokens: 300 }));
+    assert.equal(posts(transport)[0].body.max_tokens, 300);
+  });
+
+  test('20e. a reply that finished with finish_reason length but holds a whole object is accepted', async () => {
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: fx.ok(fx.chatJson(VERDICT, { finishReason: 'length' })) } });
+    assert.equal((await gateway.ask(askRequest())).status, 'ok');
+  });
+
+  const REPAIRED = [
+    ['a fenced block', outputs.FENCED_JSON, DROP],
+    ['a think block before the object', outputs.THINK_PREFIX, VERDICT],
+    ['a trailing comma', '{"decision":"drop","reason":"style only","confidence":0.9,}', DROP],
+    ['prose around the object', outputs.PROSE_WRAPPED, VERDICT],
+  ];
+  for (const [name, text, expected] of REPAIRED) {
+    test(`21. ${name} is repaired: ok, repaired, one attempt, counted in the ledger`, async () => {
+      const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: fx.ok(fx.chatText(text)) } });
+      const out = await gateway.ask(askRequest());
+      assert.equal(out.status, 'ok');
+      assert.equal(out.repaired, true);
+      assert.equal(out.attempts, 1);
+      assert.deepEqual(out.value, expected);
+      assert.equal(posts(transport).length, 1);
+      const row = gateway.report().roles.refuter;
+      assert.equal(row.repaired, 1);
+      assert.equal(row.retries, 0);
+    });
+  }
+
+
+  test('22a. malformed then valid: ok on the second attempt, with the reason fed back; usage and time are summed', async () => {
+    const clock = lockFx.fakeClock();
+    const raw = 'I think the finding is fine, no JSON from me.';
+    const reason = repairJson(raw).reason;
+    const { gateway, transport } = world({
+      clock,
+      routes: {
+        [CHAT_REVIEW]: (req, index) => {
+          clock.advance(index === 0 ? 30 : 50);
+          return index === 0 ? fx.ok(fx.chatText(raw)) : fx.ok(fx.chatJson(VERDICT, { usage: fx.usage(20, 7) }));
+        },
+      },
+    });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'ok');
+    assert.deepEqual(out.value, VERDICT);
+    assert.equal(out.repaired, false);
+    assert.equal(out.attempts, 2);
+    assert.deepEqual({ ...out.usage }, { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42 });
+    assert.equal(out.ms, 80);
+
+    const [first, second] = posts(transport);
+    assert.equal(posts(transport).length, 2);
+    assert.deepEqual(second.body.messages.slice(0, first.body.messages.length), first.body.messages);
+    assert.deepEqual(second.body.messages.slice(first.body.messages.length), [
+      { role: 'assistant', content: raw },
+      { role: 'user', content: retryMessage(reason) },
+    ]);
+    assert.deepEqual(second.body.response_format, first.body.response_format);
+
+    const row = gateway.report().roles.refuter;
+    assert.equal(row.calls, 2);
+    assert.equal(row.retries, 1);
+    assert.equal(row.errors, 1);
+    assert.deepEqual(row.error_kinds, { malformed: 1 });
+    assert.equal(row.ok, 1);
+  });
+
+  test('22b. the reply sent back is cut to 4000 characters', async () => {
+    const long = 'x'.repeat(6000);
+    const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: [fx.ok(fx.chatText(long)), fx.ok(fx.chatJson(VERDICT))] } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'ok');
+    const echoed = posts(transport)[1].body.messages.at(-2);
+    assert.equal(echoed.role, 'assistant');
+    assert.equal(echoed.content.length, 4000);
+  });
+
+  test('22c. schema-invalid then valid is also retried once, with the schema reason fed back', async () => {
+    const { gateway, transport } = world({
+      routes: { [CHAT_REVIEW]: [fx.ok(fx.chatJson({ ...VERDICT, decision: 'maybe' })), fx.ok(fx.chatJson(VERDICT))] },
+    });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'ok');
+    assert.equal(out.attempts, 2);
+    const feedback = posts(transport)[1].body.messages.at(-1);
+    assert.equal(feedback.role, 'user');
+    assert.match(feedback.content, /^Your reply was not usable: decision: .*maybe/);
+    assert.ok(feedback.content.endsWith(`. ${RETRY_TAIL}`));
+    assert.deepEqual(gateway.report().roles.refuter.error_kinds, { schema: 1 });
+  });
+
+  test('23. malformed twice is an error of kind malformed after two attempts, with the second reason', async () => {
+    const { gateway, transport } = world({
+      routes: { [CHAT_REVIEW]: [fx.ok(fx.chatText('nothing useful')), fx.ok(fx.chatText('still nothing {'))] },
+    });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'malformed');
+    assert.equal(out.attempts, 2);
+    assert.equal(out.reason, repairJson('still nothing {').reason);
+    assert.equal(posts(transport).length, 2, 'never a third request');
+    assert.deepEqual({ ...out.usage }, { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 });
+    const row = gateway.report().roles.refuter;
+    assert.equal(row.errors, 2);
+    assert.equal(row.retries, 1);
+  });
+
+  test('24. schema-invalid twice is an error of kind schema whose reason names the field', async () => {
+    const bad = fx.chatJson({ decision: 'maybe', reason: 'unsure', confidence: 0.5 });
+    const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: [fx.ok(bad), fx.ok(bad)] } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'schema');
+    assert.equal(out.attempts, 2);
+    assert.match(out.reason, /decision/);
+    assert.equal(posts(transport).length, 2);
+  });
+
+  test('24b. a reply missing several fields names them', async () => {
+    const bad = fx.chatJson({});
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: [fx.ok(bad), fx.ok(bad)] } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.kind, 'schema');
+    assert.match(out.reason, /decision/);
+    assert.match(out.reason, /confidence/);
+  });
+
+  test('24c. a reply that is JSON but not an object is an error after two attempts', async () => {
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: fx.ok(fx.chatText('["a", "b"]')) } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'error');
+    assert.ok(out.kind === 'malformed' || out.kind === 'schema');
+    assert.equal(out.attempts, 2);
+  });
+
+  test('25a. a reply cut off by finish_reason length says so', async () => {
+    const cut = fx.ok(fx.chatText(outputs.TRUNCATED, { finishReason: 'length' }));
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: [cut, cut] } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'malformed');
+    assert.match(out.reason, /cut off/);
+    assert.match(out.reason, /finish_reason length/);
+  });
+
+  test('25b. an unparseable reply with finish_reason length also names the cause', async () => {
+    const cut = fx.ok(fx.chatText('Let me think about this for a long while and', { finishReason: 'length' }));
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: [cut, cut] } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.kind, 'malformed');
+    assert.match(out.reason, /finish_reason length: the reply was cut off/);
+  });
+
+  test('26a. a tool call instead of content is malformed and retried once', async () => {
+    const { gateway, transport } = world({
+      routes: { [CHAT_REVIEW]: [fx.ok(fx.chatToolCall('act', { action: 'click' })), fx.ok(fx.chatJson(VERDICT))] },
+    });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'ok');
+    assert.equal(out.attempts, 2);
+    const [, second] = posts(transport);
+    assert.equal(second.body.messages.at(-2).role, 'assistant');
+    assert.equal(second.body.messages.at(-2).content, '(no text reply)');
+    assert.equal(second.body.messages.at(-1).content, retryMessage('expected a JSON reply, got a tool call'));
+  });
+
+  test('26b. a tool call twice is an error of kind malformed', async () => {
+    const call = fx.ok(fx.chatToolCall('act', { action: 'click' }));
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: [call, call] } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.kind, 'malformed');
+    assert.equal(out.reason, 'expected a JSON reply, got a tool call');
+    assert.equal(out.attempts, 2);
+  });
+
+  test('26c. an empty reply is malformed, not read as done', async () => {
+    const empty = fx.ok(fx.chatText(''));
+    const { gateway } = world({ routes: { [CHAT_REVIEW]: [empty, empty] } });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'error');
+    assert.equal(out.kind, 'malformed');
+  });
+
+  describe('27. what is refused, skipped or not retried', () => {
+    test('a schema that is not flat is refused with no request at all', async () => {
+      const { gateway, transport } = world();
+      const out = await gateway.ask(askRequest({ schema: flat.nestedObject() }));
+      assert.equal(out.status, 'error');
+      assert.equal(out.kind, 'refused');
+      assert.match(out.reason, /not flat/);
+      assert.equal(transport.calls.length, 0);
+    });
+
+    test('a schema name the request format refuses is refused, not thrown', async () => {
+      const { gateway, transport } = world();
+      const out = await gateway.ask(askRequest({ schemaName: 'Bad Name!' }));
+      assert.equal(out.kind, 'refused');
+      assert.equal(transport.calls.length, 0);
+    });
+
+    test('messages that are not a non-empty array are refused', async () => {
+      const { gateway } = world();
+      assert.equal((await gateway.ask(askRequest({ messages: [] }))).kind, 'refused');
+      assert.equal((await gateway.ask(askRequest({ messages: undefined }))).kind, 'refused');
+    });
+
+    test('a down host is skipped, with no retry and no POST', async () => {
+      const { gateway, transport } = world({ routes: { [`GET ${REVIEW}/v1/models`]: fx.unreachable('ECONNREFUSED') } });
+      const out = await gateway.ask(askRequest());
+      assert.equal(out.status, 'skipped');
+      assert.equal(out.reason, `${REVIEW_DOWN}unreachable (ECONNREFUSED)`);
+      assert.equal(posts(transport).length, 0);
+      assert.equal(gateway.report().roles.refuter.skipped, 1);
+    });
+
+    test('a host that drops during the first attempt is an http error, with no retry', async () => {
+      const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: [fx.unreachable('ECONNREFUSED'), fx.ok(fx.chatJson(VERDICT))] } });
+      const out = await gateway.ask(askRequest());
+      assert.equal(out.status, 'error');
+      assert.equal(out.kind, 'http');
+      assert.equal(out.attempts, 1);
+      assert.equal(posts(transport).length, 1);
+    });
+
+    test('a timeout and an HTTP error are not retried either', async () => {
+      for (const [answer, kind] of [[fx.timedOut(20), 'timeout'], [fx.httpError(500), 'http']]) {
+        const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: [answer, fx.ok(fx.chatJson(VERDICT))] } });
+        const out = await gateway.ask(askRequest());
+        assert.equal(out.kind, kind);
+        assert.equal(out.attempts, 1);
+        assert.equal(posts(transport).length, 1);
+      }
+    });
+
+    test("a reply with no choices is a server fault, not the model's reply: it is not retried", async () => {
+      const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: [fx.ok({ id: 'x' }), fx.ok(fx.chatJson(VERDICT))] } });
+      const out = await gateway.ask(askRequest());
+      assert.equal(out.kind, 'malformed');
+      assert.equal(out.attempts, 1);
+      assert.equal(posts(transport).length, 1);
+    });
+
+    test('a host the lock cannot be taken on is skipped without a retry', async () => {
+      const clock = lockFx.fakeClock();
+      const lockDir = newLockDir();
+      lockFx.writeLockRecord(lockDir, 'review', {
+        token: 'token-of-someone-else',
+        owner: 'someone-else',
+        pid: 1,
+        host: 'review',
+        acquired_at: clock.now(),
+        expires_at: clock.now() + 600000,
+      });
+      const { gateway, transport } = world({ clock, lockDir, gateway: { lock: { acquireTimeoutMs: 1000, pollMs: 250 } } });
+      const out = await gateway.ask(askRequest());
+      assert.equal(out.status, 'skipped');
+      assert.match(out.reason, /^host review busy/);
+      assert.equal(posts(transport).length, 0);
+    });
+
+    test('an unknown role is a TypeError', async () => {
+      const { gateway } = world();
+      await assert.rejects(gateway.ask(askRequest({ role: 'nobody' })), TypeError);
+    });
+  });
+
+  test('28. the retry stays inside the host lock: no other call slips in between the two attempts', { timeout: 5000 }, async () => {
+    const gates = [fx.deferred(), fx.deferred(), fx.deferred()];
+    const { route } = gatedRoute(gates);
+    const { gateway, transport } = world({ routes: { [CHAT_REVIEW]: route } });
+    const a = gateway.ask(askRequest({ messages: [{ role: 'user', content: 'A' }] }));
+    const b = gateway.complete({ role: 'reviewer', messages: [{ role: 'user', content: 'B' }] });
+    await ticks();
+    assert.equal(posts(transport).length, 1);
+    gates[0].resolve(fx.ok(fx.chatText('not json at all')));
+    await ticks();
+    assert.equal(posts(transport).length, 2, "A's retry went out before B");
+    gates[1].resolve(fx.ok(fx.chatJson(VERDICT)));
+    await ticks();
+    assert.equal(posts(transport).length, 3);
+    gates[2].resolve(fx.ok(fx.chatText('b done')));
+    const [first, second] = await Promise.all([a, b]);
+    assert.equal(first.status, 'ok');
+    assert.equal(first.attempts, 2);
+    assert.equal(second.status, 'ok');
+    const marker = (call) => call.body.messages.find((m) => m.role === 'user' && (m.content === 'A' || m.content === 'B')).content;
+    assert.deepEqual(posts(transport).map(marker), ['A', 'A', 'B']);
+  });
+
+  test('29. ask inside a held host lock reuses it (the batch runner holds a host across a model group)', { timeout: 5000 }, async () => {
+    const { gateway, lockDir } = world({ routes: { [CHAT_REVIEW]: fx.ok(fx.chatJson(VERDICT)) } });
+    const out = await gateway.withHostLock('review', async () => {
+      assert.deepEqual(fs.readdirSync(lockDir), ['review.lock']);
+      return gateway.ask(askRequest());
+    });
+    assert.equal(out.ok, true);
+    assert.equal(out.value.status, 'ok');
+    assert.deepEqual(fs.readdirSync(lockDir), []);
+  });
+
+  test('30. nothing about the endpoint or key reaches an ask result or the report', async () => {
+    const { gateway } = world({
+      routes: {
+        [CHAT_REVIEW]: [
+          fx.ok(fx.chatText(`see ${REVIEW} and ${fx.PLANTED_KEY}-review`)),
+          fx.ok(fx.chatText(`again ${REVIEW}`)),
+        ],
+      },
+    });
+    const out = await gateway.ask(askRequest());
+    assert.equal(out.status, 'error');
+    assert.deepEqual(leaks(out), [], 'the result');
+    assert.deepEqual(leaks(gateway.report()), [], 'the report');
   });
 });
