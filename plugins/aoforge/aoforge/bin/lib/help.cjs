@@ -469,9 +469,10 @@ const COMMANDS = {
     summary: 'Program-aware read-only terminal UI.',
   },
   'ledger': {
-    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
-    summary: 'Shared work ledger: claim, update and release items through the core aoforge-ledger CLI.',
-    // claim, update, release, new, board --publish and import write to the shared ledger; list and show read it.
+    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
+    summary: 'Shared work ledger: claim, update and release items, run the lane heartbeat, and send queue requests and decisions through the core aoforge-ledger CLI.',
+    // claim, update, release, new, board --publish, import, heartbeat, the requests and decide write to the shared ledger;
+    // list, show, queue and footprint read it.
     mutates: true,
     details: [
       '  ledger new --type task|batch|test-run --repo OWNER/NAME --title T [--batch LG-n] [--for KEY] [--link URL]...',
@@ -483,6 +484,14 @@ const COMMANDS = {
       '  ledger board [--publish]',
       '  ledger import --from FILE [--dry-run]   (no client timeout: core paces its writes)',
       '  ledger heartbeat [--keys GLOB] [--every D [--while-pid N]]   (--every is long-running: run it in the background; it stops with the session)',
+      '  ledger submit <PR-URL> --gates FILE [--priority P --reason T] [--depends-on URL]... [--lane K] [--map PATH] [--dir PATH]',
+      '  ledger withdraw <PR-URL>',
+      '  ledger bump <PR-URL> --priority normal|blocker|hotfix --reason T',
+      '  ledger pair <PR-URL> <PR-URL> --reason T',
+      '  ledger hold <PR-URL> --until T',
+      '  ledger decide accept|reject|remove|reorder <PR-URL> [--reason T] [--to N] [--request ID]... [--lane K]   (the lane\'s orchestrator only)',
+      '  ledger queue [--lane K] [--pr PR-URL]',
+      '  ledger footprint <PR-URL> [--map PATH] [--dir PATH]',
       '',
       '--session-id <id> (else AOFORGE_SESSION_ID, else CLAUDE_CODE_SESSION_ID) and --session <name> set this session\'s',
       'identity for core; they are never forwarded. --raw or --json prints core\'s JSON unchanged.',

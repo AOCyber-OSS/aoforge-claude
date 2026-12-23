@@ -301,6 +301,173 @@ function renderShow(json, opts = {}) {
   return lines.join('\n');
 }
 
+// ─── Requests, decisions, the queue and footprints (TRD 83-11) ───────────────
+// Core decides the order, the overlaps, the blast, who orchestrates and what is overdue; these only print it.
+
+/** A pull request URL as `owner/repo#N`; anything else as given. */
+function prShort(url) {
+  const s = text(url);
+  const m = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?$/.exec(s);
+  return m ? `${m[1]}#${m[2]}` : s;
+}
+
+const joined = (v) => list(v).map(text).filter(Boolean).join(', ');
+const orNone = (s, none = 'none') => s || none;
+
+/** The request verbs: each forwards one request to the lane's orchestrator (core decides it). */
+const REQUEST_VERBS = Object.freeze(['submit', 'withdraw', 'bump', 'pair', 'hold']);
+
+/** A request's first line: what was asked, its id, and who decides it (or that nobody holds the lane yet). */
+function requestHead(op, req, lane) {
+  const pr = prShort(req.pr);
+  const id = text(req.id);
+  switch (op) {
+    case 'submit': return `submitted ${pr} to ${lane} as ${id} (priority ${text(req.priority) || 'normal'})`;
+    case 'withdraw': return `withdrawal of ${pr} requested as ${id}`;
+    case 'bump': return `bump of ${pr} to ${text(req.priority)} requested as ${id}`;
+    case 'pair': return `pairing ${pr} with ${prShort(req.with)} requested as ${id}`;
+    case 'hold': return `hold of ${pr} until ${text(req.until)} requested as ${id}`;
+    default: return `${text(op) || 'request'} of ${pr} requested as ${id}`;
+  }
+}
+
+/**
+ * submit, withdraw, bump, pair, hold (service/request.go RequestView): the request line with who decides it, then core's
+ * overlaps and warnings.
+ */
+function renderRequest(op, json, opts = {}) {
+  const j = asObject(json);
+  const verbs = (opts || {}).verbs;
+  const req = asObject(j.request);
+  const lane = text(j.lane);
+  let line = requestHead(text(req.op) || text(op), req, lane);
+  if (j.orchestrator && typeof j.orchestrator === 'object') {
+    const o = j.orchestrator;
+    const human = text(asObject(o.operator).human);
+    line += `; orchestrator ${sessionName(o.holder) || 'unknown'}${human ? ` (operator ${human})` : ''} decides`;
+    if (o.stale === true) line += ', but its lane claim is stale';
+  } else {
+    line += `; no orchestrator holds ${lane}, so the request waits. A human operator can claim it: aof-tools ledger claim ${lane} --operator <human>`;
+  }
+  return [line, ...renderOverlaps(j.overlaps), ...warningLines(j, verbs)].join('\n');
+}
+
+/** decide (service/decide.go DecisionView): `decided <op> <pr> (<id>)[, position N][, answering R-n, ...]`, then warnings. */
+function renderDecision(json, opts = {}) {
+  const j = asObject(json);
+  const d = asObject(j.decision);
+  const position = Number.isInteger(d.position) && d.position > 0 ? `, position ${d.position}` : '';
+  const answers = joined(d.answers);
+  const line = `decided ${text(d.op)} ${prShort(d.pr)} (${text(d.id)})${position}${answers ? `, answering ${answers}` : ''}`;
+  return [line, ...warningLines(j, (opts || {}).verbs)].join('\n');
+}
+
+/** One candidate: `<position>. <pr> [<priority>] <submitter> — <subsystems>[; barrier ...][; held ...][; paired ...][; WITHDRAWAL ...]`. */
+function candidateLine(c) {
+  const x = asObject(c);
+  const fp = x.footprint && typeof x.footprint === 'object' ? x.footprint : null;
+  let line = `${text(x.position)}. ${prShort(x.pr)} [${text(x.priority) || 'normal'}] ${sessionName(x.submitted_by)} — ` +
+    `${fp ? orNone(joined(fp.subsystems), 'no subsystems') : 'footprint unknown'}`;
+  const barriers = fp ? joined(fp.barriers) : '';
+  if (barriers) line += `; barrier ${barriers} (rides alone)`;
+  if (text(x.held_until)) line += `; held until ${text(x.held_until)}`;
+  const paired = list(x.paired_with).map(prShort).filter(Boolean).join(', ');
+  if (paired) line += `; paired with ${paired}`;
+  if (x.withdrawal_requested && typeof x.withdrawal_requested === 'object') {
+    const w = x.withdrawal_requested;
+    line += `; WITHDRAWAL REQUESTED by ${sessionName(w.by)}, ${text(w.age)} ago`;
+  }
+  return line;
+}
+
+/** A pending request: `<id> <op> <pr> by <name>, <age> ago`. */
+function pendingLine(p) {
+  const x = asObject(p);
+  return `${text(x.id)} ${text(x.op)} ${prShort(x.pr)} by ${sessionName(x.by)}, ${text(x.age)} ago`;
+}
+
+/** `<title> (<n>):` and its lines indented, or `<title> (0): none.`; an empty list is never left blank. */
+function section(title, entries, line) {
+  const all = list(entries);
+  if (!all.length) return [`${title} (0): none.`];
+  return [`${title} (${all.length}):`, ...all.map((e) => `  ${line(e)}`)];
+}
+
+/** One lane of the queue view: the orchestrator by core's status, then candidates, batches, requests, withdrawals. */
+function queueLaneLines(q, verbs) {
+  const lane = text(q.lane);
+  const o = asObject(q.orchestrator);
+  const status = text(o.status);
+  const holder = sessionName(o.holder);
+  const takeover = said(o.takeover, verbs);
+  let head;
+  if (status === 'live') {
+    const human = text(asObject(o.operator).human);
+    head = `${lane}: orchestrator ${holder}${human ? ` (operator ${human})` : ''}, lease until ${text(o.lease_until)}`;
+  } else if (status === 'overdue') {
+    head = `${lane}: orchestrator ${holder} OVERDUE since ${text(o.lease_until)}${takeover ? `; take over: ${takeover}` : ''}`;
+  } else if (status === 'unclaimed') {
+    head = `${lane}: no orchestrator. A human operator can claim it: ${takeover || `aof-tools ledger claim ${lane} --operator <human>`}`;
+  } else if (status === 'unknown') {
+    head = `${lane}: orchestrator unknown (its claim file cannot be read)`;
+  } else {
+    head = `${lane}: orchestrator ${holder || 'unknown'} (status ${status || 'not given'})`;
+  }
+  const batches = list(q.batches).map((b) => text(asObject(b).id)).filter(Boolean).join(', ');
+  return [
+    head,
+    ...section('Candidates', q.candidates, candidateLine),
+    `Open batches: ${batches || 'none.'}`,
+    ...section('Pending', q.pending, pendingLine),
+    ...section('Unanswered for over one lease', q.unanswered, pendingLine),
+    ...section('Withdrawals', q.withdrawals, (w) => {
+      const x = asObject(w);
+      const answer = text(asObject(x.answer).outcome);
+      return `${text(x.id)} ${prShort(x.pr)} by ${sessionName(x.by)}, ${text(x.age)} ago: ${answer || 'waiting'}`;
+    }),
+    ...warningLines(asObject(q), verbs),
+  ];
+}
+
+/**
+ * `queue` (service/queueview.go QueueView): what core could not read first (an incomplete queue is never shown as
+ * empty), then one block per lane in core's order, separated by a blank line, then core's warnings.
+ */
+function renderQueue(json, opts = {}) {
+  const j = asObject(json);
+  const verbs = (opts || {}).verbs;
+  const lines = list(j.incomplete).map(asObject).map((r) => `INCOMPLETE: could not read ${text(r.id)}: ${said(r.error, verbs)}`);
+  if (j.nothing_recorded === true) lines.push(`nothing recorded for ${prShort(j.pr)}`);
+  const lanes = list(j.lanes).map(asObject);
+  lanes.forEach((q, i) => {
+    if (i > 0 || lines.length) lines.push('');
+    lines.push(...queueLaneLines(q, verbs));
+  });
+  if (!lines.length) lines.push('no laned repos.');
+  lines.push(...warningLines(j, verbs));
+  return lines.join('\n');
+}
+
+/** `footprint` (cmd_footprint.go footprintView): core's footprint of the PR at its head; an empty list prints `none`. */
+function renderFootprint(json) {
+  const j = asObject(json);
+  const fp = asObject(j.footprint);
+  const size = asObject(fp.size);
+  const barriers = joined(fp.barriers);
+  const tests = joined(fp.tests);
+  return [
+    `footprint of ${prShort(j.pr)} at ${text(j.head).slice(0, 12)} (map ${orNone(text(fp.map))})`,
+    `subsystems: ${orNone(joined(fp.subsystems))}`,
+    `barriers: ${barriers ? `${barriers} (rides alone)` : 'none'}`,
+    `risk: ${orNone(joined(fp.risk))}`,
+    `writes: ${orNone(joined(fp.writes))}`,
+    `reads: ${orNone(joined(fp.reads))}`,
+    `tests: ${orNone(tests)}${fp.full === true ? ' (full suite)' : ''}`,
+    `cross-repo: ${orNone(joined(fp.cross_repo))}`,
+    `size: ${text(size.files)} files, +${text(size.added)} -${text(size.deleted)}; blast ${text(fp.blast)}`,
+  ].join('\n');
+}
+
 // ─── Per-verb success ────────────────────────────────────────────────────────
 
 /** The success lines of a write verb (exit 0), without core's warnings. */
@@ -371,9 +538,11 @@ function humanTokenMessage(json) {
 }
 
 /** This client's fix for a refusal reason it knows; none for the rest (they render generically). */
-function refusalFix(reason, json, subject, session) {
+function refusalFix(reason, json, subject, session, o = {}) {
   switch (reason) {
     case 'already-owned': {
+      // A request verb's PR is not taken over: whoever submitted it owns its requests (TRD 83-11).
+      if (REQUEST_VERBS.includes(o.verb)) return [];
       const key = subject || '<key>';
       const lines = [`take it over only once it is stale: ${takeoverCommand(key)}`];
       if (/^lane:/.test(key)) lines.push(`see who operates it: aof-tools ledger queue --lane ${key}`);
@@ -381,6 +550,20 @@ function refusalFix(reason, json, subject, session) {
     }
     case 'operator-required':
       return [`Ask the human to confirm in this session, then run: aof-tools ledger claim ${subject || '<key>'} --operator <human>`];
+    case 'not-orchestrator': {
+      const lane = text(o.lane);
+      const where = lane ? `--lane ${lane}` : (subject ? `--pr ${subject}` : '');
+      return [
+        'Send a request instead: aof-tools ledger submit|withdraw|bump|pair|hold',
+        `see the lane: aof-tools ledger queue${where ? ` ${where}` : ''}`,
+      ];
+    }
+    case 'gates-stale':
+      return [`Re-run the full gates on ${text(json.head) || 'the head'}, write the gates file with that sha, then submit again.`];
+    case 'gates-red':
+      return [`failing: ${list(json.failed).map(text).filter(Boolean).join('; ')}`];
+    case 'barrier-not-alone':
+      return [`barriers: ${joined(json.barriers)}`];
     case 'not-owner':
       return session ? [`this session is ${session}.`] : [];
     case 'bad-transition':
@@ -410,8 +593,8 @@ function renderRefusal(json, opts = {}) {
   if (owner && !message.includes(owner)) lines.push(`held by ${owner}`);
   const subject = text(o.subject) || text(j.key);
   const session = text(o.session) || sessionName(j.session);
-  lines.push(...refusalFix(reason, j, subject, session));
-  lines.push(o.verb === 'update' ? 'Your change was not written.' : 'Nothing was written.');
+  lines.push(...refusalFix(reason, j, subject, session, o));
+  lines.push(o.verb === 'update' || reason === 'not-orchestrator' ? 'Your change was not written.' : 'Nothing was written.');
   return lines.join('\n');
 }
 
@@ -477,12 +660,16 @@ function renderResult(verb, result, opts = {}) {
       if (verb === 'show') return renderShow(json, { verbs });
       if (verb === 'board') return [renderBoard(json), ...publishedLine(json)].join('\n');
       if (verb === 'import') return renderImport(json, { verbs });
+      if (REQUEST_VERBS.includes(verb)) return renderRequest(verb, json, { verbs });
+      if (verb === 'decide') return renderDecision(json, { verbs });
+      if (verb === 'queue') return renderQueue(json, { verbs });
+      if (verb === 'footprint') return [renderFootprint(json), ...warningLines(json, verbs)].join('\n');
       return [...renderSuccess(verb, json, verbs), ...warningLines(json, verbs)].join('\n');
     }
     case 2:
       return `usage: ${said(json.error, verbs) || said(r.message, verbs)}`;
     case 3:
-      return renderRefusal(json, { verb, subject: o.subject, session: o.session || (r.identity && r.identity.name), verbs });
+      return renderRefusal(json, { verb, subject: o.subject, session: o.session || (r.identity && r.identity.name), lane: o.lane, verbs });
     case 4:
       return renderOffline(json, { verbs });
     default: {
@@ -496,5 +683,5 @@ function renderResult(verb, result, opts = {}) {
 module.exports = {
   renderResult, renderItemLine, renderList, renderShow, renderBoard, renderImport, renderRefusal, renderOffline,
   renderUnavailable, renderSnapshotLines, toClientCommand,
-  renderClaimable, renderOverlaps, renderBeat,
+  renderClaimable, renderOverlaps, renderBeat, renderRequest, renderDecision, renderQueue, renderFootprint,
 };

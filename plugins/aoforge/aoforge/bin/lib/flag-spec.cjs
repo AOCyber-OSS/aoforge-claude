@@ -435,6 +435,15 @@ const FLAG_SPEC = deepFreeze({
       import: { values: [...LEDGER_CLIENT, '--from'], bools: ['--json', '--dry-run'] },
       // TRD 83-11 (core cmd_heartbeat.go after 01-14): --every runs the binary's own loop in passthrough.
       heartbeat: { values: ['--every', '--keys', '--while-pid', ...LEDGER_CLIENT], bools: ['--json'] },
+      // TRD 83-11 (core cmd_submit.go, cmd_request.go, cmd_decide.go, cmd_queue.go, cmd_footprint.go; contract 1.1).
+      submit: { values: [...LEDGER_CLIENT, '--gates', '--priority', '--reason', '--depends-on', '--lane', '--map', '--dir'], bools: ['--json'] },
+      withdraw: { values: [...LEDGER_CLIENT], bools: ['--json'] },
+      bump: { values: [...LEDGER_CLIENT, '--priority', '--reason'], bools: ['--json'] },
+      pair: { values: [...LEDGER_CLIENT, '--reason'], bools: ['--json'] },
+      hold: { values: [...LEDGER_CLIENT, '--until'], bools: ['--json'] },
+      decide: { values: [...LEDGER_CLIENT, '--reason', '--to', '--request', '--lane'], bools: ['--json'] },
+      queue: { values: [...LEDGER_CLIENT, '--lane', '--pr'], bools: ['--json'] },
+      footprint: { values: [...LEDGER_CLIENT, '--map', '--dir'], bools: ['--json'] },
     },
     default: {},
   },

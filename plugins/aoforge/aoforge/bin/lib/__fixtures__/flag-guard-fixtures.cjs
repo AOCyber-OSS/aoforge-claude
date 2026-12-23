@@ -332,6 +332,14 @@ const PROBES = {
   'ledger board': ['ledger', 'board'],
   'ledger import': ['ledger', 'import', '--from', 'items.yaml'],
   'ledger heartbeat': ['ledger', 'heartbeat', '--every', '5m'],
+  'ledger submit': ['ledger', 'submit', 'https://github.com/o/r/pull/1', '--gates', 'g.json'],
+  'ledger withdraw': ['ledger', 'withdraw', 'https://github.com/o/r/pull/1'],
+  'ledger bump': ['ledger', 'bump', 'https://github.com/o/r/pull/1', '--priority', 'blocker', '--reason', 'r'],
+  'ledger pair': ['ledger', 'pair', 'https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2', '--reason', 'r'],
+  'ledger hold': ['ledger', 'hold', 'https://github.com/o/r/pull/1', '--until', 't'],
+  'ledger decide': ['ledger', 'decide', 'accept', 'https://github.com/o/r/pull/1'],
+  'ledger queue': ['ledger', 'queue'],
+  'ledger footprint': ['ledger', 'footprint', 'https://github.com/o/r/pull/1'],
 };
 
 /**

@@ -96,7 +96,92 @@ const VERBS = Object.freeze({
     timeoutMs: undefined,
     passthroughWhen: '--every',
   }),
+  // TRD 83-11, the queue requests (core cmd_submit.go, cmd_request.go): each sends one request to the lane's
+  // orchestrator. The gates file is forwarded by path and never opened here: core compares it with the PR's head.
+  submit: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze(['--gates', '--priority', '--reason', '--depends-on', '--lane', '--map', '--dir']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  withdraw: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze([]),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  bump: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze(['--priority', '--reason']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  pair: Object.freeze({
+    positional: 2,
+    forwardValues: Object.freeze(['--reason']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  hold: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze(['--until']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  // The orchestrator's decisions (core cmd_decide.go): the op and every PR forwarded as typed, never checked here (core's
+  // exit 2 names the ops of its contract). A refusal's subject is the PR, the second positional.
+  decide: Object.freeze({
+    positional: 2,
+    subjectAt: 1,
+    forwardValues: Object.freeze(['--reason', '--to', '--request', '--lane']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  // Reads (core cmd_queue.go, cmd_footprint.go): core's view, printed; nothing computed here.
+  queue: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze(['--lane', '--pr']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: false,
+    timeoutMs: undefined,
+  }),
+  footprint: Object.freeze({
+    positional: 1,
+    forwardValues: Object.freeze(['--map', '--dir']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: false,
+    timeoutMs: undefined,
+  }),
 });
+
+/** The positional arguments of the forwarded argv: tokens that are neither a flag nor a value flag's value. */
+function positionals(forward, values) {
+  const out = [];
+  for (let i = 0; i < forward.length; i++) {
+    const token = forward[i];
+    if (values.includes(token)) {
+      i += 1;
+      continue;
+    }
+    if (!token.startsWith('-')) out.push(token);
+  }
+  return out;
+}
+
+/** The value of value flag `name` in the forwarded argv (`--lane K` or `--lane=K`), or undefined. */
+function valueOf(forward, name) {
+  for (let i = 0; i < forward.length; i++) {
+    if (forward[i] === name && i + 1 < forward.length) return forward[i + 1];
+    if (forward[i].startsWith(`${name}=`)) return forward[i].slice(name.length + 1);
+  }
+  return undefined;
+}
 
 /** Whether value flag `name` was given in the forwarded argv (`--every 5m` or `--every=5m`). */
 function hasValue(forward, name) {
@@ -194,9 +279,9 @@ async function cmdLedgerRoute(cwd, args, raw) {
   }
   // Core's answers (success, a refusal, offline) go to stdout; errors and usage, the client's own included, to stderr.
   // The subject of a refusal is the key the person typed (`claim LG-212`), never a flag (`new --type ...`).
-  const first = parsed.forward[0];
-  const subject = spec.positional > 0 && first && !first.startsWith('-') ? first : undefined;
-  const text = render.renderResult(parsed.verb, result, { subject, verbs: Object.keys(VERBS) });
+  const args0 = spec.positional > 0 ? positionals(parsed.forward, spec.forwardValues) : [];
+  const subject = args0[spec.subjectAt || 0];
+  const text = render.renderResult(parsed.verb, result, { subject, lane: valueOf(parsed.forward, '--lane'), verbs: Object.keys(VERBS) });
   const out = result.code === 1 || result.code === 2 ? process.stderr : process.stdout;
   out.write(text.endsWith('\n') ? text : `${text}\n`);
 }
