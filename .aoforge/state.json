@@ -1,6 +1,6 @@
 {
   "current_objective": "86",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 6,
   "progress_pct": 98,
   "status": "executing",
@@ -2334,6 +2334,31 @@
     {
       "objective": "86",
       "summary": "The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Every paged check-run PATCH repeats output.title, output.summary and output.text (user-approved plan-checker note)",
+      "rationale": "real GitHub may not carry text over the way the fake does, and a test asserts each page carries it"
+    },
+    {
+      "objective": "86",
+      "summary": "findCheckRun lists with filter=all&per_page=100 and prefers external_id 'aoforge-review', then the highest id, so a duplicate left by an old race is seen and not created again",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A 403 or 404 before any write is unavailable:true (the fallback signal); after a write it is partial:true, unavailable:false, so a caller never falls back as if nothing had been posted, and a re-run finishes the run by skipping the tags already on it",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "The App token is scrubbed out of every error string and held only in a non-enumerable identity.opts, so no result, JSON or inspect output can carry it",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)",
       "rationale": null
     }
   ],

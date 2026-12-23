@@ -31467,6 +31467,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 86]: Review comments are checked against the CURRENT head's diff whatever the request's commit_id says, so a push between reading the head and posting is a testable stale-head race
 - [Objective 86]: An unmodelled request field (review start_line, a check-run key outside the allowlist) is a loud non-HTTP failure, never silently dropped
 - [Objective 86]: The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle
+- [Objective 86]: Every paged check-run PATCH repeats output.title, output.summary and output.text (user-approved plan-checker note) — real GitHub may not carry text over the way the fake does, and a test asserts each page carries it
+- [Objective 86]: findCheckRun lists with filter=all&per_page=100 and prefers external_id 'aoforge-review', then the highest id, so a duplicate left by an old race is seen and not created again
+- [Objective 86]: A 403 or 404 before any write is unavailable:true (the fallback signal); after a write it is partial:true, unavailable:false, so a caller never falls back as if nothing had been posted, and a re-run finishes the run by skipping the tags already on it
+- [Objective 86]: The App token is scrubbed out of every error string and held only in a non-enumerable identity.opts, so no result, JSON or inspect output can carry it
+- [Objective 86]: upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)
 
 ## Performance Metrics
 
@@ -31745,3 +31750,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
 | Objective 86 P01 | 5min | 3 tasks | 5 files |
 | Objective 86 P02 | 9min | 2 tasks | 2 files |
+| Objective 86 P04 | 7min | 2 tasks | 3 files |

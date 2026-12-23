@@ -29,10 +29,10 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 
 ### GitHub posting (POST)
 
-- [ ] **POST-01**: `report` posts exactly one "AOForge Review" check run per head SHA, with annotations paged in 50s and summary/output sizes capped.
+- [x] **POST-01**: `report` posts exactly one "AOForge Review" check run per head SHA, with annotations paged in 50s and summary/output sizes capped.
 - [x] **POST-02**: `report` posts at most one batched review per run with `event: COMMENT`; it never approves or requests changes; findings outside diff hunks go in the review body so one bad line cannot fail the review.
 - [ ] **POST-03**: The check is advisory (neutral/success) by default; `review.required: true` makes high-severity evidenced findings conclude `failure`; skipped or missing targets never conclude `success`.
-- [ ] **POST-04**: Posting works with the workflow `GITHUB_TOKEN` (`checks: write`, `pull-requests: write`); an App token is used when configured; when check runs are unavailable the fallback (commit status plus sticky comment) is visible, never silent.
+- [x] **POST-04**: Posting works with the workflow `GITHUB_TOKEN` (`checks: write`, `pull-requests: write`); an App token is used when configured; when check runs are unavailable the fallback (commit status plus sticky comment) is visible, never silent.
 - [ ] **POST-05**: A clean PR gets a check run and no review comments.
 - [ ] **POST-06**: Before posting, `report` confirms the pinned head SHA is still the PR head; stale results are discarded with a note.
 
@@ -137,10 +137,10 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | GW-04 | Objective 85 | Pending |
 | GW-05 | Objective 85 | Pending |
 | GW-06 | Objective 85 | Pending |
-| POST-01 | Objective 86 | Pending |
+| POST-01 | Objective 86 | Complete |
 | POST-02 | Objective 86 | Complete |
 | POST-03 | Objective 86 | Pending |
-| POST-04 | Objective 86 | Pending |
+| POST-04 | Objective 86 | Complete |
 | POST-05 | Objective 86 | Pending |
 | POST-06 | Objective 86 | Pending |
 | PIPE-01 | Objective 87 | Pending |
