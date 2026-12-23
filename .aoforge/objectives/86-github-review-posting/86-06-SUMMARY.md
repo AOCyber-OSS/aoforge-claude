@@ -32,5 +32,5 @@ completed: 2026-12-23
 
 ## Progress
 
-- [x] Task 1: Wire `review report --input` to runReport — (this commit)
-- [ ] Task 2: Help text, usage comment, reference and changelog — next step: edit the review entry in plugins/aoforge/aoforge/bin/lib/help.cjs, then the usage comment in aof-tools.cjs, the Review bullet of docs/AOF-TOOLS-REFERENCE.md and CHANGELOG.md Unreleased
+- [x] Task 1: Wire `review report --input` to runReport — 43765b7d
+- [x] Task 2: Help text, usage comment, reference and changelog — (this commit)

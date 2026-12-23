@@ -818,6 +818,18 @@ describe('aof-tools review report (spawned, gh shim)', () => {
     assert.match(r.stderr, /^Note: review config: /m);
   });
 
+  test('--help names --input, the exit codes and the fallback warning', () => {
+    const shim = newShim(table());
+    const r = report(['--help'], { shim });
+    assert.equal(r.status, 0, r.stderr);
+    const text = r.stdout + r.stderr;
+    assert.match(text, /report --input <file> \[--out <dir>\]/);
+    assert.match(text, /AOFORGE_REVIEW_APP_TOKEN/);
+    assert.match(text, /Warning:/);
+    assert.match(text, /0 posted or superseded, 1 usage, input or posting error/);
+    assert.deepEqual(shim.readCalls(), []);
+  });
+
   test('--out inside .aoforge/ is refused before the input is read', () => {
     const shim = newShim(table());
     const r = report(['--input', inputFile(reportInput({ findings: [] })), '--out', '.aoforge/review'], { shim });

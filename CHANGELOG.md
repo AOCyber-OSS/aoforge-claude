@@ -26,6 +26,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`review report` posts findings to the pull request** (objective 86, POST-01 to POST-06, QUAL-02). `aof-tools review
+  report --input <file> [--out <dir>]` reads one review result document (`schemas/review-report-input.schema.json`) and
+  posts it as one `AOForge Review` check run per head SHA, with annotations on the changed lines, and at most one
+  batched `COMMENT` review: an inline comment on each line the diff can hold, every other finding in the review body, and
+  never an approval or a request for changes. It is advisory by default: the check concludes `success` only with nothing
+  posted and every target passed, `neutral` otherwise, and `failure` only when `review.required` is true in
+  `.aoforge/config.json` and an evidenced error was posted. A finding is identified by a fingerprint of its file, symbol
+  or hunk anchor, rule class and claim, never a line number, so a re-push does not duplicate a comment or an annotation.
+  When GitHub refuses check runs to the token, the result goes out as the `aoforge/review` commit status and one sticky
+  comment, the record says `mode: status-fallback` and a `Warning:` line goes to stderr, so it is never silent. A result
+  for a head the pull request has moved past is discarded (`status: superseded`, exit 0) and an unfinished check run on
+  the old head is closed neutral. `AOFORGE_REVIEW_APP_TOKEN` selects a GitHub App identity; without it the workflow
+  token is used. Exit 0 is posted or superseded and 1 is a usage, input or posting error; `plan`, `run` and `judge`
+  still exit 2. The detail is in `docs/AOF-TOOLS-REFERENCE.md`.
 - **A local decision model with a rule-based fallback** (quick 49). Ten sites that a rule decided alone can now ask a
   local model (`clef`, served by Ollama on `127.0.0.1`) a small yes/no or pick-a-class question: `routing` and
   `override-intent` (route-intent), `auto-continue` (the Stop hook), `no-progress` (guard-no-progress),
