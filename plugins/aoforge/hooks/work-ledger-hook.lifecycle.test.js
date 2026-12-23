@@ -329,6 +329,103 @@ describe('work-ledger-hook: Stop renews this session\'s leases (spawned)', () =>
   });
 });
 
+// ─── SessionStart ────────────────────────────────────────────────────────────
+
+/** An item a5 holds. */
+const held = (o = {}) => fx.item({ owner: fx.session('a5'), ...o });
+
+describe('work-ledger-hook: SessionStart says what this session holds (spawned)', () => {
+  it('9. startup: items (stale marked) and claims in at most 8 lines, from one list --mine as a5', () => {
+    const items = [held(), held({ id: 'LG-213', title: 'aodex#1630 settings', stale: true })];
+    const claims = [fx.claimView({ key: 'staging:eden-biz', owner: fx.session('a5') })];
+    const fake = sandbox({ list: fx.okList(items, { resource_claims: claims }) });
+    const r = runHook(fx.sessionStartPayload({ source: 'startup' }), hookEnv(fake));
+    const lines = sessionContext(r);
+    assert.ok(lines.length <= 8, lines.join('\n'));
+    assert.deepEqual(lines, [
+      'Work ledger (session a5):',
+      '  LG-212 [task in-ci] AOCyberAI/aodex — aodex#1626 paused UI (a5)',
+      '  LG-213 [task in-ci] AOCyberAI/aodex — aodex#1630 settings (a5, stale)',
+      '  staging:eden-biz (a5) lease until 2026-12-10T18:30:00Z',
+    ]);
+    assert.equal(r.stderr, '');
+    assert.deepEqual(argvs(fake, 'list'), [['list', '--mine', '--json']]);
+    const [call] = callsOf(fake, 'list');
+    assert.equal(call.env.AOFORGE_SESSION_ID, A5);
+    assert.equal(call.env.AOFORGE_SESSION_NAME, 'a5');
+    assert.deepEqual(argvs(fake).map((a) => a[0]), ['version', 'list'], 'a read only: no heartbeat, no claim');
+  });
+
+  it('10. twelve items are exactly 8 lines, the last naming how many more and where to see them', () => {
+    const items = Array.from({ length: 12 }, (_, i) => held({ id: `LG-${301 + i}`, title: `item ${i + 1}` }));
+    const fake = sandbox({ list: fx.okList(items) });
+    const lines = sessionContext(runHook(fx.sessionStartPayload(), hookEnv(fake)));
+    assert.equal(lines.length, 8, lines.join('\n'));
+    assert.equal(lines[0], 'Work ledger (session a5):');
+    assert.equal(lines[1], '  LG-301 [task in-ci] AOCyberAI/aodex — item 1 (a5)');
+    assert.equal(lines[7], '  … +6 more: aof-tools ledger list --mine');
+  });
+
+  it('11. nothing held is one explicit line, never an empty injection', () => {
+    const fake = sandbox({ list: fx.okList([]) });
+    assert.deepEqual(sessionContext(runHook(fx.sessionStartPayload(), hookEnv(fake))), ['Work ledger (session a5): no claims']);
+  });
+
+  it('12. offline, slow past 4 s or not signed in is one unavailable line with the reason', () => {
+    const off = sandbox({ list: fx.offline() });
+    assert.deepEqual(sessionContext(runHook(fx.sessionStartPayload(), hookEnv(off))), ['work ledger unavailable: offline']);
+
+    const slow = sandbox({ list: fx.slow(fx.okList([held()]), 30000) });
+    const r = runHook(fx.sessionStartPayload(), hookEnv(slow));
+    assert.deepEqual(sessionContext(r), ['work ledger unavailable: timed out after 4 s']);
+    assert.ok(r.ms < 8000, `the 4 s bound ended it (${r.ms} ms)`);
+
+    const signedOut = sandbox({ list: fx.failure('no ledger token: run `aoforge-ledger login`') });
+    assert.deepEqual(sessionContext(runHook(fx.sessionStartPayload(), hookEnv(signedOut))), [
+      'work ledger unavailable: not signed in',
+    ]);
+  });
+
+  it('12b. the hook\'s own deadline cuts a raised bound short and says so', () => {
+    const slow = sandbox({ list: fx.slow(fx.okList([held()]), 30000) });
+    const r = runHook(fx.sessionStartPayload(), hookEnv(slow, {
+      extra: { AOFORGE_WORK_LEDGER_TIMEOUT_MS: '10000', AOFORGE_WORK_LEDGER_DEADLINE_MS: '4000' },
+    }));
+    assert.deepEqual(sessionContext(r), ['work ledger unavailable: timed out (the hook\'s 4 s limit was reached)']);
+    assert.ok(r.ms < 8000, `the deadline ended it, not the 10 s bound (${r.ms} ms)`);
+  });
+
+  it('13. never configured is silent; configured with the binary missing says so', () => {
+    const none = sandbox();
+    const r1 = runHook(fx.sessionStartPayload(), hookEnv(none, { ledger: 'none' }));
+    assert.equal(sessionContext(r1), null);
+    assert.equal(r1.stderr, '');
+    assert.ok(!fs.existsSync(stateDir(none)), 'no state dir created');
+
+    fs.mkdirSync(stateDir(none), { recursive: true });
+    const lines = sessionContext(runHook(fx.sessionStartPayload(), hookEnv(none, { ledger: 'none' })));
+    assert.equal(lines.length, 1, String(lines));
+    assert.match(lines[0], /^work ledger unavailable: aoforge-ledger not found/);
+  });
+
+  it('14. compact, resume and clear inject as startup does; b7\'s SessionStart lists as b7 only', () => {
+    const fake = sandbox({ list: fx.okList([held()]) });
+    const env = hookEnv(fake);
+    const startup = sessionContext(runHook(fx.sessionStartPayload({ source: 'startup' }), env));
+    for (const source of ['compact', 'resume', 'clear']) {
+      assert.deepEqual(sessionContext(runHook(fx.sessionStartPayload({ source }), env)), startup, source);
+    }
+    assert.equal(argvs(fake, 'list').length, 4);
+
+    const b7 = sandbox({ list: fx.okList([]) });
+    const lines = sessionContext(runHook(fx.sessionStartPayload({ session_id: B7 }), hookEnv(b7, { extra: { CLAUDE_CODE_SESSION_ID: A5 } })));
+    assert.deepEqual(lines, ['Work ledger (session b7): no claims']);
+    const [call] = callsOf(b7, 'list');
+    assert.equal(call.env.AOFORGE_SESSION_ID, B7);
+    assert.equal(call.env.AOFORGE_SESSION_NAME, 'b7');
+  });
+});
+
 // ─── Units ───────────────────────────────────────────────────────────────────
 
 describe('work-ledger-hook: the Stop throttle (units)', () => {
@@ -360,5 +457,41 @@ describe('work-ledger-hook: the Stop throttle (units)', () => {
     at(5 * 60000);
     assert.equal(shouldRunStop({ stampFile: file, now }), false);
     assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify({ at: new Date(now - 5 * 60000).toISOString() }), 'it only reads');
+  });
+});
+
+// ─── Registration ────────────────────────────────────────────────────────────
+
+describe('work-ledger-hook: registration (Stop and SessionStart)', () => {
+  it('16. hooks.json runs it at Stop after gh-flush and in its own SessionStart block, each timeout 5 s over its deadline', () => {
+    const hooks = JSON.parse(fs.readFileSync(path.join(__dirname, 'hooks.json'), 'utf8')).hooks;
+    // eslint-disable-next-line no-template-curly-in-string
+    const command = 'node ${CLAUDE_PLUGIN_ROOT}/hooks/work-ledger-hook.js';
+    const isHook = (h) => /\/hooks\/work-ledger-hook\.js$/.test(String(h.command));
+    const entries = Object.entries(hooks).flatMap(([event, blocks]) => blocks.flatMap((b) => (b.hooks || [])
+      .filter(isHook).map((h) => ({ event, matcher: b.matcher, hook: h, block: b }))));
+    assert.deepEqual(entries.map((e) => e.event).sort(), ['PostToolUse', 'SessionStart', 'Stop'], 'one registration per event');
+
+    const stop = hooks.Stop.flatMap((b) => b.hooks.map((h) => h.command));
+    assert.ok(stop.findIndex((c) => isHook({ command: c })) > stop.findIndex((c) => /\/hooks\/gh-flush\.js$/.test(c)), 'after gh-flush.js');
+    const start = entries.find((e) => e.event === 'SessionStart');
+    assert.equal(start.block.hooks.length, 1, 'its own SessionStart block');
+    assert.equal(start.matcher, undefined, 'every source: startup, resume, clear, compact');
+
+    const { DEADLINES } = require('./work-ledger-hook.js');
+    for (const e of entries) {
+      assert.deepEqual(Object.keys(e.hook).sort(), ['command', 'timeout', 'type'], e.event);
+      assert.equal(e.hook.type, 'command');
+      assert.equal(e.hook.command, command);
+      assert.ok(DEADLINES[e.event] + 5000 <= e.hook.timeout * 1000,
+        `${e.event}: the ${DEADLINES[e.event]} ms deadline reports before the ${e.hook.timeout} s timeout drops the hook`);
+    }
+    assert.ok(DEADLINES.Stop > 2 * 10000, 'Stop: room for the handshake and the heartbeat at 10 s each');
+    assert.ok(DEADLINES.SessionStart > 2 * 4000, 'SessionStart: room for the handshake and the list at 4 s each');
+
+    const source = fs.readFileSync(path.join(__dirname, 'work-ledger-hook.js'), 'utf8');
+    for (const forbidden of ["'flush'", "'claim'", 'decision:', 'permissionDecision', "'--every'"]) {
+      assert.ok(!source.includes(forbidden), `the hook never uses ${forbidden}: no spool, no claim, no block, no loop`);
+    }
   });
 });

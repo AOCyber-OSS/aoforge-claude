@@ -544,7 +544,7 @@ describe('work-ledger-hook: registration', () => {
     assert.deepEqual(bash.hooks[at], { type: 'command', command: 'node ${CLAUDE_PLUGIN_ROOT}/hooks/work-ledger-hook.js', timeout: 45 });
     const everywhere = Object.entries(hooks).flatMap(([event, blocks]) => blocks.flatMap((b) => (b.hooks || [])
       .filter((h) => /work-ledger-hook\.js/.test(h.command)).map(() => event)));
-    assert.deepEqual(everywhere, ['PostToolUse'], 'one registration in 83-08 (83-09 adds Stop and SessionStart)');
+    assert.deepEqual(everywhere, ['SessionStart', 'Stop', 'PostToolUse'], 'PostToolUse (83-08), Stop and SessionStart (83-09): one each');
 
     const { DEADLINE_MS, DEFAULT_TAG_PATTERNS } = require('./work-ledger-hook.js');
     assert.ok(DEADLINE_MS + 5000 <= bash.hooks[at].timeout * 1000, 'the hook reports before Claude Code drops it');
