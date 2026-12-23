@@ -109,7 +109,8 @@ function stageA(facts) {
     };
   }
   if (DENY_STATUSES.has(status)) {
-    if (f.auto === true) {
+    // Review fix 6: --auto only softens BLOCKED (checks pending: auto-merge waits for them); BEHIND and DIRTY deny.
+    if (f.auto === true && status === 'BLOCKED') {
       return {
         decision: 'ask',
         line: `merge preflight: ${subject} mergeStateStatus is ${status} and --auto is set: auto-merge fires on required ` +
