@@ -31444,6 +31444,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: A tui input whose ledger key is {configured — false} draws no panel, the same as no key
 - [Objective 83]: The awareness body drops renderSnapshotLines' header (the heading names it) — unavailable is the one reason line, nothing held is 'no claims', else bullets, at most 8
 - [Objective 83]: --peer-only and --org-only never ask the ledger (the TRD's gotcha), asserted by row 3
+- [Objective 83]: work-ledger-hook has its own 35 s overall deadline under its 45 s hooks.json timeout — past Claude Code's timeout the hook would be dropped without a line, the same lesson as the 83-16 follow-up
+- [Objective 83]: work_ledger is an optional config section for migration 0001 — an existing project gets no upgrade commit for it, because the hook applies the same default
+- [Objective 83]: the merge trigger records only a merge whose outcome the command shows (alone or before &&); --auto only queues, so it is never recorded
 
 ## Performance Metrics
 
@@ -31716,3 +31719,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P03 | 18min | 2 tasks | 9 files |
 | Objective 83 P16 | 37min | 3 tasks | 12 files |
 | Objective 83 P06 | 6min | 2 tasks | 5 files |
+| Objective 83 P08 | 17min | 3 tasks | 12 files |

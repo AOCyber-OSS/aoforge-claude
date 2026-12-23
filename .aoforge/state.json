@@ -1,8 +1,8 @@
 {
   "current_objective": "83",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 17,
-  "progress_pct": 98,
+  "progress_pct": 99,
   "status": "executing",
   "last_activity": "2026-12-22",
   "metrics": {
@@ -2219,6 +2219,21 @@
     {
       "objective": "83",
       "summary": "--peer-only and --org-only never ask the ledger (the TRD's gotcha), asserted by row 3",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "work-ledger-hook has its own 35 s overall deadline under its 45 s hooks.json timeout",
+      "rationale": "past Claude Code's timeout the hook would be dropped without a line, the same lesson as the 83-16 follow-up"
+    },
+    {
+      "objective": "83",
+      "summary": "work_ledger is an optional config section for migration 0001",
+      "rationale": "an existing project gets no upgrade commit for it, because the hook applies the same default"
+    },
+    {
+      "objective": "83",
+      "summary": "the merge trigger records only a merge whose outcome the command shows (alone or before &&); --auto only queues, so it is never recorded",
       "rationale": null
     }
   ],
