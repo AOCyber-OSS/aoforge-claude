@@ -31460,6 +31460,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
 - [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
 - [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
+- [Objective 86]: Trailing punctuation is stripped together with surrounding whitespace in normaliseClaim, so 'at line 10.' and 'at line 44' share a fingerprint (the TRD's literal chain left a trailing space)
+- [Objective 86]: locate() judges a missing or invalid line before the file, so a file-level finding is always 'no-line'
+- [Objective 86]: A blank line inside a hunk is context only while the @@ header still promises lines, so a patch ending in a newline invents no phantom line
+- [Objective 86]: A patch that is an empty string is treated as no-patch, the same as a missing one
 
 ## Performance Metrics
 
@@ -31736,3 +31740,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P08 | 16min | 2 tasks | 3 files |
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
+| Objective 86 P01 | 5min | 3 tasks | 5 files |

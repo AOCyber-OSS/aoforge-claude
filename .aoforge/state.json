@@ -1,10 +1,10 @@
 {
-  "current_objective": "84",
-  "current_job": 9,
-  "total_jobs": 9,
+  "current_objective": "86",
+  "current_job": 1,
+  "total_jobs": 6,
   "progress_pct": 98,
-  "status": "ready_for_verification",
-  "last_activity": "2026-12-22",
+  "status": "executing",
+  "last_activity": "2026-12-23",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -2299,6 +2299,26 @@
     {
       "objective": "84",
       "summary": "The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Trailing punctuation is stripped together with surrounding whitespace in normaliseClaim, so 'at line 10.' and 'at line 44' share a fingerprint (the TRD's literal chain left a trailing space)",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "locate() judges a missing or invalid line before the file, so a file-level finding is always 'no-line'",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A blank line inside a hunk is context only while the @@ header still promises lines, so a patch ending in a newline invents no phantom line",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A patch that is an empty string is treated as no-patch, the same as a missing one",
       "rationale": null
     }
   ],

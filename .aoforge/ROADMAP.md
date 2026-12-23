@@ -204,7 +204,7 @@ TRDs:
 **TRDs:** 6 plans (4 waves)
 
 TRDs:
-- [ ] 86-01-fingerprint-and-diff-hunks-TRD.md — stable finding fingerprint, hidden markers and the diff-hunk mapper, plus report fixture builders (QUAL-02, POST-02)
+- [x] 86-01-fingerprint-and-diff-hunks-TRD.md — stable finding fingerprint, hidden markers and the diff-hunk mapper, plus report fixture builders (QUAL-02, POST-02)
 - [ ] 86-02-review-github-fake-TRD.md — stateful fake GitHub for check runs, reviews, statuses and comments with GitHub's limits and identity knobs (POST-01, POST-04, POST-06)
 - [ ] 86-03-report-compose-TRD.md — report input schema, conclusion rule, capped check-run, review, fallback and superseded payloads (POST-01, POST-02, POST-03, POST-05, QUAL-02)
 - [ ] 86-04-gh-review-posting-TRD.md — `lib/gh-review.cjs`: one check run per SHA with 50-annotation paging, COMMENT-only review with 422 fold, App/workflow identity, status and sticky comment (POST-01, POST-02, POST-04, QUAL-02)
@@ -320,7 +320,7 @@ TRDs:
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 0/12 | Planned | - |
 | 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
-| 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
+| 86. GitHub review posting | v1.7 | 1/6 | In Progress | - |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
 | 88. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
 | 89. Standup and sandbox | v1.7 | 0/0 | Not started | - |
