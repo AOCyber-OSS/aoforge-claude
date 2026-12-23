@@ -31488,6 +31488,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: a timeout does not mark a host down; only a call that got no answer at all (status 0) does, and the next call on that host is skipped with the reason
 - [Objective 85]: a lost lock is an error of kind lock and is also written to the ledger as a skip, because nothing was sent and no swap happened
 - [Objective 85]: a request the flat-schema lint refuses is refused before the health check, so a bad schema costs no request at all
+- [Objective 85]: Only the done tool (tools mode) or the done value (json mode) is a claim, and only a holding post-condition ends the session; plain text with tool_calls null is no_tool_call, never done
+- [Objective 85]: postcondition is required and its answer must be true or { ok — true } to hold: undefined, a string or any other shape is a rejection, and a post-condition that throws is a rejection with its first line
+- [Objective 85]: the loop guard runs before the post-condition — a third identical claim on one screen is answered already applied and not re-checked
+- [Objective 85]: the corrective re-ask budget is one per unusable reply, reset when a usable reply arrives; the done-rejection budget (maxDoneRejections) belongs to the session, not to one next() call
+- [Objective 85]: next() keeps a turn in the history only when it returns an action or a done, so after a skip or a transport error the caller can send the same observation again
 
 ## Performance Metrics
 
@@ -31770,3 +31775,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P04 | 31min | 2 tasks | 5 files |
 | Objective 85 P05 | 23min | 2 tasks | 4 files |
 | Objective 85 P06 | 25min | 3 tasks | 3 files |
+| Objective 85 P07 | 10min | 2 tasks | 3 files |
