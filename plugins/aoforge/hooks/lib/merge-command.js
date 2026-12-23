@@ -43,6 +43,20 @@ const path = require('path');
  */
 const MERGE_PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
 
+/**
+ * The second pre-check (review fix 4): `gh api` merges, through REST (`PUT repos/<o>/<r>/pulls/<n>/merge`) or GraphQL
+ * (`mergePullRequest`, `enablePullRequestAutoMerge`). `gh`, `api` and one of these anywhere in the text (a GraphQL
+ * query may span lines): three linear tests, no backtracking. merge-preflight.js keeps a copy of both patterns.
+ */
+const API_PATH_RE = /pulls\/[^\s'"/]+\/merge\b/;
+const API_MUTATION_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
+function apiMergePrecheck(text) {
+  const s = String(text);
+  return /\bgh\b/.test(s) && /\bapi\b/.test(s) && (API_PATH_RE.test(s) || API_MUTATION_RE.test(s));
+}
+/** A REST merge endpoint: `[/]repos/<owner>/<repo>/pulls/<n>/merge` (owner and repo may be gh's placeholders). */
+const API_ENDPOINT_RE = /^\/?repos\/([^/]+)\/([^/]+)\/pulls\/([^/]+)\/merge\/?$/;
+
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -118,7 +132,7 @@ function isGh(word) {
 }
 
 /** Whether `text` mentions a merge the way the pre-check finds one. */
-const mentions = (text) => MERGE_PRECHECK.test(String(text));
+const mentions = (text) => MERGE_PRECHECK.test(String(text)) || apiMergePrecheck(text);
 
 /** The separator after the segment ending at `end` in `text`: '&&', '||', ';', '|', '&' or 'end'. */
 function separatorAfter(text, end) {
@@ -173,7 +187,9 @@ function codeMention(words) {
     const t = uq(w);
     if (stage === 0 && (t === 'gh' || t.endsWith('/gh'))) stage = 1;
     else if (stage === 1 && t === 'pr') stage = 2;
+    else if (stage === 1 && t === 'api') stage = 3;
     else if (stage === 2 && t === 'merge') return true;
+    else if (stage === 3 && (API_PATH_RE.test(t) || API_MUTATION_RE.test(t))) return true;
   }
   return false;
 }
@@ -397,9 +413,9 @@ function readMerge(args, repoFlag, seg, index, ctx) {
     repo = a.repo.value;
   }
   if (!repo) {
-    if (ctx.dir === null) return skip('the checkout it runs in is not literal (a cd through a variable)', { pr });
-    repo = originRepo(ctx.dir, { env: ctx.env });
-    if (!repo) return skip(`no GitHub origin remote in ${ctx.dir}`, { pr });
+    const d = defaultRepo(ctx);
+    if (!d.repo) return skip(d.why, { pr });
+    repo = d.repo;
   }
   if (pr === null) {
     const what = positional ? `${positional} is not a PR number or URL` : 'it names no PR (the current branch\'s)';
@@ -408,17 +424,100 @@ function readMerge(args, repoFlag, seg, index, ctx) {
   return { entry: { repo, pr, url: `https://github.com/${repo}/pull/${pr}`, ...read } };
 }
 
+/**
+ * The repository a gh command targets when it names none: the origin remote of the checkout it runs in. `{repo}` or
+ * `{why}`.
+ */
+function defaultRepo(ctx) {
+  if (ctx.dir === null) return { why: 'the checkout it runs in is not literal (a cd through a variable)' };
+  const repo = originRepo(ctx.dir, { env: ctx.env });
+  return repo ? { repo } : { why: `no GitHub origin remote in ${ctx.dir}` };
+}
+
+/** `gh api` flags that take the next word as their value. */
+const API_VALUE_FLAGS = new Set(['-H', '--header', '-q', '--jq', '-t', '--template', '--cache', '-p', '--preview', '--input', '--hostname']);
+const API_FIELD_FLAGS = new Set(['-f', '--raw-field', '-F', '--field']);
+
+/**
+ * One `gh api` (the words after `api`), review fix 4: a PUT to a pull request's merge endpoint is a merge entry (its
+ * repository and number read like gh pr merge's, gh's `{owner}`/`{repo}` placeholders from the checkout); a GraphQL
+ * merge mutation asks (the PR is a node id); a GET reads and merges nothing; any other method, a method or endpoint
+ * that is not literal, or another host asks.
+ */
+function readApi(args, seg, index, ctx) {
+  let endpoint = null;
+  let method = null;
+  let fields = false;
+  let hostname = null;
+  const texts = [];
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    const t = uq(w);
+    if (REDIRECT_RE.test(w.masked)) {
+      if (REDIRECT_RE.exec(w.masked)[1] === '') i++;
+      continue;
+    }
+    if (t === '-X' || t === '--method') { method = args[i + 1] || { raw: '' }; i++; continue; }
+    if (/^-X./.test(t) || t.startsWith('--method=')) { method = { raw: w.raw.replace(/^(?:-X|--method=)/, '') }; continue; }
+    if (API_FIELD_FLAGS.has(t)) { fields = true; if (args[i + 1]) texts.push(uq(args[i + 1])); i++; continue; }
+    if (/^-[fF]./.test(t) || /^--(?:raw-)?field=/.test(t)) { fields = true; texts.push(t); continue; }
+    if (t === '--input' || t.startsWith('--input=')) fields = true;
+    if (t === '--hostname') { hostname = args[i + 1] ? uq(args[i + 1]) : ''; i++; continue; }
+    if (t.startsWith('--hostname=')) { hostname = t.slice('--hostname='.length); continue; }
+    if (API_VALUE_FLAGS.has(t)) { i++; continue; }
+    if (t.startsWith('-')) continue;
+    if (endpoint === null) endpoint = w;
+    texts.push(t);
+  }
+  const { certain, unsure } = outcome(ctx, index);
+  const read = {
+    auto: false, admin: false, after: separatorAfter(ctx.text, seg.end), certain, ...(certain ? {} : { unsure }), dir: ctx.dir,
+  };
+  const ask = (why, more = {}) => ({ entry: { skip: why, merge: true, ...more, ...read } });
+  if (!endpoint) return {};
+  if (!literal(endpoint)) {
+    return API_PATH_RE.test(endpoint.raw) ? ask(`gh api ${endpoint.raw}: the endpoint is not literal`) : {};
+  }
+  const ep = uq(endpoint);
+  if (ep === 'graphql') {
+    const m = API_MUTATION_RE.exec([...texts, ...seg.heredocs.map((h) => h.body)].join('\n'));
+    return m ? ask(`gh api graphql runs ${m[0]}: the PR is a node id this check cannot read`) : {};
+  }
+  const m = API_ENDPOINT_RE.exec(ep);
+  if (!m) return {};
+  if (method && !literal(method)) return ask(`gh api --method ${method.raw} is not literal`);
+  const verb = (method ? shellWords().unquoteWord(method.raw) : (fields ? 'POST' : 'GET')).toUpperCase();
+  if (verb === 'GET') return { note: 'gh api GET on a merge endpoint reads whether the PR is merged; it merges nothing' };
+  if (verb !== 'PUT') return ask(`gh api ${verb} on a pull request's merge endpoint: only PUT merges, so this check cannot read it`);
+  if (hostname !== null && hostname !== 'github.com') return ask(`gh api --hostname ${hostname || '(none)'} is not github.com`);
+
+  let repo;
+  if (/^(?:\{owner\}|:owner)$/.test(m[1]) || /^(?:\{repo\}|:repo)$/.test(m[2])) {
+    const d = defaultRepo(ctx);
+    if (!d.repo) return ask(d.why);
+    const [owner, name] = d.repo.split('/');
+    repo = `${/^(?:\{owner\}|:owner)$/.test(m[1]) ? owner : m[1]}/${/^(?:\{repo\}|:repo)$/.test(m[2]) ? name : m[2]}`;
+  } else {
+    repo = `${m[1]}/${m[2]}`;
+  }
+  if (!REPO_RE.test(repo)) return ask(`gh api ${ep}: ${repo} is not an owner/name this check reads`);
+  if (!/^\d+$/.test(m[3])) return ask(`no PR number: ${m[3]} is not a PR number`, { repo });
+  const pr = Number(m[3]);
+  return { entry: { repo, pr, url: `https://github.com/${repo}/pull/${pr}`, ...read } };
+}
+
 /** A `gh ...` segment from its command word at `k`: a merge entry, a note, or nothing (another gh command). */
 function readGh(words, k, seg, index, ctx) {
   const first = leadingFlags(words, k + 1);
   const ask = (why) => ({ entry: { skip: why, merge: true, dir: ctx.dir } });
   const rest = words.slice(k + 1);
-  const mergeWord = rest.some((w) => uq(w) === 'merge');
+  const mergeWord = rest.some((w) => { const t = uq(w); return t === 'merge' || API_PATH_RE.test(t) || API_MUTATION_RE.test(t); });
   if (first.unknown) return mergeWord ? ask(`gh ${first.unknown} before the command is not an option this check reads`) : {};
   if (first.help) return {};
   const sub = words[first.i];
   if (!sub) return {};
   if (!literal(sub)) return mergeWord ? ask(`gh ${sub.raw}: the gh command is not literal`) : {};
+  if (uq(sub) === 'api') return readApi(words.slice(first.i + 1), seg, index, ctx);
   if (uq(sub) !== 'pr') return {};
   const second = leadingFlags(words, first.i + 1);
   if (second.unknown) return mergeWord ? ask(`gh pr ${second.unknown} before the command is not an option this check reads`) : {};
@@ -529,4 +628,7 @@ function parseMergeCommand(command, opts = {}) {
   return { skip: notes[0] || 'no gh pr merge in the command', merge: false };
 }
 
-module.exports = { parseMergeCommands, parseMergeCommand, originRepo, parseRemoteUrl, separatorAfter, MERGE_PRECHECK };
+module.exports = {
+  parseMergeCommands, parseMergeCommand, originRepo, parseRemoteUrl, separatorAfter, apiMergePrecheck, mentions,
+  MERGE_PRECHECK, API_PATH_RE, API_MUTATION_RE,
+};

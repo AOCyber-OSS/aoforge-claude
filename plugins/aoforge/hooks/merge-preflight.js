@@ -5,8 +5,10 @@
 /**
  * AOForge merge preflight (PreToolUse, Bash; TRD 83-16, WLC-04, re-plan R8)
  *
- * Before a Bash call that runs `gh pr merge`, it walks the merge runbook (the user's global CLAUDE.md, "Merge
- * Runbook") for a hand merge, and replaces the user-level `merge-preflight.sh` that no longer exists:
+ * Before a Bash call that runs `gh pr merge` or a `gh api` merge (a REST PUT to a PR's merge endpoint, or a GraphQL
+ * merge mutation), it walks the merge runbook (the user's global CLAUDE.md, "Merge Runbook") for a hand merge, and
+ * replaces the user-level `merge-preflight.sh` that no longer exists. Every merge in the command is read
+ * (hooks/lib/merge-command.js); one it cannot read asks:
  *
  *   Stage A (mechanical) DENIES when the PR's baseRefOid is not the base branch's current tip (CI ran against an old
  *     base) or mergeStateStatus is BEHIND, DIRTY or BLOCKED; the reason names the runbook's one remedy. UNSTABLE or
@@ -41,6 +43,13 @@ const path = require('path');
  * `gh`, `pr` and `merge` on one line, where a backslash-newline continues the line as the shell does.
  */
 const PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
+/**
+ * Keep equal to merge-command.js API_PATH_RE and API_MUTATION_RE (review fix 4; the test checks them): the second
+ * pre-check, a `gh api` merge through REST or GraphQL. `gh`, `api` and one of these anywhere in the command.
+ */
+const API_PATH_RE = /pulls\/[^\s'"/]+\/merge\b/;
+const API_MUTATION_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
+const apiPrecheck = (s) => /\bgh\b/.test(s) && /\bapi\b/.test(s) && (API_PATH_RE.test(s) || API_MUTATION_RE.test(s));
 const ACK = 'MERGE_PREFLIGHT_ACK';
 const DEFAULT_TIMEOUT_MS = 8000;
 /** The whole run's deadline: half of Claude Code's 60 s hook timeout, so a slow preflight asks before it is dropped. */
@@ -311,13 +320,13 @@ function run(state) {
   const stdin = readStdin();
   // Only a substring test on the raw payload: in JSON a newline is the two characters `\n`, so a word test here would
   // read `\ngh` as `ngh` and miss a merge on a command's second line. PRECHECK runs on the decoded command below.
-  if (!stdin.includes('merge')) return;
+  if (!/merge/i.test(stdin)) return;
   let input;
   try { input = JSON.parse(stdin); } catch { return; }
   if (!input || input.tool_name !== 'Bash') return;
   if (input.hook_event_name !== undefined && input.hook_event_name !== 'PreToolUse') return;
   const command = input.tool_input && input.tool_input.command;
-  if (typeof command !== 'string' || !PRECHECK.test(command)) return;
+  if (typeof command !== 'string' || !(PRECHECK.test(command) || apiPrecheck(command))) return;
   if (command.includes(ACK)) return;
   state.matched = true;
 
@@ -377,5 +386,5 @@ if (require.main === module) main();
 
 module.exports = {
   main, decide, decideAll, stageA, deadlineMs, startBudget, boundFor,
-  PRECHECK, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE, DEFAULT_DEADLINE_MS,
+  PRECHECK, API_PATH_RE, API_MUTATION_RE, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE, DEFAULT_DEADLINE_MS,
 };
