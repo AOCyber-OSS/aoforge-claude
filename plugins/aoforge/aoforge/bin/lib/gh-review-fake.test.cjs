@@ -128,7 +128,7 @@ describe('pull request head and files', () => {
     const after = client.ghPaginate(`repos/${REPO}/pulls/7/files`);
     assert.deepEqual(after.items.map((f) => f.filename), ['docs/d.md']);
 
-    // The files of a head that was never pushed do not exist: an empty list, not an error.
+    // A push that changes no file leaves an empty list, not an error.
     fake.push(sha('c'), []);
     assert.deepEqual(client.ghPaginate(`repos/${REPO}/pulls/7/files`).items, []);
   });
