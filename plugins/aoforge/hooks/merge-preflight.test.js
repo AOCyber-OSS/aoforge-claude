@@ -591,3 +591,30 @@ describe('merge-preflight: review fix 2, every merge in the command is checked (
     assert.ok(mixed.lines.some((l) => /could not check Stage A: `sudo` runs gh pr merge/.test(l)), mixed.reason);
   });
 });
+
+describe('merge-preflight: review fix 3, a crash asks (in process, through pre-bash)', () => {
+  it('RF3. a preflight that throws once the pre-check matched asks, naming the crash; pre-bash passes the ask on', () => {
+    const pre = require('./pre-bash.js');
+    const lib = require.resolve('./lib/merge-command.js');
+    const saved = require.cache[lib];
+    // A parser that throws stands for any bug past the pre-check; it throws before any gh call could run.
+    require.cache[lib] = { id: lib, filename: lib, loaded: true, exports: { parseMergeCommands() { throw new Error('parser exploded'); } } };
+    try {
+      const r = pre.runHook('merge-preflight.js', JSON.stringify(payload(MERGE, __dirname)), { dir: __dirname });
+      assert.equal(r.error, null, 'the preflight never throws out of main(): pre-bash would drop it');
+      const d = decisionOf({ stdout: r.stdout });
+      assert.ok(d, 'a crash is never silent');
+      assert.equal(d.decision, 'ask');
+      assert.deepEqual(d.lines, ['merge preflight crashed: parser exploded. Check Stage A by hand before merging.', ACK_LINE]);
+      const merged = decisionOf({ stdout: pre.merge([r]).stdout });
+      assert.equal(merged.decision, 'ask', 'pre-bash keeps the ask');
+      assert.equal(merged.reason, d.reason);
+
+      const quiet = pre.runHook('merge-preflight.js', JSON.stringify(payload('ls -la', __dirname)), { dir: __dirname });
+      assert.equal(quiet.stdout, '', 'no pre-check match: nothing runs, nothing to say');
+    } finally {
+      if (saved) require.cache[lib] = saved;
+      else delete require.cache[lib];
+    }
+  });
+});
