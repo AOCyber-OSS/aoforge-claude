@@ -50,8 +50,7 @@
 // 15. Sensitivity (c), reworked by TRD 78-02: a legacy form is not a command reference. The legacy
 //     samples (every legacy namespace and the dash form, with live, renamed, removed and unknown
 //     names) yield zero findings; the current-namespace control yields [renamed, removed, unknown].
-// 16. Sibling plugins (plugins/eden-ui-*, monorepo-standards, aosentry-mcp, social-media-generator,
-//     minus EXEMPT): zero renamed/removed /aoforge: findings. Unknown names are ignored. The
+// 16. Sibling plugins (plugins/eden-ui-*, monorepo-standards, minus EXEMPT): zero renamed/removed /aoforge: findings. Unknown names are ignored. The
 //     sibling scan set is non-empty and covers each sibling.
 // 17. (Removed by TRD 78-02, with the pointer release of the legacy plugin it named.)
 // 18. The raw scan set holds no path under the current or the legacy planning directory, and the
@@ -221,8 +220,6 @@ function formatFailureMessage(findings) {
 const SIBLING_PLUGINS = [
   'plugins/eden-ui-*/**',
   'plugins/monorepo-standards/**',
-  'plugins/aosentry-mcp/**',
-  'plugins/social-media-generator/**',
 ];
 
 /** The sibling plugins' files minus EXEMPT (their tests feed inputs, as ours do). */
