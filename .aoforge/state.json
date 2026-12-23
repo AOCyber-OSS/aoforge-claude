@@ -1,6 +1,6 @@
 {
   "current_objective": "83",
-  "current_job": 7,
+  "current_job": 8,
   "total_jobs": 17,
   "progress_pct": 99,
   "status": "executing",
@@ -2250,6 +2250,31 @@
       "objective": "83",
       "summary": "A not-orchestrator refusal points at queue --lane <K> when --lane was typed, else queue --pr <PR>",
       "rationale": "core's refusal carries no lane key"
+    },
+    {
+      "objective": "83",
+      "summary": "Each hook event has its own deadline at least 5 s under its hooks.json timeout (Stop 21 s under 30, SessionStart 9 s under 15, PostToolUse 35 s under 45)",
+      "rationale": "the client may spawn the version handshake and the verb at the per-call bound each, so the TRD's SessionStart timeout of 10 s would have left 2 s"
+    },
+    {
+      "objective": "83",
+      "summary": "The Stop stamp is keyed by the session id, not the session name",
+      "rationale": "a name defaults to the id's first two hex characters, so two sessions can share one and one's throttle would stop the other's renewals"
+    },
+    {
+      "objective": "83",
+      "summary": "awareness-cache-populate's background refresh does not read the work ledger",
+      "rationale": "its output is discarded and only peer and org are cached, so work-ledger-hook.js is the one ledger read at session start"
+    },
+    {
+      "objective": "83",
+      "summary": "SessionStart passes renderSnapshotLines max 7",
+      "rationale": "its max counts the lines under the header, so 7 plus the header is the 8-line cap"
+    },
+    {
+      "objective": "83",
+      "summary": "A failed heartbeat says the retry comes from the next Stop after 15 minutes",
+      "rationale": "the stamp is written before the call, so a Stop inside 15 minutes is throttled"
     }
   ],
   "blockers": [

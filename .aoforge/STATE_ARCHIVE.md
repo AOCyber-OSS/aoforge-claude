@@ -31450,6 +31450,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: Takeover hints keep core's word order (--takeover --operator <human> --reason \"<why>\", service/board.go takeoverCommand), not the TRD's operator-last order, so the client's hint and core's queue takeover command read the same
 - [Objective 83]: heartbeat --every is the binary's own loop through 83-02's passthrough; the client never loops, sleeps, times out or handles signals (core 01-14 built — --every D, --while-pid N defaulting to CLAUDE_PID, --keys GLOB)
 - [Objective 83]: A not-orchestrator refusal points at queue --lane <K> when --lane was typed, else queue --pr <PR> — core's refusal carries no lane key
+- [Objective 83]: Each hook event has its own deadline at least 5 s under its hooks.json timeout (Stop 21 s under 30, SessionStart 9 s under 15, PostToolUse 35 s under 45) — the client may spawn the version handshake and the verb at the per-call bound each, so the TRD's SessionStart timeout of 10 s would have left 2 s
+- [Objective 83]: The Stop stamp is keyed by the session id, not the session name — a name defaults to the id's first two hex characters, so two sessions can share one and one's throttle would stop the other's renewals
+- [Objective 83]: awareness-cache-populate's background refresh does not read the work ledger — its output is discarded and only peer and org are cached, so work-ledger-hook.js is the one ledger read at session start
+- [Objective 83]: SessionStart passes renderSnapshotLines max 7 — its max counts the lines under the header, so 7 plus the header is the 8-line cap
+- [Objective 83]: A failed heartbeat says the retry comes from the next Stop after 15 minutes — the stamp is written before the call, so a Stop inside 15 minutes is throttled
 
 ## Performance Metrics
 
@@ -31724,3 +31729,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P06 | 6min | 2 tasks | 5 files |
 | Objective 83 P08 | 17min | 3 tasks | 12 files |
 | Objective 83 P11 | 35min | 3 tasks | 11 files |
+| Objective 83 P09 | 37min | 2 tasks | 13 files |
