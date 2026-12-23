@@ -31460,6 +31460,47 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
 - [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
 - [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
+- [Objective 85]: The transport scrubs error and text of the URL, its origin and host, and any credential-looking header value, and drops a failure body that echoes one, so no result can carry them into a CI log
+- [Objective 85]: A refusal (bad method, URL, port 8080, credentials in the URL) resolves before the test-context guard, so its reason is the real one
+- [Objective 85]: The guard's shell-http rule matches a string literal that STARTS with curl or wget, a superset of the TRD's exact match, so execSync('curl -s ...') is caught as well
+- [Objective 85]: No combinator anywhere, not even a top-level anyOf on an otherwise flat object — the crash is in the server's grammar builder, not in nesting depth
+- [Objective 85]: The lint also refuses keywords json-schema-lite does not enforce (maximum, maxLength, minItems, uniqueItems...), because a server that ignores response_format leaves local validation as the only check
+- [Objective 85]: Helpers lint a JSON copy and return that copy, so a caller mutating its schema afterwards cannot change a body that was already checked
+- [Objective 85]: schemaPrompt lints too — every schema the gateway sends is flat, whichever way it is sent
+- [Objective 85]: restrictEnum only narrows — a value outside an enum the property already declares is a TypeError
+- [Objective 85]: scanSchemaDir checks the file name against the loader's name rule and the $id against the file name, so a schema that loadModelSchema could not load fails CI
+- [Objective 85]: A reply that is valid JSON but not an object (array, scalar) fails at once as 'not an object'; the shim never lifts an inner object out of an array
+- [Objective 85]: strip-fences takes the first fence whose body starts with { or [, so a fenced code sample before the verdict is skipped
+- [Objective 85]: An orphan </think> keeps what follows it and an unclosed <think> drops what follows it; a reply that is only a think block is a failure, not an empty object
+- [Objective 85]: A bare-content reply needs an arguments or parameters key to count as a tool call; inside <tool_call> tags a name alone is enough
+- [Objective 85]: Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7
+- [Objective 85]: A refused lock directory surfaces from acquire() as { ok — false, reason: 'error' }, never as a throw, so a bad AOFORGE_REVIEW_LOCK_DIR skips a role instead of crashing the run
+- [Objective 85]: Takeover deletes the tombstone only when it is the record that was seen and it is still expired; a renewed or replaced lock is linked back
+- [Objective 85]: withHostLock returns fn's result untouched and an acquire failure as-is, so 85-06 must give fn a result shape that cannot be mistaken for { ok — false, reason }
+- [Objective 85]: planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps
+- [Objective 85]: A call reports usage only when prompt_tokens and completion_tokens are both non-negative integers; total_tokens falls back to prompt + completion. Anything else is not reported, so the role reads partial or none, never 0
+- [Objective 85]: finish accepts only status ok or error and throws a TypeError for anything else (pass included), so no status in a report can be pass
+- [Objective 85]: Host health defaults to up; a skip never creates a host entry, and a later ok call never undoes a hostStatus down
+- [Objective 85]: calls counts finished calls only; a call started and never finished is not in the report
+- [Objective 85]: formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist
+- [Objective 85]: ask holds the host lock across both attempts, so no other caller can swap the model between a malformed reply and its retry
+- [Objective 85]: ask retries only a reply the model wrote (malformed or schema-invalid); a server that sent no choices, a timeout, an HTTP error and a dropped host are never retried
+- [Objective 85]: a timeout does not mark a host down; only a call that got no answer at all (status 0) does, and the next call on that host is skipped with the reason
+- [Objective 85]: a lost lock is an error of kind lock and is also written to the ledger as a skip, because nothing was sent and no swap happened
+- [Objective 85]: a request the flat-schema lint refuses is refused before the health check, so a bad schema costs no request at all
+- [Objective 85]: Only the done tool (tools mode) or the done value (json mode) is a claim, and only a holding post-condition ends the session; plain text with tool_calls null is no_tool_call, never done
+- [Objective 85]: postcondition is required and its answer must be true or { ok — true } to hold: undefined, a string or any other shape is a rejection, and a post-condition that throws is a rejection with its first line
+- [Objective 85]: the loop guard runs before the post-condition — a third identical claim on one screen is answered already applied and not re-checked
+- [Objective 85]: the corrective re-ask budget is one per unusable reply, reset when a usable reply arrives; the done-rejection budget (maxDoneRejections) belongs to the session, not to one next() call
+- [Objective 85]: next() keeps a turn in the history only when it returns an action or a done, so after a skip or a transport error the caller can send the same observation again
+- [Objective 85]: runBatch takes the host lock once per host and keeps it across that host's model groups — releasing it between groups would let another job load a third model in the gap
+- [Objective 85]: the host and model of a call come from gateway.preflight(roles), never from the call — a host or model field on a call is ignored, and only the six ask fields reach gateway.ask
+- [Objective 85]: a call that throws, or a host whose withHostLock throws, is an error of kind internal with a fixed reason and the error's class name — nothing the error said is copied into a result
+- [Objective 85]: every input id gets exactly one result, in input order — a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group
+- [Objective 85]: gateway.batch hands runBatch a private recordSkip (not a public gateway member), so a lock-busy skip reaches the report and a caller still cannot write a skip the gateway did not see
+- [Objective 85]: runBatch treats recordSkip as optional and swallows a throw from it — the ledger is a report, never part of a call's answer, and a gateway without one behaves exactly as in 85-08
+- [Objective 85]: a call skipped at preflight is not recorded a second time by runBatch — preflight already writes one ledger skip per role, and the ask path writes its own
+- [Objective 85]: no CLI verb and no CLAUDE.md change — the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only
 
 ## Performance Metrics
 
@@ -31736,3 +31777,12 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P08 | 16min | 2 tasks | 3 files |
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
+| Objective 85 P01 | 31min | 3 tasks | 6 files |
+| Objective 85 P02 | 32min | 2 tasks | 5 files |
+| Objective 85 P03 | 27min | 2 tasks | 5 files |
+| Objective 85 P04 | 31min | 2 tasks | 5 files |
+| Objective 85 P05 | 23min | 2 tasks | 4 files |
+| Objective 85 P06 | 25min | 3 tasks | 3 files |
+| Objective 85 P07 | 10min | 2 tasks | 3 files |
+| Objective 85 P08 | 7min | 2 tasks | 2 files |
+| Objective 85 P09 | 17min | 2 tasks | 6 files |
