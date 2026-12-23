@@ -2,8 +2,11 @@
 // Objective 85, TRD 85-02 (GW-02): the flat-schema lint, the request helpers built on it and the local validation.
 // Hand-built fixtures only (__fixtures__/flat-schemas.cjs); no network, no files outside a temp directory.
 
-const { describe, test } = require('node:test');
+const { afterEach, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const {
   lintFlatSchema,
@@ -12,6 +15,9 @@ const {
   toolDefinition,
   schemaPrompt,
   validateValue,
+  loadModelSchema,
+  scanSchemaDir,
+  MODEL_SCHEMA_DIR,
 } = require('./gateway-schema.cjs');
 const fx = require('./__fixtures__/flat-schemas.cjs');
 
@@ -433,5 +439,141 @@ describe('validateValue', () => {
     assert.ok(validateValue('keep', verdict).length >= 1);
     assert.ok(validateValue(null, verdict).length >= 1);
     assert.ok(validateValue([], verdict).length >= 1);
+  });
+});
+
+describe('loadModelSchema', () => {
+  test('MODEL_SCHEMA_DIR is aoforge/schemas/model and exists', () => {
+    assert.equal(path.basename(MODEL_SCHEMA_DIR), 'model');
+    assert.equal(path.basename(path.dirname(MODEL_SCHEMA_DIR)), 'schemas');
+    assert.ok(fs.statSync(MODEL_SCHEMA_DIR).isDirectory());
+  });
+
+  test('returns the shipped refuter verdict: frozen, cached, flat', () => {
+    const schema = loadModelSchema('refuter-verdict');
+    assert.ok(Object.isFrozen(schema));
+    assert.ok(Object.isFrozen(schema.properties.decision));
+    assert.equal(loadModelSchema('refuter-verdict'), schema);
+    assert.deepEqual(lintFlatSchema(schema), []);
+    assert.deepEqual(schema.properties.decision.enum, ['keep', 'drop']);
+    assert.deepEqual(validateValue({ decision: 'drop', reason: 'not a defect', confidence: 0.9 }, schema), []);
+  });
+
+  test('an unknown name throws and names the schemas that exist', () => {
+    assert.throws(() => loadModelSchema('no-such-schema'), (err) => {
+      assert.match(err.message, /no-such-schema/);
+      assert.match(err.message, /refuter-verdict/);
+      return true;
+    });
+  });
+
+  test('a path-like or malformed name throws a TypeError before any file is read', () => {
+    for (const name of ['../x', '../../package', 'a/b', 'a.b', 'Refuter', '-x', '9x', '', ' ', 'x'.repeat(65), null, undefined, 7, {}]) {
+      assert.throws(() => loadModelSchema(name), (err) => err instanceof TypeError, String(name));
+    }
+  });
+
+  test('the returned schema cannot be changed by the caller', () => {
+    const schema = loadModelSchema('refuter-verdict');
+    assert.throws(() => {
+      schema.properties.decision.enum.push('maybe');
+    }, TypeError);
+  });
+});
+
+describe('scanSchemaDir', () => {
+  const made = [];
+  const tmpDir = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-schemas-'));
+    made.push(dir);
+    return dir;
+  };
+  afterEach(() => {
+    while (made.length) fs.rmSync(made.pop(), { recursive: true, force: true });
+  });
+  const idFor = (name) => `https://aoforge.aocyber.ai/schemas/model/${name}/v1`;
+  const put = (dir, file, schema) => fs.writeFileSync(path.join(dir, file), typeof schema === 'string' ? schema : JSON.stringify(schema, null, 2));
+
+  test('the shipped directory scans clean', () => {
+    assert.deepEqual(scanSchemaDir(MODEL_SCHEMA_DIR), []);
+  });
+
+  test('one good file and one with a nested anyOf: one offender, naming the bad file and the construct', () => {
+    const dir = tmpDir();
+    put(dir, 'good.schema.json', { $id: idFor('good'), ...fx.flatVerdict() });
+    put(dir, 'bad.schema.json', { $id: idFor('bad'), ...fx.nestedAnyOf() });
+    const offenders = scanSchemaDir(dir);
+    assert.equal(offenders.length, 1, JSON.stringify(offenders));
+    assert.equal(offenders[0].file, 'bad.schema.json');
+    assert.equal(offenders[0].path, 'properties.choice.anyOf');
+    assert.match(offenders[0].msg, /anyOf/);
+  });
+
+  test('a nested object is an offender too', () => {
+    const dir = tmpDir();
+    put(dir, 'bad.schema.json', { $id: idFor('bad'), ...fx.nestedObject() });
+    const offenders = scanSchemaDir(dir);
+    assert.equal(offenders.length, 1);
+    assert.match(offenders[0].msg, /nested object/);
+  });
+
+  test('an empty directory, a missing directory and a directory with no *.schema.json each report that no schema was found', () => {
+    const empty = tmpDir();
+    const onlyOther = tmpDir();
+    put(onlyOther, 'README.md', '# not a schema');
+    put(onlyOther, 'x.json', '{}');
+    for (const dir of [empty, onlyOther, path.join(empty, 'missing')]) {
+      const offenders = scanSchemaDir(dir);
+      assert.equal(offenders.length, 1, dir);
+      assert.match(offenders[0].msg, /no model schema found/);
+    }
+  });
+
+  test('an unparseable file is an offender', () => {
+    const dir = tmpDir();
+    put(dir, 'broken.schema.json', '{ "type": "object", ');
+    const offenders = scanSchemaDir(dir);
+    assert.equal(offenders.length, 1);
+    assert.equal(offenders[0].file, 'broken.schema.json');
+    assert.match(offenders[0].msg, /not valid JSON/);
+  });
+
+  test('a file holding JSON that is not a schema object is an offender', () => {
+    const dir = tmpDir();
+    put(dir, 'list.schema.json', '[]');
+    const offenders = scanSchemaDir(dir);
+    assert.ok(offenders.length >= 1);
+    assert.ok(offenders.every((o) => o.file === 'list.schema.json'));
+  });
+
+  test('a $id that does not match the file name is an offender, at $id', () => {
+    const dir = tmpDir();
+    put(dir, 'one.schema.json', { $id: idFor('two'), ...fx.flatVerdict() });
+    put(dir, 'two.schema.json', { ...fx.flatVerdict() });
+    const offenders = scanSchemaDir(dir);
+    assert.deepEqual(offenders.map((o) => `${o.file}:${o.path}`), ['one.schema.json:$id', 'two.schema.json:$id']);
+    assert.match(offenders[0].msg, new RegExp(idFor('one').replace(/[.]/g, '\\.')));
+  });
+
+  test('a file name loadModelSchema could not load is an offender', () => {
+    const dir = tmpDir();
+    put(dir, 'Bad_Name.schema.json', { $id: idFor('Bad_Name'), ...fx.flatVerdict() });
+    const offenders = scanSchemaDir(dir);
+    assert.equal(offenders.length, 1);
+    assert.equal(offenders[0].file, 'Bad_Name.schema.json');
+    assert.match(offenders[0].msg, /file name/);
+  });
+
+  test('offenders come back in file-name order, each with file, path and msg', () => {
+    const dir = tmpDir();
+    put(dir, 'b.schema.json', { $id: idFor('b'), ...fx.openObject() });
+    put(dir, 'a.schema.json', { $id: idFor('a'), ...fx.emptyEnum() });
+    const offenders = scanSchemaDir(dir);
+    assert.deepEqual(offenders.map((o) => o.file), ['a.schema.json', 'b.schema.json']);
+    for (const o of offenders) {
+      assert.equal(typeof o.file, 'string');
+      assert.equal(typeof o.path, 'string');
+      assert.equal(typeof o.msg, 'string');
+    }
   });
 });
