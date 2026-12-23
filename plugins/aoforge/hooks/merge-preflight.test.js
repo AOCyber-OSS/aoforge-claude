@@ -653,3 +653,24 @@ describe('merge-preflight: review fix 5, the repo gh merges in (spawned)', () =>
     assert.deepEqual(clean.shim.readCalls(), [], 'no PR is read: which one is not known');
   });
 });
+
+describe('merge-preflight: review fix 6, --auto softens only BLOCKED', () => {
+  const remedy = 'Merge main into the branch, re-run the gates locally on the merged tree, push, let CI re-run, then merge.';
+  const facts = (pr = {}, o = {}) => ({ ok: true, repo: R, number: 1429, auto: true, pr: mf.prFacts(pr), tip: mf.BASE_SHA, ...o });
+
+  it('RF6. with --auto, BEHIND and DIRTY still deny, a stale base still denies, BLOCKED (checks pending) asks', () => {
+    const { stageA } = require('./merge-preflight.js');
+    for (const status of ['BEHIND', 'DIRTY']) {
+      assert.deepEqual(stageA(facts({ mergeStateStatus: status })), {
+        decision: 'deny',
+        line: `merge preflight (runbook Stage A) refused ${R}#1429: mergeStateStatus is ${status}. ${remedy} Nothing was merged.`,
+      }, status);
+    }
+    assert.equal(stageA(facts({}, { tip: mf.OTHER_TIP })).decision, 'deny');
+    assert.equal(stageA(facts({ mergeStateStatus: 'BLOCKED' })).decision, 'ask');
+
+    const box = sandbox({ table: mf.ghTable({ facts: mf.prFacts({ mergeStateStatus: 'BEHIND' }) }) });
+    const d = decisionOf(runHook(payload(`gh pr merge 1429 --auto --squash -R ${R}`, box.dir), hookEnv(box, { ledger: 'none' }), box.dir));
+    assert.equal(d.decision, 'deny', 'spawned: --auto on a BEHIND PR is refused');
+  });
+});
