@@ -31460,6 +31460,12 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
 - [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
 - [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
+- [Objective 85]: No combinator anywhere, not even a top-level anyOf on an otherwise flat object — the crash is in the server's grammar builder, not in nesting depth
+- [Objective 85]: The lint also refuses keywords json-schema-lite does not enforce (maximum, maxLength, minItems, uniqueItems...), because a server that ignores response_format leaves local validation as the only check
+- [Objective 85]: Helpers lint a JSON copy and return that copy, so a caller mutating its schema afterwards cannot change a body that was already checked
+- [Objective 85]: schemaPrompt lints too — every schema the gateway sends is flat, whichever way it is sent
+- [Objective 85]: restrictEnum only narrows — a value outside an enum the property already declares is a TypeError
+- [Objective 85]: scanSchemaDir checks the file name against the loader's name rule and the $id against the file name, so a schema that loadModelSchema could not load fails CI
 
 ## Performance Metrics
 
@@ -31736,3 +31742,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P08 | 16min | 2 tasks | 3 files |
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
+| Objective 85 P02 | 32min | 2 tasks | 5 files |
