@@ -150,14 +150,16 @@ describe('acquire', () => {
     const b = lockLib.createHostLock({ dir, host: 'review', now: clock.now, sleep, owner: 'run-b' });
 
     assert.equal((await a.acquire()).ok, true);
+    const tokenA = a.token;
     const res = await b.acquire();
 
     assert.deepEqual(res, { ok: true, waitedMs: 1500, stole: false });
     assert.deepEqual(sleep.calls, [500, 500, 500]);
     assert.deepEqual(overlap, [false, false, false], 'both held at once');
-    assert.deepEqual(holders, [a.token, a.token, a.token], 'the file changed hands while A still held');
+    assert.deepEqual(holders, [tokenA, tokenA, tokenA], 'the file changed hands while A still held');
     assert.equal(a.held, false);
     assert.equal(b.held, true);
+    assert.notEqual(b.token, tokenA);
     assert.equal(readJson(file).token, b.token);
   });
 
