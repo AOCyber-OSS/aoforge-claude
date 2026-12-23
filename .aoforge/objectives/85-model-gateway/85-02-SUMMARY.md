@@ -32,5 +32,5 @@ completed: 2026-12-22
 **In progress.**
 
 ## Progress
-- [x] Task 1: Fixture builders and gateway-schema.cjs — (this commit)
-- [ ] Task 2: schemas/model/ with the refuter verdict, loader and the repo lint — next step: add test cases 9-13 to gateway-schema.test.cjs and create model-schemas.repo.test.cjs, then commit them red
+- [x] Task 1: Fixture builders and gateway-schema.cjs — 63c743ab
+- [x] Task 2: schemas/model/ with the refuter verdict, loader and the repo lint — (this commit)

@@ -12,9 +12,20 @@
 // toolDefinition, schemaPrompt) and restrictEnum refuse a schema that fails the lint with a TypeError, and work on a
 // JSON copy, so what was linted is exactly what is sent.
 //
+// The schemas the gateway ships live in aoforge/schemas/model/, one <name>.schema.json each, loaded with
+// loadModelSchema(name) and scanned in full by model-schemas.repo.test.cjs (scanSchemaDir): a schema added there that is
+// not flat fails CI. A $id is https://aoforge.aocyber.ai/schemas/model/<name>/v1.
+//
 // Boundary (FND-02): Node built-ins and ../json-schema-lite.cjs only.
 
+const fs = require('fs');
+const path = require('path');
 const { typeOk, isPlainObject, join, validate } = require('../json-schema-lite.cjs');
+
+const MODEL_SCHEMA_DIR = path.join(__dirname, '..', '..', '..', 'schemas', 'model');
+const SCHEMA_SUFFIX = '.schema.json';
+const ID_PREFIX = 'https://aoforge.aocyber.ai/schemas/model/';
+const SCHEMA_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
 const SCALAR = ['string', 'integer', 'number', 'boolean'];
 const ROOT_KEYS = ['$schema', '$id', 'title', 'description', 'type', 'properties', 'required', 'additionalProperties'];
@@ -336,6 +347,89 @@ function validateValue(value, schema) {
   return validate(value, schema);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The shipped model schemas (aoforge/schemas/model/).
+
+const schemaCache = new Map();
+
+/** The names of the schemas under MODEL_SCHEMA_DIR, for an error message. */
+function shippedNames() {
+  try {
+    return fs.readdirSync(MODEL_SCHEMA_DIR).filter((f) => f.endsWith(SCHEMA_SUFFIX)).map((f) => f.slice(0, -SCHEMA_SUFFIX.length)).sort();
+  } catch (err) {
+    return [];
+  }
+}
+
+/**
+ * loadModelSchema(name) -> the parsed, deep-frozen schema in schemas/model/<name>.schema.json, read once. A name that is
+ * not lower-case words joined by hyphens (so never a path) is a TypeError; an unknown name throws naming the ones that
+ * exist; a file that is not valid JSON or fails the flat lint throws, so a broken schema never reaches a request.
+ */
+function loadModelSchema(name) {
+  if (typeof name !== 'string' || !SCHEMA_NAME_RE.test(name)) {
+    throw new TypeError(`loadModelSchema: name ${show(name)} must match ${SCHEMA_NAME_RE}`);
+  }
+  if (schemaCache.has(name)) return schemaCache.get(name);
+  let text;
+  try {
+    text = fs.readFileSync(path.join(MODEL_SCHEMA_DIR, `${name}${SCHEMA_SUFFIX}`), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      throw new Error(`unknown model schema ${JSON.stringify(name)}; available: ${shippedNames().join(', ') || '(none)'}`);
+    }
+    throw err;
+  }
+  let schema;
+  try {
+    schema = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`model schema ${JSON.stringify(name)} is not valid JSON: ${err.message}`);
+  }
+  const errors = lintFlatSchema(schema);
+  if (errors.length > 0) throw new TypeError(`model schema ${JSON.stringify(name)}: ${lintMessage(errors)}`);
+  schemaCache.set(name, deepFreeze(schema));
+  return schemaCache.get(name);
+}
+
+/**
+ * scanSchemaDir(dir) -> [{ file, path, msg }]: every reason a directory of model schemas breaks the rule. A directory
+ * with no *.schema.json is one offender (an empty guard guards nothing); each file must parse, lint flat, have a name
+ * loadModelSchema accepts and carry the $id its name implies. An empty array means the directory is clean.
+ */
+function scanSchemaDir(dir) {
+  const label = typeof dir === 'string' ? path.basename(dir) : String(dir);
+  let files = [];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith(SCHEMA_SUFFIX)).sort();
+  } catch (err) {
+    files = [];
+  }
+  if (files.length === 0) {
+    return [{ file: label, path: '', msg: `no model schema found: ${label} holds no *${SCHEMA_SUFFIX} file` }];
+  }
+  const offenders = [];
+  for (const file of files) {
+    const name = file.slice(0, -SCHEMA_SUFFIX.length);
+    if (!SCHEMA_NAME_RE.test(name)) {
+      offenders.push({ file, path: '', msg: `file name must match ${SCHEMA_NAME_RE} so loadModelSchema can load it` });
+    }
+    let schema;
+    try {
+      schema = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    } catch (err) {
+      offenders.push({ file, path: '', msg: `not valid JSON: ${err.message}` });
+      continue;
+    }
+    for (const e of lintFlatSchema(schema)) offenders.push({ file, path: e.path, msg: e.msg });
+    const expectedId = `${ID_PREFIX}${name}/v1`;
+    if (isPlainObject(schema) && schema.$id !== expectedId) {
+      offenders.push({ file, path: '$id', msg: `$id must be ${expectedId}, got ${show(schema.$id)}` });
+    }
+  }
+  return offenders;
+}
+
 module.exports = {
   lintFlatSchema,
   restrictEnum,
@@ -343,4 +437,7 @@ module.exports = {
   toolDefinition,
   schemaPrompt,
   validateValue,
+  loadModelSchema,
+  scanSchemaDir,
+  MODEL_SCHEMA_DIR,
 };
