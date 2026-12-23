@@ -96,11 +96,12 @@
  *                                      starts it and pulls the model; never restarts or removes anything. Exit 0 ready,
  *                                      1 not ready or a step failed, 2 a step is yours to run
  *
- * PR review (objective 84, a registered skeleton):
- *   review plan [--pr <n>] [--out <dir>]            Each subcommand validates its flags, reports not_implemented and
- *   review run (--job <id> | --local) [--out <dir>] exits 2 until its pipeline is built (1 is a usage error);
+ * PR review (objective 84 skeleton; `report` built in objective 86):
+ *   review plan [--pr <n>] [--out <dir>]            plan, run and judge validate their flags, report not_implemented and
+ *   review run (--job <id> | --local) [--out <dir>] exit 2 until their pipelines are built (1 is a usage error);
  *   review judge [--out <dir>]                      --out never resolves inside .aoforge/
- *   review report [--out <dir>]
+ *   review report --input <file> [--out <dir>]      posts the check run and review; exit 0 posted or superseded,
+ *                                                   1 usage, input or posting error
  *
  * Scaffolding:
  *   scaffold context --objective <N>       Create CONTEXT.md template
@@ -1236,8 +1237,9 @@ async function main() {
     }
 
     case 'review': {
-      // plan|run|judge|report: the PR review family (objective 84). A registered skeleton: each subcommand validates its
-      // flags, reports not_implemented and exits 2 (lib/review/cli.cjs).
+      // plan|run|judge|report: the PR review family (objective 84). plan, run and judge are a registered skeleton: each
+      // validates its flags, reports not_implemented and exits 2. report (objective 86) posts the review result
+      // named by --input to GitHub and exits 0 (posted or superseded) or 1 (lib/review/cli.cjs).
       cmdReviewRoute(cwd, args.slice(1), raw);
       break;
     }

@@ -29,12 +29,12 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 
 ### GitHub posting (POST)
 
-- [ ] **POST-01**: `report` posts exactly one "AOForge Review" check run per head SHA, with annotations paged in 50s and summary/output sizes capped.
-- [ ] **POST-02**: `report` posts at most one batched review per run with `event: COMMENT`; it never approves or requests changes; findings outside diff hunks go in the review body so one bad line cannot fail the review.
-- [ ] **POST-03**: The check is advisory (neutral/success) by default; `review.required: true` makes high-severity evidenced findings conclude `failure`; skipped or missing targets never conclude `success`.
-- [ ] **POST-04**: Posting works with the workflow `GITHUB_TOKEN` (`checks: write`, `pull-requests: write`); an App token is used when configured; when check runs are unavailable the fallback (commit status plus sticky comment) is visible, never silent.
-- [ ] **POST-05**: A clean PR gets a check run and no review comments.
-- [ ] **POST-06**: Before posting, `report` confirms the pinned head SHA is still the PR head; stale results are discarded with a note.
+- [x] **POST-01**: `report` posts exactly one "AOForge Review" check run per head SHA, with annotations paged in 50s and summary/output sizes capped.
+- [x] **POST-02**: `report` posts at most one batched review per run with `event: COMMENT`; it never approves or requests changes; findings outside diff hunks go in the review body so one bad line cannot fail the review.
+- [x] **POST-03**: The check is advisory (neutral/success) by default; `review.required: true` makes high-severity evidenced findings conclude `failure`; skipped or missing targets never conclude `success`.
+- [x] **POST-04**: Posting works with the workflow `GITHUB_TOKEN` (`checks: write`, `pull-requests: write`); an App token is used when configured; when check runs are unavailable the fallback (commit status plus sticky comment) is visible, never silent.
+- [x] **POST-05**: A clean PR gets a check run and no review comments.
+- [x] **POST-06**: Before posting, `report` confirms the pinned head SHA is still the PR head; stale results are discarded with a note.
 
 ### Pipeline and workflow (PIPE)
 
@@ -50,7 +50,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 ### Review quality (QUAL)
 
 - [ ] **QUAL-01**: A finding is posted only with evidence: a failing test, a failing replayed flow, a deterministic check, or agreement between reviewer and refuter from different model families; otherwise it is dropped or shown in an advisory lane that never changes the conclusion.
-- [ ] **QUAL-02**: Each finding has a stable fingerprint (file, symbol or hunk anchor, rule class, normalised claim — not line number) carried as a hidden marker; a re-push does not duplicate an existing comment.
+- [x] **QUAL-02**: Each finding has a stable fingerprint (file, symbol or hunk anchor, rule class, normalised claim — not line number) carried as a hidden marker; a re-push does not duplicate an existing comment.
 - [ ] **QUAL-03**: Threads whose finding is absent on a later push are resolved (or marked outdated) by the tool.
 - [ ] **QUAL-04**: Re-review covers only commits since the last reviewed SHA; on force-push or an unreachable base it falls back to a full review and says so.
 - [ ] **QUAL-05**: Ignore globs, a per-PR finding cap and a repo steering file read from the base branch are honoured; large diffs are chunked and the review states what was not reviewed.
@@ -137,12 +137,12 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | GW-04 | Objective 85 | Complete |
 | GW-05 | Objective 85 | Complete |
 | GW-06 | Objective 85 | Complete |
-| POST-01 | Objective 86 | Pending |
-| POST-02 | Objective 86 | Pending |
-| POST-03 | Objective 86 | Pending |
-| POST-04 | Objective 86 | Pending |
-| POST-05 | Objective 86 | Pending |
-| POST-06 | Objective 86 | Pending |
+| POST-01 | Objective 86 | Complete |
+| POST-02 | Objective 86 | Complete |
+| POST-03 | Objective 86 | Complete |
+| POST-04 | Objective 86 | Complete |
+| POST-05 | Objective 86 | Complete |
+| POST-06 | Objective 86 | Complete |
 | PIPE-01 | Objective 87 | Pending |
 | PIPE-02 | Objective 87 | Pending |
 | PIPE-03 | Objective 87 | Pending |
@@ -152,7 +152,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | PIPE-07 | Objective 87 | Pending |
 | PIPE-08 | Objective 87 | Pending |
 | QUAL-01 | Objective 87 | Pending |
-| QUAL-02 | Objective 86 | Pending |
+| QUAL-02 | Objective 86 | Complete |
 | QUAL-03 | Objective 88 | Pending |
 | QUAL-04 | Objective 88 | Pending |
 | QUAL-05 | Objective 87 | Pending |

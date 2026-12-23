@@ -31460,6 +31460,34 @@ STATE.md stays lean; this file grows over time.
 - [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
 - [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
 - [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
+- [Objective 86]: Trailing punctuation is stripped together with surrounding whitespace in normaliseClaim, so 'at line 10.' and 'at line 44' share a fingerprint (the TRD's literal chain left a trailing space)
+- [Objective 86]: locate() judges a missing or invalid line before the file, so a file-level finding is always 'no-line'
+- [Objective 86]: A blank line inside a hunk is context only while the @@ header still promises lines, so a patch ending in a newline invents no phantom line
+- [Objective 86]: A patch that is an empty string is treated as no-patch, the same as a missing one
+- [Objective 86]: Review comments are checked against the CURRENT head's diff whatever the request's commit_id says, so a push between reading the head and posting is a testable stale-head race
+- [Objective 86]: An unmodelled request field (review start_line, a check-run key outside the allowlist) is a loud non-HTTP failure, never silently dropped
+- [Objective 86]: The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle
+- [Objective 86]: capText measures its budget in UTF-16 units but cuts only on a code point — the TRD's 'first max-note code points' can exceed max when the text is astral, and GitHub counts characters
+- [Objective 86]: A body that cannot hold every outside-the-diff bullet keeps whole bullets from the front and reduces the rest to their 45-character markers behind a pointer to the check run, so a later run still dedupes them
+- [Objective 86]: buildSuperseded accepts both the TRD action's object form and the test list's two positional arguments
+- [Objective 86]: Finding text, evidence and fallback reasons go through md() — a literal comment opener becomes an entity, so a finding cannot forge a finding marker or the sticky marker
+- [Objective 86]: A report's own summary line is clipped to 2,000 characters so it cannot push the verdict out of the capped check summary
+- [Objective 86]: Every paged check-run PATCH repeats output.title, output.summary and output.text (user-approved plan-checker note) — real GitHub may not carry text over the way the fake does, and a test asserts each page carries it
+- [Objective 86]: findCheckRun lists with filter=all&per_page=100 and prefers external_id 'aoforge-review', then the highest id, so a duplicate left by an old race is seen and not created again
+- [Objective 86]: A 403 or 404 before any write is unavailable:true (the fallback signal); after a write it is partial:true, unavailable:false, so a caller never falls back as if nothing had been posted, and a re-run finishes the run by skipping the tags already on it
+- [Objective 86]: The App token is scrubbed out of every error string and held only in a non-enumerable identity.opts, so no result, JSON or inspect output can carry it
+- [Objective 86]: upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)
+- [Objective 86]: Plan-checker note (user-approved) — in fallback, a failed commit-status or sticky-comment write still lets the batched review post; the failed write is listed in errors, the record's status is error with exit_code 1, and fallback.status_posted / comment_posted say which one failed
+- [Objective 86]: A run that recorded any error is never reported as posted — settle() turns posted into error, so a review that posted does not hide a failed fallback write
+- [Objective 86]: repo defaults to input.repo; an explicit repo wins; both are checked against owner/name with no . or .. segment before any gh call
+- [Objective 86]: A failed re-read of the head before the review warns and still posts (the review is pinned to commit_id), where an explicit move discards it
+- [Objective 86]: A stale head whose check runs cannot be listed (403/404) is still superseded with exit 0 and a note that nothing could be closed
+- [Objective 86]: The App token comes from AOFORGE_REVIEW_APP_TOKEN (read by gh-review, never printed or recorded); a fallback exits 0 with a visible stderr Warning, and a failed fallback write is an error with exit 1 (user-confirmed, per 86-05)
+- [Objective 86]: review.required is read from the project's .aoforge/config.json only; the input schema rejects unknown top-level keys, so a `required` in the document would be refused as invalid anyway
+- [Objective 86]: stderr also carries Error — and Note: lines (the TRD named only Warning:), so a failing or superseded run explains itself with --raw, where the JSON is not printed
+- [Objective 86]: A JSON parse failure reports the file and the position only — the parser's own message quotes the first characters of the document, which is PR-influenced
+- [Objective 86]: A --out that cannot be written is exit 1 with the record still printed and its status unchanged — what was posted stays posted, and the failure is in errors
+- [Objective 86]: A config problem is the note `review config — <message>`; the TRD's `; using the default` suffix was dropped because the config messages already say what value is used
 - [Objective 85]: The transport scrubs error and text of the URL, its origin and host, and any credential-looking header value, and drops a failure body that echoes one, so no result can carry them into a CI log
 - [Objective 85]: A refusal (bad method, URL, port 8080, credentials in the URL) resolves before the test-context guard, so its reason is the real one
 - [Objective 85]: The guard's shell-http rule matches a string literal that STARTS with curl or wget, a superset of the TRD's exact match, so execSync('curl -s ...') is caught as well
@@ -31777,6 +31805,12 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P08 | 16min | 2 tasks | 3 files |
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
+| Objective 86 P01 | 5min | 3 tasks | 5 files |
+| Objective 86 P02 | 9min | 2 tasks | 2 files |
+| Objective 86 P03 | 10min | 2 tasks | 5 files |
+| Objective 86 P04 | 7min | 2 tasks | 3 files |
+| Objective 86 P05 | 20min | 2 tasks | 3 files |
+| Objective 86 P06 | 22min | 2 tasks | 7 files |
 | Objective 85 P01 | 31min | 3 tasks | 6 files |
 | Objective 85 P02 | 32min | 2 tasks | 5 files |
 | Objective 85 P03 | 27min | 2 tasks | 5 files |

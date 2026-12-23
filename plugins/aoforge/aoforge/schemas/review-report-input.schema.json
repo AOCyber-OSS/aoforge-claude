@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aoforge.aocyber.ai/schemas/review-report-input/v1",
+  "schema_version": 1,
+  "title": "Review report input v1",
+  "description": "What `review report` reads: one review result for one pull request head (docs/PROPOSAL-pr-review.md §6.6). `findings` is what the review stands behind; an evidenced finding is posted, one without evidence is listed in the check summary only. `advisory` lists findings that are never posted. `targets` says what ran against the head: a target that is not `pass` stops the check from concluding success. Only the review computes a finding's fingerprint; a supplied one is ignored. Unknown keys on a finding are accepted so a pack can add its own; the top level and a target take no other keys.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "pr", "head_sha", "findings"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", "description": "owner/name of the repository the pull request belongs to." },
+    "pr": { "type": "integer", "minimum": 1 },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "The full commit id the review ran against. Every payload names it." },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "advisory": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "enum": ["pass", "fail", "skipped", "missing", "error"] },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "summary": { "type": "string" }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": ["severity", "message"],
+      "properties": {
+        "id": { "type": "string" },
+        "severity": { "type": "string", "enum": ["error", "warning", "info"] },
+        "message": { "type": "string", "minLength": 1 },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "symbol": { "type": "string" },
+        "rule": { "type": "string" },
+        "tool": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "description": "What backs the finding. A finding with no evidence is a claim, not a result: it is never posted.",
+          "items": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["test", "flow", "check", "agreement"] },
+              "artifact": { "type": "string" },
+              "detail": { "type": "string" }
+            }
+          }
+        },
+        "fingerprint": { "type": "string", "description": "Ignored: the review computes the fingerprint itself from the file, the symbol or hunk anchor, the rule and the normalised claim, never a line number." },
+        "confidence": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

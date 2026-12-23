@@ -1,7 +1,7 @@
 {
-  "current_objective": "85",
-  "current_job": 9,
-  "total_jobs": 9,
+  "current_objective": "86",
+  "current_job": 6,
+  "total_jobs": 6,
   "progress_pct": 98,
   "status": "ready_for_verification",
   "last_activity": "2026-12-23",
@@ -2300,6 +2300,146 @@
       "objective": "84",
       "summary": "The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'",
       "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Trailing punctuation is stripped together with surrounding whitespace in normaliseClaim, so 'at line 10.' and 'at line 44' share a fingerprint (the TRD's literal chain left a trailing space)",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "locate() judges a missing or invalid line before the file, so a file-level finding is always 'no-line'",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A blank line inside a hunk is context only while the @@ header still promises lines, so a patch ending in a newline invents no phantom line",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A patch that is an empty string is treated as no-patch, the same as a missing one",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Review comments are checked against the CURRENT head's diff whatever the request's commit_id says, so a push between reading the head and posting is a testable stale-head race",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "An unmodelled request field (review start_line, a check-run key outside the allowlist) is a loud non-HTTP failure, never silently dropped",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "capText measures its budget in UTF-16 units but cuts only on a code point",
+      "rationale": "the TRD's 'first max-note code points' can exceed max when the text is astral, and GitHub counts characters"
+    },
+    {
+      "objective": "86",
+      "summary": "A body that cannot hold every outside-the-diff bullet keeps whole bullets from the front and reduces the rest to their 45-character markers behind a pointer to the check run, so a later run still dedupes them",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "buildSuperseded accepts both the TRD action's object form and the test list's two positional arguments",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Finding text, evidence and fallback reasons go through md()",
+      "rationale": "a literal comment opener becomes an entity, so a finding cannot forge a finding marker or the sticky marker"
+    },
+    {
+      "objective": "86",
+      "summary": "A report's own summary line is clipped to 2,000 characters so it cannot push the verdict out of the capped check summary",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Every paged check-run PATCH repeats output.title, output.summary and output.text (user-approved plan-checker note)",
+      "rationale": "real GitHub may not carry text over the way the fake does, and a test asserts each page carries it"
+    },
+    {
+      "objective": "86",
+      "summary": "findCheckRun lists with filter=all&per_page=100 and prefers external_id 'aoforge-review', then the highest id, so a duplicate left by an old race is seen and not created again",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A 403 or 404 before any write is unavailable:true (the fallback signal); after a write it is partial:true, unavailable:false, so a caller never falls back as if nothing had been posted, and a re-run finishes the run by skipping the tags already on it",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "The App token is scrubbed out of every error string and held only in a non-enumerable identity.opts, so no result, JSON or inspect output can carry it",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Plan-checker note (user-approved)",
+      "rationale": "in fallback, a failed commit-status or sticky-comment write still lets the batched review post; the failed write is listed in errors, the record's status is error with exit_code 1, and fallback.status_posted / comment_posted say which one failed"
+    },
+    {
+      "objective": "86",
+      "summary": "A run that recorded any error is never reported as posted",
+      "rationale": "settle() turns posted into error, so a review that posted does not hide a failed fallback write"
+    },
+    {
+      "objective": "86",
+      "summary": "repo defaults to input.repo; an explicit repo wins; both are checked against owner/name with no . or .. segment before any gh call",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A failed re-read of the head before the review warns and still posts (the review is pinned to commit_id), where an explicit move discards it",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "A stale head whose check runs cannot be listed (403/404) is still superseded with exit 0 and a note that nothing could be closed",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "The App token comes from AOFORGE_REVIEW_APP_TOKEN (read by gh-review, never printed or recorded); a fallback exits 0 with a visible stderr Warning, and a failed fallback write is an error with exit 1 (user-confirmed, per 86-05)",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "review.required is read from the project's .aoforge/config.json only; the input schema rejects unknown top-level keys, so a `required` in the document would be refused as invalid anyway",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "stderr also carries Error",
+      "rationale": "and Note: lines (the TRD named only Warning:), so a failing or superseded run explains itself with --raw, where the JSON is not printed"
+    },
+    {
+      "objective": "86",
+      "summary": "A JSON parse failure reports the file and the position only",
+      "rationale": "the parser's own message quotes the first characters of the document, which is PR-influenced"
+    },
+    {
+      "objective": "86",
+      "summary": "A --out that cannot be written is exit 1 with the record still printed and its status unchanged",
+      "rationale": "what was posted stays posted, and the failure is in errors"
+    },
+    {
+      "objective": "86",
+      "summary": "A config problem is the note `review config",
+      "rationale": "<message>`; the TRD's `; using the default` suffix was dropped because the config messages already say what value is used"
     },
     {
       "objective": "85",

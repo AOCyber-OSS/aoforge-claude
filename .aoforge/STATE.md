@@ -71,8 +71,8 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
-**Objective complete:** 85 — Model gateway (completed 2026-12-23, 9/9 TRDs)
-**Status:** Objective 85 executed — 9/9 TRDs complete, ready for verification
+**Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
+**Status:** Objectives 85 and 86 complete and verified; next /aoforge:plan-objective 87
 Last activity: 2026-12-21 - Completed quick task 51: NVIDIA 24 GB advice and docs from the measured RTX 3090 run
 **Progress:** [██████████] 98%
 
@@ -171,6 +171,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-23T05:13:15.396Z
+Last session: 2026-12-23T16:22:19.664Z
 Resume file: `None`
-Stopped at: Completed 85-09-facade-scenarios-and-docs-TRD.md
+Stopped at: Completed 86-06-report-cli-and-docs-TRD.md

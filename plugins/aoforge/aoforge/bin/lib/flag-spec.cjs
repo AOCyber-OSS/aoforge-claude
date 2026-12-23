@@ -359,7 +359,7 @@ const FLAG_SPEC = deepFreeze({
       plan: { values: ['--pr', '--out'] },
       run: { values: ['--job', '--out'], bools: ['--local'] },
       judge: { values: ['--out'] },
-      report: { values: ['--out'] },
+      report: { values: ['--input', '--out'] },
     },
   },
 
