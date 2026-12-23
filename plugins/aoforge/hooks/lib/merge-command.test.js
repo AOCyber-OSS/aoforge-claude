@@ -249,4 +249,30 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
     const bare = checkout(null);
     asks('gh pr merge 1429', /^no GitHub remote in /, { cwd: bare });
   });
+
+  it('RF8. a cd, pushd or export inside ( ) or $( ) stays in the subshell; a cd in a pipeline or in the background does not persist', () => {
+    const cwd = checkout('git@github.com:AOCyberAI/eden-biz.git');
+    const env = { PATH: process.env.PATH };
+    const first = (command) => parseMergeCommands(command, { cwd, env }).merges[0];
+    for (const command of [
+      '(cd /tmp && true); gh pr merge 1429',
+      'echo $(cd /tmp); gh pr merge 1429',
+      '( (cd /tmp); true ); gh pr merge 1429',
+      '(pushd /tmp); gh pr merge 1429',
+      '(export GH_REPO=AOCyberAI/aodex); gh pr merge 1429',
+      '(cd /tmp && gh pr merge 1429 -R AOCyberAI/aoid); gh pr merge 1429',
+      'cd /tmp | true; gh pr merge 1429',
+      'cd /tmp & gh pr merge 1429',
+    ]) {
+      const m = parseMergeCommands(command, { cwd, env }).merges.at(-1);
+      assert.equal(m.skip, undefined, `${command}: read (${m.skip})`);
+      assert.equal(m.dir, cwd, `${command}: the subshell's cd did not move the checkout`);
+      assert.equal(m.repo, 'AOCyberAI/eden-biz', command);
+    }
+    const inside = first('(cd /tmp; gh pr merge 1429)');
+    assert.equal(inside.dir, '/tmp', 'inside the subshell the cd holds');
+    assert.match(inside.skip, /no GitHub remote in \/tmp/);
+    assert.match(first('true | cd /tmp; gh pr merge 1429').skip, /pipeline/, 'the last element of a pipeline: zsh keeps the cd, bash does not');
+    assert.match(first('case x in a) cd /tmp;; esac; gh pr merge 1429').skip, /unmatched/, 'a case pattern\'s ) loses track of the checkout');
+  });
 });
