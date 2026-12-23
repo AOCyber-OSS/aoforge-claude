@@ -4,7 +4,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createLedger } = require('./gateway-ledger.cjs');
+const { createLedger, formatReport } = require('./gateway-ledger.cjs');
 const { stepClock, usageOf, prSequence, GROUNDING_REASON } = require('./__fixtures__/ledger-fixtures.cjs');
 
 /** A ledger on a stepping clock, plus a helper that runs one timed call. */
@@ -444,5 +444,161 @@ describe('a pull request sequence', () => {
     const report = run();
     assert.ok(!stringsIn(report).includes('pass'));
     assert.ok(!JSON.stringify(report).includes('"pass"'));
+  });
+});
+
+describe('formatReport', () => {
+  const HEADER = '| Role | Calls | OK | Skipped | Errors | Wall time | Prompt tokens | Completion tokens |';
+  const ALIGN = '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |';
+
+  /** The report of the pull request sequence, with host ui marked down as the gateway would. */
+  function prText() {
+    const clock = stepClock();
+    const ledger = createLedger({ now: clock.now });
+    prSequence(ledger, clock);
+    ledger.hostStatus('ui', { status: 'down', reason: 'unreachable (ECONNREFUSED)' });
+    return formatReport(ledger.report());
+  }
+
+  test('renders the header, one row per role in gateway order, then hosts, then skip reasons', () => {
+    assert.equal(
+      prText(),
+      [
+        HEADER,
+        ALIGN,
+        '| triage | 1 | 1 | 0 | 0 | 1.0 s | 300 | 50 |',
+        '| reviewer | 4 | 4 | 0 | 0 | 16.0 s | 4600 | 860 |',
+        '| refuter | 2 | 2 | 0 | 0 | 4.0 s | 500 (partial) | 100 (partial) |',
+        '| grounding | 0 | 0 | 1 | 0 | 0.0 s | n/a | n/a |',
+        '',
+        '- review: up, 2 model swaps, lock wait 0.0 s',
+        '- ui: down: unreachable (ECONNREFUSED)',
+        '',
+        `- grounding skipped: ${GROUNDING_REASON}`,
+      ].join('\n')
+    );
+  });
+
+  test('wall time is seconds with one decimal; tokens are plain integers; none reads n/a', () => {
+    const { ledger, call } = setup();
+    call('reviewer', 'review', 'reviewer-model', 1234, { status: 'ok', usage: usageOf(1834, 212) });
+    call('refuter', 'review', 'refuter-model', 0);
+    const lines = formatReport(ledger.report()).split('\n');
+    assert.ok(lines.includes('| reviewer | 1 | 1 | 0 | 0 | 1.2 s | 1834 | 212 |'));
+    assert.ok(lines.includes('| refuter | 1 | 1 | 0 | 0 | 0.0 s | n/a | n/a |'));
+  });
+
+  test('an unreported token count is never rendered as 0', () => {
+    const { ledger, call } = setup();
+    call('reviewer', 'review', 'reviewer-model', 1000);
+    const row = formatReport(ledger.report()).split('\n')[2];
+    assert.equal(row, '| reviewer | 1 | 1 | 0 | 0 | 1.0 s | n/a | n/a |');
+  });
+
+  test('the errors column counts errored calls', () => {
+    const { ledger, call } = setup();
+    call('reviewer', 'review', 'reviewer-model', 2000, { status: 'ok' });
+    call('reviewer', 'review', 'reviewer-model', 2000, { status: 'error', kind: 'schema' });
+    assert.ok(formatReport(ledger.report()).includes('| reviewer | 2 | 1 | 0 | 1 | 4.0 s | n/a | n/a |'));
+  });
+
+  test('known roles come in gateway order, any other role after them alphabetically', () => {
+    const { ledger, call } = setup();
+    for (const role of ['zeta', 'escalation', 'grounding', 'alpha', 'ui-loop', 'refuter', 'reviewer', 'triage']) {
+      call(role, 'review', 'model-a', 1000);
+    }
+    const order = formatReport(ledger.report())
+      .split('\n')
+      .slice(2, 10)
+      .map((row) => row.split(' | ')[0].replace('| ', ''));
+    assert.deepEqual(order, ['triage', 'reviewer', 'refuter', 'ui-loop', 'grounding', 'escalation', 'alpha', 'zeta']);
+  });
+
+  test('hosts are sorted by name, with singular "swap" and lock wait in seconds', () => {
+    const { ledger, call } = setup();
+    call('triage', 'ui', 'model-c', 1000);
+    call('reviewer', 'review', 'model-a', 1000);
+    ledger.lockWait('review', 2000);
+    const lines = formatReport(ledger.report()).split('\n');
+    const reviewAt = lines.indexOf('- review: up, 1 model swap, lock wait 2.0 s');
+    const uiAt = lines.indexOf('- ui: up, 1 model swap, lock wait 0.0 s');
+    assert.ok(reviewAt > 0, 'review host line present');
+    assert.equal(uiAt, reviewAt + 1);
+  });
+
+  test('a down host reads "down" and its reason; with no reason, just "down"', () => {
+    const { ledger, call } = setup();
+    call('triage', 'ui', 'model-c', 1000);
+    call('reviewer', 'review', 'model-a', 1000);
+    ledger.hostStatus('ui', { status: 'down' });
+    const lines = formatReport(ledger.report()).split('\n');
+    assert.ok(lines.includes('- ui: down'));
+    ledger.hostStatus('ui', { status: 'down', reason: 'timed out' });
+    assert.ok(formatReport(ledger.report()).split('\n').includes('- ui: down: timed out'));
+  });
+
+  test('a skip-only report still shows the role row and each reason, once', () => {
+    const { ledger } = setup();
+    ledger.skip('grounding', 'ui', 'reason one');
+    ledger.skip('grounding', 'ui', 'reason two');
+    ledger.skip('grounding', 'ui', 'reason one');
+    const text = formatReport(ledger.report());
+    assert.ok(text.includes('| grounding | 0 | 0 | 3 | 0 | 0.0 s | n/a | n/a |'));
+    assert.ok(text.includes('- grounding skipped: reason one; reason two'));
+  });
+
+  test('a pipe in a reason, a host or a role is escaped, not left to break the table', () => {
+    const { ledger, call } = setup();
+    call('odd|role', 'odd|host', 'model-a', 1000);
+    ledger.hostStatus('odd|host', { status: 'down', reason: 'a|b' });
+    ledger.skip('grounding', null, 'one|two');
+    const text = formatReport(ledger.report());
+    assert.ok(text.includes('| odd\\|role | 1 |'));
+    assert.ok(text.includes('- odd\\|host: down: a\\|b'));
+    assert.ok(text.includes('- grounding skipped: one\\|two'));
+    const rows = text.split('\n').filter((l) => l.startsWith('| odd'));
+    assert.equal(rows.length, 1);
+  });
+
+  test('a newline in a reason becomes a space; a reason over 300 characters is cut, 300 is not', () => {
+    const { ledger } = setup();
+    const exact = 'x'.repeat(300);
+    const long = 'y'.repeat(301);
+    ledger.skip('grounding', null, 'line one\nline two');
+    ledger.skip('escalation', null, exact);
+    ledger.skip('triage', null, long);
+    const lines = formatReport(ledger.report()).split('\n');
+    assert.ok(lines.includes('- grounding skipped: line one line two'));
+    assert.ok(lines.includes(`- escalation skipped: ${exact}`));
+    assert.ok(lines.includes(`- triage skipped: ${'y'.repeat(300)}...`));
+  });
+
+  test('the text never contains the word pass or a status other than the ledger outcomes', () => {
+    assert.ok(!/pass/i.test(prText()));
+  });
+
+  test('an empty report is one line', () => {
+    assert.equal(formatReport(createLedger().report()), 'No model calls were made.');
+    assert.equal(formatReport({ roles: {}, hosts: {}, totals: {} }), 'No model calls were made.');
+  });
+
+  test('a report that is not an object is a TypeError', () => {
+    assert.throws(() => formatReport(null), TypeError);
+    assert.throws(() => formatReport('report'), TypeError);
+  });
+
+  test('the output carries the variable name of an endpoint and never an endpoint or a key', () => {
+    // The ledger API takes no URL and no key, so none can reach the report. These planted values are never passed in.
+    const plantedUrl = 'http://192.0.2.7:9000';
+    const plantedKey = 'sk-test-0000000000';
+    const text = prText();
+    assert.ok(text.includes('AOFORGE_LLM_UI_URL'));
+    assert.ok(!text.includes('http://'));
+    assert.ok(!text.includes('https://'));
+    assert.ok(!text.includes('sk-test'));
+    assert.ok(!text.includes(plantedUrl));
+    assert.ok(!text.includes(plantedKey));
+    assert.equal(createLedger().start.length, 3, 'start takes role, host and model: no URL, no key');
+    assert.equal(createLedger().finish.length, 2, 'finish takes a token and an outcome: no body');
   });
 });
