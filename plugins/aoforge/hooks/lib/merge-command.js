@@ -634,6 +634,8 @@ function readSegment(seg, index, ctx) {
   const words = seg.words;
   const segRaw = ctx.text.slice(seg.start, seg.end);
   const out = { entries: [], note: null, data: false, evaluator: null };
+  out.after = separatorAfter(ctx.text, seg.end);
+  out.before = index > 0 ? separatorAfter(ctx.text, ctx.segments[index - 1].end) : null;
   const ask = (why) => { out.entries.push({ skip: why, merge: true, dir: ctx.dir }); return out; };
 
   // What the shell runs inside this command's words (`"$(...)"`, backticks) is code that no parser here reads.
@@ -664,6 +666,7 @@ function readSegment(seg, index, ctx) {
   }
   k = pre.k;
   if (k >= words.length) {
+    if (out.after === '|' || out.after === '&') return out;
     // Assignments alone set shell variables: gh sees one only if it is exported, which this check cannot tell
     // unless the variable came from the environment (then it is exported already).
     for (const w of pre.assigns) {
@@ -683,6 +686,13 @@ function readSegment(seg, index, ctx) {
     return args.some((w) => uq(w) === 'merge') && mentions(segRaw) ? ask(`the command word ${cmd.raw} is not literal`) : out;
   }
   const name = uq(cmd);
+  const changesShell = name === 'cd' || name === 'pushd' || name === 'popd' || SETTERS.has(name);
+  // Review fix 8: a pipeline element or a background job runs in a subshell; its cd and exports do not persist. The
+  // last element of a pipeline runs in this shell under zsh and in a subshell under bash: the checkout is not known.
+  if (changesShell && (out.after === '|' || out.after === '&')) return out;
+  if (changesShell && out.before === '|' && !SETTERS.has(name)) {
+    return moved(ctx, `a ${name} at the end of a pipeline: zsh keeps it and bash does not, so the checkout is not known`);
+  }
   if (name === 'cd') {
     const target = args.find((w) => !/^-[LPe@]+$/.test(uq(w)));
     if (target && uq(target) === '-') return moved(ctx, 'cd - returns to a directory this check does not track');
@@ -692,7 +702,7 @@ function readSegment(seg, index, ctx) {
     return out;
   }
   if (name === 'pushd' || name === 'popd') return moved(ctx, `${name} moves the checkout: which repository gh merges in is not known`);
-  if (['export', 'unset', 'declare', 'typeset', 'local', 'readonly'].includes(name)) {
+  if (SETTERS.has(name)) {
     setsVars(ctx, name, args);
     return out;
   }
@@ -708,6 +718,27 @@ function readSegment(seg, index, ctx) {
     return ask(`\`${path.basename(name)}\` runs gh pr merge in a way this check cannot read`);
   }
   return out;
+}
+
+/** The builtins that change GH_REPO and GH_HOST for the commands after them. */
+const SETTERS = new Set(['export', 'unset', 'declare', 'typeset', 'local', 'readonly']);
+
+/**
+ * The shell structure between two simple commands (review fix 8): each `(` (a subshell, `$(`, `<(`) saves the
+ * checkout and the variables, each `)` restores them, so a cd or an export inside one ends with it. A `)` with no
+ * `(` (a case pattern) leaves the checkout unknown. `masked` is shell-words' scan of the text: quotes, comments and
+ * arithmetic are masked, so only real parentheses count.
+ */
+function structure(ctx, masked, from, to) {
+  for (let i = from; i < to; i++) {
+    if (masked[i] === '(') {
+      ctx.stack.push({ dir: ctx.dir, dirWhy: ctx.dirWhy, shellVars: { ...ctx.shellVars } });
+    } else if (masked[i] === ')') {
+      const saved = ctx.stack.pop();
+      if (saved) Object.assign(ctx, saved);
+      else moved(ctx, 'an unmatched `)` (a case pattern) leaves the checkout unknown');
+    }
+  }
 }
 
 /** The checkout is no longer known from here on: `why` is what a merge that needs it says. */
@@ -744,13 +775,17 @@ function parseMergeCommands(command, opts = {}) {
   const env = opts.env || process.env;
   const ctx = {
     text: parsed.text, segments: parsed.segments, dir: opts.cwd || process.cwd(), dirWhy: null, env, vars: null,
-    shellVars: { GH_REPO: envVar(env, 'GH_REPO'), GH_HOST: envVar(env, 'GH_HOST') },
+    shellVars: { GH_REPO: envVar(env, 'GH_REPO'), GH_HOST: envVar(env, 'GH_HOST') }, stack: [],
   };
+  const masked = sw.scanShell(parsed.text).masked;
+  let pos = 0;
   const merges = [];
   const notes = [];
   let data = false;
   let evaluator = null;
   parsed.segments.forEach((seg, index) => {
+    structure(ctx, masked, pos, seg.start);
+    pos = seg.end;
     const r = readSegment(seg, index, ctx);
     merges.push(...r.entries);
     if (r.note) notes.push(r.note);
