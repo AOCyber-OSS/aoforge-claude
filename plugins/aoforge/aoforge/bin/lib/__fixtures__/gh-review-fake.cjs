@@ -33,9 +33,9 @@
 //   pulls/{pr} (GET), pulls/{pr}/files (list)
 //   check-runs (POST), check-runs/{id} (GET, PATCH), check-runs/{id}/annotations (list),
 //     commits/{sha}/check-runs?check_name=&filter=&status= (list; each page is `{total_count, check_runs}`)
-//   pulls/{pr}/reviews (list, POST), pulls/{pr}/comments (list)                       [Task 2]
-//   statuses/{sha} (POST)                                                              [Task 2]
-//   issues/{pr}/comments (list, POST), issues/comments/{id} (PATCH)                    [Task 2]
+//   pulls/{pr}/reviews (list, POST), pulls/{pr}/comments (list of review comments)
+//   statuses/{sha} (POST)
+//   issues/{pr}/comments (list, POST), issues/comments/{id} (PATCH)
 //
 // What the fake enforces (nothing is stored on a 422):
 //   check runs   more than 50 annotations in one call; `output.summary` or `output.text` over 65,535 characters;
@@ -48,7 +48,11 @@
 //                head's diff for that file, or is in `rejectLines`. One bad comment refuses the whole review.
 //                The line sets come from this file's OWN minimal patch walk, not from lib/review/diff-hunks.cjs,
 //                so the fake is an independent oracle. APPROVE is recorded as sent, not refused: the posting
-//                code's own tests assert it never sends one.
+//                code's own tests assert it never sends one. The diff is the CURRENT head's whatever the
+//                request's `commit_id` says, so a push between "read the head" and "post" is a stale-head race.
+//   statuses     a state outside error|failure|pending|success; a description over 140 characters; a sha that is
+//                not 40 hex characters.
+//   comments     an empty body; an unknown PR (404); an unknown comment id (404).
 //
 // Errors are rendered as real `gh api` does: status 1, stderr `gh: <message> (HTTP <code>)` (the `errors` of the
 // body follow on their own lines) and stdout the JSON body, e.g.
@@ -62,9 +66,21 @@
 // `writes()` is the POST/PATCH subset. `push(sha, files)` is a `git push` the test made: the head moves, the files
 // of the new head replace the old, and review comments are checked against the new diff from then on.
 //
+// Test controls:
+//   push(sha, files)                       move the PR head; `files` is that head's whole diff
+//   seedComment(body, {login, type})       an issue comment by another author (default a human, type 'User')
+//   seedReviewComment({path, line, body, side, login, type})   the same for a review comment (no review id,
+//                                          and no diff check: it is setup, not a request)
+//   failNext(match, {status, message})     the next call whose argv (joined by spaces) contains `match` (string) or
+//                                          matches it (RegExp) fails with that HTTP status instead; one-shot, queued
+//   onWrite(fn) -> off                     fn({args, input}) runs after every SUCCESSFUL write, so a test can
+//                                          `push()` mid-run (the stale-head race); `off()` removes the hook
+//   calls(), writes()                      copies of the call log
+//
 // Live state a test may read: `checkRuns` (each stored run carries its `annotations` array; the API never serves
 // that field on a run, only on the annotations route), `reviews`, `reviewComments`, `statuses` (`{ [sha]: [...] }`,
 // newest first), `issueComments`, plus the getters `head` and `appToken`.
+// Ids: check runs from 70001, reviews 80001, review comments 90001, issue comments 100001, statuses 110001.
 // Timestamps come from an internal counter clock (1 s per mutation), never from wall time.
 
 const { isWriteArgs } = require('../gh-client.cjs');
@@ -80,6 +96,15 @@ const RUN_STATUSES = new Set(['queued', 'in_progress', 'completed']);
 const RUN_CONCLUSIONS = new Set(['action_required', 'cancelled', 'failure', 'neutral', 'success', 'skipped', 'stale', 'timed_out']);
 const RUN_KEYS = new Set(['name', 'head_sha', 'status', 'conclusion', 'external_id', 'output', 'details_url', 'started_at', 'completed_at']);
 const OUTPUT_KEYS = new Set(['title', 'summary', 'text', 'annotations']);
+
+const MAX_STATUS_DESCRIPTION = 140;
+const COMMIT_STATES = new Set(['error', 'failure', 'pending', 'success']);
+// A review's `event` and the `state` GitHub reports for it.
+const REVIEW_STATES = { COMMENT: 'COMMENTED', APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED' };
+const REVIEW_KEYS = new Set(['commit_id', 'body', 'event', 'comments']);
+const REVIEW_COMMENT_KEYS = new Set(['path', 'line', 'side', 'body']);
+const STATUS_KEYS = new Set(['state', 'context', 'description', 'target_url']);
+const DIFF_MESSAGE = 'Pull request review thread line must be part of the diff';
 
 const OPTION_KEYS = new Set(['repo', 'pr', 'head', 'files', 'pageSize', 'appToken', 'appLogin', 'workflowLogin', 'checks', 'rejectLines']);
 
@@ -218,14 +243,24 @@ function createReviewFake(options = {}) {
 
   // Live state.
   const checkRuns = [];
+  const reviews = [];
+  const reviewComments = [];
+  const issueComments = [];
+  const statuses = {};
 
   // Internal counter clock: strictly increasing ISO strings, never wall time.
   let clock = 0;
   const tick = () => new Date(BASE_TIME + (++clock) * 1000).toISOString().replace('.000Z', 'Z');
 
   let nextRunId = 70001;
+  let nextReviewId = 80001;
+  let nextReviewCommentId = 90001;
+  let nextIssueCommentId = 100001;
+  let nextStatusId = 110001;
 
   const log = [];
+  const failures = [];
+  const hooks = [];
 
   // ─── Identity ──────────────────────────────────────────────────────────────
 
@@ -439,6 +474,169 @@ function createReviewFake(options = {}) {
     return listOf(found.map(publicRun), ctx, (page) => ({ total_count: total, check_runs: page }));
   }
 
+  // ─── Reviews and review comments ───────────────────────────────────────────
+
+  const userOf = (actor) => ({ login: actor.login, type: actor.type });
+
+  /** True when `path:line` on `side` of the CURRENT head's diff can carry a review comment. */
+  function inDiff(path, line, side) {
+    if (rejectLines.has(`${path}:${line}`)) return false;
+    const lines = byHead.get(head).lines.get(path);
+    return Boolean(lines) && (side === 'LEFT' ? lines.left : lines.right).has(line);
+  }
+
+  function listReviews(ctx) {
+    return Number(ctx.m[1]) === prNumber ? listOf(reviews, ctx) : notFound();
+  }
+
+  function listReviewComments(ctx) {
+    return Number(ctx.m[1]) === prNumber ? listOf(reviewComments, ctx) : notFound();
+  }
+
+  /**
+   * A batched review. Validated whole before anything is stored: one comment off the diff refuses the review and
+   * every comment in it, exactly as GitHub does.
+   */
+  function postReview(ctx) {
+    if (Number(ctx.m[1]) !== prNumber) return notFound();
+    const b = ctx.body;
+    if (!isPlain(b)) return unprocessable('the request body must be a JSON object');
+    for (const key of Object.keys(b)) {
+      if (!REVIEW_KEYS.has(key)) return unsupportedField('a review', key);
+    }
+    if (typeof b.event !== 'string' || !hasOwn(REVIEW_STATES, b.event)) return unprocessable('event must be one of COMMENT, APPROVE, REQUEST_CHANGES');
+    const text = b.body === undefined || b.body === null ? '' : b.body;
+    if (typeof text !== 'string') return unprocessable('body must be a string');
+    if (b.commit_id !== undefined && !isText(b.commit_id)) return unprocessable('commit_id must be a string');
+    const comments = b.comments === undefined ? [] : b.comments;
+    if (!Array.isArray(comments)) return unprocessable('comments must be an array');
+    if (b.event !== 'APPROVE' && text.trim() === '' && comments.length === 0) {
+      return unprocessable('body is required when event is COMMENT or REQUEST_CHANGES and the review has no comments');
+    }
+
+    const clean = [];
+    for (let i = 0; i < comments.length; i++) {
+      const c = comments[i];
+      if (!isPlain(c)) return unprocessable(`comments[${i}] must be an object`);
+      for (const key of Object.keys(c)) {
+        if (!REVIEW_COMMENT_KEYS.has(key)) return unsupportedField('a review comment', key);
+      }
+      if (!isText(c.path)) return unprocessable(`comments[${i}].path is required`);
+      if (!Number.isInteger(c.line) || c.line < 1) return unprocessable(`comments[${i}].line is required (a positive integer)`);
+      if (!isText(c.body)) return unprocessable(`comments[${i}].body is required`);
+      const side = c.side === undefined ? 'RIGHT' : c.side;
+      if (side !== 'RIGHT' && side !== 'LEFT') return unprocessable(`comments[${i}].side must be RIGHT or LEFT`);
+      if (!inDiff(c.path, c.line, side)) return unprocessable(DIFF_MESSAGE);
+      clean.push({ path: c.path, line: c.line, side, body: c.body });
+    }
+
+    const at = tick();
+    const commitId = b.commit_id !== undefined ? b.commit_id : head;
+    const review = {
+      id: nextReviewId++,
+      user: userOf(ctx.actor),
+      body: text,
+      state: REVIEW_STATES[b.event],
+      event: b.event,
+      commit_id: commitId,
+      submitted_at: at,
+    };
+    reviews.push(review);
+    for (const c of clean) {
+      reviewComments.push({
+        id: nextReviewCommentId++,
+        pull_request_review_id: review.id,
+        ...c,
+        user: userOf(ctx.actor),
+        commit_id: commitId,
+        created_at: at,
+        updated_at: at,
+      });
+    }
+    return ok(JSON.stringify(review));
+  }
+
+  // ─── Commit statuses ───────────────────────────────────────────────────────
+
+  function postStatus(ctx) {
+    const b = ctx.body;
+    if (!isPlain(b)) return unprocessable('the request body must be a JSON object');
+    for (const key of Object.keys(b)) {
+      if (!STATUS_KEYS.has(key)) return unsupportedField('a commit status', key);
+    }
+    const sha = ctx.m[1];
+    if (!SHA_RE.test(sha)) return unprocessable('the status must target a full 40-character commit SHA');
+    if (!COMMIT_STATES.has(b.state)) return unprocessable('state must be one of error, failure, pending, success');
+    if (b.context !== undefined && !isText(b.context)) return unprocessable('context must be a non-empty string');
+    if (b.description !== undefined && b.description !== null) {
+      if (typeof b.description !== 'string') return unprocessable('description must be a string');
+      if (charCount(b.description) > MAX_STATUS_DESCRIPTION) return unprocessable(`description is too long (maximum ${MAX_STATUS_DESCRIPTION} characters)`);
+    }
+    const at = tick();
+    const status = {
+      id: nextStatusId++,
+      sha,
+      state: b.state,
+      context: b.context !== undefined ? b.context : 'default',
+      description: b.description !== undefined ? b.description : null,
+      target_url: b.target_url !== undefined ? b.target_url : null,
+      creator: userOf(ctx.actor),
+      created_at: at,
+      updated_at: at,
+    };
+    if (!hasOwn(statuses, sha)) statuses[sha] = [];
+    statuses[sha].unshift(status);
+    return ok(JSON.stringify(status));
+  }
+
+  // ─── Issue comments (the PR's conversation) ────────────────────────────────
+
+  function storeIssueComment(text, user) {
+    const at = tick();
+    const id = nextIssueCommentId++;
+    const comment = {
+      id,
+      body: text,
+      user,
+      created_at: at,
+      updated_at: at,
+      html_url: `https://github.com/${repo}/pull/${prNumber}#issuecomment-${id}`,
+    };
+    issueComments.push(comment);
+    return comment;
+  }
+
+  /** The body of an issue-comment write: `{ body }` and nothing else, non-empty. Returns the text or an error result. */
+  function commentText(body) {
+    if (!isPlain(body)) return { error: unprocessable('the request body must be a JSON object') };
+    for (const key of Object.keys(body)) {
+      if (key !== 'body') return { error: unsupportedField('an issue comment', key) };
+    }
+    if (!isText(body.body)) return { error: unprocessable('body is required') };
+    return { text: body.body };
+  }
+
+  function listIssueComments(ctx) {
+    return Number(ctx.m[1]) === prNumber ? listOf(issueComments, ctx) : notFound();
+  }
+
+  function postIssueComment(ctx) {
+    if (Number(ctx.m[1]) !== prNumber) return notFound();
+    const c = commentText(ctx.body);
+    if (c.error) return c.error;
+    return ok(JSON.stringify(storeIssueComment(c.text, userOf(ctx.actor))));
+  }
+
+  function patchIssueComment(ctx) {
+    const comment = issueComments.find((x) => x.id === Number(ctx.m[1]));
+    if (!comment) return notFound();
+    const c = commentText(ctx.body);
+    if (c.error) return c.error;
+    comment.body = c.text;
+    comment.updated_at = tick();
+    return ok(JSON.stringify(comment));
+  }
+
   // ─── Routing ───────────────────────────────────────────────────────────────
 
   // `list` routes take --paginate --slurp (or a plain GET); every other route takes neither.
@@ -452,6 +650,13 @@ function createReviewFake(options = {}) {
     { method: 'PATCH', re: /^check-runs\/(\d+)$/, query: [], handler: updateCheckRun },
     { method: 'GET', re: /^check-runs\/(\d+)\/annotations$/, list: true, query: PAGING, handler: listAnnotations },
     { method: 'GET', re: /^commits\/([^/]+)\/check-runs$/, list: true, query: [...PAGING, 'check_name', 'filter', 'status'], handler: listCommitRuns },
+    { method: 'GET', re: /^pulls\/(\d+)\/reviews$/, list: true, query: PAGING, handler: listReviews },
+    { method: 'POST', re: /^pulls\/(\d+)\/reviews$/, query: [], handler: postReview },
+    { method: 'GET', re: /^pulls\/(\d+)\/comments$/, list: true, query: PAGING, handler: listReviewComments },
+    { method: 'POST', re: /^statuses\/([^/]+)$/, query: [], handler: postStatus },
+    { method: 'GET', re: /^issues\/(\d+)\/comments$/, list: true, query: PAGING, handler: listIssueComments },
+    { method: 'POST', re: /^issues\/(\d+)\/comments$/, query: [], handler: postIssueComment },
+    { method: 'PATCH', re: /^issues\/comments\/(\d+)$/, query: [], handler: patchIssueComment },
   ];
 
   function dispatch(argv, entry, opts) {
@@ -497,7 +702,18 @@ function createReviewFake(options = {}) {
     const o = opts || {};
     const entry = { args: argv, actor: actorFor(o).kind, input: null };
     log.push(entry);
-    return dispatch(argv, entry, o);
+    // A queued failure beats everything: nothing is served, nothing is stored and no write hook fires.
+    const joined = argv.join(' ');
+    const at = failures.findIndex((f) => f.test(joined));
+    if (at >= 0) {
+      const [{ response }] = failures.splice(at, 1);
+      return httpError(response.status, response.message);
+    }
+    const result = dispatch(argv, entry, o);
+    if (result.ok && isWriteArgs(argv)) {
+      for (const hook of hooks.slice()) hook({ args: argv.slice(), input: clone(entry.input) });
+    }
+    return result;
   }
 
   // ─── Test controls ─────────────────────────────────────────────────────────
@@ -509,14 +725,79 @@ function createReviewFake(options = {}) {
     head = sha;
   }
 
+  /**
+   * The next call whose argv (joined by spaces) contains `match` (string) or matches it (RegExp) gets an HTTP error
+   * instead: `{ status, message }` rendered in gh's error shape. One-shot; several queue and are served in order.
+   */
+  function failNext(match, response) {
+    let test;
+    if (typeof match === 'string' && match !== '') test = (text) => text.includes(match);
+    else if (match instanceof RegExp) {
+      test = (text) => {
+        match.lastIndex = 0;
+        return match.test(text);
+      };
+    } else throw new TypeError('gh-review-fake: failNext needs a non-empty string or a RegExp');
+    if (!isPlain(response) || !Number.isInteger(response.status) || response.status < 400 || response.status > 599) {
+      throw new TypeError('gh-review-fake: failNext needs a response { status (400-599), message }');
+    }
+    failures.push({ test, response: { status: response.status, message: response.message === undefined ? `HTTP ${response.status}` : String(response.message) } });
+  }
+
+  /** `fn({ args, input })` runs after every successful write. Returns a function that removes the hook. */
+  function onWrite(fn) {
+    if (typeof fn !== 'function') throw new TypeError('gh-review-fake: onWrite needs a function');
+    hooks.push(fn);
+    return () => {
+      const at = hooks.indexOf(fn);
+      if (at >= 0) hooks.splice(at, 1);
+    };
+  }
+
+  /** Another author's PR conversation comment (default a human). Returns the stored comment. */
+  function seedComment(body, { login = 'example-human', type = 'User' } = {}) {
+    if (typeof body !== 'string' || body === '') throw new TypeError('gh-review-fake: seedComment needs a body');
+    return storeIssueComment(body, { login, type });
+  }
+
+  /** Another author's review comment (default a human). Setup, not a request: the diff is not checked. */
+  function seedReviewComment({ path, line, body, side = 'RIGHT', login = 'example-human', type = 'User' } = {}) {
+    if (typeof path !== 'string' || path === '' || !Number.isInteger(line) || typeof body !== 'string' || body === '') {
+      throw new TypeError('gh-review-fake: seedReviewComment needs path, line and body');
+    }
+    const at = tick();
+    const comment = {
+      id: nextReviewCommentId++,
+      pull_request_review_id: null,
+      path,
+      line,
+      side,
+      body,
+      user: { login, type },
+      commit_id: head,
+      created_at: at,
+      updated_at: at,
+    };
+    reviewComments.push(comment);
+    return comment;
+  }
+
   const copyEntry = (e) => ({ args: e.args.slice(), actor: e.actor, input: clone(e.input) });
 
   return {
     runGh,
     push,
+    seedComment,
+    seedReviewComment,
+    failNext,
+    onWrite,
     calls: () => log.map(copyEntry),
     writes: () => log.filter((e) => isWriteArgs(e.args)).map(copyEntry),
     checkRuns,
+    reviews,
+    reviewComments,
+    statuses,
+    issueComments,
     get head() { return head; },
     get appToken() { return appToken; },
   };

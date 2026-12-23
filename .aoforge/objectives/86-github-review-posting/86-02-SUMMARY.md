@@ -31,5 +31,5 @@ completed: 2026-12-23
 **In progress.**
 
 ## Progress
-- [x] Task 1: PR, files and check-run routes with GitHub's limits — (this commit)
-- [ ] Task 2: Review, comment and status routes, failure injection and write hooks — next step: add self-test cases 7-10, 13, 14 to gh-review-fake.test.cjs, observe RED, then add the review, status and issue-comment routes, failNext and onWrite to __fixtures__/gh-review-fake.cjs
+- [x] Task 1: PR, files and check-run routes with GitHub's limits — 37f6deac
+- [x] Task 2: Review, comment and status routes, failure injection and write hooks — (this commit)
