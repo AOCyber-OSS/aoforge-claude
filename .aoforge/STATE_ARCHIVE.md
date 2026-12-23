@@ -31478,6 +31478,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: Takeover deletes the tombstone only when it is the record that was seen and it is still expired; a renewed or replaced lock is linked back
 - [Objective 85]: withHostLock returns fn's result untouched and an acquire failure as-is, so 85-06 must give fn a result shape that cannot be mistaken for { ok — false, reason }
 - [Objective 85]: planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps
+- [Objective 85]: A call reports usage only when prompt_tokens and completion_tokens are both non-negative integers; total_tokens falls back to prompt + completion. Anything else is not reported, so the role reads partial or none, never 0
+- [Objective 85]: finish accepts only status ok or error and throws a TypeError for anything else (pass included), so no status in a report can be pass
+- [Objective 85]: Host health defaults to up; a skip never creates a host entry, and a later ok call never undoes a hostStatus down
+- [Objective 85]: calls counts finished calls only; a call started and never finished is not in the report
+- [Objective 85]: formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist
 
 ## Performance Metrics
 
@@ -31758,3 +31763,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P02 | 32min | 2 tasks | 5 files |
 | Objective 85 P03 | 27min | 2 tasks | 5 files |
 | Objective 85 P04 | 31min | 2 tasks | 5 files |
+| Objective 85 P05 | 23min | 2 tasks | 4 files |

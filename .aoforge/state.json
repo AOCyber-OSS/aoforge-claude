@@ -2390,6 +2390,31 @@
       "objective": "85",
       "summary": "planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps",
       "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "A call reports usage only when prompt_tokens and completion_tokens are both non-negative integers; total_tokens falls back to prompt + completion. Anything else is not reported, so the role reads partial or none, never 0",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "finish accepts only status ok or error and throws a TypeError for anything else (pass included), so no status in a report can be pass",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "Host health defaults to up; a skip never creates a host entry, and a later ok call never undoes a hostStatus down",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "calls counts finished calls only; a call started and never finished is not in the report",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist",
+      "rationale": null
     }
   ],
   "blockers": [
