@@ -76,8 +76,17 @@ function readStdin() {
 
 const short = (sha) => String(sha || '').slice(0, 12);
 
-/** Text from gh or core on one line: ESC bytes become `?`, line breaks a space (no blank line, no ANSI). */
-const clean = (s) => String(s == null ? '' : s).replace(/\x1b/g, '?').replace(/[\r\n]+/g, ' ').trim();
+/** text-escape.cjs, loaded on first use (after the pre-check: nothing is required before it). */
+const escapes = () => require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'text-escape.cjs'));
+
+/**
+ * Text from gh or core on one line (review fix 7): controls `?`, line breaks a space, bidi and format characters
+ * removed, so no blank line, no ANSI and no reordered text reach the reason.
+ */
+const clean = (s) => escapes().untrustedText(s).trim();
+
+/** A field another session or a repository's map wrote (a subsystem): cleaned and at most 120 characters. */
+const field = (s) => escapes().untrustedText(s, escapes().FIELD_MAX).trim();
 
 /** The first non-blank line of `s`, cleaned. */
 const firstLine = (s) => clean(String(s || '').split('\n').find((l) => l.trim()) || '');
@@ -247,10 +256,10 @@ function ledgerReason(r) {
 function footprintLine(fp) {
   const view = fp.code === 0 && fp.json && fp.json.footprint && typeof fp.json.footprint === 'object' ? fp.json : null;
   if (!view || !Array.isArray(view.footprint.subsystems)) return `footprint unknown: ${ledgerReason(fp)}`;
-  const subsystems = view.footprint.subsystems.map(clean).filter(Boolean);
+  const subsystems = view.footprint.subsystems.map((x) => field(x)).filter(Boolean);
   let note = '';
   if (view.value_map === false) {
-    const map = clean(view.footprint.map);
+    const map = field(view.footprint.map);
     note = map === 'default' ? " (no footprint map: core's default map)" : ` (no value map in ${map || 'the map'}: data overlaps are not checked)`;
   }
   return `this PR touches: ${subsystems.length ? subsystems.join(', ') : 'no subsystem'}${note}`;
@@ -298,7 +307,8 @@ function stageBLines(merge, env, budget, listed = new Set()) {
   if (!onMain.length) {
     lines.push('on main, not yet in prod (work ledger): none');
   } else {
-    lines.push('on main, not yet in prod (work ledger):',
+    // The items are what other sessions wrote: the window says so (review fix 7), and render cleans and caps each field.
+    lines.push(`on main, not yet in prod (work ledger) [${render.DATA_LABEL}]:`,
       ...onMain.slice(0, MAX_WINDOW_LINES).map((it) => `  ${render.renderItemLine(it)}`));
     if (onMain.length > MAX_WINDOW_LINES) lines.push(`  … +${onMain.length - MAX_WINDOW_LINES} more`);
   }
@@ -375,7 +385,9 @@ function main() {
   } catch (err) {
     if (!state.matched || state.emitted) return;
     try {
-      const why = clean(err && err.message) || 'an unknown error';
+      let why;
+      try { why = clean(err && err.message); } catch { why = String((err && err.message) || '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').trim(); }
+      why = why || 'an unknown error';
       emit(state, 'ask', [`merge preflight crashed: ${why.replace(/\.+$/, '')}. Check Stage A by hand before merging.`, ACK_LINE].join('\n'));
     } catch {
       // stdout itself failed: nothing more can be said.

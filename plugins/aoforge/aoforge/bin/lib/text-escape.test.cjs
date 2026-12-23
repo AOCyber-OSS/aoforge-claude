@@ -244,8 +244,8 @@ describe('untrustedText', () => {
 
   test('C0, DEL and C1 controls become ?, line breaks a space, bidi and invisible format characters go', () => {
     assert.equal(untrustedText('a\x00b\x07c\x1b[2Jd\x7fe\x9bf'), 'a?b?c?[2Jd?e?f');
-    assert.equal(untrustedText('one\r\ntwo\nthree four five\u0085six\tseven'), 'one two three four five six seven');
-    const hidden = 'ok‮gnp.exe‬ ⁦x⁩ ​zero‏﻿bom؜⁠';
+    assert.equal(untrustedText('one\r\ntwo\nthree\u2028four\u2029five\u0085six\tseven'), 'one two three four five six seven');
+    const hidden = 'ok\u202Egnp.exe\u202C \u2066x\u2069 \u200Bzero\u200F\uFEFFbom\u061C\u2060';
     assert.equal(untrustedText(hidden), 'okgnp.exe x zerobom');
     assert.equal(untrustedText(null), '');
     assert.equal(untrustedText(42), '42');
