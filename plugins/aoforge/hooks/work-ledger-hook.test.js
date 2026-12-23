@@ -616,3 +616,26 @@ describe('work-ledger-hook: review fix 7, ledger text is labeled data and cleane
     assert.ok(lines[0].length < 600, `capped (${lines[0].length})`);
   });
 });
+
+describe('work-ledger-hook: review fix 9b, a success that is not the merge\'s records nothing (spawned)', () => {
+  it('RF9b. `! gh pr merge` (success means it failed) and a merge inside $( ) (the outer command\'s status) are not recorded', () => {
+    const box = sandbox({ scenario: { list: fx.okList([fx.item()]), update: fx.okUpdate(fx.item({ state: 'merged' })) } });
+    const env = hookEnv(box);
+    for (const command of [
+      '! gh pr merge 1626 --repo AOCyberAI/aodex',
+      'echo "done: $(gh pr merge 1626 --repo AOCyberAI/aodex)"',
+      'echo $(gh pr merge 1626 --repo AOCyberAI/aodex)',
+      'diff <(gh pr merge 1626 --repo AOCyberAI/aodex) /dev/null',
+    ]) {
+      const r = runHook(payload(command, os.tmpdir()), env);
+      assert.equal(contextOf(r), null, command);
+      assert.match(r.stderr, /not recorded|ambiguous/, command);
+    }
+    assert.deepEqual(box.fake.readCalls(), [], 'nothing asked of the ledger');
+    const parse = require('./lib/merge-command.js').parseMergeCommands;
+    assert.equal(parse('! gh pr merge 5 -R o/r', { cwd: os.tmpdir() }).merges[0].certain, false);
+    assert.equal(parse('x=$(gh pr merge 5 -R o/r)', { cwd: os.tmpdir() }).merges[0].certain, false);
+    assert.equal(parse('( gh pr merge 5 -R o/r )', { cwd: os.tmpdir() }).merges[0].certain, true, 'a plain subshell keeps the status');
+    assert.equal(parse('true | gh pr merge 5 -R o/r', { cwd: os.tmpdir() }).merges[0].certain, true, 'the last element\'s status');
+  });
+});
