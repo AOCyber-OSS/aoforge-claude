@@ -6,8 +6,9 @@
  * AOForge work-ledger hook (TRD 83-08, WLC-04): keeps this session's items in the shared work ledger current from what
  * the session just did, through work-ledger-client.cjs and core's `aoforge-ledger` (contract 1.x verbs only).
  *
- *   PostToolUse(Bash), merge trigger: after a successful `gh pr merge <n>` (read by hooks/lib/merge-command.js, the
- *     merge preflight's parser), `list --mine --link <PR URL>`, then `update <LG-n> --state merged` for each listed item
+ *   PostToolUse(Bash), merge trigger: after a successful `gh pr merge <n>` (bashOutcome, review fix 9: not interrupted,
+ *     not in the background, no error; read by hooks/lib/merge-command.js, the merge preflight's parser, every merge in
+ *     the command), `list --mine --link <PR URL>`, then `update <LG-n> --state merged` for each listed item
  *     not merged yet, at most 3. `--auto` only queues the merge, and a merge followed by `;`, `||`, `|` or `&` has an
  *     outcome the hook cannot know: neither is recorded.
  *   PostToolUse(Bash), tag trigger: after a successful `git push` of release tags (`work_ledger.release_tag_patterns` in
@@ -632,6 +633,31 @@ function sessionStartEvent(payload, env) {
 // ─── Entry ───────────────────────────────────────────────────────────────────
 
 /**
+ * Whether the Bash call is known to have worked (review fix 9). Claude Code sends PostToolUse only for a call that did
+ * not fail (a non-zero exit is PostToolUseFailure, with `error`), and its Bash tool_response has no exit code:
+ * {stdout, stderr, interrupted, isImage, noOutputExpected, ...} (session transcripts, 2026-12-22). Not a known
+ * success: interrupted; backgroundTaskId (the command is still running); returnCodeInterpretation (a non-zero exit read
+ * as no error); a string (an error text); an exit code other than 0 or `success: false` (shapes a later version may
+ * send); no tool_response at all. `{ok: true}` or `{ok: false, why}`.
+ */
+function bashOutcome(payload) {
+  const r = payload.tool_response;
+  if (r === undefined || r === null) return { ok: false, why: 'the payload has no tool_response, so the outcome is not known' };
+  if (typeof r === 'string') return { ok: false, why: `the Bash call returned an error text (${clean(r).slice(0, 80)})` };
+  if (typeof r !== 'object' || Array.isArray(r)) return { ok: false, why: 'the tool_response is not one this hook reads' };
+  if (r.interrupted === true) return { ok: false, why: 'the Bash call was interrupted' };
+  if (r.backgroundTaskId) return { ok: false, why: 'the command runs in the background, so its outcome is not known yet' };
+  if (r.returnCodeInterpretation) {
+    return { ok: false, why: `a non-zero exit was read as no error (${clean(r.returnCodeInterpretation)})` };
+  }
+  for (const key of ['exitCode', 'exit_code', 'code']) {
+    if (typeof r[key] === 'number' && r[key] !== 0) return { ok: false, why: `the Bash call ended with exit code ${r[key]}` };
+  }
+  if (r.success === false) return { ok: false, why: 'the Bash call reports success: false' };
+  return { ok: true };
+}
+
+/**
  * One output: Stop's systemMessage or PostToolUse's additionalContext, lines prefixed `work ledger:`; SessionStart's
  * additionalContext as the renderer wrote it (its lines name the work ledger themselves).
  */
@@ -675,6 +701,11 @@ function main() {
   const cwd = typeof payload.cwd === 'string' && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
   if (typeof payload.session_id !== 'string' || !payload.session_id) {
     process.stderr.write('work ledger: the hook payload has no session_id: nothing recorded\n');
+    return;
+  }
+  const result = bashOutcome(payload);
+  if (!result.ok) {
+    process.stderr.write(`work ledger: nothing recorded: ${result.why}\n`);
     return;
   }
 
