@@ -31463,6 +31463,12 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: The transport scrubs error and text of the URL, its origin and host, and any credential-looking header value, and drops a failure body that echoes one, so no result can carry them into a CI log
 - [Objective 85]: A refusal (bad method, URL, port 8080, credentials in the URL) resolves before the test-context guard, so its reason is the real one
 - [Objective 85]: The guard's shell-http rule matches a string literal that STARTS with curl or wget, a superset of the TRD's exact match, so execSync('curl -s ...') is caught as well
+- [Objective 85]: No combinator anywhere, not even a top-level anyOf on an otherwise flat object — the crash is in the server's grammar builder, not in nesting depth
+- [Objective 85]: The lint also refuses keywords json-schema-lite does not enforce (maximum, maxLength, minItems, uniqueItems...), because a server that ignores response_format leaves local validation as the only check
+- [Objective 85]: Helpers lint a JSON copy and return that copy, so a caller mutating its schema afterwards cannot change a body that was already checked
+- [Objective 85]: schemaPrompt lints too — every schema the gateway sends is flat, whichever way it is sent
+- [Objective 85]: restrictEnum only narrows — a value outside an enum the property already declares is a TypeError
+- [Objective 85]: scanSchemaDir checks the file name against the loader's name rule and the $id against the file name, so a schema that loadModelSchema could not load fails CI
 
 ## Performance Metrics
 
@@ -31740,3 +31746,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
 | Objective 85 P01 | 31min | 3 tasks | 6 files |
+| Objective 85 P02 | 32min | 2 tasks | 5 files |
