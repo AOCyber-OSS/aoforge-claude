@@ -373,8 +373,14 @@ function readMergeArgs(words, repo) {
   return out;
 }
 
-/** Whether every separator from segment `index` to the end is '&&' (or there is none), and the first that is not. */
+/**
+ * Whether the command's success is this merge's: every separator from segment `index` to the end is '&&' (or there is
+ * none), the merge is not negated with `!`, and it is not inside a command or process substitution (whose status is
+ * the outer command's). `unsure` names the first thing that breaks it.
+ */
 function outcome(ctx, index) {
+  if (ctx.negated) return { certain: false, unsure: '!' };
+  if (ctx.stack.some((frame) => frame.substitution)) return { certain: false, unsure: '$(' };
   for (let j = index; j < ctx.segments.length; j++) {
     const sep = separatorAfter(ctx.text, ctx.segments[j].end);
     if (sep !== '&&' && sep !== 'end') return { certain: false, unsure: sep };
@@ -648,7 +654,11 @@ function readSegment(seg, index, ctx) {
   if (words.some((w) => /['"\\]/.test(w.raw) && mentions(uq(w)))) out.data = true;
 
   let k = 0;
-  while (k < words.length && words[k].raw === words[k].masked && RESERVED.has(words[k].raw)) k++;
+  ctx.negated = false;
+  while (k < words.length && words[k].raw === words[k].masked && RESERVED.has(words[k].raw)) {
+    if (words[k].raw === '!') ctx.negated = true;
+    k++;
+  }
   if (k >= words.length) return out;
   if (HEADERS.has(words[k].raw)) {
     if (codeMention(words.slice(k))) out.data = true;
@@ -732,10 +742,12 @@ const SETTERS = new Set(['export', 'unset', 'declare', 'typeset', 'local', 'read
 function structure(ctx, masked, from, to) {
   for (let i = from; i < to; i++) {
     if (masked[i] === '(') {
-      ctx.stack.push({ dir: ctx.dir, dirWhy: ctx.dirWhy, shellVars: { ...ctx.shellVars } });
+      // `$(`, `<(` and `>(` are substitutions: what runs inside has its status swallowed by the outer command.
+      const substitution = i > 0 && /[$<>]/.test(masked[i - 1]);
+      ctx.stack.push({ dir: ctx.dir, dirWhy: ctx.dirWhy, shellVars: { ...ctx.shellVars }, substitution });
     } else if (masked[i] === ')') {
       const saved = ctx.stack.pop();
-      if (saved) Object.assign(ctx, saved);
+      if (saved) Object.assign(ctx, { dir: saved.dir, dirWhy: saved.dirWhy, shellVars: saved.shellVars });
       else moved(ctx, 'an unmatched `)` (a case pattern) leaves the checkout unknown');
     }
   }

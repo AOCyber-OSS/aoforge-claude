@@ -249,7 +249,9 @@ function mergeTrigger(ctx, command, cwd) {
       continue;
     }
     if (!m.certain) {
-      ctx.errors.push(`work ledger: merge outcome ambiguous (\`${m.unsure}\` after gh pr merge): nothing recorded`);
+      const where = m.unsure === '!' ? '`!` before gh pr merge'
+        : m.unsure === '$(' ? 'gh pr merge inside a command substitution' : `\`${m.unsure}\` after gh pr merge`;
+      ctx.errors.push(`work ledger: merge outcome ambiguous (${where}): nothing recorded`);
       continue;
     }
     recordMerge(ctx, m);
