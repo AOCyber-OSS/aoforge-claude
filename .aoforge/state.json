@@ -2320,6 +2320,21 @@
       "objective": "86",
       "summary": "A patch that is an empty string is treated as no-patch, the same as a missing one",
       "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "Review comments are checked against the CURRENT head's diff whatever the request's commit_id says, so a push between reading the head and posting is a testable stale-head race",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "An unmodelled request field (review start_line, a check-run key outside the allowlist) is a loud non-HTTP failure, never silently dropped",
+      "rationale": null
+    },
+    {
+      "objective": "86",
+      "summary": "The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle",
+      "rationale": null
     }
   ],
   "blockers": [

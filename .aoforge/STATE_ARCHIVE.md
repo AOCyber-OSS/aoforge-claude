@@ -31464,6 +31464,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 86]: locate() judges a missing or invalid line before the file, so a file-level finding is always 'no-line'
 - [Objective 86]: A blank line inside a hunk is context only while the @@ header still promises lines, so a patch ending in a newline invents no phantom line
 - [Objective 86]: A patch that is an empty string is treated as no-patch, the same as a missing one
+- [Objective 86]: Review comments are checked against the CURRENT head's diff whatever the request's commit_id says, so a push between reading the head and posting is a testable stale-head race
+- [Objective 86]: An unmodelled request field (review start_line, a check-run key outside the allowlist) is a loud non-HTTP failure, never silently dropped
+- [Objective 86]: The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle
 
 ## Performance Metrics
 
@@ -31741,3 +31744,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 84 P06 | 22min | 2 tasks | 8 files |
 | Objective 84 P09 | 17min | 2 tasks | 4 files |
 | Objective 86 P01 | 5min | 3 tasks | 5 files |
+| Objective 86 P02 | 9min | 2 tasks | 2 files |
