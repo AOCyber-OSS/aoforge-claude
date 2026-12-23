@@ -74,7 +74,7 @@ describe('parseMergeCommand: a gh pr merge', () => {
     const cwd = checkout(null);
     assert.deepEqual(parseMergeCommand('gh pr merge 1429 --squash --repo AOCyberAI/eden-biz', { cwd }), {
       repo: 'AOCyberAI/eden-biz', pr: 1429, url: 'https://github.com/AOCyberAI/eden-biz/pull/1429', dir: cwd,
-      auto: false, admin: false, after: 'end',
+      auto: false, admin: false, after: 'end', certain: true,
     });
 
     const byUrl = parseMergeCommand('gh pr merge https://github.com/AOCyberAI/aodex/pull/1626 --merge', { cwd });
@@ -156,7 +156,7 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
   it('RF1. every corpus row: a wrapper or shell structure is read, what cannot be read asks, proven data is quiet', () => {
     const cwd = checkout(`git@github.com:${fx.CORPUS_REPO}.git`);
     for (const row of fx.BYPASS_CORPUS) {
-      const { merges } = parseMergeCommands(row.command, { cwd, env: {} });
+      const { merges } = parseMergeCommands(row.command, { cwd, env: { PATH: process.env.PATH } });
       const label = JSON.stringify(row.command);
       if (row.expect === 'quiet') {
         assert.deepEqual(merges, [], `${label}: proven data, no merge`);

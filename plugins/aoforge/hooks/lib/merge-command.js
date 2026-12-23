@@ -4,24 +4,35 @@
  * merge-command: the one `gh pr merge` parser (TRD 83-16), shared by the merge preflight (merge-preflight.js,
  * PreToolUse) and the work ledger's merge trigger (83-08, PostToolUse). Pure but for `originRepo`, which runs git.
  *
- * A merge is a simple command whose words are `gh pr merge ...` (shell-words.cjs parseCommand: quoted text, comments
- * and heredoc bodies are data, so `echo "gh pr merge 12"` is not one). Leading `VAR=value` assignments and `env`,
- * `command`, `exec`, `time` and `nohup` are skipped to find the command word.
+ * The default is inverted (review fix 1, 2026-12-22). Once the cheap pre-check has matched, a command is a merge to
+ * check, or one to ask about, unless the parser proves the text is data. Proven data:
+ *   - a mention inside quotes or a heredoc body handed to a command that does not run its arguments (echo, cat, rg,
+ *     `aof-tools commit "..."`, `gh pr create --body "..."`), when nothing in the command runs text as code;
+ *   - the words of `echo` and `printf`; a `gh` command other than `pr merge` (`gh pr view`, `gh pr checks`);
+ *   - `gh pr merge --disable-auto`, which merges nothing.
+ * Read, so the right PR is checked: leading `NAME=value` assignments; `env` (-i, -u NAME, NAME=value), `command -p`,
+ * `exec`, `time -p`, `nohup`, `nice`, `timeout`, `coproc`; the reserved words `!`, `{`, `if`, `then`, `elif`, `else`,
+ * `while`, `until`, `do` (a `for`, `select` or `case` header runs nothing); subshells and `$( )`, which shell-words
+ * splits into commands of their own; `gh --repo X pr merge N`; every merge in the command, not just the first.
+ * Asked about, because it may merge and cannot be read: `sudo`, `xargs`, `ssh` and the other runners with gh pr merge
+ * in their arguments; `bash -c`, `eval`, `node -e` and the other evaluators with the text in a quoted argument or a
+ * heredoc, or anywhere in a command that also runs a shell; a command substitution in quotes or backticks; a command
+ * word that is not literal; a wrapper option or a merge flag it does not know.
  *
- * `parseMergeCommand(command, {cwd, env})` returns, for the first merge in the command:
- *   {repo, pr, url, dir, auto, admin, after}
- *     repo   `owner/name`: `--repo`/`-R`, else the PR URL's, else the origin remote of `dir`
- *     pr     the number (the first positional when it is digits, or the PR URL's)
- *     url    `https://github.com/<repo>/pull/<pr>`
- *     dir    where the merge runs: `cwd`, moved by every literal `cd <dir>` before the merge segment
- *     auto   `--auto` was given;  admin  `--admin` was given
- *     after  the separator after the merge segment: '&&', '||', ';', '|', '&' or 'end'
- * or `{skip: <why>, merge: boolean}`:
- *     merge false  the command runs no merge (none at all, a quoted mention, `gh pr view`, `--disable-auto`)
- *     merge true   it runs (or may run) a merge whose facts cannot be read: no PR number (a branch, the current
- *                  branch, a `$N`), a repo or checkout that is not literal, no GitHub origin remote, an unparseable
- *                  command. A gate asks for these and never allows them silently; a trigger skips them.
- * A merge-true skip carries what was read (`repo`, `pr`, `dir`, `auto`, `admin`, `after`) when it was.
+ * `parseMergeCommands(command, {cwd, env})` returns `{merges, notes}`, one entry per merge, in order:
+ *   {repo, pr, url, dir, auto, admin, after, certain}
+ *     repo     `owner/name`: the PR URL's, else `--repo`/`-R`, else the origin remote of `dir`
+ *     pr       the number (the positional when it is digits, or the PR URL's)
+ *     url      `https://github.com/<repo>/pull/<pr>`
+ *     dir      where the merge runs: `cwd`, moved by every literal `cd <dir>` before the merge
+ *     auto     `--auto` was given;  admin  `--admin` was given
+ *     after    the separator after the merge: '&&', '||', ';', '|', '&' or 'end'
+ *     certain  every separator from the merge to the end is '&&' (or there is none): the command's success is the
+ *              merge's (the work ledger trigger records only these)
+ *   or {skip: <why>, merge: true, ...what was read}: it runs, or may run, a merge whose facts cannot be read. A gate
+ *   asks for these and never allows them silently; a trigger skips them.
+ * `notes` say why a gh pr merge it found merges nothing (`--disable-auto`).
+ * `parseMergeCommand(command, opts)` is the first entry, or `{skip, merge: false}` when there is none.
  */
 
 const path = require('path');
@@ -35,12 +46,33 @@ const MERGE_PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const PREFIX_COMMANDS = new Set(['env', 'command', 'exec', 'time', 'nohup']);
 
-/** `gh pr merge` flags that take a value (gh 2.x): the value is never the positional. */
-const VALUE_FLAGS = new Set([
-  '--repo', '-R', '--body', '-b', '--body-file', '-F', '--subject', '-t', '--match-head-commit', '--author-email', '-A',
+/** Reserved words that start a command; what follows them runs (`}`, `fi`, `done`, `esac` end one). */
+const RESERVED = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '}', 'fi', 'done', 'esac']);
+/** Headers whose words are a list, not a command. */
+const HEADERS = new Set(['for', 'select', 'case']);
+/** Commands that never run their arguments: a bare `gh pr merge` in their words is data. */
+const PRINTERS = new Set(['echo', 'printf']);
+/** Shells: any of them may run text as code (-c, stdin, a heredoc, a file this command wrote). */
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'csh', 'tcsh']);
+/** Interpreters: they run text as code with -e/-c/-p, or when the script comes from stdin. */
+const INTERPRETERS = new Set(['node', 'nodejs', 'python', 'python3', 'perl', 'ruby', 'deno', 'bun', 'osascript', 'pwsh', 'php', 'expect']);
+/** Interpreter flags that take the next word as a value (the value is not the script). */
+const INTERPRETER_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '-W', '-X', '-I', '--input-type']);
+/** Commands that run another command or run text as code. */
+const RUNNERS = new Set([
+  'eval', 'source', '.', 'ssh', 'su', 'sudo', 'doas', 'xargs', 'watch', 'script', 'parallel', 'flock', 'tmux', 'screen',
+  'docker', 'podman', 'kubectl', 'chroot', 'runuser', 'setsid', 'stdbuf', 'unbuffer', 'caffeinate', 'chronic', 'ionice',
+  'taskset', 'strace', 'ltrace', 'dtruss', 'unshare', 'nsenter', 'fakeroot',
 ]);
+
+/** `gh pr merge` flags (gh 2.x): long ones that take a value, long booleans, and the short letters of each kind. */
+const LONG_VALUE = new Set(['--body', '--body-file', '--subject', '--match-head-commit', '--author-email']);
+const LONG_BOOL = new Set(['--delete-branch', '--merge', '--rebase', '--squash']);
+const SHORT_BOOL = new Set(['d', 'm', 'r', 's']);
+const SHORT_VALUE = new Set(['R', 'b', 'F', 't', 'A']);
+/** A redirection word (`>`, `2>&1`, `>>log`, `<<<`, `&>f`): the operator, then its target when attached. */
+const REDIRECT_RE = /^(?:\d+|&)?(?:<<<|<<-?|>>|>\||>&|<&|&>>|&>|>|<)(.*)$/;
 
 let shell = null;
 /** shell-words, loaded on first use (a hook's cheap pre-check runs before any require). */
@@ -73,24 +105,20 @@ function originRepo(dir, { timeoutMs = 2000, env } = {}) {
   }
 }
 
-/** The words of a segment from its command word on: assignments and `env`/`command`/... prefixes dropped. */
-function commandWords(seg) {
-  const words = seg.words;
-  let i = 0;
-  while (i < words.length) {
-    const masked = words[i].masked;
-    if (ASSIGNMENT_RE.test(masked)) { i++; continue; }
-    if (PREFIX_COMMANDS.has(masked)) { i++; continue; }
-    break;
-  }
-  return words.slice(i);
-}
+/** A word with its quoting removed. */
+const uq = (word) => shellWords().unquoteWord(word.raw);
 
-/** Whether a (still-quoted) word is the gh binary: `gh` or a path ending in `/gh`. */
+/** A word with no `$` or backtick expansion: its text is what the shell will see. */
+const literal = (word) => !/[$`]/.test(word.raw);
+
+/** Whether a word is the gh binary: `gh` or a path ending in `/gh`. */
 function isGh(word) {
-  const w = shellWords().unquoteWord(word.raw);
+  const w = uq(word);
   return w === 'gh' || w.endsWith('/gh');
 }
+
+/** Whether `text` mentions a merge the way the pre-check finds one. */
+const mentions = (text) => MERGE_PRECHECK.test(String(text));
 
 /** The separator after the segment ending at `end` in `text`: '&&', '||', ';', '|', '&' or 'end'. */
 function separatorAfter(text, end) {
@@ -106,99 +134,397 @@ function separatorAfter(text, end) {
   return 'end';
 }
 
-/** The arguments of one `gh pr merge` (the words after `merge`), unquoted: positional, repo flag and the bools. */
-function readMergeArgs(words) {
-  const sw = shellWords();
-  const out = { positional: null, repoFlag: null, repoLiteral: true, auto: false, admin: false, disableAuto: false };
-  for (let i = 0; i < words.length; i++) {
-    const raw = words[i].raw;
-    const word = sw.unquoteWord(raw);
-    const eq = word.startsWith('--') ? word.indexOf('=') : -1;
-    const name = eq === -1 ? word : word.slice(0, eq);
-    if (name === '--repo' || name === '-R') {
-      const valueRaw = eq !== -1 ? raw : (words[i + 1] && words[i + 1].raw);
-      const value = eq !== -1 ? word.slice(eq + 1) : (i + 1 < words.length ? sw.unquoteWord(words[++i].raw) : '');
-      out.repoFlag = value;
-      if (/[$`]/.test(valueRaw || '') || !REPO_RE.test(value)) out.repoLiteral = false;
-      continue;
-    }
-    if (/^-R./.test(word)) {
-      out.repoFlag = word.slice(2);
-      if (/[$`]/.test(raw) || !REPO_RE.test(out.repoFlag)) out.repoLiteral = false;
-      continue;
-    }
-    if (VALUE_FLAGS.has(name)) {
-      if (eq === -1) i++;
-      continue;
-    }
-    if (name === '--auto') { out.auto = true; continue; }
-    if (name === '--admin') { out.admin = true; continue; }
-    if (name === '--disable-auto') { out.disableAuto = true; continue; }
-    if (word.startsWith('-')) continue;
-    if (out.positional === null) out.positional = /[$`]/.test(raw) ? `${raw}` : word;
+/** `raw` without its single-quoted runs (what the shell still expands). A `'` inside double quotes is a character. */
+function outsideSingleQuotes(raw) {
+  let out = '';
+  let state = '';
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (state === "'") { if (c === "'") state = ''; continue; }
+    if (c === '\\' && i + 1 < raw.length) { out += c + raw[i + 1]; i++; continue; }
+    if (state === '"') { if (c === '"') state = ''; out += c; continue; }
+    if (c === "'") { state = "'"; continue; }
+    if (c === '"') state = '"';
+    out += c;
   }
   return out;
 }
 
 /**
- * The first `gh pr merge` in `command`, read as described at the top of this file. `opts.cwd` is where the command
- * starts (default process.cwd()); `opts.env` is passed to git.
+ * The text of the command substitutions the shell runs in `raw` (outside single quotes): each backtick run, and what
+ * follows each `$(` (quoted text is masked as one word, so a `$(` inside double quotes is still in its word).
  */
-function parseMergeCommand(command, opts = {}) {
-  const cwd = opts.cwd || process.cwd();
-  const sw = shellWords();
-  const parsed = sw.parseCommand(String(command == null ? '' : command));
-  if (!parsed.ok) {
-    return { skip: 'the command could not be parsed (an unterminated quote)', merge: MERGE_PRECHECK.test(String(command)) };
+function substituted(raw) {
+  const s = outsideSingleQuotes(raw);
+  const parts = [];
+  for (const m of s.matchAll(/`([^`]*)`?/g)) parts.push(m[1]);
+  let at = s.indexOf('$(');
+  while (at !== -1) {
+    parts.push(s.slice(at + 2));
+    at = s.indexOf('$(', at + 2);
   }
-
-  let dir = cwd;
-  for (const seg of parsed.segments) {
-    const words = commandWords(seg);
-    if (!words.length) continue;
-    const first = sw.unquoteWord(words[0].raw);
-    if (first === 'cd') {
-      const target = words[1] ? words[1].raw : '~';
-      dir = dir === null ? null : sw.resolvePathWord(target, dir);
-      continue;
-    }
-    if (!isGh(words[0]) || !words[1] || !words[2]) continue;
-    if (sw.unquoteWord(words[1].raw) !== 'pr' || sw.unquoteWord(words[2].raw) !== 'merge') continue;
-    return readMerge(words.slice(3), seg, parsed.text, dir, opts);
-  }
-  return { skip: 'no gh pr merge in the command', merge: false };
+  return parts.join('\n');
 }
 
-/** One merge segment's result (see parseMergeCommand). */
-function readMerge(args, seg, text, dir, opts) {
-  const a = readMergeArgs(args);
-  const after = separatorAfter(text, seg.end);
-  if (a.disableAuto) return { skip: 'gh pr merge --disable-auto turns auto-merge off; it merges nothing', merge: false };
+/** Whether `words`, in order, hold the words `gh`, `pr` and `merge` (each its own word, quoting removed). */
+function codeMention(words) {
+  let stage = 0;
+  for (const w of words) {
+    const t = uq(w);
+    if (stage === 0 && (t === 'gh' || t.endsWith('/gh'))) stage = 1;
+    else if (stage === 1 && t === 'pr') stage = 2;
+    else if (stage === 2 && t === 'merge') return true;
+  }
+  return false;
+}
 
-  const read = { auto: a.auto, admin: a.admin, after, dir };
+/** Whether an interpreter's arguments make it run text: -e/-c/-p (alone or in a cluster), `-`, or no script at all. */
+function interpreterReadsCode(words) {
+  for (let i = 0; i < words.length; i++) {
+    const t = uq(words[i]);
+    if (t === '-') return true;
+    if (t === '--') return i + 1 >= words.length || uq(words[i + 1]) === '-';
+    if (/^--(?:eval|print|command)(?:=|$)/i.test(t) || /^-command$/i.test(t)) return true;
+    if (/^-[A-Za-z]+$/.test(t) && /[ecpE]/.test(t.slice(1))) return true;
+    if (t === '-m') return false;
+    if (INTERPRETER_VALUE_FLAGS.has(t)) { i++; continue; }
+    if (t.startsWith('-')) continue;
+    return false;
+  }
+  return true;
+}
+
+/** The evaluator `name` is when it may run text as code given `args`, or null. */
+function evaluatorOf(name, args) {
+  const base = path.basename(name);
+  if (SHELLS.has(base) || RUNNERS.has(base)) return base;
+  if (INTERPRETERS.has(base) && interpreterReadsCode(args)) return base;
+  return null;
+}
+
+/**
+ * Skips the command prefixes the parser reads, from `words[k]`: assignments, env, command, exec, time, nohup, nice,
+ * timeout, coproc. `{k, assigns, cleared, unset, why, data}`: `why` when a prefix has an option this check cannot
+ * read (the prefix's word is at `k`); `data` when the prefix runs nothing (`command -v`).
+ */
+function skipPrefixes(words, k) {
+  const out = { k, assigns: [], cleared: false, unset: [], why: null, data: false };
+  const n = words.length;
+  const t = (j) => (j < n ? uq(words[j]) : '');
+  const fail = (i, why) => { out.k = i; out.why = why; return out; };
+  for (;;) {
+    let i = out.k;
+    if (i >= n) return out;
+    if (ASSIGNMENT_RE.test(words[i].masked)) { out.assigns.push(words[i]); out.k = i + 1; continue; }
+    if (!literal(words[i])) return out;
+    const name = t(i);
+    i++;
+    if (name === 'env') {
+      while (i < n) {
+        const a = t(i);
+        if (a === '-i' || a === '--ignore-environment' || a === '-') { out.cleared = true; i++; continue; }
+        if (a === '-u' || a === '--unset') { out.unset.push(t(i + 1)); i += 2; continue; }
+        if (/^-u./.test(a)) { out.unset.push(a.slice(2)); i++; continue; }
+        if (a.startsWith('--unset=')) { out.unset.push(a.slice('--unset='.length)); i++; continue; }
+        if (a === '-v' || a === '--debug' || a === '--') { i++; continue; }
+        if (a.startsWith('-')) return fail(i, `env ${a} is an option this check cannot read`);
+        if (ASSIGNMENT_RE.test(words[i].masked)) { out.assigns.push(words[i]); i++; continue; }
+        break;
+      }
+    } else if (name === 'command') {
+      while (i < n && /^-[pVv]+$/.test(t(i))) {
+        if (/[vV]/.test(t(i))) out.data = true;
+        i++;
+      }
+      if (t(i) === '--') i++;
+      if (out.data) { out.k = i; return out; }
+    } else if (name === 'exec') {
+      while (i < n) {
+        if (t(i) === '-a') { i += 2; continue; }
+        if (/^-[cl]+$/.test(t(i))) { i++; continue; }
+        if (t(i) === '--') i++;
+        break;
+      }
+    } else if (name === 'time') {
+      while (t(i) === '-p') i++;
+      if (t(i).startsWith('-')) return fail(i, `time ${t(i)} is an option this check cannot read`);
+    } else if (name === 'nohup' || name === 'coproc') {
+      if (t(i) === '--') i++;
+    } else if (name === 'nice') {
+      for (;;) {
+        const a = t(i);
+        if (a === '-n' || a === '--adjustment') { i += 2; continue; }
+        if (/^-n-?\d+$/.test(a) || /^--adjustment=-?\d+$/.test(a) || /^--?\d+$/.test(a)) { i++; continue; }
+        if (a === '--') { i++; break; }
+        if (a.startsWith('-')) return fail(i, `nice ${a} is an option this check cannot read`);
+        break;
+      }
+    } else if (name === 'timeout') {
+      for (;;) {
+        const a = t(i);
+        if (a === '-s' || a === '--signal' || a === '-k' || a === '--kill-after') { i += 2; continue; }
+        if (/^-[sk]./.test(a) || /^--(?:signal|kill-after)=/.test(a)) { i++; continue; }
+        if (['--preserve-status', '--foreground', '-v', '--verbose', '-f', '-p'].includes(a)) { i++; continue; }
+        if (a === '--') { i++; break; }
+        if (a.startsWith('-')) return fail(i, `timeout ${a} is an option this check cannot read`);
+        break;
+      }
+      if (i >= n || !literal(words[i]) || !/^\d+(?:\.\d+)?[smhd]?$/.test(t(i))) {
+        return fail(i, `timeout ${i < n ? words[i].raw : ''} is not a duration this check reads`.replace(/ +is/, ' is'));
+      }
+      i++;
+    } else {
+      return out;
+    }
+    out.k = i;
+  }
+}
+
+/**
+ * gh's flags before a command word (`gh --repo X pr merge`, `gh pr -R X merge`): `{i, repo, help, unknown}` where `i`
+ * is the command word's index, `repo` the last `--repo`/`-R` word read ({raw, value}).
+ */
+function leadingFlags(words, i) {
+  const out = { i, repo: null, help: false, unknown: null };
+  while (out.i < words.length) {
+    const w = words[out.i];
+    const t = uq(w);
+    if (!t.startsWith('-') || t === '-') break;
+    if (t === '--repo' || t === '-R') {
+      const v = words[out.i + 1];
+      out.repo = v ? { raw: v.raw, value: uq(v) } : { raw: '', value: '' };
+      out.i += 2;
+      continue;
+    }
+    if (t.startsWith('--repo=')) { out.repo = { raw: w.raw, value: t.slice('--repo='.length) }; out.i++; continue; }
+    if (/^-R./.test(t)) { out.repo = { raw: w.raw, value: t.slice(2) }; out.i++; continue; }
+    if (t === '--help' || t === '-h') { out.help = true; out.i++; continue; }
+    out.unknown = t;
+    break;
+  }
+  return out;
+}
+
+/**
+ * The arguments of one `gh pr merge` (the words after `merge`): the positional (a word), extra positionals, the repo
+ * flag ({raw, value}), --auto, --admin, --disable-auto, --help and the first flag it does not know.
+ */
+function readMergeArgs(words, repo) {
+  const out = { positional: null, extra: [], repo, auto: false, admin: false, disableAuto: false, help: false, unknown: null };
+  let options = true;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const t = uq(w);
+    if (options && REDIRECT_RE.test(w.masked)) {
+      if (REDIRECT_RE.exec(w.masked)[1] === '') i++;
+      continue;
+    }
+    if (options && t === '--') { options = false; continue; }
+    if (options && t.startsWith('--')) {
+      const eq = t.indexOf('=');
+      const name = eq === -1 ? t : t.slice(0, eq);
+      if (name === '--repo') {
+        if (eq !== -1) out.repo = { raw: w.raw, value: t.slice(eq + 1) };
+        else { const v = words[++i]; out.repo = v ? { raw: v.raw, value: uq(v) } : { raw: '', value: '' }; }
+      } else if (LONG_VALUE.has(name)) {
+        if (eq === -1) i++;
+      } else if (name === '--auto') out.auto = true;
+      else if (name === '--admin') out.admin = true;
+      else if (name === '--disable-auto') out.disableAuto = true;
+      else if (name === '--help') out.help = true;
+      else if (!LONG_BOOL.has(name)) out.unknown = out.unknown || t;
+      continue;
+    }
+    if (options && t.startsWith('-') && t !== '-') {
+      for (let c = 1; c < t.length; c++) {
+        const ch = t[c];
+        if (SHORT_BOOL.has(ch)) continue;
+        if (ch === 'h') { out.help = true; continue; }
+        if (SHORT_VALUE.has(ch)) {
+          const rest = t.slice(c + 1);
+          const v = rest ? null : words[++i];
+          if (ch === 'R') out.repo = rest ? { raw: w.raw, value: rest } : { raw: v ? v.raw : '', value: v ? uq(v) : '' };
+          break;
+        }
+        out.unknown = out.unknown || t;
+        break;
+      }
+      continue;
+    }
+    if (out.positional === null) out.positional = w;
+    else out.extra.push(w);
+  }
+  return out;
+}
+
+/** Whether every separator from segment `index` to the end is '&&' (or there is none), and the first that is not. */
+function outcome(ctx, index) {
+  for (let j = index; j < ctx.segments.length; j++) {
+    const sep = separatorAfter(ctx.text, ctx.segments[j].end);
+    if (sep !== '&&' && sep !== 'end') return { certain: false, unsure: sep };
+  }
+  return { certain: true, unsure: null };
+}
+
+/** One `gh pr merge`'s entry (see parseMergeCommands), or `{note}` when it merges nothing. */
+function readMerge(args, repoFlag, seg, index, ctx) {
+  const a = readMergeArgs(args, repoFlag);
+  if (a.disableAuto) return { note: 'gh pr merge --disable-auto turns auto-merge off; it merges nothing' };
+  if (a.help) return { note: 'gh pr merge --help prints the help; it merges nothing' };
+
+  const { certain } = outcome(ctx, index);
+  const read = { auto: a.auto, admin: a.admin, after: separatorAfter(ctx.text, seg.end), certain, dir: ctx.dir };
+  const skip = (why, more = {}) => ({ entry: { skip: why, merge: true, ...more, ...read } });
+  if (a.unknown) return skip(`gh pr merge ${a.unknown} is not a flag this check reads`);
+  if (a.extra.length) return skip(`gh pr merge was given more than one PR (${[a.positional, ...a.extra].map((w) => w.raw).join(' ')})`);
+
   let repo = null;
   let pr = null;
-  const url = a.positional ? PR_URL_RE.exec(a.positional) : null;
+  const positional = a.positional ? (literal(a.positional) ? uq(a.positional) : a.positional.raw) : null;
+  const url = positional ? PR_URL_RE.exec(positional) : null;
   if (url) {
     repo = `${url[1]}/${url[2]}`;
     pr = Number(url[3]);
-  } else if (a.positional && /^\d+$/.test(a.positional)) {
-    pr = Number(a.positional);
+  } else if (positional && /^\d+$/.test(positional)) {
+    pr = Number(positional);
   }
-  if (!repo && a.repoFlag !== null) {
-    if (!a.repoLiteral) return { skip: `the --repo value ${a.repoFlag || '(none)'} is not a literal owner/name`, merge: true, pr, ...read };
-    repo = a.repoFlag;
+  if (!repo && a.repo) {
+    if (/[$`]/.test(a.repo.raw) || !REPO_RE.test(a.repo.value)) {
+      return skip(`the --repo value ${a.repo.value || '(none)'} is not a literal owner/name`, { pr });
+    }
+    repo = a.repo.value;
   }
   if (!repo) {
-    if (dir === null) return { skip: 'the checkout it runs in is not literal (a cd through a variable)', merge: true, pr, ...read };
-    repo = originRepo(dir, { env: opts.env });
-    if (!repo) return { skip: `no GitHub origin remote in ${dir}`, merge: true, pr, ...read };
+    if (ctx.dir === null) return skip('the checkout it runs in is not literal (a cd through a variable)', { pr });
+    repo = originRepo(ctx.dir, { env: ctx.env });
+    if (!repo) return skip(`no GitHub origin remote in ${ctx.dir}`, { pr });
   }
   if (pr === null) {
-    const what = a.positional ? `${a.positional} is not a PR number or URL` : 'it names no PR (the current branch\'s)';
-    return { skip: `no PR number: ${what}`, merge: true, repo, ...read };
+    const what = positional ? `${positional} is not a PR number or URL` : 'it names no PR (the current branch\'s)';
+    return skip(`no PR number: ${what}`, { repo });
   }
-  return { repo, pr, url: `https://github.com/${repo}/pull/${pr}`, ...read };
+  return { entry: { repo, pr, url: `https://github.com/${repo}/pull/${pr}`, ...read } };
 }
 
-module.exports = { parseMergeCommand, originRepo, parseRemoteUrl, separatorAfter, MERGE_PRECHECK };
+/** A `gh ...` segment from its command word at `k`: a merge entry, a note, or nothing (another gh command). */
+function readGh(words, k, seg, index, ctx) {
+  const first = leadingFlags(words, k + 1);
+  const ask = (why) => ({ entry: { skip: why, merge: true, dir: ctx.dir } });
+  const rest = words.slice(k + 1);
+  const mergeWord = rest.some((w) => uq(w) === 'merge');
+  if (first.unknown) return mergeWord ? ask(`gh ${first.unknown} before the command is not an option this check reads`) : {};
+  if (first.help) return {};
+  const sub = words[first.i];
+  if (!sub) return {};
+  if (!literal(sub)) return mergeWord ? ask(`gh ${sub.raw}: the gh command is not literal`) : {};
+  if (uq(sub) !== 'pr') return {};
+  const second = leadingFlags(words, first.i + 1);
+  if (second.unknown) return mergeWord ? ask(`gh pr ${second.unknown} before the command is not an option this check reads`) : {};
+  if (second.help) return {};
+  const op = words[second.i];
+  if (!op) return {};
+  if (!literal(op)) return ask(`gh pr ${op.raw}: the gh pr command is not literal`);
+  if (uq(op) !== 'merge') return {};
+  return readMerge(words.slice(second.i + 1), second.repo || first.repo, seg, index, ctx);
+}
+
+/**
+ * One simple command: `{entries, note, data, evaluator}`. `entries` are its merges and the merges it may run that
+ * cannot be read; `data` that it mentions a merge as data; `evaluator` the name of what may run text as code here.
+ */
+function readSegment(seg, index, ctx) {
+  const words = seg.words;
+  const segRaw = ctx.text.slice(seg.start, seg.end);
+  const out = { entries: [], note: null, data: false, evaluator: null };
+  const ask = (why) => { out.entries.push({ skip: why, merge: true, dir: ctx.dir }); return out; };
+
+  // What the shell runs inside this command's words (`"$(...)"`, backticks) is code that no parser here reads.
+  if (mentions(substituted(segRaw))) ask('a command substitution in quotes or backticks runs gh pr merge: this check cannot read it');
+  for (const h of seg.heredocs) {
+    if (!mentions(h.body)) continue;
+    if (!h.quoted && mentions(substituted(h.body))) ask('a command substitution in a heredoc runs gh pr merge: this check cannot read it');
+    out.data = true;
+  }
+  if (words.some((w) => /['"\\]/.test(w.raw) && mentions(uq(w)))) out.data = true;
+
+  let k = 0;
+  while (k < words.length && words[k].raw === words[k].masked && RESERVED.has(words[k].raw)) k++;
+  if (k >= words.length) return out;
+  if (HEADERS.has(words[k].raw)) {
+    if (codeMention(words.slice(k))) out.data = true;
+    return out;
+  }
+  const pre = skipPrefixes(words, k);
+  if (pre.why) {
+    out.evaluator = uq(words[k]);
+    return mentions(segRaw) ? ask(pre.why) : out;
+  }
+  if (pre.data) {
+    if (codeMention(words.slice(pre.k))) out.data = true;
+    return out;
+  }
+  k = pre.k;
+  if (k >= words.length) return out;
+
+  const cmd = words[k];
+  const args = words.slice(k + 1);
+  if (!literal(cmd)) {
+    out.evaluator = cmd.raw;
+    return args.some((w) => uq(w) === 'merge') && mentions(segRaw) ? ask(`the command word ${cmd.raw} is not literal`) : out;
+  }
+  const name = uq(cmd);
+  if (name === 'cd') {
+    const target = args.find((w) => !/^-[LPe@]+$/.test(uq(w)));
+    ctx.dir = ctx.dir === null ? null : shellWords().resolvePathWord(target ? target.raw : '~', ctx.dir);
+    return out;
+  }
+  if (isGh(cmd)) {
+    const r = readGh(words, k, seg, index, ctx);
+    if (r.entry) out.entries.push(r.entry);
+    if (r.note) out.note = r.note;
+    return out;
+  }
+  out.evaluator = evaluatorOf(name, args);
+  if (codeMention(args)) {
+    if (PRINTERS.has(path.basename(name))) { out.data = true; return out; }
+    return ask(`\`${path.basename(name)}\` runs gh pr merge in a way this check cannot read`);
+  }
+  return out;
+}
+
+/** Every merge in `command`, read as described at the top of this file. `opts.cwd` (default process.cwd()), `opts.env`. */
+function parseMergeCommands(command, opts = {}) {
+  const text = String(command == null ? '' : command);
+  const sw = shellWords();
+  const parsed = sw.parseCommand(text);
+  if (!parsed.ok) {
+    return mentions(text)
+      ? { merges: [{ skip: 'the command could not be parsed (an unterminated quote)', merge: true }], notes: [] }
+      : { merges: [], notes: [] };
+  }
+  const ctx = { text: parsed.text, segments: parsed.segments, dir: opts.cwd || process.cwd(), env: opts.env };
+  const merges = [];
+  const notes = [];
+  let data = false;
+  let evaluator = null;
+  parsed.segments.forEach((seg, index) => {
+    const r = readSegment(seg, index, ctx);
+    merges.push(...r.entries);
+    if (r.note) notes.push(r.note);
+    if (r.data) data = true;
+    if (r.evaluator && !evaluator) evaluator = r.evaluator;
+  });
+  if (data && evaluator) {
+    merges.push({ skip: `\`${evaluator}\` may run the gh pr merge text in this command: this check cannot read it`, merge: true });
+  }
+  return { merges, notes };
+}
+
+/** The first merge in `command` (see parseMergeCommands), or `{skip, merge: false}` when it runs none. */
+function parseMergeCommand(command, opts = {}) {
+  const { merges, notes } = parseMergeCommands(command, opts);
+  if (merges.length) return merges[0];
+  return { skip: notes[0] || 'no gh pr merge in the command', merge: false };
+}
+
+module.exports = { parseMergeCommands, parseMergeCommand, originRepo, parseRemoteUrl, separatorAfter, MERGE_PRECHECK };
