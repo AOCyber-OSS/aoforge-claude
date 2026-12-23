@@ -389,6 +389,69 @@ describe('runBatch', () => {
     await runBatch(spied, prAskCalls());
     assert.deepEqual(held.sort(), ['review', 'ui']);
   });
+
+  /** A world whose host review is held by a foreign live lock, so every review call is skipped as busy. */
+  function busyWorld() {
+    const clock = lockFx.fakeClock();
+    const lockDir = newLockDir();
+    lockFx.writeLockRecord(lockDir, 'review', {
+      token: 'foreign-token',
+      owner: 'another-run',
+      pid: 1,
+      host: 'review',
+      acquired_at: clock.now(),
+      expires_at: clock.now() + 600000,
+    });
+    return world({ clock, lockDir, gateway: { lock: { pollMs: 500, acquireTimeoutMs: 2000 } } });
+  }
+
+  test('19. a call skipped because its host\'s lock was busy is handed to gateway.recordSkip once, with its role, host and reason, so the report counts it', async () => {
+    const { gateway } = busyWorld();
+    const recorded = [];
+    const withLedger = { ...gateway, recordSkip: (role, host, reason) => recorded.push({ role, host, reason }) };
+    const results = await runBatch(withLedger, prAskCalls());
+    const busy = 'host review busy: lock not acquired within 2 s';
+    assert.deepEqual(
+      recorded.map((r) => [r.role, r.host, r.reason]).sort(),
+      [
+        ['refuter', 'review', busy],
+        ['refuter', 'review', busy],
+        ['refuter', 'review', busy],
+        ['reviewer', 'review', busy],
+        ['reviewer', 'review', busy],
+        ['reviewer', 'review', busy],
+      ],
+    );
+    assert.equal(results.filter((r) => r.status === 'skipped').length, 6, 'the results are unchanged');
+  });
+
+  test('19b. a call skipped before the lock (its role was not ready) is not recorded again: preflight already wrote it', async () => {
+    const { gateway } = world({ routes: { [`GET ${UI}/v1/models`]: fx.unreachable() } });
+    const recorded = [];
+    const withLedger = { ...gateway, recordSkip: (...args) => recorded.push(args) };
+    const results = await runBatch(withLedger, prAskCalls());
+    assert.equal(results.filter((r) => r.status === 'skipped').length, 3);
+    assert.deepEqual(recorded, []);
+  });
+
+  test('19c. a recordSkip that throws, or a gateway without one, changes no result', async () => {
+    const throwing = busyWorld();
+    const withThrow = {
+      ...throwing.gateway,
+      recordSkip: () => {
+        throw new Error(`ledger fault ${fx.PLANTED_KEY} ${REVIEW}`);
+      },
+    };
+    const results = await runBatch(withThrow, prAskCalls());
+    assert.equal(results.filter((r) => r.status === 'skipped').length, 6);
+    assert.equal(results.filter((r) => r.status === 'ok').length, 3);
+    assert.deepEqual(leaks(results), []);
+
+    const plain = busyWorld();
+    assert.equal(typeof plain.gateway.recordSkip, 'undefined', 'the gateway itself carries no such member');
+    const again = await runBatch(plain.gateway, prAskCalls());
+    assert.equal(again.filter((r) => r.status === 'skipped').length, 6);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
