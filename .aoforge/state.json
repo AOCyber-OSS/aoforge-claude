@@ -1,10 +1,10 @@
 {
   "current_objective": "85",
-  "current_job": 8,
+  "current_job": 9,
   "total_jobs": 9,
   "progress_pct": 98,
-  "status": "executing",
-  "last_activity": "2026-12-22",
+  "status": "ready_for_verification",
+  "last_activity": "2026-12-23",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -2485,6 +2485,26 @@
       "objective": "85",
       "summary": "every input id gets exactly one result, in input order",
       "rationale": "a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group"
+    },
+    {
+      "objective": "85",
+      "summary": "gateway.batch hands runBatch a private recordSkip (not a public gateway member), so a lock-busy skip reaches the report and a caller still cannot write a skip the gateway did not see",
+      "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "runBatch treats recordSkip as optional and swallows a throw from it",
+      "rationale": "the ledger is a report, never part of a call's answer, and a gateway without one behaves exactly as in 85-08"
+    },
+    {
+      "objective": "85",
+      "summary": "a call skipped at preflight is not recorded a second time by runBatch",
+      "rationale": "preflight already writes one ledger skip per role, and the ask path writes its own"
+    },
+    {
+      "objective": "85",
+      "summary": "no CLI verb and no CLAUDE.md change",
+      "rationale": "the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only"
     }
   ],
   "blockers": [

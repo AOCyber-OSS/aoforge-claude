@@ -31497,6 +31497,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: the host and model of a call come from gateway.preflight(roles), never from the call — a host or model field on a call is ignored, and only the six ask fields reach gateway.ask
 - [Objective 85]: a call that throws, or a host whose withHostLock throws, is an error of kind internal with a fixed reason and the error's class name — nothing the error said is copied into a result
 - [Objective 85]: every input id gets exactly one result, in input order — a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group
+- [Objective 85]: gateway.batch hands runBatch a private recordSkip (not a public gateway member), so a lock-busy skip reaches the report and a caller still cannot write a skip the gateway did not see
+- [Objective 85]: runBatch treats recordSkip as optional and swallows a throw from it — the ledger is a report, never part of a call's answer, and a gateway without one behaves exactly as in 85-08
+- [Objective 85]: a call skipped at preflight is not recorded a second time by runBatch — preflight already writes one ledger skip per role, and the ask path writes its own
+- [Objective 85]: no CLI verb and no CLAUDE.md change — the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only
 
 ## Performance Metrics
 
@@ -31781,3 +31785,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P06 | 25min | 3 tasks | 3 files |
 | Objective 85 P07 | 10min | 2 tasks | 3 files |
 | Objective 85 P08 | 7min | 2 tasks | 2 files |
+| Objective 85 P09 | 17min | 2 tasks | 6 files |
