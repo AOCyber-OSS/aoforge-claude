@@ -2465,6 +2465,26 @@
       "objective": "85",
       "summary": "next() keeps a turn in the history only when it returns an action or a done, so after a skip or a transport error the caller can send the same observation again",
       "rationale": null
+    },
+    {
+      "objective": "85",
+      "summary": "runBatch takes the host lock once per host and keeps it across that host's model groups",
+      "rationale": "releasing it between groups would let another job load a third model in the gap"
+    },
+    {
+      "objective": "85",
+      "summary": "the host and model of a call come from gateway.preflight(roles), never from the call",
+      "rationale": "a host or model field on a call is ignored, and only the six ask fields reach gateway.ask"
+    },
+    {
+      "objective": "85",
+      "summary": "a call that throws, or a host whose withHostLock throws, is an error of kind internal with a fixed reason and the error's class name",
+      "rationale": "nothing the error said is copied into a result"
+    },
+    {
+      "objective": "85",
+      "summary": "every input id gets exactly one result, in input order",
+      "rationale": "a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group"
     }
   ],
   "blockers": [

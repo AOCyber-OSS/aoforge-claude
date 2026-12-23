@@ -31493,6 +31493,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: the loop guard runs before the post-condition — a third identical claim on one screen is answered already applied and not re-checked
 - [Objective 85]: the corrective re-ask budget is one per unusable reply, reset when a usable reply arrives; the done-rejection budget (maxDoneRejections) belongs to the session, not to one next() call
 - [Objective 85]: next() keeps a turn in the history only when it returns an action or a done, so after a skip or a transport error the caller can send the same observation again
+- [Objective 85]: runBatch takes the host lock once per host and keeps it across that host's model groups — releasing it between groups would let another job load a third model in the gap
+- [Objective 85]: the host and model of a call come from gateway.preflight(roles), never from the call — a host or model field on a call is ignored, and only the six ask fields reach gateway.ask
+- [Objective 85]: a call that throws, or a host whose withHostLock throws, is an error of kind internal with a fixed reason and the error's class name — nothing the error said is copied into a result
+- [Objective 85]: every input id gets exactly one result, in input order — a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group
 
 ## Performance Metrics
 
@@ -31776,3 +31780,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P05 | 23min | 2 tasks | 4 files |
 | Objective 85 P06 | 25min | 3 tasks | 3 files |
 | Objective 85 P07 | 10min | 2 tasks | 3 files |
+| Objective 85 P08 | 7min | 2 tasks | 2 files |
