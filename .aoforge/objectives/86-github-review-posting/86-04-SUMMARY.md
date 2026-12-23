@@ -32,5 +32,5 @@ completed: 2026-12-23
 
 ## Progress
 
-- [ ] Task 1: Identity, error classification and the read side — next step: write gh-review.cjs (identityFrom, httpStatusOf, readPrHead, readPrFiles, findCheckRun, listPostedFingerprints) until gh-review.test.cjs cases 1-5 and 9 pass
-- [ ] Task 2: Check-run upsert with paging, the COMMENT-only review, status and sticky comment
+- [x] Task 1: Identity, error classification and the read side — (this commit)
+- [ ] Task 2: Check-run upsert with paging, the COMMENT-only review, status and sticky comment — next step: add cases 6-8 and 10-15 to gh-review.test.cjs (RED), then upsertCheckRun, postReview, postStatus, upsertStickyComment in gh-review.cjs
