@@ -21,6 +21,17 @@
  * in their arguments; `bash -c`, `eval`, `node -e` and the other evaluators with the text in a quoted argument or a
  * heredoc, or anywhere in a command that also runs a shell; a command substitution in quotes or backticks; a command
  * word that is not literal; a wrapper option or a merge flag it does not know.
+ * Review round 2 (2026-12-22): words are read as the shell joins them (`g"h"`, `g\h`, `mer""ge`, `GH` on macOS,
+ * zsh's `=gh`). A command, gh command or pr command word the shell expands (`$c`, `${IFS}`, `$'\x67'`, a glob, a brace)
+ * asks, the command word only when the command mentions merge. A gh command gh does not ship (an alias or an
+ * extension) asks, and so do `gh alias set`/`import` and a shell `alias` that mention merge. A REST endpoint is read
+ * without its query, fragment or `api.github.com` host; a merge path that is not an endpoint asks. GraphQL asks for a
+ * field that is not literal or reads `@file`/`@-`, `--input` that is not a heredoc, and a mutation named anywhere in
+ * the command. GIT_DIR, GIT_WORK_TREE, GIT_CONFIG*, GIT_CEILING_DIRECTORIES and GIT_NAMESPACE (a prefix, env, export or
+ * the environment) make the checkout unknown unless -R, GH_REPO or a PR URL names the repository. Text the shell runs
+ * later (a quoted word, a substitution, an alias value) is parsed as a command of its own (`mayMerge`), so `$G pr
+ * merge` inside it asks and `"$(git merge-base "$B" HEAD)"` stays quiet. `ackGiven` reads MERGE_PREFLIGHT_ACK only as
+ * a bare word or an assignment outside quotes, comments and heredocs.
  *
  * `parseMergeCommands(command, {cwd, env})` returns `{merges, notes}`, one entry per merge, in order:
  *   {repo, pr, url, dir, auto, admin, after, certain}
@@ -42,26 +53,45 @@
  */
 
 const path = require('path');
+const { mergePrecheck, normalize, API_PATH_RE, API_MUTATION_RE } = require('./merge-precheck.js');
 
 /**
- * The cheap pre-check every caller runs on the raw command before parsing (merge-preflight.js keeps a copy): `gh`,
- * `pr` and `merge` on one line, where a backslash-newline continues the line as the shell does.
+ * The literal pre-check: `gh`, `pr` and `merge` on one line, where a backslash-newline continues the line as the shell
+ * does. The work ledger's merge trigger (work-ledger-hook.js) keeps a copy; the preflight runs the loose
+ * `mergePrecheck` (merge-precheck.js, review round 2) instead, and `mentions` runs this on normalized text.
  */
 const MERGE_PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
 
+/** The GraphQL merge mutations in any case (normalized text is lowercase). */
+const MUTATION_ANY_CASE = new RegExp(API_MUTATION_RE.source, 'i');
+
 /**
- * The second pre-check (review fix 4): `gh api` merges, through REST (`PUT repos/<o>/<r>/pulls/<n>/merge`) or GraphQL
- * (`mergePullRequest`, `enablePullRequestAutoMerge`). `gh`, `api` and one of these anywhere in the text (a GraphQL
- * query may span lines): three linear tests, no backtracking. merge-preflight.js keeps a copy of both patterns.
+ * `gh api` merges (review fix 4), through REST (`PUT repos/<o>/<r>/pulls/<n>/merge`) or GraphQL (`mergePullRequest`,
+ * `enablePullRequestAutoMerge`): `gh`, `api` and one of these anywhere in the text (a GraphQL query may span lines).
  */
-const API_PATH_RE = /pulls\/[^\s'"/]+\/merge\b/;
-const API_MUTATION_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
 function apiMergePrecheck(text) {
   const s = String(text);
-  return /\bgh\b/.test(s) && /\bapi\b/.test(s) && (API_PATH_RE.test(s) || API_MUTATION_RE.test(s));
+  return /\bgh\b/.test(s) && /\bapi\b/.test(s) && (API_PATH_RE.test(s) || MUTATION_ANY_CASE.test(s));
 }
 /** A REST merge endpoint: `[/]repos/<owner>/<repo>/pulls/<n>/merge` (owner and repo may be gh's placeholders). */
 const API_ENDPOINT_RE = /^\/?repos\/([^/]+)\/([^/]+)\/pulls\/([^/]+)\/merge\/?$/;
+
+/** The gh commands gh ships (review round 2): any other first word may be an alias or an extension, and asks. */
+const GH_COMMANDS = new Set([
+  'pr', 'api', 'issue', 'repo', 'run', 'workflow', 'release', 'auth', 'alias', 'browse', 'gist', 'label', 'search', 'secret',
+  'variable', 'ssh-key', 'gpg-key', 'codespace', 'cache', 'ruleset', 'project', 'status', 'config', 'extension', 'org',
+  'attestation', 'completion', 'help', 'version',
+]);
+
+/** Git variables that change which checkout (and so which remotes) gh reads (review round 2). */
+const GIT_VAR_RE = /^GIT_(?:DIR|WORK_TREE|CONFIG\w*|CEILING_DIRECTORIES|NAMESPACE)$/;
+
+/** How deep `mayMerge` parses text inside text (a quoted word, a substitution, an alias value). */
+const MAX_DEPTH = 3;
+
+/** The escape the runbook names, as a bare word or an assignment. */
+const ACK = 'MERGE_PREFLIGHT_ACK';
+const ACK_WORD_RE = /^MERGE_PREFLIGHT_ACK(?:=|$)/;
 
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -128,17 +158,83 @@ function originRepo(dir, { timeoutMs = 2000, env } = {}) {
 /** A word with its quoting removed. */
 const uq = (word) => shellWords().unquoteWord(word.raw);
 
-/** A word with no `$` or backtick expansion: its text is what the shell will see. */
-const literal = (word) => !/[$`]/.test(word.raw);
+/**
+ * Raw word text with no `$` or backtick expansion outside single quotes (an escaped `\$` is a character; `$'...'` counts
+ * as an expansion, since unquoting does not decode it): its text is what the shell will see.
+ */
+const literalRaw = (raw) => !/[$`]/.test(outsideSingleQuotes(String(raw)).replace(/\\[\s\S]/g, ''));
+const literal = (word) => literalRaw(word.raw);
 
-/** Whether a word is the gh binary: `gh` or a path ending in `/gh`. */
-function isGh(word) {
-  const w = uq(word);
-  return w === 'gh' || w.endsWith('/gh');
+/** The characters of `raw` outside any quotes and not escaped by a backslash. */
+function unquotedChars(raw) {
+  let out = '';
+  let q = '';
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (q === "'") { if (c === "'") q = ''; continue; }
+    if (c === '\\') { i++; continue; }
+    if (q === '"') { if (c === '"') q = ''; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    out += c;
+  }
+  return out;
 }
 
-/** Whether `text` mentions a merge the way the pre-check finds one. */
-const mentions = (text) => MERGE_PRECHECK.test(String(text)) || apiMergePrecheck(text);
+/** Whether the shell would glob or brace-expand `raw` (an unquoted `*`, `?`, `[` or `{a,b}`/`{1..3}`); `[` and `[[` are test commands. */
+function globbed(raw) {
+  if (raw === '[' || raw === '[[') return false;
+  const u = unquotedChars(raw);
+  return /[*?[]/.test(u) || /\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(u);
+}
+
+/**
+ * Whether the shell expands `word` into text this check cannot see (review round 2): a variable, a command
+ * substitution, an ANSI-C string, a glob or a brace. In the command, gh command or pr command position it asks.
+ */
+const expands = (word) => !literal(word) || globbed(word.raw);
+
+/** Whether unquoted text names the gh binary: `gh`, `=gh` (zsh), a path ending in `/gh`, in any case (macOS). */
+function ghName(t) {
+  const s = String(t).replace(/^=/, '');
+  return path.basename(s).toLowerCase() === 'gh';
+}
+
+/** Whether a word is the gh binary. */
+const isGh = (word) => ghName(uq(word));
+
+/**
+ * Whether `text` mentions a merge the way the literal pre-checks find one, read as the shell joins it (quotes and
+ * backslashes removed, `$'...'` decoded, any case): `gh … pr … merge` on a line, or `gh api` with a merge path or mutation.
+ */
+function mentions(text) {
+  const n = normalize(text);
+  return MERGE_PRECHECK.test(n) || apiMergePrecheck(n);
+}
+
+/**
+ * Whether text the shell may run later (a quoted word, a heredoc body, a substitution, an alias value) runs a merge:
+ * it mentions one, or, parsed as a command of its own, it holds a merge or one that asks (`$G pr merge`). Bounded by
+ * MAX_DEPTH; the parse runs only when the loose pre-check matches.
+ */
+function mayMerge(text, ctx) {
+  if (mentions(text)) return true;
+  const depth = (ctx && ctx.depth) || 0;
+  if (depth >= MAX_DEPTH || !mergePrecheck(text)) return false;
+  return parseMergeCommands(text, { cwd: (ctx && ctx.dir) || '/', env: (ctx && ctx.env) || {}, depth: depth + 1 }).merges.length > 0;
+}
+
+/**
+ * Whether `command` carries MERGE_PREFLIGHT_ACK as the runbook's escape (review round 2): a bare word or an assignment
+ * (`MERGE_PREFLIGHT_ACK=1`, `export MERGE_PREFLIGHT_ACK=1`) outside quotes, comments and heredoc bodies. A PR body or
+ * subject that quotes it is text, not the escape. A command that cannot be parsed has no escape.
+ */
+function ackGiven(command) {
+  const text = String(command == null ? '' : command);
+  if (!text.includes(ACK)) return false;
+  const parsed = shellWords().parseCommand(text);
+  if (!parsed.ok) return false;
+  return parsed.segments.some((seg) => seg.words.some((w) => ACK_WORD_RE.test(w.masked)));
+}
 
 /** The separator after the segment ending at `end` in `text`: '&&', '||', ';', '|', '&' or 'end'. */
 function separatorAfter(text, end) {
@@ -170,32 +266,53 @@ function outsideSingleQuotes(raw) {
   return out;
 }
 
-/**
- * The text of the command substitutions the shell runs in `raw` (outside single quotes): each backtick run, and what
- * follows each `$(` (quoted text is masked as one word, so a `$(` inside double quotes is still in its word).
- */
-function substituted(raw) {
-  const s = outsideSingleQuotes(raw);
-  const parts = [];
-  for (const m of s.matchAll(/`([^`]*)`?/g)) parts.push(m[1]);
-  let at = s.indexOf('$(');
-  while (at !== -1) {
-    parts.push(s.slice(at + 2));
-    at = s.indexOf('$(', at + 2);
+/** The index of the `)` that closes a `$(` whose body starts at `from` in `s`, or `s.length` (quotes inside skipped). */
+function closingParen(s, from) {
+  let depth = 1;
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') { i++; continue; }
+    if (c === "'" || c === '"') {
+      const j = s.indexOf(c, i + 1);
+      if (j === -1) return s.length;
+      i = j;
+      continue;
+    }
+    if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return i;
   }
-  return parts.join('\n');
+  return s.length;
 }
 
-/** Whether `words`, in order, hold the words `gh`, `pr` and `merge` (each its own word, quoting removed). */
+/**
+ * The bodies of the command substitutions the shell runs in `raw`: each backtick run and each balanced `$( )`. In a
+ * word, single-quoted runs are skipped (quoted text is masked as one word, so a `$(` inside double quotes is still in
+ * its word); `quotesAreText` reads a heredoc body, where a quote is a character and every `$(` runs.
+ */
+function substitutionBodies(raw, { quotesAreText = false } = {}) {
+  const s = quotesAreText ? String(raw) : outsideSingleQuotes(raw);
+  const bodies = [];
+  for (const m of s.matchAll(/`((?:[^`\\]|\\[\s\S])*)`?/g)) bodies.push(m[1]);
+  let at = s.indexOf('$(');
+  while (at !== -1) {
+    const end = closingParen(s, at + 2);
+    bodies.push(s.slice(at + 2, end));
+    at = s.indexOf('$(', at + 2);
+  }
+  return bodies;
+}
+
+/** Whether `words`, in order, hold the words `gh`, `pr` and `merge` (each its own word, quoting removed, any case). */
 function codeMention(words) {
   let stage = 0;
   for (const w of words) {
     const t = uq(w);
-    if (stage === 0 && (t === 'gh' || t.endsWith('/gh'))) stage = 1;
-    else if (stage === 1 && t === 'pr') stage = 2;
-    else if (stage === 1 && t === 'api') stage = 3;
-    else if (stage === 2 && t === 'merge') return true;
-    else if (stage === 3 && (API_PATH_RE.test(t) || API_MUTATION_RE.test(t))) return true;
+    const lower = t.toLowerCase();
+    if (stage === 0 && ghName(t)) stage = 1;
+    else if (stage === 1 && lower === 'pr') stage = 2;
+    else if (stage === 1 && lower === 'api') stage = 3;
+    else if (stage === 2 && lower === 'merge') return true;
+    else if (stage === 3 && (API_PATH_RE.test(t) || MUTATION_ANY_CASE.test(t))) return true;
   }
   return false;
 }
@@ -218,7 +335,8 @@ function interpreterReadsCode(words) {
 
 /** The evaluator `name` is when it may run text as code given `args`, or null. */
 function evaluatorOf(name, args) {
-  const base = path.basename(name);
+  // Lowercase: macOS file systems ignore case, so `BASH` and `Sudo` run bash and sudo (review round 2).
+  const base = path.basename(name).toLowerCase();
   if (SHELLS.has(base) || RUNNERS.has(base)) return base;
   if (INTERPRETERS.has(base) && interpreterReadsCode(args)) return base;
   return null;
@@ -238,8 +356,9 @@ function skipPrefixes(words, k) {
     let i = out.k;
     if (i >= n) return out;
     if (ASSIGNMENT_RE.test(words[i].masked)) { out.assigns.push(words[i]); out.k = i + 1; continue; }
-    if (!literal(words[i])) return out;
-    const name = t(i);
+    if (expands(words[i])) return out;
+    // External prefixes match in any case (macOS file systems ignore case); `=env` is zsh's path of env.
+    const name = t(i).replace(/^=/, '').toLowerCase();
     i++;
     if (name === 'env') {
       while (i < n) {
@@ -461,16 +580,26 @@ function assigned(word) {
   return { set: true, value: shellWords().unquoteWord(raw), literal: !/[$`]/.test(raw), raw };
 }
 
-/** The GH_REPO and GH_HOST a command sees: the shell's, then its prefixes (`env -i`, `env -u`, `NAME=value`). */
+/**
+ * The GH_REPO and GH_HOST a command sees: the shell's, then its prefixes (`env -i`, `env -u`, `NAME=value`). `git` is
+ * the first git variable (GIT_VAR_RE) set for it, `{name, why?}`, or null (review round 2).
+ */
 function commandVars(ctx, pre) {
-  const vars = { GH_REPO: ctx.shellVars.GH_REPO, GH_HOST: ctx.shellVars.GH_HOST };
-  for (const name of Object.keys(vars)) {
+  const vars = { GH_REPO: ctx.shellVars.GH_REPO, GH_HOST: ctx.shellVars.GH_HOST, git: null };
+  for (const name of ['GH_REPO', 'GH_HOST']) {
     if (pre.cleared || pre.unset.includes(name)) vars[name] = { set: false };
+  }
+  const git = new Map();
+  for (const [name, v] of Object.entries(ctx.shellVars)) {
+    if (GIT_VAR_RE.test(name) && v.set && !pre.cleared && !pre.unset.includes(name)) git.set(name, v);
   }
   for (const w of pre.assigns) {
     const name = w.raw.slice(0, w.raw.indexOf('='));
-    if (name in vars) vars[name] = assigned(w);
+    if (name === 'GH_REPO' || name === 'GH_HOST') vars[name] = assigned(w);
+    else if (GIT_VAR_RE.test(name)) git.set(name, assigned(w));
   }
+  const [first] = git;
+  vars.git = first ? { name: first[0], why: first[1].why || null } : null;
   return vars;
 }
 
@@ -496,8 +625,21 @@ function defaultRepo(ctx) {
     const repo = repoValue(r.value);
     return repo ? { repo } : { why: `GH_REPO=${r.value} is not an owner/name this check reads` };
   }
+  // Review round 2: a git variable moves the checkout (or the config) gh reads its remotes from; only -R, GH_REPO or
+  // a PR URL name the repository then.
+  const git = ctx.vars && ctx.vars.git;
+  if (git) {
+    return {
+      why: git.why || `${git.name} is set: the checkout gh reads its repository from is not known (name it with -R or GH_REPO)`,
+    };
+  }
   if (ctx.dir === null) return { why: ctx.dirWhy || 'the checkout it runs in is not known' };
-  return githubRemote(ctx.dir, { env: ctx.env });
+  // Text inside text (mayMerge) only needs to know that a merge runs: no git call.
+  if (ctx.depth > 0) return { why: 'a merge inside text this command runs' };
+  // No git variable applies to this command (`env -u GIT_DIR`, `unset`): the remotes read must not see one either.
+  const env = {};
+  for (const [k, v] of Object.entries(ctx.env || {})) if (!GIT_VAR_RE.test(k)) env[k] = v;
+  return githubRemote(ctx.dir, { env });
 }
 
 /**
@@ -547,6 +689,36 @@ const API_VALUE_FLAGS = new Set(['-H', '--header', '-q', '--jq', '-t', '--templa
 const API_FIELD_FLAGS = new Set(['-f', '--raw-field', '-F', '--field']);
 
 /**
+ * `gh api graphql` (review fix 4, round 2): a merge mutation in a literal field or a heredoc body asks (the PR is a node
+ * id); so does one named anywhere in the command (a query held in a variable), a field that is not literal or reads a
+ * file or stdin (`@file`, `@-`), and `--input` that is not a heredoc this check reads. Otherwise it merges nothing.
+ */
+function readGraphql(texts, fieldWords, input, named, seg, ask) {
+  const m = API_MUTATION_RE.exec([...texts, ...seg.heredocs.map((h) => h.body)].join('\n'));
+  if (m) return ask(`gh api graphql runs ${m[0]}: the PR is a node id this check cannot read`);
+  if (named) {
+    const name = named[0] === 'mergepullrequest' ? 'mergePullRequest' : 'enablePullRequestAutoMerge';
+    return ask(`gh api graphql in a command that names ${name}: the query may run it, and the PR is a node id this check cannot read`);
+  }
+  for (const f of fieldWords) {
+    if (!literalRaw(f.raw)) return ask(`gh api graphql field ${f.raw} is not literal: the query may be a merge mutation`);
+    const eq = f.text.indexOf('=');
+    const value = eq === -1 ? '' : f.text.slice(eq + 1);
+    if (value.startsWith('@')) {
+      const from = value === '@-' ? 'stdin (@-)' : `a file (${value})`;
+      return ask(`gh api graphql field ${f.text} reads ${from}: the query may be a merge mutation this check cannot read`);
+    }
+  }
+  if (input) {
+    const from = literal(input) ? uq(input) : null;
+    if (from !== '-' || !seg.heredocs.length) {
+      return ask(`gh api graphql --input ${input.raw || '(none)'}: the query comes from a file or a pipe this check cannot read`);
+    }
+  }
+  return {};
+}
+
+/**
  * One `gh api` (the words after `api`), review fix 4: a PUT to a pull request's merge endpoint is a merge entry (its
  * repository and number read like gh pr merge's, gh's `{owner}`/`{repo}` placeholders from the checkout); a GraphQL
  * merge mutation asks (the PR is a node id); a GET reads and merges nothing; any other method, a method or endpoint
@@ -557,7 +729,10 @@ function readApi(args, seg, index, ctx) {
   let method = null;
   let fields = false;
   let hostname = null;
+  let input = null;
   const texts = [];
+  /** Each -f/-F/--field/--raw-field value as written (`{raw}`), so a GraphQL query from a variable or a file asks. */
+  const fieldWords = [];
   for (let i = 0; i < args.length; i++) {
     const w = args[i];
     const t = uq(w);
@@ -567,9 +742,20 @@ function readApi(args, seg, index, ctx) {
     }
     if (t === '-X' || t === '--method') { method = args[i + 1] || { raw: '' }; i++; continue; }
     if (/^-X./.test(t) || t.startsWith('--method=')) { method = { raw: w.raw.replace(/^(?:-X|--method=)/, '') }; continue; }
-    if (API_FIELD_FLAGS.has(t)) { fields = true; if (args[i + 1]) texts.push(uq(args[i + 1])); i++; continue; }
-    if (/^-[fF]./.test(t) || /^--(?:raw-)?field=/.test(t)) { fields = true; texts.push(t); continue; }
-    if (t === '--input' || t.startsWith('--input=')) fields = true;
+    if (API_FIELD_FLAGS.has(t)) {
+      fields = true;
+      if (args[i + 1]) { texts.push(uq(args[i + 1])); fieldWords.push({ raw: args[i + 1].raw, text: uq(args[i + 1]) }); }
+      i++;
+      continue;
+    }
+    if (/^-[fF]./.test(t) || /^--(?:raw-)?field=/.test(t)) {
+      fields = true;
+      texts.push(t);
+      fieldWords.push({ raw: w.raw, text: t.replace(/^(?:-[fF]|--(?:raw-)?field=)/, '') });
+      continue;
+    }
+    if (t === '--input') { fields = true; input = args[i + 1] || { raw: '' }; i++; continue; }
+    if (t.startsWith('--input=')) { fields = true; input = { raw: w.raw.slice('--input='.length) }; continue; }
     if (t === '--hostname') { hostname = args[i + 1] ? uq(args[i + 1]) : ''; i++; continue; }
     if (t.startsWith('--hostname=')) { hostname = t.slice('--hostname='.length); continue; }
     if (API_VALUE_FLAGS.has(t)) { i++; continue; }
@@ -583,16 +769,20 @@ function readApi(args, seg, index, ctx) {
   };
   const ask = (why, more = {}) => ({ entry: { skip: why, merge: true, ...more, ...read } });
   if (!endpoint) return {};
+  const named = /mergepullrequest|enablepullrequestautomerge/.exec(ctx.normalized);
   if (!literal(endpoint)) {
-    return API_PATH_RE.test(endpoint.raw) ? ask(`gh api ${endpoint.raw}: the endpoint is not literal`) : {};
+    // Review round 2: an endpoint from a variable may be graphql or a merge path; it can write only with a body or a
+    // method other than GET.
+    const get = method && literal(method) && shellWords().unquoteWord(method.raw).toUpperCase() === 'GET';
+    const writes = fields || (method && !get);
+    return API_PATH_RE.test(endpoint.raw) || writes || named ? ask(`gh api ${endpoint.raw}: the endpoint is not literal`) : {};
   }
   const ep = uq(endpoint);
-  if (ep === 'graphql') {
-    const m = API_MUTATION_RE.exec([...texts, ...seg.heredocs.map((h) => h.body)].join('\n'));
-    return m ? ask(`gh api graphql runs ${m[0]}: the PR is a node id this check cannot read`) : {};
-  }
-  const m = API_ENDPOINT_RE.exec(ep);
-  if (!m) return {};
+  if (ep === 'graphql') return readGraphql(texts, fieldWords, input, named, seg, ask);
+  // Review round 2: a query, a fragment and the API host do not change the endpoint gh calls.
+  const bare = ep.replace(/[?#][\s\S]*$/, '').replace(/^(?:https?:\/\/)?api\.github\.com\//i, '');
+  const m = API_ENDPOINT_RE.exec(bare);
+  if (!m) return API_PATH_RE.test(ep) ? ask(`gh api ${ep}: a pull request merge path that is not a merge endpoint this check reads`) : {};
   if (method && !literal(method)) return ask(`gh api --method ${method.raw} is not literal`);
   const verb = (method ? shellWords().unquoteWord(method.raw) : (fields ? 'POST' : 'GET')).toUpperCase();
   if (verb === 'GET') return { note: 'gh api GET on a merge endpoint reads whether the PR is merged; it merges nothing' };
@@ -620,22 +810,47 @@ function readGh(words, k, seg, index, ctx) {
   const first = leadingFlags(words, k + 1);
   const ask = (why) => ({ entry: { skip: why, merge: true, dir: ctx.dir } });
   const rest = words.slice(k + 1);
-  const mergeWord = rest.some((w) => { const t = uq(w); return t === 'merge' || API_PATH_RE.test(t) || API_MUTATION_RE.test(t); });
+  const mergeWord = rest.some((w) => {
+    const t = uq(w);
+    return t.toLowerCase() === 'merge' || API_PATH_RE.test(t) || MUTATION_ANY_CASE.test(t);
+  });
   if (first.unknown) return mergeWord ? ask(`gh ${first.unknown} before the command is not an option this check reads`) : {};
   if (first.help) return {};
   const sub = words[first.i];
   if (!sub) return {};
-  if (!literal(sub)) return mergeWord ? ask(`gh ${sub.raw}: the gh command is not literal`) : {};
-  if (uq(sub) === 'api') return readApi(words.slice(first.i + 1), seg, index, ctx);
-  if (uq(sub) !== 'pr') return {};
+  // Review round 2: a gh command the shell expands may be pr, api or an alias; one gh does not ship may be an alias
+  // (`gh alias set mm 'pr merge'`) or an extension. Both ask: this check does not run `gh alias list`.
+  if (expands(sub)) return ask(`gh ${sub.raw}: the gh command is not literal, so it may be pr merge or an alias`);
+  const name = uq(sub).toLowerCase();
+  if (name === 'api') return readApi(words.slice(first.i + 1), seg, index, ctx);
+  if (name === 'alias') return readGhAlias(words.slice(first.i + 1), seg, ctx, ask);
+  if (!GH_COMMANDS.has(name)) {
+    return ask(`gh ${uq(sub)} is not a gh command this check knows: an alias or an extension may run gh pr merge`);
+  }
+  if (name !== 'pr') return {};
   const second = leadingFlags(words, first.i + 1);
   if (second.unknown) return mergeWord ? ask(`gh pr ${second.unknown} before the command is not an option this check reads`) : {};
   if (second.help) return {};
   const op = words[second.i];
   if (!op) return {};
-  if (!literal(op)) return ask(`gh pr ${op.raw}: the gh pr command is not literal`);
-  if (uq(op) !== 'merge') return {};
+  if (expands(op)) return ask(`gh pr ${op.raw}: the gh pr command is not literal`);
+  if (uq(op).toLowerCase() !== 'merge') return {};
   return readMerge(words.slice(second.i + 1), second.repo || first.repo, seg, index, ctx);
+}
+
+/**
+ * `gh alias ...` (review round 2): `set` or `import` (or an operation the shell expands) in a command that mentions
+ * merge defines an alias that may merge later, out of this check's sight: it asks. Any other alias command reads or
+ * deletes aliases.
+ */
+function readGhAlias(args, seg, ctx, ask) {
+  const op = args.find((w) => !uq(w).startsWith('-'));
+  if (!op) return {};
+  const name = uq(op).toLowerCase();
+  if (!expands(op) && name !== 'set' && name !== 'import') return {};
+  const text = [ctx.text.slice(seg.start, seg.end), ...seg.heredocs.map((h) => h.body)].join('\n');
+  if (!normalize(text).includes('merge')) return {};
+  return ask(`gh alias ${uq(op)} defines an alias that may run gh pr merge: this check cannot read where it runs (merge with gh pr merge)`);
 }
 
 /**
@@ -650,14 +865,19 @@ function readSegment(seg, index, ctx) {
   out.before = index > 0 ? separatorAfter(ctx.text, ctx.segments[index - 1].end) : null;
   const ask = (why) => { out.entries.push({ skip: why, merge: true, dir: ctx.dir }); return out; };
 
-  // What the shell runs inside this command's words (`"$(...)"`, backticks) is code that no parser here reads.
-  if (mentions(substituted(segRaw))) ask('a command substitution in quotes or backticks runs gh pr merge: this check cannot read it');
+  // What the shell runs inside this command's words (`"$(...)"`, backticks) is code that no parser here reads. Each
+  // balanced body is read as a command of its own (review round 2), so `"$(git merge-base "$B" HEAD)"` stays quiet.
+  if (substitutionBodies(segRaw).some((body) => mayMerge(body, ctx))) {
+    ask('a command substitution in quotes or backticks runs gh pr merge: this check cannot read it');
+  }
   for (const h of seg.heredocs) {
-    if (!mentions(h.body)) continue;
-    if (!h.quoted && mentions(substituted(h.body))) ask('a command substitution in a heredoc runs gh pr merge: this check cannot read it');
+    if (!mayMerge(h.body, ctx)) continue;
+    if (!h.quoted && substitutionBodies(h.body, { quotesAreText: true }).some((body) => mayMerge(body, ctx))) {
+      ask('a command substitution in a heredoc runs gh pr merge: this check cannot read it');
+    }
     out.data = true;
   }
-  if (words.some((w) => /['"\\]/.test(w.raw) && mentions(uq(w)))) out.data = true;
+  if (words.some((w) => /['"\\]/.test(w.raw) && mayMerge(uq(w), ctx))) out.data = true;
 
   let k = 0;
   ctx.negated = false;
@@ -687,8 +907,9 @@ function readSegment(seg, index, ctx) {
     // unless the variable came from the environment (then it is exported already).
     for (const w of pre.assigns) {
       const name = w.raw.slice(0, w.raw.indexOf('='));
-      if (!(name in ctx.shellVars)) continue;
-      ctx.shellVars[name] = ctx.shellVars[name].set && !ctx.shellVars[name].why
+      if (!(name in ctx.shellVars) && !GIT_VAR_RE.test(name)) continue;
+      const cur = ctx.shellVars[name] || { set: false };
+      ctx.shellVars[name] = cur.set && !cur.why
         ? assigned(w)
         : { set: true, why: `${name} is assigned in this command without export: whether gh sees it is not known` };
     }
@@ -697,11 +918,18 @@ function readSegment(seg, index, ctx) {
 
   const cmd = words[k];
   const args = words.slice(k + 1);
-  if (!literal(cmd)) {
+  // `[[ ... ]]` is a test, masked into one word by shell-words: it runs nothing.
+  if (cmd.raw.startsWith('[[')) return out;
+  if (expands(cmd)) {
+    // Review round 2: `$G pr merge`, `gh${IFS}pr${IFS}merge`, `/opt/homebrew/bin/g? pr merge`, `{gh,pr} merge`: what
+    // runs is known only after expansion. In a command that mentions merge anywhere, it asks.
     out.evaluator = cmd.raw;
-    return args.some((w) => uq(w) === 'merge') && mentions(segRaw) ? ask(`the command word ${cmd.raw} is not literal`) : out;
+    return ctx.normalized.includes('merge')
+      ? ask(`the command word ${cmd.raw} is not literal (a variable, a substitution, a glob or a brace): this check cannot read what runs`)
+      : out;
   }
-  const name = uq(cmd);
+  // `=cmd` is zsh's path of cmd (review round 2): `=gh` runs gh.
+  const name = uq(cmd).replace(/^=/, '');
   const changesShell = name === 'cd' || name === 'pushd' || name === 'popd' || SETTERS.has(name);
   // Review fix 8: a pipeline element or a background job runs in a subshell; its cd and exports do not persist. The
   // last element of a pipeline runs in this shell under zsh and in a subshell under bash: the checkout is not known.
@@ -722,6 +950,17 @@ function readSegment(seg, index, ctx) {
     setsVars(ctx, name, args);
     return out;
   }
+  if (name === 'alias') {
+    // Review round 2: a shell alias whose text runs a merge (`alias m='gh pr merge'`) runs it later, unread.
+    for (const w of args) {
+      const t = uq(w);
+      const eq = t.indexOf('=');
+      if (eq !== -1 && mayMerge(t.slice(eq + 1), ctx)) {
+        return ask('`alias` defines a command that runs gh pr merge: this check cannot read where it runs (merge with gh pr merge)');
+      }
+    }
+    return out;
+  }
   if (isGh(cmd)) {
     const r = readGh(words, k, seg, index, ctx);
     if (r.entry) out.entries.push(r.entry);
@@ -729,9 +968,19 @@ function readSegment(seg, index, ctx) {
     return out;
   }
   out.evaluator = evaluatorOf(name, args);
+  const base = path.basename(name);
   if (codeMention(args)) {
-    if (PRINTERS.has(path.basename(name))) { out.data = true; return out; }
-    return ask(`\`${path.basename(name)}\` runs gh pr merge in a way this check cannot read`);
+    if (PRINTERS.has(base.toLowerCase())) { out.data = true; return out; }
+    return ask(`\`${base}\` runs gh pr merge in a way this check cannot read`);
+  }
+  // Review round 2: a runner or a shell whose words mention merge beside gh, a `$` or a backtick (`sudo $G pr merge`)
+  // may run a merge the shell assembles later.
+  const lower = base.toLowerCase();
+  if (args.length && (RUNNERS.has(lower) || SHELLS.has(lower))) {
+    const n = normalize(ctx.text.slice(args[0].start, seg.end));
+    if (n.includes('merge') && (/\bgh\b/.test(n) || /[$`]/.test(n))) {
+      return ask(`\`${base}\` may run gh pr merge in a way this check cannot read`);
+    }
   }
   return out;
 }
@@ -766,15 +1015,16 @@ function moved(ctx, why) {
   return { entries: [], note: null, data: false, evaluator: null };
 }
 
-/** `export`, `unset` and the declaring builtins change GH_REPO and GH_HOST for the commands after them. */
+/** `export`, `unset` and the declaring builtins change GH_REPO, GH_HOST and the git variables for the commands after them. */
 function setsVars(ctx, builtin, args) {
   for (const w of args) {
     const t = uq(w);
     const name = t.includes('=') ? t.slice(0, t.indexOf('=')) : t;
-    if (!(name in ctx.shellVars)) continue;
+    if (!(name in ctx.shellVars) && !GIT_VAR_RE.test(name)) continue;
+    const cur = ctx.shellVars[name] || { set: false };
     if (builtin === 'unset') ctx.shellVars[name] = { set: false };
     else if (builtin === 'export' && t.includes('=') && args.every((a) => uq(a) !== '-n')) ctx.shellVars[name] = assigned(w);
-    else if (!(builtin === 'export' && ctx.shellVars[name].set && !t.includes('='))) {
+    else if (!(builtin === 'export' && cur.set && !t.includes('='))) {
       ctx.shellVars[name] = { set: true, why: `${builtin} ${t} in this command: what gh sees as ${name} is not known` };
     }
   }
@@ -785,15 +1035,20 @@ function parseMergeCommands(command, opts = {}) {
   const text = String(command == null ? '' : command);
   const sw = shellWords();
   const parsed = sw.parseCommand(text);
+  const normalized = normalize(text);
   if (!parsed.ok) {
-    return mentions(text)
+    // Lines before the broken one still run: a mention, or merge beside an expansion, asks.
+    return mentions(text) || (mergePrecheck(text) && normalized.includes('merge'))
       ? { merges: [{ skip: 'the command could not be parsed (an unterminated quote)', merge: true }], notes: [] }
       : { merges: [], notes: [] };
   }
   const env = opts.env || process.env;
+  const shellVars = { GH_REPO: envVar(env, 'GH_REPO'), GH_HOST: envVar(env, 'GH_HOST') };
+  // Review round 2: git variables in the environment (exported already) move the checkout gh reads, as a prefix does.
+  for (const name of Object.keys(env)) if (GIT_VAR_RE.test(name) && envVar(env, name).set) shellVars[name] = envVar(env, name);
   const ctx = {
     text: parsed.text, segments: parsed.segments, dir: opts.cwd || process.cwd(), dirWhy: null, env, vars: null,
-    shellVars: { GH_REPO: envVar(env, 'GH_REPO'), GH_HOST: envVar(env, 'GH_HOST') }, stack: [],
+    shellVars, stack: [], normalized, depth: opts.depth || 0,
   };
   const masked = sw.scanShell(parsed.text).masked;
   let pos = 0;
@@ -810,7 +1065,7 @@ function parseMergeCommands(command, opts = {}) {
     if (r.data) data = true;
     if (r.evaluator && !evaluator) evaluator = r.evaluator;
   });
-  if (data && evaluator) {
+  if (data && evaluator && !merges.some((m) => m.skip && m.skip.startsWith(`\`${evaluator}\` may run`))) {
     merges.push({ skip: `\`${evaluator}\` may run the gh pr merge text in this command: this check cannot read it`, merge: true });
   }
   return { merges, notes };
@@ -825,5 +1080,5 @@ function parseMergeCommand(command, opts = {}) {
 
 module.exports = {
   parseMergeCommands, parseMergeCommand, originRepo, parseRemoteUrl, separatorAfter, apiMergePrecheck, mentions,
-  MERGE_PRECHECK, API_PATH_RE, API_MUTATION_RE,
+  mergePrecheck, ackGiven, normalize, MERGE_PRECHECK, API_PATH_RE, API_MUTATION_RE, GH_COMMANDS,
 };

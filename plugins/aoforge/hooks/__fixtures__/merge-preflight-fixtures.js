@@ -214,6 +214,7 @@ const BYPASS_CORPUS = Object.freeze([
   { command: "git log --merges --format='%h %s' -- '*.js'", expect: 'quiet' },
   { command: 'git diff "$(git merge-base "$BASE" HEAD)"', expect: 'quiet' },
   { command: '[ -n "$B" ] && git merge "$B"', expect: 'quiet' },
+  { command: '[[ -n $B ]] && git merge "$B"', expect: 'quiet' },
   { command: "alias gm='git merge'", expect: 'quiet' },
   { command: 'node ~/.claude/aoforge/bin/aof-tools.cjs commit "fix(83-16): GH pr merge and g\\"h\\" pr merge ask" --files a.js', expect: 'quiet' },
   { command: "node ~/.claude/aoforge/bin/aof-tools.cjs commit \"docs: gh alias set mm 'pr merge' and =gh pr merge ask\" --files a.md", expect: 'quiet' },

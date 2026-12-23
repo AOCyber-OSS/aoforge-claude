@@ -22,10 +22,12 @@
  * It denies, asks or says nothing. It never allows, and it never writes: gh is read with `pr view` and `api` GETs
  * only, and the work ledger with `footprint` and `list` (through work-ledger-client.cjs, 8 s each).
  *
- * Runs inside pre-bash.js, so `main()` is synchronous (spawnSync only) and returns before any require or spawn when
- * the command has no `gh … pr … merge`. Escapes: `MERGE_PREFLIGHT_ACK` anywhere in the command (the runbook's own
- * escape, for a merge already walked by hand) and AOFORGE_SKIP_MERGE_PREFLIGHT=1. A crash once the pre-check has matched
- * asks (`merge preflight crashed: ...`, review fix 3); main() never throws out.
+ * Runs inside pre-bash.js, so `main()` is synchronous (spawnSync only) and returns before any other require or spawn
+ * when the loose pre-check (lib/merge-precheck.js, review round 2) fails: no gh-like word once quotes, backslashes and
+ * case are removed, and no `merge` beside a `$`, backtick, glob or brace. Escapes: `MERGE_PREFLIGHT_ACK` as a bare word
+ * or an assignment outside quotes, comments and heredocs (the runbook's own escape, for a merge already walked by
+ * hand; a PR body that quotes it does not count) and AOFORGE_SKIP_MERGE_PREFLIGHT=1. A crash once the pre-check has
+ * matched asks (`merge preflight crashed: ...`, review fix 3); main() never throws out.
  * AOFORGE_MERGE_PREFLIGHT_TIMEOUT_MS bounds each gh and ledger call (default 8000).
  *
  * One overall deadline (83-16 follow-up): Claude Code does not block on a hook that outlives its timeout (pre-bash
@@ -37,19 +39,14 @@
 
 const fs = require('fs');
 const path = require('path');
+// The loose pre-check (review round 2) requires nothing itself: a command that fails it loads nothing else.
+const { mergePrecheck, API_PATH_RE, API_MUTATION_RE } = require('./lib/merge-precheck.js');
 
 /**
- * Keep equal to merge-command.js MERGE_PRECHECK (merge-preflight.test.js checks it); copied so no require runs first.
- * `gh`, `pr` and `merge` on one line, where a backslash-newline continues the line as the shell does.
+ * The pre-check, as an object with `test` so callers read it like the regex it replaced: the shared, loose
+ * lib/merge-precheck.js (quotes, backslashes and case removed; a gh-like word, or merge beside an expansion).
  */
-const PRECHECK = /\bgh\b(?:[^\n]|\\\r?\n)*\bpr\b(?:[^\n]|\\\r?\n)*\bmerge\b/;
-/**
- * Keep equal to merge-command.js API_PATH_RE and API_MUTATION_RE (review fix 4; the test checks them): the second
- * pre-check, a `gh api` merge through REST or GraphQL. `gh`, `api` and one of these anywhere in the command.
- */
-const API_PATH_RE = /pulls\/[^\s'"/]+\/merge\b/;
-const API_MUTATION_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
-const apiPrecheck = (s) => /\bgh\b/.test(s) && /\bapi\b/.test(s) && (API_PATH_RE.test(s) || API_MUTATION_RE.test(s));
+const PRECHECK = Object.freeze({ test: mergePrecheck });
 const ACK = 'MERGE_PREFLIGHT_ACK';
 const DEFAULT_TIMEOUT_MS = 8000;
 /** The whole run's deadline: half of Claude Code's 60 s hook timeout, so a slow preflight asks before it is dropped. */
@@ -323,27 +320,27 @@ function emit(state, decision, reason) {
   }));
 }
 
-/** `state.matched` is set once the pre-check has matched a merge that MERGE_PREFLIGHT_ACK does not skip. */
+/** `state.matched` is set once the pre-check has matched (a crash after it asks, even in the ACK check). */
 function run(state) {
   if (process.env.AOFORGE_SKIP_MERGE_PREFLIGHT === '1') return;
   // The deadline counts from here, so parsing and the origin lookup spend it too.
   const budget = startBudget(process.env);
   const stdin = readStdin();
-  // Only a substring test on the raw payload: in JSON a newline is the two characters `\n`, so a word test here would
-  // read `\ngh` as `ngh` and miss a merge on a command's second line. PRECHECK runs on the decoded command below.
-  if (!/merge/i.test(stdin)) return;
+  // No substring test on the raw payload (review round 2): `g\h pr mer\ge` and `gh mm` hold neither `merge` nor `gh`
+  // as JSON. PRECHECK runs on the decoded command below.
   let input;
   try { input = JSON.parse(stdin); } catch { return; }
   if (!input || input.tool_name !== 'Bash') return;
   if (input.hook_event_name !== undefined && input.hook_event_name !== 'PreToolUse') return;
   const command = input.tool_input && input.tool_input.command;
-  if (typeof command !== 'string' || !(PRECHECK.test(command) || apiPrecheck(command))) return;
-  if (command.includes(ACK)) return;
+  if (typeof command !== 'string' || !PRECHECK.test(command)) return;
   state.matched = true;
 
   const env = process.env;
   const cwd = typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : process.cwd();
-  const { parseMergeCommands } = require(path.join(__dirname, 'lib', 'merge-command.js'));
+  const { parseMergeCommands, ackGiven } = require(path.join(__dirname, 'lib', 'merge-command.js'));
+  // The escape counts only as a bare word or an assignment outside quotes, comments and heredocs (review round 2).
+  if (command.includes(ACK) && ackGiven(command)) return;
   const { merges } = parseMergeCommands(command, { cwd, env });
   if (!merges.length) return;
 
