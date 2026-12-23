@@ -39,7 +39,8 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { GATEWAY_ROLES, resolveRole } = require('./review/gateway-roles.cjs');
 const defaultTransport = require('./review/gateway-transport.cjs');
-const { resolveLockDir } = require('./review/gateway-lock.cjs');
+const { lintFlatSchema } = require('./review/gateway-schema.cjs');
+const { resolveLockDir, createHostLock, DEFAULT_ACQUIRE_TIMEOUT_MS } = require('./review/gateway-lock.cjs');
 const { createLedger, formatReport: renderReport } = require('./review/gateway-ledger.cjs');
 
 const DEFAULT_HEALTH_MS = 5000;
@@ -101,6 +102,53 @@ function modelIds(json) {
   return ids;
 }
 
+/** A non-negative safe integer: a token count a server really reported. */
+function isCount(n) {
+  return Number.isSafeInteger(n) && n >= 0;
+}
+
+/** The usage block of a reply when its counts are usable, else null (never a guess, never 0). */
+function cleanUsage(usage) {
+  if (!isPlainObject(usage)) return null;
+  const prompt = usage.prompt_tokens;
+  const completion = usage.completion_tokens;
+  if (!isCount(prompt) || !isCount(completion)) return null;
+  return Object.freeze({
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: isCount(usage.total_tokens) ? usage.total_tokens : prompt + completion,
+  });
+}
+
+/** The first three lint errors as one line, with the count of the rest. */
+function describeLint(errors) {
+  const shown = errors.slice(0, 3).map((e) => `${e.path === '' ? '(root)' : e.path}: ${e.msg}`);
+  const more = errors.length > 3 ? ` and ${errors.length - 3} more` : '';
+  return `${shown.join('; ')}${more}`;
+}
+
+/** Why a complete() request must not be sent at all, or null. Runs before any request, the health check included. */
+function refusalOf({ messages, responseFormat: format, tools }) {
+  if (!Array.isArray(messages) || messages.length === 0) return 'messages must be a non-empty array';
+  if (format !== undefined) {
+    const schema = isPlainObject(format) && isPlainObject(format.json_schema) ? format.json_schema.schema : undefined;
+    const errors = lintFlatSchema(schema);
+    if (errors.length > 0) return `the response format schema is not flat: ${describeLint(errors)}`;
+  }
+  if (tools !== undefined) {
+    if (!Array.isArray(tools)) return 'tools must be an array';
+    for (const [index, tool] of tools.entries()) {
+      const fn = isPlainObject(tool) && isPlainObject(tool.function) ? tool.function : {};
+      const errors = lintFlatSchema(fn.parameters);
+      if (errors.length > 0) {
+        const name = typeof fn.name === 'string' && fn.name !== '' ? oneLine(fn.name, 64) : `#${index}`;
+        return `the parameters of tool ${name} are not flat: ${describeLint(errors)}`;
+      }
+    }
+  }
+  return null;
+}
+
 function createGateway(options = {}) {
   const {
     config,
@@ -125,6 +173,10 @@ function createGateway(options = {}) {
   const callMs = positive('timeouts.callMs', timeouts.callMs === undefined ? DEFAULT_CALL_MS : timeouts.callMs);
   const resolvedDir = resolveLockDir({ env, dir: lockDir });
   if (!resolvedDir.ok) throw new TypeError(`createGateway: ${resolvedDir.reason}`);
+  if (!isPlainObject(lockOptions)) throw new TypeError('createGateway: lock must be an object of { ttlMs, pollMs, acquireTimeoutMs }');
+  const lockSettings = { ttlMs: lockOptions.ttlMs, pollMs: lockOptions.pollMs, acquireTimeoutMs: lockOptions.acquireTimeoutMs };
+  // Built once and dropped: it makes a bad number or option a TypeError now, not a failed call later. It touches no file.
+  createHostLock({ dir: resolvedDir.dir, host: 'probe', ...lockSettings, now, sleep, owner });
 
   const resolved = new Map(); // role -> resolveRole result
   const healthCache = new Map(); // host -> Promise<health>
@@ -260,6 +312,186 @@ function createGateway(options = {}) {
     return out;
   }
 
+  // -------------------------------------------------------------------------------------------------------------
+  // The per-host lock.
+
+  function lockSeconds(ms) {
+    return Number((ms / 1000).toFixed(1));
+  }
+
+  /**
+   * withHostLock(host, fn) -> { ok: true, value } | { ok: false, reason }.
+   * The lock is re-entrant per async chain: the hosts the current chain holds ride in an AsyncLocalStorage store, so a
+   * nested call (85-08 holds a host across a model group and calls ask inside it) reuses the lock, while a concurrent
+   * call from another chain waits. `fn` runs once; a throw releases the lock and propagates. The result of `fn` is
+   * wrapped in `value`, so it can never be mistaken for the acquire failure.
+   */
+  async function withHostLock(host, fn) {
+    if (typeof fn !== 'function') throw new TypeError('withHostLock: fn must be a function');
+    const held = als.getStore();
+    if (held && held.has(host)) return { ok: true, value: await fn() };
+    const lk = createHostLock({ dir: resolvedDir.dir, host, ...lockSettings, now, sleep, owner });
+    const acquired = await lk.acquire();
+    if (typeof acquired.waitedMs === 'number') ledger.lockWait(host, acquired.waitedMs);
+    if (!acquired.ok) {
+      const reason =
+        acquired.reason === 'timeout'
+          ? `host ${host} busy: lock not acquired within ${lockSeconds(lockSettings.acquireTimeoutMs === undefined ? DEFAULT_ACQUIRE_TIMEOUT_MS : lockSettings.acquireTimeoutMs)} s`
+          : `host ${host} lock failed: ${oneLine(acquired.detail || acquired.reason, 80)}`;
+      return { ok: false, reason };
+    }
+    const next = new Map(held || []);
+    next.set(host, lk);
+    try {
+      return { ok: true, value: await als.run(next, fn) };
+    } finally {
+      lk.release();
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
+  // complete(): one chat completion.
+
+  /** The host answered nothing in the middle of the run: later calls on it are skipped, not sent. */
+  function markDown(host, entry, code) {
+    const reason = `host ${host} (${entry.env.url}): became unreachable during the run (${code})`;
+    healthCache.set(host, Promise.resolve(recordHealth(host, { status: 'down', reason })));
+  }
+
+  /** The transport's answer as { ok: true, message, finishReason, usage } or { ok: false, kind, reason, dropped? }. */
+  function classify(res, entry) {
+    const fail = (kind, reason, extra) => ({ ok: false, kind, reason, ...extra });
+    if (res.thrown) return fail('http', 'transport error');
+    if (res.timedOut) return fail('timeout', `call timed out after ${callMs} ms`);
+    if (res.status === 0) {
+      const code = scrub(res.error || 'no answer', entry);
+      return fail('http', `unreachable (${code})`, { dropped: code });
+    }
+    if (!res.ok) {
+      if (res.status >= 200 && res.status < 300) return fail('malformed', scrub(res.error || 'the reply was not JSON', entry));
+      return fail('http', res.error ? scrub(res.error, entry) : `HTTP ${res.status}`);
+    }
+    const choice = isPlainObject(res.json) && Array.isArray(res.json.choices) ? res.json.choices[0] : undefined;
+    if (!isPlainObject(choice)) return fail('malformed', 'the reply has no choices');
+    if (!isPlainObject(choice.message)) return fail('malformed', 'the reply has no message');
+    return {
+      ok: true,
+      message: choice.message,
+      finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
+      usage: cleanUsage(res.json.usage),
+    };
+  }
+
+  /** The inspect hook's verdict, with a hook that throws or answers in the wrong shape turned into kind 'internal'. */
+  function inspectReply(inspect, message, finishReason) {
+    let verdict;
+    try {
+      verdict = inspect(message, finishReason);
+    } catch {
+      return { ok: false, kind: 'internal', reason: 'the reply could not be inspected' };
+    }
+    if (!isPlainObject(verdict) || typeof verdict.ok !== 'boolean') {
+      return { ok: false, kind: 'internal', reason: 'the reply inspector answered in an unexpected shape' };
+    }
+    if (verdict.ok) return verdict;
+    return {
+      ok: false,
+      kind: typeof verdict.kind === 'string' && verdict.kind !== '' ? verdict.kind : 'malformed',
+      reason: oneLine(typeof verdict.reason === 'string' && verdict.reason !== '' ? verdict.reason : 'the reply was not usable', 300),
+    };
+  }
+
+  /** Runs inside the host lock: re-check the host, renew the lock, send, classify, inspect, record. */
+  async function runCall(prepared, request, hooks) {
+    const { role, host, model } = prepared;
+    const skipped = (reason) => {
+      ledger.skip(role, host, reason);
+      return { status: 'skipped', role, host, reason };
+    };
+    const state = await health(host);
+    if (state.status !== 'up') return skipped(state.reason);
+
+    const renewed = als.getStore().get(host).renew();
+    if (!renewed.ok) {
+      const reason =
+        renewed.reason === 'lost'
+          ? `host ${host} lock was lost before the call`
+          : `host ${host} lock could not be renewed (${oneLine(renewed.detail || renewed.reason, 80)})`;
+      ledger.skip(role, host, reason);
+      return { status: 'error', kind: 'lock', role, host, model, reason };
+    }
+
+    const body = {
+      model,
+      messages: request.messages,
+      temperature,
+      seed,
+      max_tokens: request.maxTokens === undefined ? maxTokens : request.maxTokens,
+      stream: false,
+    };
+    if (request.responseFormat !== undefined) body.response_format = request.responseFormat;
+    if (request.tools !== undefined) body.tools = request.tools;
+    if (request.toolChoice !== undefined) body.tool_choice = request.toolChoice;
+
+    const token = ledger.start(role, host, model);
+    let res;
+    try {
+      res = await transport.request({
+        method: 'POST',
+        url: `${prepared.baseUrl}/v1/chat/completions`,
+        headers: { ...prepared.headers },
+        body,
+        timeoutMs: callMs,
+      });
+    } catch {
+      res = { thrown: true };
+    }
+    const entry = resolve(role);
+    const verdict = classify(res, entry);
+    const inspected = verdict.ok && typeof hooks.inspect === 'function' ? inspectReply(hooks.inspect, verdict.message, verdict.finishReason) : undefined;
+    const failure = !verdict.ok ? verdict : inspected && !inspected.ok ? inspected : null;
+    const { wall_ms: ms } = ledger.finish(token, {
+      status: failure ? 'error' : 'ok',
+      kind: failure ? failure.kind : undefined,
+      usage: verdict.ok ? verdict.usage : undefined,
+      retry: hooks.retry === true,
+      repaired: Boolean(inspected && inspected.ok && inspected.repaired),
+    });
+    if (verdict.dropped) markDown(host, entry, verdict.dropped);
+
+    const reply = verdict.ok ? { message: verdict.message, finishReason: verdict.finishReason, usage: verdict.usage } : {};
+    if (failure) return { status: 'error', kind: failure.kind, reason: failure.reason, role, host, model, ...reply, ms };
+    return { status: 'ok', role, host, model, ...reply, ms, ...(inspected ? { inspected } : {}) };
+  }
+
+  /**
+   * complete({ role, messages, responseFormat, tools, toolChoice, maxTokens }, { inspect, retry }) -> an outcome:
+   *   { status: 'ok', role, host, model, message, finishReason, usage, ms, inspected? }
+   *   { status: 'skipped', role, host, reason }
+   *   { status: 'error', kind: 'refused' | 'http' | 'timeout' | 'malformed' | 'lock' | 'internal' | <inspect kind>, reason, ... }
+   * `inspect(message, finishReason) -> { ok: true, value, repaired } | { ok: false, kind, reason }` runs before the call
+   * is written to the ledger, so a reply the caller cannot use is recorded as an error of that kind, and one repaired on
+   * the way as repaired; `retry` marks the call as a retry. A request that fails the flat-schema lint or has no messages
+   * is `error`/`refused` and sends nothing, not even the health check. An unknown role is a TypeError.
+   */
+  async function complete(request = {}, hooks = {}) {
+    const asked = isPlainObject(request) ? request : {};
+    const extra = isPlainObject(hooks) ? hooks : {};
+    const refused = refusalOf(asked);
+    if (refused) return { status: 'error', kind: 'refused', reason: refused, role: asked.role };
+    const prepared = await prepare(asked.role);
+    if (prepared.status !== 'ready') {
+      ledger.skip(asked.role, prepared.host, prepared.reason);
+      return { status: 'skipped', role: asked.role, host: prepared.host, reason: prepared.reason };
+    }
+    const locked = await withHostLock(prepared.host, () => runCall(prepared, asked, extra));
+    if (!locked.ok) {
+      ledger.skip(asked.role, prepared.host, locked.reason);
+      return { status: 'skipped', role: asked.role, host: prepared.host, reason: locked.reason };
+    }
+    return locked.value;
+  }
+
   function lastModel(host) {
     return ledger.lastModel(host);
   }
@@ -278,6 +510,8 @@ function createGateway(options = {}) {
     health,
     prepare,
     preflight,
+    withHostLock,
+    complete,
     lastModel,
     report,
     formatReport,
