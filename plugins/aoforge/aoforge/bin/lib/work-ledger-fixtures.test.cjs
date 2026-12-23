@@ -739,3 +739,165 @@ describe('realBinaryEnv, hook payloads and CONTRACT_ASSUMPTIONS', () => {
     assert.deepEqual(entry('exit codes').keys, ['0 ok', '1 error', '2 usage', '3 refused', '4 offline']);
   });
 });
+
+// ─── TRD 83-11: contract 1.1 orchestration builders (rows F1-F6) ─────────────
+//
+// F1. laneClaimView(): key LANE, owner a5, operator mark (session-direct, unverified, confirmed FIXED_NOW), lease until
+//     17:30, heartbeat FIXED_NOW; runView() running until 18:10, not overdue; runView({overdue: true}); deterministic.
+// F2. overlapView(): LG-405 held by 3f, building, touching dashboard; okClaim(laneClaimView(), {overlaps}) replays.
+// F3. request(): R-17, 7e's submit of eden-biz#1402 at its head, priority normal; okRequest() with the orchestrator a5
+//     (operator mark, live) or with none.
+// F4. okDecide(): D-31 accepts #1402, answering R-17, with one candidate (7e's, billing and dashboard, blast 2).
+// F5. queueLane() (a5 live, operator mark), okQueue([q1, q2]); footprintObj(), okFootprint(); okHeartbeat().
+// F6. gatesFile(dir) writes the one gates file; CONTRACT_ASSUMPTIONS has a confirmed entry per orchestration shape;
+//     the module uses no clock and no randomness.
+
+const LANE = 'lane:AOCyberAI/eden-biz@main';
+const pull = (n) => `https://github.com/AOCyberAI/eden-biz/pull/${n}`;
+const HEX40 = /^[0-9a-f]{40}$/;
+
+describe('orchestration builders (TRD 83-11)', () => {
+  it('F1. laneClaimView() and runView() are core\'s lane ClaimView and RunView, deterministic', () => {
+    const lane = fx.laneClaimView();
+    assert.equal(lane.key, LANE);
+    assert.deepEqual(lane.owner, fx.session('a5'));
+    assert.deepEqual(lane.operator, { human: 'mark', channel: 'session-direct', verified: false, confirmed_at: fx.FIXED_NOW });
+    assert.deepEqual(fx.operator(), lane.operator);
+    assert.equal(lane.lease_until, '2026-12-10T17:30:00Z');
+    assert.equal(lane.heartbeat_at, fx.FIXED_NOW);
+    assert.equal(lane.stale, false);
+    assert.deepEqual(fx.laneClaimView(), lane, 'deterministic');
+    assert.equal(fx.laneClaimView({ stale: true }).stale, true);
+
+    const run = fx.runView();
+    assert.deepEqual(Object.keys(run), ['id', 'state', 'started_at', 'expected_end', 'overdue']);
+    assert.equal(run.state, 'running');
+    assert.equal(run.expected_end, '2026-12-10T18:10:00Z');
+    assert.equal(run.overdue, false);
+    assert.equal(fx.runView({ overdue: true }).overdue, true);
+    assert.deepEqual(fx.runView(), run, 'deterministic');
+  });
+
+  it('F2. overlapView() is core\'s OverlapView, and a claim answering overlaps replays through the fake', () => {
+    assert.deepEqual(fx.overlapView(), {
+      with: 'LG-405', owner: fx.session('3f'), state: 'building', subsystems: ['dashboard'], values: [], barriers: [],
+    });
+    const fake = install({ scenario: { claim: fx.okClaim(fx.laneClaimView(), { overlaps: [fx.overlapView()] }) } });
+    const r = run(fake, ['claim', LANE, '--json']);
+    assert.equal(r.status, 0, r.stderr);
+    const json = JSON.parse(r.stdout);
+    assert.equal(json.key, LANE);
+    assert.deepEqual(json.overlaps, [fx.overlapView()]);
+  });
+
+  it('F3. request() and okRequest() are core\'s RequestView, with and without an orchestrator', () => {
+    const req = fx.request();
+    assert.equal(req.id, 'R-17');
+    assert.equal(req.op, 'submit');
+    assert.equal(req.pr, pull(1402));
+    assert.deepEqual(req.by, fx.session('7e'));
+    assert.match(req.head, HEX40);
+    assert.equal(req.priority, 'normal');
+    const ok = fx.okRequest(req);
+    assert.equal(ok.code, 0);
+    assert.deepEqual(ok.json, {
+      ok: true, lane: LANE, queue: 'LG-300', request: req,
+      orchestrator: { holder: fx.session('a5'), operator: fx.operator(), stale: false },
+    });
+    assert.equal(fx.okRequest(req, { orchestrator: null }).json.orchestrator, null);
+    assert.deepEqual(fx.okRequest(), ok, 'request() is the default');
+  });
+
+  it('F4. okDecide() and candidate() are core\'s DecisionView and CandidateView', () => {
+    const c = fx.candidate();
+    assert.equal(c.position, 1);
+    assert.equal(c.pr, pull(1402));
+    assert.match(c.head, HEX40);
+    assert.equal(c.priority, 'normal');
+    assert.deepEqual(c.submitted_by, fx.session('7e'));
+    assert.deepEqual(c.footprint, { subsystems: ['billing', 'dashboard'], barriers: [], risk: [], tests: [], full: false, blast: 2 });
+    const d = fx.okDecide();
+    assert.equal(d.code, 0);
+    assert.deepEqual(d.json, {
+      ok: true, lane: LANE, queue: 'LG-300',
+      decision: { id: 'D-31', op: 'accept', pr: pull(1402), answers: ['R-17'] },
+      candidates: [c],
+    });
+  });
+
+  it('F5. queueLane(), okQueue(), footprintObj(), okFootprint() and okHeartbeat() are core\'s views', () => {
+    const q = fx.queueLane();
+    assert.equal(q.lane, LANE);
+    assert.equal(q.orchestrator.status, 'live');
+    assert.deepEqual(q.orchestrator.holder, fx.session('a5'));
+    assert.equal(q.orchestrator.operator.human, 'mark');
+    assert.deepEqual(Object.keys(q), ['lane', 'queue', 'orchestrator', 'candidates', 'batches', 'pending', 'unanswered', 'withdrawals']);
+    assert.deepEqual(fx.laneRow(), q.orchestrator);
+    const q2 = fx.queueLane({ lane: 'lane:AOCyberAI/aodex@main', queue: 'LG-310', candidates: [] });
+    const all = fx.okQueue([q, q2]);
+    assert.equal(all.code, 0);
+    assert.equal(all.json.ok, true);
+    assert.deepEqual(all.json.lanes, [q, q2]);
+    assert.equal(all.json.checked_at, fx.FIXED_NOW);
+    assert.ok(Number.isInteger(all.json.lane_minutes));
+
+    const fp = fx.footprintObj();
+    assert.deepEqual(fp.subsystems, ['billing', 'dashboard']);
+    assert.deepEqual(fp.size, { files: 7, added: 180, deleted: 32 });
+    assert.equal(fp.blast, 2);
+    assert.equal(fp.map, '.aoforge/footprint.yml');
+    const okFp = fx.okFootprint();
+    assert.deepEqual(Object.keys(okFp.json), ['ok', 'pr', 'head', 'base', 'footprint', 'value_map']);
+    assert.deepEqual(okFp.json.footprint, fp);
+
+    const beat = fx.okHeartbeat([fx.laneClaimView()]);
+    assert.deepEqual(beat, { code: 0, json: { ok: true, renewed: [fx.laneClaimView()], skipped: [] } });
+  });
+
+  it('F6. gatesFile() writes the one gates file; CONTRACT_ASSUMPTIONS confirms each orchestration shape; no clock', () => {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gates-'));
+    try {
+      const file = fx.gatesFile(dir);
+      assert.equal(file, path.join(dir, 'gates.json'));
+      const gates = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.match(gates.sha, HEX40);
+      assert.deepEqual(gates.commands, [{ cmd: 'go test ./...', exit: 0, seconds: 412 }]);
+      assert.equal(gates.at, fx.FIXED_NOW);
+      assert.deepEqual(fs.readdirSync(dir), ['gates.json']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    const entry = (shape) => fx.CONTRACT_ASSUMPTIONS.find((a) => a.shape === shape);
+    const sorted = (keys) => [...keys].sort();
+    const shapes = {
+      'lane claim view': Object.keys(fx.laneClaimView()),
+      'operator': Object.keys(fx.operator()),
+      'run view': Object.keys(fx.runView()),
+      'overlap view': Object.keys(fx.overlapView()),
+      'heartbeat': Object.keys(fx.okHeartbeat().json),
+      'request': Object.keys(fx.okRequest().json),
+      'request event': Object.keys(fx.request()),
+      'decide': Object.keys(fx.okDecide().json),
+      'candidate': Object.keys(fx.candidate()),
+      'queue': Object.keys(fx.okQueue().json),
+      'queue lane': Object.keys(fx.queueLane()),
+      'lane row': Object.keys(fx.laneRow()),
+      'footprint': Object.keys(fx.okFootprint().json),
+      'footprint object': Object.keys(fx.footprintObj()),
+    };
+    for (const [shape, keys] of Object.entries(shapes)) {
+      const e = entry(shape);
+      assert.ok(e, `an entry for ${shape}`);
+      assert.equal(e.status, 'confirmed', shape);
+      assert.match(e.source, /protocol\.md §4|\.go/, shape);
+      assert.deepEqual(sorted(e.keys), sorted(keys), shape);
+    }
+    for (const shape of ['pending', 'withdrawal', 'gates file', 'refusal orchestration extras']) {
+      assert.equal((entry(shape) || {}).status, 'confirmed', shape);
+    }
+
+    const source = fs.readFileSync(require.resolve('./__fixtures__/work-ledger-fixtures.cjs'), 'utf8');
+    for (const banned of ['Date.now', 'Math.random', 'randomUUID']) assert.ok(!source.includes(banned), banned);
+  });
+});
