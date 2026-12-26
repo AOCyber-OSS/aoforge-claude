@@ -37,7 +37,7 @@ const EXEMPT_COMMANDS = Object.freeze({
   'merge-driver': 'git config and the repository\'s info/attributes only; `resolve` merges the path git hands it',
   'global-config': 'the user config under ~/.claude/aoforge only',
   changelog: 'CHANGELOG.md at the cwd only',
-  'exec-context': 'claims under the git common dir and worktrees beside the repository; exec-context.cjs never resolves the planning root',
+  'exec-context': 'claims under the git common dir and worktrees under .claude/worktrees; exec-context.cjs never resolves the planning root',
   'project-decline': '~/.claude/aoforge/declined-projects.json only (decline-tracker.cjs never resolves the planning root)',
   'project-accept': '~/.claude/aoforge/declined-projects.json only (decline-tracker.cjs never resolves the planning root)',
 });
