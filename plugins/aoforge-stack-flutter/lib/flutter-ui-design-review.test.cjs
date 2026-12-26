@@ -170,6 +170,54 @@ test.describe('formatDesignDebtReport (pure markdown render)', () => {
   });
 });
 
+// ── output limit (#131) ───────────────────────────────────────────────────────
+test.describe('output limit and truncated critiques (#131)', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const mod = require('./flutter-ui-design-review.cjs');
+
+  test('D15 — the request allows 6000 output tokens by default, and max_tokens overrides it', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-131-'));
+    try {
+      const screenshot_path = path.join(dir, 's.png');
+      fs.writeFileSync(screenshot_path, 'png');
+      assert.strictEqual(mod.buildDesignReviewRequest({ state_id: 'a', screenshot_path }).body.max_tokens, 6000);
+      assert.strictEqual(mod.buildDesignReviewRequest({ state_id: 'a', screenshot_path, max_tokens: 9000 }).body.max_tokens, 9000);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('D16 — a cut-off critique says so instead of reporting a JSON error', () => {
+    assert.throws(
+      () => mod.parseDesignReviewResponse(
+        { stop_reason: 'max_tokens', usage: { output_tokens: 6000 }, content: [{ type: 'text', text: '{"summary":"x' }] },
+        { state_id: 'a', surface: 's' }),
+      /critique cut off at 6000 output tokens.*--max-tokens/);
+  });
+
+  test('D17 — a live report that skipped states opens with an incomplete warning; a complete one does not', () => {
+    const agg = aggregateDesignReview([makeReview({})]);
+    const skipped = [{ state_id: 'b', reason: 'cut off' }];
+    const md = formatDesignDebtReport(agg, { live: true, states: 2, skipped });
+    assert.match(md, /INCOMPLETE: 1 of 2 states/);
+    assert.ok(md.indexOf('INCOMPLETE') < md.indexOf('## '), 'above the first section');
+    assert.ok(!/INCOMPLETE/.test(formatDesignDebtReport(agg, { live: true, states: 1, skipped: [] })));
+    assert.ok(!/INCOMPLETE/.test(formatDesignDebtReport(agg, { live: false, states: 2, skipped })));
+  });
+
+  test('D18 — a bad --max-tokens is refused before any call', () => {
+    const bin = path.join(__dirname, '..', 'bin', 'aof-flutter.cjs');
+    for (const v of ['0', 'abc', '--live']) {
+      const r = require('node:child_process').spawnSync(process.execPath,
+        [bin, 'flutter-ui', 'design-review', 'm.json', '--max-tokens', v, '--raw'], { encoding: 'utf-8' });
+      assert.strictEqual(r.status, 1, v);
+      assert.match(r.stderr, /--max-tokens needs a positive whole number/, v);
+    }
+  });
+});
+
 // ── cmdDesignReview OFFLINE (no --live / no key) — no network, writes a report ──
 test.describe('cmdDesignReview offline (no network)', () => {
   const fs = require('node:fs');
