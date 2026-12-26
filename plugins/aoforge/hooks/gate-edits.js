@@ -67,7 +67,7 @@
 const fs = require('fs');
 const path = require('path');
 // The planning directory is `.aoforge/` (compat.cjs).
-const { findProjectRoot, planningRoot, isOwnAgentType } = require('../aoforge/bin/lib/compat.cjs');
+const { findProjectRoot, planningRoot, isOwnAgentType, isInNestedWorktree } = require('../aoforge/bin/lib/compat.cjs');
 const { NAMES } = require('../aoforge/bin/lib/legacy-names.cjs');
 const { escapeRegExp } = require('../aoforge/bin/lib/text-escape.cjs');
 
@@ -217,6 +217,10 @@ function readEditGateMode(planningDir) {
  * agent's cwd) or a missing root returns false, so the gate still applies.
  * Only an unambiguous absolute path outside the project is exempted.
  *
+ * A linked worktree nested inside the project's checkout is another checkout
+ * (quick 52, `.claude/worktrees/`): a file in it is outside, as a file in a
+ * sibling worktree is.
+ *
  * @param {string|null} projectRoot
  * @param {string} filePath
  * @returns {boolean}
@@ -251,7 +255,8 @@ function isOutsideProject(projectRoot, filePath) {
     for (const target of targets) {
       const rel = path.relative(root, target);
       const outside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
-      if (!outside) return false; // inside by at least one resolution — gate applies
+      // inside by at least one resolution — gate applies
+      if (!outside && !isInNestedWorktree(root, target)) return false;
     }
   }
   return true;

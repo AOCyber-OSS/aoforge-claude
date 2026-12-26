@@ -73,7 +73,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
 **Status:** Objectives 85 and 86 complete and verified; next /aoforge:plan-objective 87
-Last activity: 2026-12-21 - Completed quick task 51: NVIDIA 24 GB advice and docs from the measured RTX 3090 run
+Last activity: 2026-12-26 - Completed quick task 52: worktrees provisioned inside the project (.claude/worktrees/)
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -162,6 +162,7 @@ None
 | 49 | Local decision model: clef via loopback Ollama /v1/systemone at 10 AOForge decision sites (off/shadow/on, fail-open to each rule-based check), `aof-tools decision status|probe|shadow-report`, doctor check 34, status-line mark; this repo in shadow | 2026-12-19 | 81a20395 | Verified | [49-local-decision-model-clef-with-rule-fall](./quick/49-local-decision-model-clef-with-rule-fall/) |
 | 50 | Decision-model setup: `aof-tools decision setup [--yes]` checks hardware, disk, Ollama and clef (ready/installable/insufficient) and with --yes installs Ollama (Homebrew first, else verified official download) and pulls the model; doctor check 34 reports the same verdict read-only | 2026-12-20 | 5025b481 | Verified | [50-decision-model-setup](./quick/50-decision-model-setup/) |
 | 51 | NVIDIA 24 GB advice and docs from the measured RTX 3090 run: `memory-tight` names the partial GPU offload (55 of 65 layers, ~0.4 s warm, ~16 s first); USER-GUIDE NVIDIA row measured, Linux pull received GGUF Q4_K_M | 2026-12-21 | 8e1f4c85 | Done | [51-decision-setup-nvidia-24-gb-advice-and-d](./quick/51-decision-setup-nvidia-24-gb-advice-and-d/) |
+| 52 | Worktrees are provisioned inside the project: `exec-context worktree` and the workstream prefix default use `.claude/worktrees/`, kept ignored through `.git/info/exclude`; migration 0016 moves the old default; nested worktrees count as separate checkouts | 2026-12-26 | 2cefa83f | Done | [52-worktrees-inside-the-project](./quick/52-worktrees-inside-the-project/) |
 
 ## Accumulated Context
 

@@ -135,7 +135,7 @@ describe('57-01 executor token totals', () => {
   });
 
   // Observed 2026-10-05: gap-closure executors 42-13/14/15 ran with cwd = /Users/justin/dev/.df-worktrees/aoforge-claude/42-12
-  // and no REPO_ROOT line. exec-context provisions every worktree at <dirname(repo)>/.df-worktrees/<basename(repo)>/<id>,
+  // and no REPO_ROOT line. Before quick 52 exec-context provisioned every worktree at <dirname(repo)>/.df-worktrees/<basename(repo)>/<id>,
   // so a cwd there is this repository's, not another's.
   test('5b: with no REPO_ROOT line, a cwd under this repo\'s AOForge worktree directory counts as the repo', () => {
     const r = freshRoot();
@@ -156,6 +156,31 @@ describe('57-01 executor token totals', () => {
     const index = tu.indexExecutorTranscripts({ root: r, repoRoot: repo });
     assert.deepStrictEqual(Object.fromEntries(index.entries.map((e) => [e.id, e.match])), { '99-10': 'worktree' });
     assert.deepStrictEqual(index.counts, { ...ZERO_COUNTS, executor_transcripts: 3, identified: 1, foreign: 2 });
+  });
+
+  // Quick 52: exec-context now provisions every worktree at <repo>/.claude/worktrees/<id>. It is inside the repository,
+  // so the worktree test has to come before the "inside the repo" test or every executor would read as 'cwd'.
+  test('5c: a cwd in a worktree nested under <repo>/.claude/worktrees is a worktree, not a plain cwd', () => {
+    const r = freshRoot();
+    const tag = (id) => fx.executorPrompt('objective_tag', { id, objectiveDir: '99-demo' });
+    const worktrees = path.join(repo, '.claude', 'worktrees');
+    writeExecutor(r, { session: 's', agentId: 'a-new', cwd: path.join(worktrees, '42-12'), prompt: tag('99-13') });
+    writeExecutor(r, { session: 's', agentId: 'a-new-deep', cwd: path.join(worktrees, '42-12', 'plugins'), prompt: tag('99-14') });
+    // a directory that merely shares the base as a prefix is an ordinary part of the repository
+    writeExecutor(r, { session: 's', agentId: 'a-new-prefix', cwd: `${worktrees}-other`, prompt: tag('99-15') });
+    // the same layout under another repository is not this repo
+    writeExecutor(r, {
+      session: 's', agentId: 'a-new-other', cwd: path.join(`${repo}-other`, '.claude', 'worktrees', '42-12'), prompt: tag('99-16'),
+    });
+    // a REPO_ROOT line still decides on its own
+    writeExecutor(r, {
+      session: 's', agentId: 'a-new-foreign', cwd: path.join(worktrees, '42-12'), prompt: planIdPrompt('99-17', '99-demo', '/elsewhere/repo'),
+    });
+    const index = tu.indexExecutorTranscripts({ root: r, repoRoot: repo });
+    assert.deepStrictEqual(Object.fromEntries(index.entries.map((e) => [e.id, e.match])), {
+      '99-13': 'worktree', '99-14': 'worktree', '99-15': 'cwd',
+    });
+    assert.deepStrictEqual(index.counts, { ...ZERO_COUNTS, executor_transcripts: 5, identified: 3, foreign: 2 });
   });
 
   // quick 41: a checkout that moved (TRD 72-26) left every earlier transcript naming its former path. repoMatcher's
@@ -191,10 +216,16 @@ describe('57-01 executor token totals', () => {
       const oldWorktree = path.join(path.dirname(OLD), '.df-worktrees', path.basename(OLD), '42-12');
       assert.equal(tu.repoMatch(tag(), oldWorktree, aliased), 'worktree');
       assert.equal(tu.repoMatch(tag(), OLD + '-other', aliased), null);
+      // quick 52: the former root's nested layout matches the same way, and only under that root
+      const nested = path.join(OLD, '.claude', 'worktrees', '42-12');
+      assert.equal(tu.repoMatch(tag(), nested, aliased), 'worktree');
+      assert.equal(tu.repoMatch(tag(), path.join(nested, 'sub'), aliased), 'worktree');
+      assert.equal(tu.repoMatch(tag(), path.join(`${OLD}-other`, '.claude', 'worktrees', '42-12'), aliased), null);
       // without the alias the same transcripts are foreign
       const plain = tu.repoMatcher(repo);
       assert.equal(tu.repoMatch(tag(), path.join(OLD, 'sub'), plain), null);
       assert.equal(tu.repoMatch(tag(), oldWorktree, plain), null);
+      assert.equal(tu.repoMatch(tag(), nested, plain), null);
     });
 
     test('q41-3: a former root\'s current or legacy planning path matches; the project root gets no legacy directory', () => {

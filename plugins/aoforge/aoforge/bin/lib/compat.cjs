@@ -9,6 +9,8 @@
 //                        a segment test and a "not found" label
 //   - findProjectRoot    a project root is a directory holding `.aoforge/`, never $HOME (the
 //                        walk stops there: TRD 73-09, gap G5)
+//   - isInNestedWorktree a path in a linked worktree nested inside the project's own checkout
+//                        (`.claude/worktrees/`, quick 52), which is not part of the project
 //   - userHomeDir        $HOME as the hooks see it, read per call
 //   - isUserHome         a directory is $HOME, in any symlinked form
 //   - isOwnAgentType     an agent type in the `aoforge:` namespace (isOwnExecutor: the executor role)
@@ -166,10 +168,64 @@ function isUserHome(dir, { home = userHomeDir(), fsImpl = fs } = {}) {
   return homeMatcher(home, fsImpl).isHome(path.resolve(dir));
 }
 
+// ─── nested worktrees ─────────────────────────────────────────────────────────
+
+const WORKTREE_GITDIR_RE = /^(.*)[\\/]\.git[\\/]worktrees[\\/][^\\/]+[\\/]?$/;
+
+/**
+ * AOForge provisions worktrees INSIDE the project (`.claude/worktrees/`, quick 52), so "under the main checkout's
+ * directory" no longer means "in the main checkout". When `dir` is the root of a linked worktree that sits inside its
+ * own main checkout, returns that checkout's realpath; otherwise null. A `.git` file that points anywhere else (a
+ * submodule's `modules/`, a worktree of a repository that does not enclose it) is not one. fs-only, never throws.
+ */
+function nestedWorktreeMain(dir, fsImpl) {
+  try {
+    const dotGit = path.join(dir, '.git');
+    const st = statOrNull(dotGit, fsImpl);
+    if (st === null || !st.isFile()) return null;
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(String(fsImpl.readFileSync(dotGit, 'utf8')));
+    const linked = pointer && WORKTREE_GITDIR_RE.exec(path.resolve(dir, pointer[1]));
+    if (!linked) return null;
+    const main = realOr(linked[1], fsImpl);
+    return realOr(dir, fsImpl).startsWith(main + path.sep) ? main : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when `target` lies in a linked worktree nested inside the checkout that the project at `root` belongs to: a
+ * file there is outside the project, as a file in a sibling worktree is. A root ABOVE the repository (a workspace of
+ * several) holds its worktrees wherever they are, so for it this is false. `target` need not exist.
+ *
+ * @param {string} root
+ * @param {string} target
+ * @param {object} [opts]
+ * @param {object} [opts.fsImpl=fs]
+ * @returns {boolean}
+ */
+function isInNestedWorktree(root, target, { fsImpl = fs } = {}) {
+  const realRoot = realOr(path.resolve(root), fsImpl);
+  let dir = path.resolve(target);
+  for (;;) {
+    if (realOr(dir, fsImpl) === realRoot) return false;
+    const main = nestedWorktreeMain(dir, fsImpl);
+    if (main !== null && (realRoot === main || realRoot.startsWith(main + path.sep))) return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
 /**
  * The nearest directory, from `start` upward, that holds `.aoforge/`. A directory holding only the
  * pre-rename planning directory is not a project (TRD 78-11): the walk passes it by.
  * `maxUp` bounds how many parents are inspected after `start`.
+ *
+ * A worktree nested inside its own main checkout (quick 52) never borrows that checkout's planning
+ * directory: once the walk passes such a worktree root with none of its own, nothing up to and
+ * including the main checkout is a candidate, and the walk goes on above it, as from a sibling
+ * worktree.
  *
  * $HOME is never a project root, and nothing above it is searched (TRD 73-09, gap G5): the
  * user's dot directory has the planning directory's name, so `~/.aoforge/` (the watcher's
@@ -187,13 +243,19 @@ function isUserHome(dir, { home = userHomeDir(), fsImpl = fs } = {}) {
 function findProjectRoot(start, { fsImpl = fs, maxUp = 64, home = userHomeDir() } = {}) {
   const atHome = homeMatcher(home, fsImpl);
   let dir = path.resolve(start);
+  // Set while the walk is between a nested worktree and the main checkout it sits in.
+  let enclosing = null;
   for (let i = 0; i <= maxUp; i++) {
     // CRITICAL: $HOME is never a project root, and nothing above it is searched (G5, objective 73).
     if (atHome.stopsAt(dir)) return null;
-    if (hasNewPlanDir(dir, fsImpl)) {
+    if (enclosing !== null) {
+      if (realOr(dir, fsImpl) === enclosing) enclosing = null;
+    } else if (hasNewPlanDir(dir, fsImpl)) {
       // GOTCHA: the stop check misses a home whose symlinked name differs; the candidate check
       // catches it. A candidate that IS $HOME ends the walk: it never continues above $HOME.
       return atHome.isHome(dir) ? null : dir;
+    } else {
+      enclosing = nestedWorktreeMain(dir, fsImpl);
     }
     const parent = path.dirname(dir);
     if (parent === dir) return null;
@@ -251,6 +313,7 @@ module.exports = {
   isPlanningDirName,
   planningDirLabel,
   findProjectRoot,
+  isInNestedWorktree,
   userHomeDir,
   isUserHome,
   isOwnAgentType,

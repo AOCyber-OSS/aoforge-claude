@@ -111,6 +111,28 @@ test('skipped dirs, oversized files and test exclusion', () => {
   assert.ok(hitsOf(res, 'weak-hash').some(h => h.file === 'src/app.test.js'));
 });
 
+test('a worktree nested under .claude/worktrees is another checkout, not part of this one (quick 52)', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'security-sweep-wt-'));
+  try {
+    const write = (rel) => {
+      const abs = path.join(project, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, 'const h = createHash("md5");\n');
+    };
+    write('src/hash.js');
+    write('.claude/hooks/hash.js');
+    write('.claude/worktrees/52-01/src/hash.js');
+    write('.claude/worktrees/52-01/.env');
+
+    const res = sweep({ root: project });
+
+    assert.deepEqual(hitsOf(res, 'weak-hash').map(h => h.file).sort(), ['.claude/hooks/hash.js', 'src/hash.js']);
+    assert.ok(!JSON.stringify(res).includes('.claude/worktrees/52-01'), 'nothing from the nested checkout is reported');
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test('secret files are reported by existence only and never read', () => {
   const res = sweep({ root });
   const sec = res.existence.find(e => e.id === 'secret-files');

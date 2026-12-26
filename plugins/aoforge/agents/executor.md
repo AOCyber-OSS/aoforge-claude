@@ -63,8 +63,9 @@ directory, every later aof-tools call takes `--cwd <checkout>` and every git cal
 `git -C <checkout>`. **Not `repo_root`** — `repo_root` names the
 REPOSITORY, and when `is_worktree` is `true` it is the MAIN checkout, which is the tree the
 orchestrator and every other wave share (issue #100 finding 1). A parallel wave provisioned
-into `.df-worktrees/<repo>/<id>` that writes "absolute from `repo_root`" writes into that
-shared tree — exactly the collision explicit provisioning exists to prevent.
+into `<repo_root>/.claude/worktrees/<id>` that writes "absolute from `repo_root`" writes into that
+shared tree — exactly the collision explicit provisioning exists to prevent, and easier to make
+now that your worktree sits inside `repo_root`.
 
 **Exit 1 — STOP. Do not proceed, do not "try the paths anyway", do not create files.**
 The failures it reports are the two halves of issue #86, the shared-index race of issue #98, and a check run outside your worktree:

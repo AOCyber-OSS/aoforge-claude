@@ -83,7 +83,7 @@ describe('executor isolation wiring (issue #86)', () => {
     const body = read(EXECUTOR);
     // `check` reports repo_root = the REPOSITORY's main checkout, and checkout =
     // the tree this spawn is standing in. For a wave provisioned into
-    // `.df-worktrees/<repo>/<id>` they are different directories, and repo_root
+    // `.claude/worktrees/<id>` they are different directories, and repo_root
     // is the SHARED one. Telling the executor "every path you write is absolute
     // from repo_root" sends every parallel wave into the same tree.
     const preflight = body.slice(

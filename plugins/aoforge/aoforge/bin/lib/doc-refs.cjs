@@ -18,6 +18,7 @@ const path = require('path');
 const { DEPRECATION_MAP, REMOVED_COMMANDS } = require('./skill-route.cjs');
 const { NAMES } = require('./legacy-names.cjs');
 const { escapeRegExp } = require('./text-escape.cjs');
+const { WORKTREE_BASE } = require('./worktree-base.cjs');
 
 class DocRefsError extends Error {
   constructor(message) {
@@ -279,7 +280,8 @@ function _globToRegExp(glob) {
 /**
  * Stack-based walk from `root` (mirrors project-hygiene.cjs's _walkStatsReal pattern — no
  * glob dependency). Returns sorted posix-relative file paths matching every pattern in
- * `include` (when given) and none in `exclude`. Always skips node_modules and .git.
+ * `include` (when given) and none in `exclude`. Always skips node_modules, .git and the worktrees
+ * nested under .claude/worktrees (other checkouts of the project, quick 52).
  */
 function walkFiles(root, { include = [], exclude = [] } = {}) {
   const includeRe = include.map(_globToRegExp);
@@ -297,12 +299,12 @@ function walkFiles(root, { include = [], exclude = [] } = {}) {
     for (const e of entries) {
       if (e.name === 'node_modules' || e.name === '.git') continue;
       const full = path.join(current, e.name);
+      const rel = path.relative(root, full).split(path.sep).join('/');
       if (e.isDirectory()) {
-        stack.push(full);
+        if (rel !== WORKTREE_BASE) stack.push(full);
         continue;
       }
       if (!e.isFile()) continue;
-      const rel = path.relative(root, full).split(path.sep).join('/');
       if (includeRe.length && !includeRe.some((r) => r.test(rel))) continue;
       if (excludeRe.some((r) => r.test(rel))) continue;
       results.push(rel);

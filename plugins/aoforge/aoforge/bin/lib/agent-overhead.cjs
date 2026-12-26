@@ -140,7 +140,7 @@ function byCodeUnit(a, b) {
  * Reads exactly `<root>/<key>/<session>/subagents/agent-*.meta.json` (sorted at each level, no deeper walk). A meta file
  * whose agentType normalises to an overhead agent is one spawn; only then is the sibling jsonl's FIRST user record read.
  * A repository claims the spawn by the executor rule (token-usage.repoMatch): a REPO_ROOT line, else the first record's
- * cwd in the repo or its `.df-worktrees`, else a `<repo>/.aoforge/` path. A project's `alsoRoots` (quick 41,
+ * cwd in the repo or one of its worktrees, else a `<repo>/.aoforge/` path. A project's `alsoRoots` (quick 41,
  * `calibrate --also-root`) are former checkout roots matched the same way, so spawns recorded before a move still
  * count for it; their planning paths may also use the legacy planning directory name. The project-key directory name
  * is never evidence: keys are lossy.

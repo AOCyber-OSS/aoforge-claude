@@ -39,7 +39,7 @@ aof-tools workstreams reconcile   # resolve planning state after merges
 ```json
 {
   "workstreams": {
-    "worktree_prefix": "../{project}-ws-",
+    "worktree_prefix": ".claude/worktrees/ws-",
     "branch_prefix": "df/ws-",
     "merge_strategy": "squash"
   }
@@ -48,7 +48,7 @@ aof-tools workstreams reconcile   # resolve planning state after merges
 
 | Field | Meaning |
 |---|---|
-| `worktree_prefix` | Where worktrees are created. `{project}` interpolates. Sibling directories keep the main checkout clean. |
+| `worktree_prefix` | Path prefix for worktree directories, relative to the project root; the workstream slug is appended and `{project}` interpolates. The default keeps worktrees inside the project, under `.claude/worktrees/`, which AOForge keeps ignored so the main checkout stays clean. |
 | `branch_prefix` | Branch naming. Matching `awareness.branch_patterns` means workstream branches show up in peer awareness. |
 | `merge_strategy` | `squash` keeps history readable — one commit per objective rather than every atomic task commit replayed onto main. |
 

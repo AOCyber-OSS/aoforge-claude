@@ -164,9 +164,10 @@ For each workstream group:
 
 1. **Determine paths:**
    - Branch: `df/ws-{slug}` (or from config `workstreams.branch_prefix`)
-   - Worktree: `../{project-name}-ws-{slug}` (or from config `workstreams.worktree_prefix`)
+   - Worktree: `.claude/worktrees/ws-{slug}` (or config `workstreams.worktree_prefix` followed by `{slug}`)
 
-   The project name is derived from the current directory name.
+   A worktree path is relative to the project root: the prefix plus the slug. `{project}` in a configured prefix is the
+   project name, derived from the current directory name.
 
 2. **Record base state:**
 ```bash
@@ -190,6 +191,9 @@ For each created worktree, provision `.aoforge/`:
 ```bash
 node ~/.claude/aoforge/bin/aof-tools.cjs workstreams provision {ws-id} {worktree-path}
 ```
+
+For a worktree under `.claude/worktrees/`, this also adds that folder to `.git/info/exclude` when nothing ignores it
+yet, so the main checkout does not list the worktrees.
 
 This copies:
 - Shared files: PROJECT.md, REQUIREMENTS.md, ROADMAP.md, config.json
