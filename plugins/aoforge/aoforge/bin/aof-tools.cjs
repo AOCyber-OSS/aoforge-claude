@@ -514,7 +514,22 @@ async function main() {
         cmdCommitMerge(cwd, positional[0], raw);
         break;
       }
-      const message = args[1];
+      let message = args[1];
+      let amendFiles = null;
+      if (amend) {
+        // The message is optional here and may stand anywhere (issue #78): every word outside `--files <paths>`.
+        const words = [];
+        let inFiles = false;
+        for (const a of args.slice(1)) {
+          if (a === '--files') { inFiles = true; amendFiles = amendFiles || []; }
+          else if (a === '--amend') inFiles = false;
+          else (inFiles ? amendFiles : words).push(a);
+        }
+        if (words.length > 1 && !words.some((w) => w.startsWith('--'))) {
+          error('--amend takes at most one message argument (quote a multi-word message).');
+        }
+        message = words.find((w) => w.startsWith('--')) || words[0];
+      }
       // A message starting with `--` is a mistyped flag far more often than an
       // intended subject line (issue #87). Refuse rather than commit under it.
       if (typeof message === 'string' && message.startsWith('--') && message !== '--') {
@@ -522,7 +537,7 @@ async function main() {
       }
       // Parse --files flag (collect args after --files, stopping at other flags)
       const filesIndex = args.indexOf('--files');
-      const files = filesIndex !== -1 ? args.slice(filesIndex + 1).filter(a => !a.startsWith('--')) : [];
+      const files = amendFiles || (filesIndex !== -1 ? args.slice(filesIndex + 1).filter(a => !a.startsWith('--')) : []);
       cmdCommit(cwd, message, files, raw, amend);
       break;
     }

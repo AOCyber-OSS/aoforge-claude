@@ -209,7 +209,7 @@ function runDoctorCli({ cwd = process.cwd(), argv = [], env = process.env, userH
       fix: flags.fix,
       scope: flags.global ? 'global' : 'all',
       checksDir,
-      pluginVersion: helpers.pluginVersion({ homeDir: userHome }),
+      pluginVersion: helpers.pluginVersion(),
       dfToolsPath: DF_TOOLS_PATH,
     });
   } catch (e) {
