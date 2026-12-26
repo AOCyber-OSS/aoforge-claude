@@ -73,7 +73,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
 **Status:** Objectives 85 and 86 complete and verified; next /aoforge:plan-objective 87
-Last activity: 2026-12-26 - Completed quick task 54: fixes for issues 74, 78, 83, 113, 131 and 150
+Last activity: 2026-12-26 - Completed quick task 55: internal checks workflow (#145) and quick without a planner (#118)
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -165,6 +165,7 @@ None
 | 52 | Worktrees are provisioned inside the project: `exec-context worktree` and the workstream prefix default use `.claude/worktrees/`, kept ignored through `.git/info/exclude`; migration 0016 moves the old default; nested worktrees count as separate checkouts | 2026-12-26 | 2cefa83f | Done | [52-worktrees-inside-the-project](./quick/52-worktrees-inside-the-project/) |
 | 53 | The session-start auto-upgrade applies and commits nothing on a feature branch (#154); the commit child checks the branch again | 2026-12-26 | 653b77ce | Done | [53-auto-upgrade-leaves-feature-branches-alo](./quick/53-auto-upgrade-leaves-feature-branches-alo/) |
 | 54 | Issues 74, 78, 83, 113, 131, 150: checkpoint TRDs stay to run, commit --amend message, engine_version from the running tree, ui-eval missing path and text output, design-review output limit | 2026-12-26 | 2aa701f3 | Done | [54-issue-sweep-74-78-83-113-131-150](./quick/54-issue-sweep-74-78-83-113-131-150/) |
+| 55 | Checks workflow and its script read from the internal repository, footer links the public one (#145); quick skips the planner for a complete brief, --no-plan (#118) | 2026-12-26 | 70bce6e1 | Done | [55-internal-checks-and-quick-no-plan](./quick/55-internal-checks-and-quick-no-plan/) |
 
 ## Accumulated Context
 
