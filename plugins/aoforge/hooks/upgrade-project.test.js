@@ -348,6 +348,110 @@ describe('upgrade-project: skip rules (no commit, changes left applied)', () => 
   });
 });
 
+describe('upgrade-project: a feature branch is left alone (#154)', () => {
+  function snapshot(root, home) {
+    return {
+      head: git(root, home, 'rev-parse', 'HEAD'),
+      status: git(root, home, 'status', '--porcelain', '--untracked-files=all'),
+      config: fs.readFileSync(path.join(root, '.aoforge', 'config.json'), 'utf-8'),
+    };
+  }
+
+  function branchNotices(root) {
+    return readNotices(root).filter((n) => n.key === 'upgrade-feature-branch');
+  }
+
+  function assertUntouched(root, home, before) {
+    assert.deepEqual(snapshot(root, home), before, 'HEAD, git status and config.json unchanged');
+    assert.equal(applyNotice(root), undefined, 'nothing was applied');
+    assert.equal(commitNotice(root), undefined, 'no commit child ran');
+  }
+
+  test('a product feature branch → nothing applied or committed, one notice names the branch and the command', () => {
+    const { home, root } = setup();
+    git(root, home, 'branch', '-M', 'main');
+    git(root, home, 'checkout', '-q', '-b', 'feat/checkout-page');
+    const before = snapshot(root, home);
+    runHook(root, home);
+    runHook(root, home);
+    sleep(1000);
+    assertUntouched(root, home, before);
+    const notices = branchNotices(root);
+    assert.equal(notices.length, 1, 'repeated sessions replace the notice');
+    assert.match(notices[0].message, /feat\/checkout-page/);
+    assert.match(notices[0].message, /upgrade --apply/);
+  });
+
+  test('back on the default branch → the skipped upgrade applies and commits', () => {
+    const { home, root } = setup();
+    git(root, home, 'branch', '-M', 'main');
+    git(root, home, 'checkout', '-q', '-b', 'feat/x');
+    runHook(root, home);
+    git(root, home, 'checkout', '-q', 'main');
+    const before = runAndWaitForCommit(root, home);
+    assert.equal(commitCount(root, home), before + 1);
+    assertMigrated(root);
+  });
+
+  test('an aoforge/* branch still upgrades and commits', () => {
+    const { home, root } = setup();
+    git(root, home, 'branch', '-M', 'main');
+    git(root, home, 'checkout', '-q', '-b', 'aoforge/adopt');
+    const before = runAndWaitForCommit(root, home);
+    assert.equal(commitCount(root, home), before + 1);
+  });
+
+  test('origin/HEAD names the default branch, so a local main is a feature branch there', () => {
+    const { home, root } = setup();
+    git(root, home, 'branch', '-M', 'main');
+    git(root, home, 'update-ref', 'refs/remotes/origin/ao-main', 'HEAD');
+    git(root, home, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/ao-main');
+    const before = snapshot(root, home);
+    runHook(root, home);
+    assertUntouched(root, home, before);
+    git(root, home, 'checkout', '-q', '-b', 'ao-main');
+    const count = runAndWaitForCommit(root, home);
+    assert.equal(commitCount(root, home), count + 1);
+  });
+
+  test('no nameable default branch → left alone', () => {
+    const { home, root } = setup();
+    git(root, home, 'branch', '-M', 'trunk');
+    const before = snapshot(root, home);
+    runHook(root, home);
+    assertUntouched(root, home, before);
+    assert.equal(branchNotices(root).length, 1);
+  });
+
+  test('a project in a sub-folder of a product repository is left alone too', () => {
+    const { home, root } = setup({ gitRepo: false });
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-154-'));
+    cleanup.push(repo);
+    const sub = path.join(repo, 'go');
+    fs.cpSync(root, sub, { recursive: true });
+    F.initGitFixture(repo, home);
+    git(repo, home, 'branch', '-M', 'main');
+    git(repo, home, 'checkout', '-q', '-b', 'feat/x');
+    const before = snapshot(sub, home);
+    runHook(sub, home);
+    assertUntouched(sub, home, before);
+  });
+
+  test('the commit child checks again: a branch switched after the apply gets no commit', () => {
+    const { home, root } = setup();
+    git(root, home, 'branch', '-M', 'main');
+    git(root, home, 'checkout', '-q', '-b', 'feat/x');
+    fs.appendFileSync(path.join(root, 'CLAUDE.md'), '\nchanged\n');
+    const before = commitCount(root, home);
+    const r = spawnSync(process.execPath, [HOOK, '--commit-child', root, BUNDLED, 'CLAUDE.md'], {
+      cwd: root, env: hookEnv(home), encoding: 'utf-8', timeout: 60000,
+    });
+    assert.equal(r.status, 0);
+    assert.equal(commitCount(root, home), before, 'no commit on the feature branch');
+    assert.match(commitNotice(root).message, /not committed: .*feat\/x/);
+  });
+});
+
 describe('upgrade-project: notices, lock, exclude', () => {
   test('15: a pending confirm migration (0006) → one action notice naming the migrate command', () => {
     const { home, root } = setup({ gitRepo: false });
