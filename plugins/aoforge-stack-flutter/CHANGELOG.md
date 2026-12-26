@@ -4,6 +4,15 @@ All notable changes to the aoforge-stack-flutter stack pack. Released with tags 
 
 ## [Unreleased]
 
+### Fixed
+
+- **`design-review` no longer cuts off critiques of dense screens** (#131). The output limit is 6000 tokens, up from
+  2048, and `--max-tokens <n>` changes it. A cut-off critique says so instead of reporting a JSON error, and a live
+  report that skipped states opens with an INCOMPLETE line (`incomplete: true` in the JSON).
+- **`verify flutter-ui-eval` fails on a manifest path that does not exist** (#74): `ok: false` and exit 1. It used to
+  report `not_applicable` and exit 0. An objective id behaves as before.
+- **Without `--raw`, every result that was not scored prints text** (#83), not only the unscoped-candidates one.
+
 ## [1.1.0] - 2026-11-09
 
 ### Added
