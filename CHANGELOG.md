@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-26
+
 ### Changed
 
 - **`/aoforge:quick` skips the planner when the request is already a complete brief** (#118): it names the files, the
