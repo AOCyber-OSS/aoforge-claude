@@ -73,7 +73,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
 **Status:** Objectives 85 and 86 complete and verified; next /aoforge:plan-objective 87
-Last activity: 2026-12-26 - Completed quick task 53: the auto-upgrade leaves feature branches alone (#154)
+Last activity: 2026-12-26 - Completed quick task 54: fixes for issues 74, 78, 83, 113, 131 and 150
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -164,6 +164,7 @@ None
 | 51 | NVIDIA 24 GB advice and docs from the measured RTX 3090 run: `memory-tight` names the partial GPU offload (55 of 65 layers, ~0.4 s warm, ~16 s first); USER-GUIDE NVIDIA row measured, Linux pull received GGUF Q4_K_M | 2026-12-21 | 8e1f4c85 | Done | [51-decision-setup-nvidia-24-gb-advice-and-d](./quick/51-decision-setup-nvidia-24-gb-advice-and-d/) |
 | 52 | Worktrees are provisioned inside the project: `exec-context worktree` and the workstream prefix default use `.claude/worktrees/`, kept ignored through `.git/info/exclude`; migration 0016 moves the old default; nested worktrees count as separate checkouts | 2026-12-26 | 2cefa83f | Done | [52-worktrees-inside-the-project](./quick/52-worktrees-inside-the-project/) |
 | 53 | The session-start auto-upgrade applies and commits nothing on a feature branch (#154); the commit child checks the branch again | 2026-12-26 | 653b77ce | Done | [53-auto-upgrade-leaves-feature-branches-alo](./quick/53-auto-upgrade-leaves-feature-branches-alo/) |
+| 54 | Issues 74, 78, 83, 113, 131, 150: checkpoint TRDs stay to run, commit --amend message, engine_version from the running tree, ui-eval missing path and text output, design-review output limit | 2026-12-26 | 2aa701f3 | Done | [54-issue-sweep-74-78-83-113-131-150](./quick/54-issue-sweep-74-78-83-113-131-150/) |
 
 ## Accumulated Context
 
