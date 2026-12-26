@@ -149,7 +149,7 @@ describe('gh rebrand: plan and dry run (TRD 72-16)', () => {
       '<!-- aoforge:end summary -->',
       '',
       '<!-- aoforge:begin footer -->',
-      '_Tracked by [AOForge](https://github.com/AOCyber-OSS/aoforge-claude). Source of truth: `.aoforge/objectives/46-doctor/` in this repo._',
+      '_Tracked by [AOForge](https://github.com/AO-Cyber-Systems/aoforge-claude). Source of truth: `.aoforge/objectives/46-doctor/` in this repo._',
       '<!-- aoforge:end footer -->',
       '',
       'Notes a person typed: we ran an AOForge sweep last week.',
@@ -266,7 +266,7 @@ describe('gh rebrand: plan and dry run (TRD 72-16)', () => {
     const caller = local.find((o) => o.kind === 'write' && o.path === '.github/workflows/aoforge.yml');
     assert.ok(local.indexOf(caller) > local.indexOf(callerMove), 'written after the move');
     assert.match(caller.after, /^# aoforge:managed/);
-    assert.match(caller.after, /uses: AO-Cyber-Systems\/aoforge-claude\/\.github\/workflows\/aoforge-checks\.yml@v3\.0\.0/);
+    assert.match(caller.after, /uses: AOCyberAI\/aoforge-claude\/\.github\/workflows\/aoforge-checks\.yml@v3\.0\.0/);
     assert.match(caller.after, /aoforge-ref: v3\.0\.0/);
     assert.ok(!/devflow/i.test(caller.after), 'no legacy name in the new caller');
 

@@ -92,7 +92,7 @@ describe('reusable workflow .github/workflows/aoforge-checks.yml', () => {
     assert.match(ref, /^\s+required:\s*true\s*$/m, 'aoforge-ref is required');
 
     const repo = blockUnder(inputs, 'aoforge-repo', 6).join('\n');
-    assert.match(repo, /default:\s*''\s*$/m, 'empty: the source depends on whether an App is configured (test 1b)');
+    assert.match(repo, /default:\s*['"]?AOCyberAI\/aoforge-claude['"]?\s*$/m, 'aoforge-repo defaults to the AOForge repo');
 
     const secrets = blockUnder(call, 'secrets', 4);
     assert.ok(secrets, 'workflow_call.secrets');
@@ -104,15 +104,23 @@ describe('reusable workflow .github/workflows/aoforge-checks.yml', () => {
     );
   });
 
-  // Issue #145: a caller's own token cannot read the internal AOCyberAI repository, so without an App the runner has to
-  // come from the public copy. With one, the token is minted for (and only for) the internal repository.
-  test('1b. the runner comes from the public copy without an App, from AOCyberAI with one, and aoforge-repo wins', () => {
+  // Issue #145: a caller's own token cannot read the internal AOCyberAI repository, so the runner checkout uses a token
+  // from the org's read-only CI App when the caller passes one, else from the AOForge App.
+  test('1b. the runner is read from AOCyberAI with the read-only App, else the AOForge App', () => {
     const jobs = blockUnder(lines, 'jobs', 0);
+    const either = "if: inputs.read-app-client-id != '' || inputs.app-client-id != ''";
     for (const name of ['linked-issue', 'planning-consistency', 'reconcile']) {
-      const body = blockUnder(jobs, name, 2).join('\n');
-      assert.ok(body.includes("repository: ${{ inputs.aoforge-repo || (inputs.app-client-id != '' && 'AOCyberAI/aoforge-claude' || 'AOCyber-OSS/aoforge-claude') }}"), `${name}: checkout source`);
-      assert.ok(body.includes("AOFORGE_REPO: ${{ inputs.aoforge-repo || 'AOCyberAI/aoforge-claude' }}"), `${name}: the App token is minted for the same repository`);
+      const steps = splitSteps(blockUnder(blockUnder(jobs, name, 2), 'steps', 4));
+      const src = steps.find((s) => /id: src\b/.test(s));
+      const mint = steps.find((s) => /id: app-src\b/.test(s));
+      assert.ok(src.includes(either) && mint.includes(either), `${name}: both steps run for either App`);
+      assert.ok(mint.includes('client-id: ${{ inputs.read-app-client-id || inputs.app-client-id }}'), name);
+      assert.ok(mint.includes("private-key: ${{ inputs.read-app-client-id != '' && secrets.read-app-private-key || secrets.app-private-key }}"), name);
+      assert.match(mint, /permission-contents: read/);
+      const post = steps.find((s) => /id: app\n/.test(s));
+      assert.doesNotMatch(post, /read-app/, `${name}: the read-only App never posts`);
     }
+    assert.doesNotMatch(text, /AOCyber-OSS/, 'CI never depends on the public copy');
   });
 
   test('2. jobs linked-issue, planning-consistency and reconcile each run gh-check-cli.cjs <same name>', () => {
@@ -149,7 +157,7 @@ describe('reusable workflow .github/workflows/aoforge-checks.yml', () => {
         appSteps += 1;
         assert.match(
           step,
-          /^\s+if:\s*inputs\.app-client-id\s*!=\s*''\s*$/m,
+          /^\s+if:\s*(inputs\.read-app-client-id\s*!=\s*'' \|\| )?inputs\.app-client-id\s*!=\s*''\s*$/m,
           `every App step in ${name} is conditional on the input:\n${step}`
         );
         // Explicit, minimal permissions - never the App's full grant.

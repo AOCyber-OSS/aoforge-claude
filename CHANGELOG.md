@@ -6,6 +6,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`/aoforge:quick` skips the planner when the request is already a complete brief** (#118): it names the files, the
+  change in each and how to verify it. `--no-plan` asks for that explicitly; `--full` always plans.
+- **The "Tracked by AOForge" footer links the public repository**, `AOCyber-OSS/aoforge-claude` (#145). Each tracked
+  issue is rewritten once, at its next sync.
+
+### Fixed
+
+- **`gh setup` points at the shared checks workflow in `AOCyberAI/aoforge-claude`** (#145), its internal home. A caller
+  with an earlier address is still checked for a stale pin.
+- **The shared checks workflow can read its check script** (#145). It is internal, so the managed caller now passes the
+  org's read-only CI App. If `github.checks_workflow` pins 3.2.1 or older, update that ref before `gh setup --apply`:
+  older versions refuse the new inputs.
+
 ## [3.2.1] - 2026-12-26
 
 ### Fixed

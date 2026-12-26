@@ -1030,7 +1030,7 @@ Opt-in. With `github.store: true` GitHub is the system of record; with it off, A
 | `github.pr.merge_method` | `"squash"` | How `gh pr merge` merges the objective PR: `squash`, `merge` or `rebase`. A merge queue ignores it |
 | `github.app_login` | `""` | Login of the AOForge GitHub App; a scope comment it wrote counts as accepted (store mode) |
 | `github.app_id` | `""` | Numeric id of the AOForge GitHub App. When set, `gh setup` pins the two required checks to that App (`integration_id`); leave empty to accept the checks from any source. See **Enforcement and setup** |
-| `github.checks_workflow` | `""` | `owner/repo/.github/workflows/aoforge-checks.yml@ref` that the managed caller workflow runs. Empty means `AOCyber-OSS/aoforge-claude/.github/workflows/aoforge-checks.yml@v<installed version>`. The caller's `aoforge-ref:` input follows the same `@ref` |
+| `github.checks_workflow` | `""` | `owner/repo/.github/workflows/aoforge-checks.yml@ref` that the managed caller workflow runs. Empty means `AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml@v<installed version>`, which is internal: a repository outside the AOCyberAI org needs its own copy named here. The caller's `aoforge-ref:` input follows the same `@ref` |
 
 ### Git Branching
 
@@ -1863,9 +1863,11 @@ In store mode `aof-tools commit` refuses an unlinked branch, so the commit line 
 **Stale checks-workflow pins (W062).** `validate health` (Check 17) and `/aoforge:doctor` (check 26, `checks-workflow-pin`) warn when the managed `.github/workflows/aoforge.yml` is pinned to an AOForge release older than the installed plugin, so a fix to the reusable workflow does not wait on someone remembering to re-run setup. Both are local file reads with no `gh` or git call. What they compare, as `major.minor.patch` integers against the installed plugin version (the running one when no plugin is registered):
 
 - the `aoforge-ref:` input, always;
-- the `uses:` ref, only when its path is AOForge's own reusable workflow (`AOCyber-OSS/aoforge-claude/.github/workflows/aoforge-checks.yml`).
+- the `uses:` ref, only when its path is AOForge's own reusable workflow (`AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml`, or its earlier `AO-Cyber-Systems` and `AOCyber-OSS` addresses).
 
 What they never warn about: a branch, a tag that is not a release, a commit SHA, a fork's own ref, a workflow without the `# aoforge:managed` header (it is yours), and an absent file. A pin newer than the plugin is reported as ahead, not stale. The W062 message names the oldest stale ref and the field that pins it, and its fix is `node ~/.claude/aoforge/bin/aof-tools.cjs gh setup --apply`, then committing the written file and merging the workflow pull request as above. If `github.checks_workflow` in `.aoforge/config.json` names an `@ref`, update that first: setup re-renders the configured ref, and so would write the stale pin again. Doctor check 22 defers W062 to check 26, so the problem shows once. W062 is never repaired automatically. This needs an installed plugin carrying objective 61.
+
+**Reading the check script.** The workflow checks out AOForge from its internal repository, which a caller's own token cannot read. The managed caller passes the organization variable `CI_READ_APP_CLIENT_ID` and secret `CI_READ_APP_KEY`, a read-only App used for nothing else; both AOCyber orgs already share them with every repository. Without them the AOForge App below is used.
 
 **The App (optional).** The checks run on the workflow's own token by default. To run them as a GitHub App, create the App and install it on the repository, then set the repository or organization variable `AOFORGE_APP_CLIENT_ID` and the secret `AOFORGE_APP_PRIVATE_KEY`. The workflow mints a token scoped to the one repository (and a read-only one to check out AOForge). Set `github.app_id` to the App's numeric id and rerun `gh setup --apply` only once those are set: the ruleset then accepts the two checks only from that App, and a status posted by the workflow token would not satisfy it.
 

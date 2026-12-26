@@ -275,7 +275,7 @@ function buildObjectiveSections(state) {
   // changes when the mode does. Mirror mode (flag absent or anything else) keeps today's bytes (D-01).
   const objDir = s.dir || s.objectiveId || '';
   const footer =
-    '_Tracked by [AOForge](https://github.com/AO-Cyber-Systems/aoforge-claude). ' +
+    '_Tracked by [AOForge](https://github.com/AOCyber-OSS/aoforge-claude). ' +
     (s.store === true
       ? 'This issue is the source of truth (store mode); `.aoforge/` in a checkout is a local cache rebuilt from it._'
       : `Source of truth: \`.aoforge/objectives/${objDir}/\` in this repo._`);

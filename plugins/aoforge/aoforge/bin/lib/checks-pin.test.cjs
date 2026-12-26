@@ -18,7 +18,7 @@ const pin = require('./checks-pin.cjs');
 const { renderTemplates } = require('./gh-setup.cjs');
 const ghSetup = require('./gh-setup.cjs');
 
-const DEFAULT_USES = 'AO-Cyber-Systems/aoforge-claude/.github/workflows/aoforge-checks.yml';
+const DEFAULT_USES = 'AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml';
 
 /** A workflow the way the managed template renders it, but written out by hand: header optional, refs free. */
 function literalWorkflow({ managed = true, uses = `${DEFAULT_USES}@v2.13.1`, aoforgeRef = 'v2.13.1' } = {}) {
@@ -82,6 +82,17 @@ describe('checks-pin: one definition of the workflow constants', () => {
       assert.doesNotMatch(setup, new RegExp(`^const ${name}\\s*=`, 'm'), `gh-setup.cjs must import ${name}, not define it`);
     }
   });
+});
+
+// Issue #145: the default moved to the internal repository; a caller set up before that is still compared.
+describe('checks-pin: earlier homes of the workflow', () => {
+  for (const owner of ['AO-Cyber-Systems', 'AOCyber-OSS']) {
+    test(`an old ${owner} caller is stale through its uses: ref, and is not a pre-rename caller`, () => {
+      const p = pin.parseWorkflowPins(literalWorkflow({ uses: `${owner}/aoforge-claude/.github/workflows/aoforge-checks.yml@v3.1.0`, aoforgeRef: 'main' }));
+      assert.equal(p.legacy, false);
+      assert.deepEqual(pin.pinStatus(p, '3.2.1').stale, [{ field: 'uses', ref: 'v3.1.0' }]);
+    });
+  }
 });
 
 // ─── parseWorkflowPins (tests 1-5) ───────────────────────────────────────────
