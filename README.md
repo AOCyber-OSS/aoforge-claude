@@ -26,7 +26,7 @@
 
 **[Documentation → devflow.cloud](https://devflow.cloud)**
 
-[How It Works](#how-it-works) · [Commands](#commands) · [Why It Works](#why-it-works) · [User Guide](docs/USER-GUIDE.md)
+[How It Works](#how-it-works) · [Commands](#commands) · [Why It Works](#why-it-works) · [User Guide](docs/USER-GUIDE.md) · [Secrets with 1Password](docs/SECRETS-1PASSWORD.md)
 
 </div>
 
