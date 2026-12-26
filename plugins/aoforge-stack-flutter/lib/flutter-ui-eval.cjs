@@ -765,6 +765,22 @@ function resolveStateInput(st, manifestDir) {
   return { stateId, idAdvisories, capture, screenshot_path };
 }
 
+/** The plain-text form of a target that was not scored (issue #83), one per resolution. Ends with a newline. */
+function unscoredText(target) {
+  const author = `author ${target.objective_dir}/evidence/ui_eval/manifest.json`;
+  if (target.resolution === 'not_applicable') return `not applicable: ${target.reason}\n`;
+  if (target.resolution === 'invalid') {
+    return `manifest cannot be used: ${[target.manifest_path, target.reason].filter(Boolean).join(': ')}\n`;
+  }
+  if (Array.isArray(target.candidates) && target.candidates.length > 0) {
+    return target.candidates.map((c) => `unscoped candidate: ${c}\n`).join('') +
+      `pass the manifest path explicitly, or ${author}\n`;
+  }
+  return 'no manifest found, so nothing was judged\n' +
+    (target.searched || []).map((s) => `searched: ${s}\n`).join('') +
+    `pass a manifest path, or ${author}\n`;
+}
+
 function cmdVerifyFlutterUIEval(cwd, args, raw) {
   const list = Array.isArray(args) ? args : [args].filter(Boolean);
   const positional = list.filter(a => a && !a.startsWith('--'));
@@ -850,7 +866,8 @@ function cmdVerifyFlutterUIEval(cwd, args, raw) {
   const target = resolveUIEvalTarget(cwd, manifestArg);
 
   if (target.resolution !== 'resolved') {
-    // not_applicable | absent | invalid — named, ok:true, exit 0. NEVER `{ error }`.
+    // not_applicable | absent | invalid — named, ok:true, exit 0. NEVER `{ error }`. The one exception
+    // is a path argument that names no file (issue #74): ok:false, exit 1.
     // CRITICAL: ok:true here (not ok:false) — `{ ok:false }` is how Step 8c currently
     // decides something errored; these three outcomes must be routed APART by 33-03, not
     // flattened into one SKIPPED branch under a new field name. Only a missing argument
@@ -871,7 +888,7 @@ function cmdVerifyFlutterUIEval(cwd, args, raw) {
       searched: target.searched,
       ui_trds: target.ui_trds,
       visual_gate: target.visual_gate,
-      ok: true,
+      ok: !target.missing_path,
     };
     // W0-3 (spec §12.2): Tier 3's 'unscoped-candidates' shape carries a `candidates[]` the
     // operator can act on. Included in the JSON whenever present (keeps `--raw` machine
@@ -879,21 +896,15 @@ function cmdVerifyFlutterUIEval(cwd, args, raw) {
     // read `resolution`/`reason`/`searched` off this same payload).
     if (Array.isArray(target.candidates)) skipPayload.candidates = target.candidates;
 
-    if (!raw && Array.isArray(target.candidates) && target.candidates.length > 0) {
-      // Human-facing (no `--raw`) terminal run: name every unscoped candidate and the fix,
-      // rather than making a person read `candidates[]` out of a JSON blob. Machine callers
-      // always pass `--raw` (verifier.md, ui-eval.md) and are unaffected by this branch.
-      let text = '';
-      for (const candidate of target.candidates) {
-        text += `unscoped candidate: ${candidate}\n`;
-      }
-      text += `pass the manifest path explicitly, or author ${target.objective_dir}/evidence/ui_eval/manifest.json\n`;
-      process.stdout.write(text);
-      process.exitCode = 0; // an unrun gate is not a judged failure (matches output()'s exit(0))
+    const exitCode = target.missing_path ? 1 : 0; // an unrun gate is not a judged failure
+    if (!raw) {
+      // Human-facing (no `--raw`) terminal run. Machine callers always pass `--raw` (verifier.md, ui-eval.md).
+      process.stdout.write(unscoredText(target));
+      process.exitCode = exitCode;
       return;
     }
 
-    output(skipPayload, raw);
+    output(skipPayload, raw, undefined, exitCode);
     return;
   }
 

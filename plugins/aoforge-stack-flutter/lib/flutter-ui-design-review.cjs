@@ -16,7 +16,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { anthropicMessagesCall } = require('./flutter-ui-eval.cjs');
-const { output } = require('./core.cjs')('helpers.cjs');
+const { output, error } = require('./core.cjs')('helpers.cjs');
 const { hasHelpFlag } = require('./core.cjs')('help.cjs');
 
 // Design dimensions the critic scores. Findings tag one dimension each.
@@ -61,6 +61,9 @@ function designReviewSchema() {
   };
 }
 
+// Dense screens average about 2,050 output tokens and many need more, so 2048 cut half of them off (issue #131).
+const DEFAULT_MAX_TOKENS = 6000;
+
 // Resolve the vision model from the ui-evaluator profile (same source as the defect judge).
 function resolveCriticModel() {
   return require('./flutter-ui-eval.cjs').judgeModel();
@@ -70,7 +73,7 @@ function resolveCriticModel() {
  * PURE — build the Anthropic Messages request for a design critique of one screen. Anchors the
  * prompt on the design-system reference text + heuristics + the page's design_intent + the
  * dimension list; pins the response to the Shape-D schema. Reads the screenshot (deterministic).
- * @param {{state_id,surface,screenshot_path,design_intent,design_system}} request
+ * @param {{state_id,surface,screenshot_path,design_intent,design_system,max_tokens?}} request
  * @returns {{model:string, body:object}}
  */
 function buildDesignReviewRequest(request) {
@@ -79,7 +82,7 @@ function buildDesignReviewRequest(request) {
   const dims = DESIGN_DIMENSIONS.join(', ');
   const body = {
     model,
-    max_tokens: 2048,
+    max_tokens: request.max_tokens || DEFAULT_MAX_TOKENS,
     messages: [{
       role: 'user',
       content: [
@@ -127,11 +130,15 @@ function validateDesignReview(obj) {
 
 /**
  * PURE — turn an Anthropic response body into a Shape-D DesignReview (state_id/surface added here).
- * Throws on refusal / missing-text / non-JSON. Returns { result, usage, model }.
+ * Throws on refusal / a critique cut off at max_tokens / missing-text / non-JSON. Returns { result, usage, model }.
  */
 function parseDesignReviewResponse(apiBody, request) {
   if (apiBody && apiBody.stop_reason === 'refusal') {
     throw new Error('design critic refused: ' + ((apiBody.stop_details || {}).category || 'unknown'));
+  }
+  if (apiBody && apiBody.stop_reason === 'max_tokens') {
+    const used = (apiBody.usage || {}).output_tokens;
+    throw new Error(`critique cut off at ${used || 'the limit of'} output tokens; raise it with --max-tokens <n>`);
   }
   const textBlock = ((apiBody && apiBody.content) || []).find(b => b && b.type === 'text');
   if (!textBlock) throw new Error('design response had no text block');
@@ -177,7 +184,7 @@ function aggregateDesignReview(results) {
 // (from aggregateDesignReview) + meta it returns the report STRING. Sorted high→low (the aggregate
 // already sorts debt that way). ADVISORY framing — the report never claims pass/fail.
 // @param {{debt:Array, counts:object, byDimension:object, total:number}} aggregate
-// @param {{manifest_path?:string, model?:string, live?:boolean, skipped?:Array}} [meta]
+// @param {{manifest_path?:string, model?:string, live?:boolean, states?:number, skipped?:Array}} [meta]
 // @returns {string} markdown
 function formatDesignDebtReport(aggregate, meta = {}) {
   const agg = aggregate || { debt: [], counts: { high: 0, medium: 0, low: 0 }, byDimension: {}, total: 0 };
@@ -188,6 +195,11 @@ function formatDesignDebtReport(aggregate, meta = {}) {
   L.push('');
   L.push('> ADVISORY design critique — this report NEVER gates. High-priority items are candidate todos / future UI objectives.');
   L.push('');
+  const missed = meta.live && Array.isArray(meta.skipped) ? meta.skipped.length : 0;
+  if (missed > 0) {
+    L.push(`> INCOMPLETE: ${missed} of ${meta.states ?? '?'} states were not reviewed. See "Skipped states" below.`);
+    L.push('');
+  }
   if (meta.manifest_path) L.push(`- Manifest: ${meta.manifest_path}`);
   if (meta.model) L.push(`- Critic model: ${meta.model}`);
   L.push(`- Live critique: ${meta.live ? 'yes' : 'no'}`);
@@ -238,7 +250,7 @@ function formatDesignDebtReport(aggregate, meta = {}) {
 }
 
 /**
- * aof-tools handler for: flutter-ui design-review <manifest> [--live] [--raw]
+ * aof-tools handler for: flutter-ui design-review <manifest> [--live] [--max-tokens <n>] [--raw]
  *
  * The HEAVY first-run design sweep. Loads a manifest of states (each with state_id/surface/
  * screenshot_path/design_intent) + a top-level design_system_path (the reference anchor TEXT,
@@ -255,7 +267,17 @@ function formatDesignDebtReport(aggregate, meta = {}) {
  * @param {boolean}  raw  — --raw passthrough to output()
  */
 function cmdDesignReview(cwd, args, raw) {
-  const list = Array.isArray(args) ? args : [args].filter(Boolean);
+  const list = (Array.isArray(args) ? args : [args]).filter(Boolean);
+  const maxIdx = list.indexOf('--max-tokens');
+  let maxTokens;
+  if (maxIdx !== -1) {
+    const [, value] = list.splice(maxIdx, 2);
+    if (!/^[1-9]\d*$/.test(value || '')) {
+      error(`--max-tokens needs a positive whole number, got '${value || ''}'`);
+      return;
+    }
+    maxTokens = Number(value);
+  }
   const positional = list.filter(a => a && !a.startsWith('--'));
   const manifestArg = positional[0];
   const live = list.includes('--live');
@@ -263,7 +285,7 @@ function cmdDesignReview(cwd, args, raw) {
   // A help flag at ANY position, `-h` included (issue #100 finding 4).
   if (!manifestArg || hasHelpFlag(list)) {
     output({
-      usage: 'flutter-ui design-review <manifest> [--live] [--raw]',
+      usage: 'flutter-ui design-review <manifest> [--live] [--max-tokens <n>] [--raw]',
       description: 'ADVISORY UI design critique (never gates). Loads a manifest of states + a design_system_path reference anchor, runs ONE qualitative design critique per state (--live, needs ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN+ANTHROPIC_BASE_URL), aggregates a prioritized design-debt list, and writes design-review-report.md + .json next to the manifest. Without --live / a credential, every state is skipped.',
       advisory: true,
       ok: true,
@@ -326,6 +348,7 @@ function cmdDesignReview(cwd, args, raw) {
       screenshot_path,
       design_intent: st.design_intent,
       design_system: designSystem,
+      max_tokens: maxTokens,
     };
     try {
       const r = runDesignReview(request); // ONE critique pass per state (not N-voted)
@@ -341,7 +364,7 @@ function cmdDesignReview(cwd, args, raw) {
   }
 
   const aggregate = aggregateDesignReview(reviews);
-  const meta = { manifest_path: absManifest, model: criticModel, live: doLive, skipped };
+  const meta = { manifest_path: absManifest, model: criticModel, live: doLive, states: manifest.states.length, skipped };
 
   const reportMd = formatDesignDebtReport(aggregate, meta);
   const reportMdPath = path.join(manifestDir, 'design-review-report.md');
@@ -359,6 +382,7 @@ function cmdDesignReview(cwd, args, raw) {
     counts: aggregate.counts,
     byDimension: aggregate.byDimension,
     usage: doLive ? usageTotal : undefined,
+    incomplete: doLive && skipped.length > 0,
     skipped,
     report_path: reportMdPath,
   }, raw);

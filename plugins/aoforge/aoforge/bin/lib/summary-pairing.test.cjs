@@ -14,6 +14,7 @@
  */
 
 const { describe, test, before, after } = require('node:test');
+const S = require('./__fixtures__/summary-completion-fixtures.cjs');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -167,6 +168,33 @@ describe('TRD 53-02: six readers agree on which TRDs have a summary', () => {
 });
 
 describe('TRD 53-02: job-index keeps the checkpoint rule for short-name summaries', () => {
+  // Issue #150: `init execute-objective` counted any SUMMARY file, so a TRD stopped at a checkpoint looked finished.
+  for (const [name, text, done] of [
+    ['a progress checkpoint', S.PROGRESS_CHECKPOINT, false],
+    ['frontmatter status: checkpoint', S.STATUS_CHECKPOINT, false],
+    ['frontmatter status: deferred (parked on purpose, not run again)', S.STATUS_DEFERRED, true],
+    ['a finished SUMMARY', S.COMPLETE_PASSED, true],
+    ['a failed Self-Check', S.COMPLETE_FAILED, true],
+    ['an old SUMMARY with neither heading', S.LEGACY_NO_PROGRESS, true],
+  ]) {
+    test(`#150: init and the job index agree on ${name}: ${done ? 'finished' : 'still to run'}`, () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-150-'));
+      try {
+        const dir = path.join(root, '.aoforge', 'objectives', '07-demo');
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(root, '.aoforge', 'ROADMAP.md'), '# Roadmap\n\n### Objective 7: Demo\n');
+        fs.writeFileSync(path.join(dir, '07-01-TRD.md'), '---\nobjective: 07-demo\ntrd: "01"\nwave: 1\n---\n');
+        fs.writeFileSync(path.join(dir, '07-01-SUMMARY.md'), text);
+        const run = (...args) => JSON.parse(require('child_process').execFileSync(process.execPath,
+          [path.join(__dirname, '..', 'aof-tools.cjs'), ...args], { cwd: root, encoding: 'utf-8' }));
+        assert.deepStrictEqual(run('init', 'execute-objective', '7').incomplete_jobs, done ? [] : ['07-01-TRD.md']);
+        assert.deepStrictEqual(run('objective-job-index', '7').incomplete, done ? [] : ['07-01']);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
   test('a short-name SUMMARY with ## Progress and no ## Self-Check is has_summary: false', () => {
     const { root } = makeProject(
       {

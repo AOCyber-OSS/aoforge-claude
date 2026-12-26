@@ -30,41 +30,39 @@ afterEach(() => {
   tmpHome = null;
 });
 
-describe('pluginVersion() — mirror-marker fallback', () => {
-  test('returns the trimmed contents of <homeDir>/.claude/aoforge/.plugin-version when the plugin.json candidate is absent', () => {
+// Issue #113: the marker is read from the runtime tree that is running, never from the home mirror, which can belong to
+// another version.
+describe('pluginVersion() — the running tree only', () => {
+  function runtime(marker) {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'df-pluginversion-'));
-    const markerDir = path.join(tmpHome, '.claude', 'aoforge');
-    fs.mkdirSync(markerDir, { recursive: true });
-    fs.writeFileSync(path.join(markerDir, '.plugin-version'), '  2.7.1\n', 'utf-8');
+    if (marker !== undefined) fs.writeFileSync(path.join(tmpHome, '.plugin-version'), marker, 'utf-8');
+    return { runtimeRoot: tmpHome, manifestPath: path.join(tmpHome, 'no-such-plugin.json') };
+  }
 
-    const missingManifest = path.join(tmpHome, 'no-such-plugin.json');
-
-    const version = pluginVersion({ homeDir: tmpHome, manifestPath: missingManifest });
-    assert.strictEqual(version, '2.7.1', 'should return the trimmed marker contents');
-  });
-});
-
-describe('pluginVersion() — final fallback', () => {
-  test("returns '0.0.0' when neither the manifest candidate nor the mirror marker exist", () => {
-    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'df-pluginversion-'));
-    // Deliberately do NOT create <tmpHome>/.claude/aoforge/.plugin-version.
-
-    const missingManifest = path.join(tmpHome, 'no-such-plugin.json');
-
-    const version = pluginVersion({ homeDir: tmpHome, manifestPath: missingManifest });
-    assert.strictEqual(version, '0.0.0');
+  test('reads the marker beside the running runtime (the home mirror case)', () => {
+    assert.strictEqual(pluginVersion(runtime('  2.7.1\n')), '2.7.1');
   });
 
-  test("returns '0.0.0' when the mirror marker exists but is empty", () => {
+  test("'0.0.0' with no marker, and with an empty one", () => {
+    assert.strictEqual(pluginVersion(runtime()), '0.0.0');
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+    assert.strictEqual(pluginVersion(runtime('   \n')), '0.0.0');
+  });
+
+  test('an engine run from an extract does not report the version of the mirror in HOME', () => {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'df-pluginversion-'));
-    const markerDir = path.join(tmpHome, '.claude', 'aoforge');
-    fs.mkdirSync(markerDir, { recursive: true });
-    fs.writeFileSync(path.join(markerDir, '.plugin-version'), '   \n', 'utf-8');
-
-    const missingManifest = path.join(tmpHome, 'no-such-plugin.json');
-
-    const version = pluginVersion({ homeDir: tmpHome, manifestPath: missingManifest });
-    assert.strictEqual(version, '0.0.0', 'a whitespace-only marker trims to empty and should not be returned as a version');
+    const mirror = path.join(tmpHome, '.claude', 'aoforge');
+    const extract = path.join(tmpHome, 'extract', 'aoforge');
+    fs.mkdirSync(mirror, { recursive: true });
+    fs.writeFileSync(path.join(mirror, '.plugin-version'), '2.4.0\n');
+    const ask = (root) => {
+      for (const d of ['bin', 'references']) fs.cpSync(path.join(__dirname, '..', '..', d), path.join(root, d), { recursive: true });
+      return require('child_process').execFileSync(process.execPath,
+        ['-e', `process.stdout.write(require(${JSON.stringify(path.join(root, 'bin', 'lib', 'helpers.cjs'))}).pluginVersion())`],
+        { env: { ...process.env, HOME: tmpHome, USERPROFILE: tmpHome }, encoding: 'utf-8' });
+    };
+    assert.strictEqual(ask(extract), '0.0.0', 'unknown, not 2.4.0');
+    assert.strictEqual(ask(mirror), '2.4.0', 'the mirror itself still knows its version');
   });
 });
 

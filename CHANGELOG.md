@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`init execute-objective` lists a TRD stopped at a checkpoint as still to run** (#150), as the job index does. Both
+  also read a SUMMARY with frontmatter `status: checkpoint` as unfinished. A deferred TRD is not run again.
+- **`commit --amend "<message>"` changes the message** (#78). It was ignored. `commit --amend` with no message, which
+  the help described, was refused and now works.
+- **`engine_version` names the engine that ran** (#113). An engine run from an extracted copy reported the version of
+  the copy in `~/.claude/aoforge/`; it now reports `0.0.0`, unknown.
+
 ## [3.2.0] - 2026-12-26
 
 ### Removed

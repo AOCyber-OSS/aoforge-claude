@@ -427,7 +427,7 @@ function advanceFromDisk(cwd, objective, raw) {
   // A TRD counts once it has a SUMMARY that is completion evidence: one whose frontmatter
   // status is deferred or checkpoint is not, nor is a progress checkpoint (unticked Progress
   // task, no Self-Check) (objective 74, TRD 75-03). Same NN-MM pairing as
-  // incomplete_jobs, which stays the dispatch inventory and keeps every SUMMARY.
+  // incomplete_jobs, which lists what is still to run: a deferred TRD is in neither.
   const completedKeys = new Set(
     completedSummaryFiles(path.join(cwd, info.directory), info.summaries).map(trdKey));
   const done = info.jobs.filter(p => completedKeys.has(trdKey(p))).length;

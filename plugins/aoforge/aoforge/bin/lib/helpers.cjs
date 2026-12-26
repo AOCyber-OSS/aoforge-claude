@@ -79,22 +79,19 @@ function safeReadFile(filePath) {
   }
 }
 
-// Reads the running engine's version so evidence-producing outputs (e.g.
-// a stack pack UI judge's scoreRun) can stamp `engine_version` — a verifier then rejects
-// evidence produced by a stale engine (a stale mirror once silently passed unjudged
-// states). Prefers the plugin manifest relative to this file; falls back to the
-// `.plugin-version` marker sync-runtime.js writes into the home mirror; then '0.0.0'.
+// The running engine's version, stamped on evidence as `engine_version` so a verifier can reject
+// evidence from a stale engine. Read only from the tree this file runs from: the plugin manifest in a
+// plugin or checkout, else the `.plugin-version` marker beside the runtime (sync-runtime.js writes it
+// into the home mirror, which carries no manifest). '0.0.0' means unknown. It never falls back to the
+// home mirror's marker from another tree: that names an engine which did not run (issue #113).
 //
-// NOTE: when aof-tools runs from the ~/.claude/aoforge mirror (how every skill
-// invokes it) the first candidate never exists — the mirror carries no
-// .claude-plugin/plugin.json — so "running" equals the mirror marker BY
-// CONSTRUCTION. It says which engine is executing, not which plugin is
-// installed. installedPlugin() below is the plugin-registry truth; compare
-// against that (validate health E020) to detect a stale mirror.
-function pluginVersion({ homeDir, manifestPath } = {}) {
+// It says which engine is executing, not which plugin is installed. installedPlugin() below is the
+// plugin-registry truth; compare against that (validate health E020) to detect a stale mirror.
+function pluginVersion({ runtimeRoot, manifestPath } = {}) {
+  const root = runtimeRoot || path.join(__dirname, '..', '..');
   const candidates = [
-    manifestPath || path.join(__dirname, '..', '..', '..', '.claude-plugin', 'plugin.json'),
-    path.join(homeDir || os.homedir(), '.claude', 'aoforge', '.plugin-version'),
+    manifestPath || path.join(root, '..', '.claude-plugin', 'plugin.json'),
+    path.join(root, '.plugin-version'),
   ];
   for (const c of candidates) {
     if (!fs.existsSync(c)) continue;
