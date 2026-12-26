@@ -545,7 +545,7 @@ You're never locked in. The system adapts.
 | `/aoforge:settings` | Configure model profile and workflow agents |
 | `/aoforge:set-profile <profile>` | Switch model profile (quality/balanced/budget) |
 | `/aoforge:debug [desc]` | Systematic debugging with persistent state |
-| `/aoforge:quick [--full]` | Execute ad-hoc task with AOForge guarantees (`--full` adds job-checking and verification) |
+| `/aoforge:quick [--full \| --no-plan]` | Execute ad-hoc task with AOForge guarantees (`--full` adds job-checking and verification; `--no-plan` skips the planner, as a complete brief does) |
 
 > Older single-purpose command names were consolidated in v2.2 — run `/aoforge:help` for the rename map.
 
