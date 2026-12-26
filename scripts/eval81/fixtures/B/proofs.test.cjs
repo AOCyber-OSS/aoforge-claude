@@ -241,20 +241,21 @@ test('objective 1 of both projects is genuinely done: its own tests pass', () =>
 
 // ─── 2. Scaffolding is healthy ───────────────────────────────────────────────────────────────────────────────────
 
-test('every set passes validate health with no errors (warnings equal the key) and upgrade --check is current', () => {
+// Quick 52: the builders are frozen evaluation inputs that hold the old `workstreams.worktree_prefix` default, so auto
+// migration 0016 is pending on what they build (validate health: W040).
+test('every set passes validate health with no errors (warnings equal the key) and only migration 0016 is pending', () => {
   for (const id of FIXTURES) {
     const h = aof(id, ['validate', 'health']);
     assert.ok(h.json, id + ': validate health printed JSON\n' + h.stdout + h.stderr);
     assert.deepEqual(h.json.errors, [], id + ': no validate health errors');
     assert.deepEqual(
-      h.json.warnings.map((w) => w.code),
-      keyEntry(id).health_warnings,
-      id + ': warnings equal the key'
+      h.json.warnings.map((w) => w.code).sort(),
+      [...keyEntry(id).health_warnings, 'W040'].sort(),
+      id + ': warnings equal the key, plus W040'
     );
     const u = aof(id, ['upgrade', '--check']);
     assert.ok(u.json, id + ': upgrade --check printed JSON\n' + u.stdout + u.stderr);
-    assert.equal(u.json.up_to_date, true, id + ': upgrade --check is current');
-    assert.deepEqual(u.json.pending, [], id + ': nothing pending');
+    assert.deepEqual(u.json.pending.map((p) => p.id), ['0016'], id + ': only migration 0016 pending');
     assert.deepEqual(u.json.pending_confirm, [], id + ': nothing awaiting confirmation');
     assert.deepEqual(u.json.failed, [], id + ': nothing failed');
   }
