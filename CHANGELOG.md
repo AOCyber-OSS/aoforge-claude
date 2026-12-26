@@ -141,6 +141,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   web and Flutter packs from the checkout (with `AOFORGE_STACKS_DIR` and `AOFORGE_CORE_LIB`), `stack discover` and
   `review plan` run, and the `HOME` is still empty afterwards.
 
+### Fixed
+
+- **The automatic upgrade leaves feature branches alone** (quick 53, #154). On any branch but the default one or
+  `aoforge/*`, the session-start upgrade now applies and commits nothing, so it no longer adds a commit to a product
+  pull request. One notice says so; the project upgrades at the next session start on the default branch.
+
 ## [3.1.1] - 2026-12-11
 
 ### Added

@@ -1386,7 +1386,7 @@
       "file": "upgrade-project.js",
       "name": "upgrade-project",
       "group": "Session context",
-      "purpose": "Upgrades a behind AOForge project in place at session start: applies the safe migrations, then commits exactly the changed files in a detached background process (skipped during rebase/merge/cherry-pick/bisect, on a detached HEAD, over uncommitted edits other than the gitignored runtime-state files, or if signing fails). Notices are emitted once on the next prompt. It also prunes ~/.claude/aoforge/backups at most once per 24 h (older than 14 days, keeping the newest 5 per repo). It also starts a background `aof-tools transcript-export` at most once per 24 h, in every session, which keeps the per-session index under `~/.claude/aoforge/` current before Claude Code deletes old transcripts.",
+      "purpose": "Upgrades a behind AOForge project in place at session start: applies the safe migrations, then commits exactly the changed files in a detached background process (nothing is applied on a feature branch, and the commit is skipped during rebase/merge/cherry-pick/bisect, on a detached HEAD, over uncommitted edits other than the gitignored runtime-state files, or if signing fails). Notices are emitted once on the next prompt. It also prunes ~/.claude/aoforge/backups at most once per 24 h (older than 14 days, keeping the newest 5 per repo). It also starts a background `aof-tools transcript-export` at most once per 24 h, in every session, which keeps the per-session index under `~/.claude/aoforge/` current before Claude Code deletes old transcripts.",
       "escape": "AOFORGE_SKIP_UPGRADE=1, AOFORGE_SKIP_PRUNE=1, AOFORGE_SKIP_TRANSCRIPT_EXPORT=1",
       "events": [
         "SessionStart"

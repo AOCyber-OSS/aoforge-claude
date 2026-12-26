@@ -42,6 +42,8 @@
  *      ~/.claude/aoforge mirror — sync-runtime runs in parallel and may be mid-swap). A migration
  *      that defers (a dirty tree, an operation in progress) writes nothing and gets one notice
  *      naming the reason and `aof-tools upgrade --apply --only <id>`.
+ *   3b. Branch (#154): on a branch that is neither the default branch nor `aoforge/*`, steps 3 and 4 do not run, so
+ *      no product pull request carries an upgrade. One notice; the next session start on the default branch upgrades.
  *   4. Commit: spawn ONE detached child that commits exactly `changed_files` through the bundled
  *      `aof-tools commit --files`, unless a skip rule holds (rebase/merge/cherry-pick/revert/bisect
  *      in progress, detached HEAD, a changed file had uncommitted edits before the hook ran, not a
@@ -268,6 +270,22 @@ function gitState(root) {
 }
 
 /**
+ * Issue #154: the checked-out branch when the upgrade must leave it alone, else null. Allowed: the default branch
+ * (origin/HEAD, else a local main or master), main or master itself when no default can be named, and `aoforge/*`.
+ * With no nameable default any other branch counts as a feature branch: the manual command still works there. A
+ * detached HEAD is null; skipReason covers it.
+ */
+function featureBranch(root) {
+  const head = git(root, ['symbolic-ref', '-q', '--short', 'HEAD']);
+  const branch = head.ok ? head.out.trim() : '';
+  if (!branch || branch.startsWith('aoforge/')) return null;
+  const { defaultBranch } = require(path.join(LIB, 'objective-branch.cjs'));
+  const known = defaultBranch(root).branch;
+  const allowed = known ? [known] : ['main', 'master'];
+  return allowed.includes(branch) ? null : branch;
+}
+
+/**
  * The notices file relative to the project root, in the project's own planning directory (`.aoforge/`):
  * where notices.cjs projectNoticesPath writes it.
  */
@@ -433,6 +451,18 @@ function main() {
     const state = gitState(root);
     if (state.isRepo) ensureExcluded(root);
 
+    const feature = state.isRepo ? featureBranch(root) : null;
+    if (feature) {
+      notify(root, {
+        source: 'upgrade-project',
+        level: 'info',
+        key: 'upgrade-feature-branch',
+        message: `AOForge did not upgrade this project to v${to}: ${feature} is a feature branch. It upgrades at the ` +
+          'next session start on the default branch; to upgrade here, run `aof-tools upgrade --apply`.',
+      });
+      return;
+    }
+
     const upgrade = require(path.join(LIB, 'upgrade.cjs'));
     const report = upgrade.apply({ projectRoot: root, userHome: home, pluginVersion: to });
 
@@ -537,6 +567,18 @@ function commitChild([root, to, ...files]) {
   const message = `chore(aoforge): upgrade project to v${to}`;
   const keep = files.filter((f) => fs.existsSync(path.join(root, f)) || isTracked(root, f) || inHead(root, f));
   if (!keep.length) return;
+
+  // The branch may have been switched since the apply (#154).
+  const feature = featureBranch(root);
+  if (feature) {
+    notify(root, {
+      source: 'upgrade-commit',
+      level: 'warn',
+      message: `AOForge upgrade to v${to} not committed: ${feature} is a feature branch. Changes are applied; review and commit them yourself.`,
+      detail: keep.join('\n'),
+    });
+    return;
+  }
 
   const r = spawnSync(process.execPath, [DF_TOOLS, 'commit', message, '--files', ...keep], {
     cwd: root,
