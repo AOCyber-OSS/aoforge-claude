@@ -50,7 +50,7 @@ lede: "The full workflow configuration schema, field by field, with the defaults
     "always_confirm_external_services": true
   },
   "workstreams": {
-    "worktree_prefix": "../{project}-ws-",
+    "worktree_prefix": ".claude/worktrees/ws-",
     "branch_prefix": "df/ws-",
     "merge_strategy": "squash"
   },

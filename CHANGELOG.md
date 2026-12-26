@@ -18,6 +18,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   RTX 3090: Linux received the GGUF Q4_K_M build, setup reached ready in 276 s, Ollama held 55 of 65 layers on the GPU
   and ran the rest on the CPU, and answers took about 0.4 s once loaded (15.8 s for the first). The advice below
   32 GiB now says that instead of "fits with little to spare"; it is still advice, never a reason.
+- **AOForge's worktrees are created inside the project, under `.claude/worktrees/`** (quick 52), the folder Claude
+  Code's own worktrees use, instead of beside it. `exec-context worktree` defaults to
+  `<main checkout>/.claude/worktrees/<id>` (`--path` still overrides), and the default
+  `workstreams.worktree_prefix` is `.claude/worktrees/ws-`. Migration 0016 moves a config that still holds the old
+  default `../{project}-ws-`; any other value stays. When nothing ignores the folder, AOForge adds it to the clone's
+  `.git/info/exclude`, never to a tracked `.gitignore`. Existing worktrees are not moved or removed, and `tokens` and
+  `calibrate` still recognise transcripts from the old `.df-worktrees` layout.
+- **A worktree nested inside its project counts as another checkout** (quick 52), as a sibling worktree always did.
+  `gate-edits` and `gate-bash-writes` do not apply one project's gate to another's files, `security sweep` and
+  `validate docs` do not scan the nested copies, and a worktree with no `.aoforge/` of its own (untracked planning) no
+  longer picks up the main checkout's: AOForge's hooks stand down there, in Claude Code's own worktrees too.
 - **A check that was skipped, missing or unknown can no longer merge as a pass** (objective 84, FND-05). The status
   rank that `stack verify` uses to merge pack results is now `error > missing > skipped > fail > pass`: only `pass`
   ranks 0, `skipped` ranks above `fail` (a check that could not run outranks a finding), and a status the rank does not

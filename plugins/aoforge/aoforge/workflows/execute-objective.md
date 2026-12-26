@@ -329,6 +329,10 @@ Note the printed `MODE` value as a literal. A shell variable does not survive in
    node ~/.claude/aoforge/bin/aof-tools.cjs exec-context worktree --repo <REPO_ROOT> --id <plan_id> --base <WAVE_BASE>
    ```
 
+   The worktree is created at `<main checkout>/.claude/worktrees/<plan_id>`, inside the project, and that folder is
+   kept ignored there. It sits inside `REPO_ROOT`, so an executor's paths must be absolute from its `CHECKOUT`: a path
+   built from `REPO_ROOT` reaches the shared tree.
+
    Run one per plan. Each prints `worktree_path`, `branch`, `merge_back`, `remove` and
    `preflight`; note them down. Pass `worktree_path` as that executor's `CHECKOUT` (the Task
    tool cannot set a working directory, and every Bash call starts in the session's

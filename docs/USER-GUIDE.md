@@ -921,7 +921,7 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
     "always_confirm_external_services": true
   },
   "workstreams": {
-    "worktree_prefix": "../{project}-ws-",
+    "worktree_prefix": ".claude/worktrees/ws-",
     "branch_prefix": "df/ws-",
     "merge_strategy": "squash"
   },
@@ -1006,7 +1006,7 @@ Parallel git worktrees for working on multiple objectives simultaneously. See `/
 
 | Setting | Default | What it Controls |
 |---|---|---|
-| `workstreams.worktree_prefix` | `"../{project}-ws-"` | Path template for provisioned worktrees |
+| `workstreams.worktree_prefix` | `".claude/worktrees/ws-"` | Path prefix for workstream worktrees, relative to the project root (prefix plus slug) |
 | `workstreams.branch_prefix` | `"df/ws-"` | Branch name prefix for worktream branches |
 | `workstreams.merge_strategy` | `"squash"` | `squash`, `merge`, or `rebase` on reconcile |
 
