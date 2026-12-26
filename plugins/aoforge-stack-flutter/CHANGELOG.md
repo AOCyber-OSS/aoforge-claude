@@ -4,6 +4,8 @@ All notable changes to the aoforge-stack-flutter stack pack. Released with tags 
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-26
+
 ### Fixed
 
 - **`design-review` no longer cuts off critiques of dense screens** (#131). The output limit is 6000 tokens, up from
