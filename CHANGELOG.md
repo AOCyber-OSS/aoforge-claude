@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-26
+
 ### Removed
 
 - **`social-media-generator` and `aosentry-mcp` moved to the `AOCyberAI/aiskills` repository.** Neither needs AOForge.
@@ -143,6 +145,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`$` in decisions, blockers and state fields is stored as written** (#147). Text such as `$1` or `$&` was read as a
+  replacement pattern and came out garbled.
 - **The automatic upgrade leaves feature branches alone** (quick 53, #154). On any branch but the default one or
   `aoforge/*`, the session-start upgrade now applies and commits nothing, so it no longer adds a commit to a product
   pull request. One notice says so; the project upgrades at the next session start on the default branch.
