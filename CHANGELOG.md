@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-26
+
 ### Fixed
 
 - **`init execute-objective` lists a TRD stopped at a checkpoint as still to run** (#150), as the job index does. Both
