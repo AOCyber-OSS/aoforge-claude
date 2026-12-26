@@ -149,7 +149,7 @@ describe('gh rebrand: plan and dry run (TRD 72-16)', () => {
       '<!-- aoforge:end summary -->',
       '',
       '<!-- aoforge:begin footer -->',
-      '_Tracked by [AOForge](https://github.com/AO-Cyber-Systems/aoforge-claude). Source of truth: `.aoforge/objectives/46-doctor/` in this repo._',
+      '_Tracked by [AOForge](https://github.com/AOCyber-OSS/aoforge-claude). Source of truth: `.aoforge/objectives/46-doctor/` in this repo._',
       '<!-- aoforge:end footer -->',
       '',
       'Notes a person typed: we ran an AOForge sweep last week.',

@@ -92,7 +92,7 @@ describe('reusable workflow .github/workflows/aoforge-checks.yml', () => {
     assert.match(ref, /^\s+required:\s*true\s*$/m, 'aoforge-ref is required');
 
     const repo = blockUnder(inputs, 'aoforge-repo', 6).join('\n');
-    assert.match(repo, /default:\s*['"]?AOCyberAI\/aoforge-claude['"]?\s*$/m, 'aoforge-repo defaults to the AOForge repo');
+    assert.match(repo, /default:\s*''\s*$/m, 'empty: the source depends on whether an App is configured (test 1b)');
 
     const secrets = blockUnder(call, 'secrets', 4);
     assert.ok(secrets, 'workflow_call.secrets');
@@ -102,6 +102,17 @@ describe('reusable workflow .github/workflows/aoforge-checks.yml', () => {
       /^\s+required:\s*false\s*$/m,
       'the App secret is optional - checks work without an App'
     );
+  });
+
+  // Issue #145: a caller's own token cannot read the internal AOCyberAI repository, so without an App the runner has to
+  // come from the public copy. With one, the token is minted for (and only for) the internal repository.
+  test('1b. the runner comes from the public copy without an App, from AOCyberAI with one, and aoforge-repo wins', () => {
+    const jobs = blockUnder(lines, 'jobs', 0);
+    for (const name of ['linked-issue', 'planning-consistency', 'reconcile']) {
+      const body = blockUnder(jobs, name, 2).join('\n');
+      assert.ok(body.includes("repository: ${{ inputs.aoforge-repo || (inputs.app-client-id != '' && 'AOCyberAI/aoforge-claude' || 'AOCyber-OSS/aoforge-claude') }}"), `${name}: checkout source`);
+      assert.ok(body.includes("AOFORGE_REPO: ${{ inputs.aoforge-repo || 'AOCyberAI/aoforge-claude' }}"), `${name}: the App token is minted for the same repository`);
+    }
   });
 
   test('2. jobs linked-issue, planning-consistency and reconcile each run gh-check-cli.cjs <same name>', () => {
