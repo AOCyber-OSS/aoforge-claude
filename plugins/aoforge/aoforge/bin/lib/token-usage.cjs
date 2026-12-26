@@ -15,9 +15,9 @@
  * sibling `agent-<id>.meta.json` (`agentType`, `description`). The index reads meta.json first and, only for executors,
  * the FIRST user record of the jsonl. Transcript bodies are read only by tokensForTrd, for the transcripts it kept.
  * Ids repeat across repositories and within one (three `10-*` objectives here), so every match is scoped to a repo
- * (REPO_ROOT line, else first-record cwd in the repo or one of its `.df-worktrees`, else a `<repo>/.aoforge/` path)
- * and, for a shared objective number, to the
- * objective directory the prompt names.
+ * (REPO_ROOT line, else first-record cwd in one of its worktrees or in the repo, else a `<repo>/.aoforge/` path)
+ * and, for a shared objective number, to the objective directory the prompt names. Its worktrees are those under
+ * `<repo>/.claude/worktrees/` and, for runs before quick 52, `<parent>/.df-worktrees/<repo>/` (worktree-base.cjs).
  *
  * repoMatcher also takes `alsoRoots` (quick 41, used by the agent-overhead scan of `calibrate --also-root`): former
  * checkout roots of the same repository, matched by the same tests, whose planning paths may also use the legacy
@@ -34,6 +34,7 @@ const { normalizeObjectiveName, objectiveDirMatches } = require('./helpers.cjs')
 const { setFrontmatterField } = require('./frontmatter.cjs');
 const { planningRoot, PLANNING_DIR_NAMES } = require('./compat.cjs');
 const { LEGACY } = require('./legacy-names.cjs');
+const { worktreeBase, legacyWorktreeBase } = require('./worktree-base.cjs');
 
 const SYNTHETIC_MODEL = '<synthetic>';
 
@@ -248,8 +249,8 @@ function checkAlsoRoots(alsoRoots, who) {
  * Path comparisons against one repository (the MAIN checkout), realpath'd on both sides.
  *
  * `alsoRoots` (quick 41) names former checkout roots of the same repository, such as the path it had before a move.
- * Each matches by the same tests as the repository: equal to a REPO_ROOT line, a cwd inside it or inside its
- * `.df-worktrees/<basename>` base, and a planning-path prefix. A former root's planning prefixes also accept the legacy
+ * Each matches by the same tests as the repository: equal to a REPO_ROOT line, a cwd inside it or inside one of its
+ * worktree bases, and a planning-path prefix. A former root's planning prefixes also accept the legacy
  * planning directory name, because its transcripts may predate the rename; the repository root keeps
  * PLANNING_DIR_NAMES only. A former root does not have to exist on disk. With no aliases every field is what it was.
  *
@@ -269,9 +270,9 @@ function repoMatcher(repoRoot, { alsoRoots = [] } = {}) {
   const aliases = alsoRoots.map((r) => path.resolve(r));
   const aliasForms = [...new Set([...aliases, ...aliases.map(realOrResolved)])].filter((r) => !own.includes(r));
   const reals = [...new Set([real, ...aliases.map(realOrResolved)])];
-  // exec-context provisions every executor worktree at <dirname(repo)>/.df-worktrees/<basename(repo)>/<id>.
-  const worktreeBase = (r) => path.join(path.dirname(r), '.df-worktrees', path.basename(r));
-  const worktreeBases = [...new Set([...own, ...aliasForms].map(worktreeBase))];
+  // exec-context provisions every executor worktree at <repo>/.claude/worktrees/<id>; before quick 52 it used a
+  // directory beside the repository, which earlier transcripts still name.
+  const worktreeBases = [...new Set([...own, ...aliasForms].flatMap((r) => [worktreeBase(r), legacyWorktreeBase(r)]))];
   const aliasDirs = [...PLANNING_DIR_NAMES, LEGACY.planningDir];
   const planningPrefixes = [...new Set([
     ...own.flatMap((r) => PLANNING_DIR_NAMES.map((dir) => `${r}/${dir}/`)),
@@ -294,16 +295,17 @@ function repoMatcher(repoRoot, { alsoRoots = [] } = {}) {
 
 /**
  * How an executor transcript belongs to the repo, or null (foreign). A REPO_ROOT line decides on its own; without
- * one, the first record's cwd (equal to or inside the repo: 'cwd'; inside one of its AOForge worktrees: 'worktree'),
- * else a `<repo>/.aoforge/` path in the prompt ('path'). Former roots passed to repoMatcher as `alsoRoots` match the
+ * one, the first record's cwd (inside one of its worktrees: 'worktree'; else equal to or inside the repo: 'cwd';
+ * the worktree test comes first because a worktree may sit inside the repo), else a `<repo>/.aoforge/` path in the
+ * prompt ('path'). Former roots passed to repoMatcher as `alsoRoots` match the
  * same way, and their planning paths may also use the legacy planning directory name.
  */
 function repoMatch(prompt, cwd, repo) {
   const declared = trdIdentify.repoRootOf(prompt);
   if (declared) return repo.isRepo(declared) ? 'repo_root' : null;
   if (typeof cwd === 'string' && path.isAbsolute(cwd)) {
-    if (repo.contains(cwd)) return 'cwd';
     if (repo.inWorktree(cwd)) return 'worktree';
+    if (repo.contains(cwd)) return 'cwd';
   }
   if (repo.planningPrefixes.some((p) => prompt.includes(p))) return 'path';
   return null;

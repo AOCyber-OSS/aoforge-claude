@@ -135,7 +135,7 @@ describe('57-01 executor token totals', () => {
   });
 
   // Observed 2026-10-05: gap-closure executors 42-13/14/15 ran with cwd = /Users/justin/dev/.df-worktrees/aoforge-claude/42-12
-  // and no REPO_ROOT line. exec-context provisions every worktree at <dirname(repo)>/.df-worktrees/<basename(repo)>/<id>,
+  // and no REPO_ROOT line. Before quick 52 exec-context provisioned every worktree at <dirname(repo)>/.df-worktrees/<basename(repo)>/<id>,
   // so a cwd there is this repository's, not another's.
   test('5b: with no REPO_ROOT line, a cwd under this repo\'s AOForge worktree directory counts as the repo', () => {
     const r = freshRoot();

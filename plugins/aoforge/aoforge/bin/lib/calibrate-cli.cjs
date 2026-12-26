@@ -21,7 +21,7 @@
  *           empty and says `scanned: false`). The two flags are exclusive.
  *   also-root --also-root <dir> (quick 41), repeatable, relative to cwd: a former checkout path of the project, such as
  *           its path before a move or rename. The agent-overhead scan only (not `tokens`) also claims spawns recorded
- *           under it: a REPO_ROOT line naming it, a cwd inside it or its `.df-worktrees/<basename>` base, or a path under
+ *           under it: a REPO_ROOT line naming it, a cwd inside it or one of its worktree bases, or a path under
  *           its current or legacy planning directory. The roots are recorded in `method.also_roots` (so in the digest);
  *           without the flag the file is unchanged. It needs exactly one project, cannot be combined with
  *           --no-overhead, and a root containing the project is refused (usage errors); one equal to it is dropped.
