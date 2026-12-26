@@ -21,7 +21,7 @@ const { realpathDeep } = require('./bash-write-gate.cjs');
 
 /** Relative to a checkout root, posix. */
 const WORKTREE_BASE = '.claude/worktrees';
-const EXCLUDE_LINE = `${WORKTREE_BASE}/`;
+const IGNORE_ENTRY = `${WORKTREE_BASE}/`;
 /** A path under the base: a directory-only pattern does not match the base while it does not exist. */
 const PROBE = `${WORKTREE_BASE}/aof-ignore-probe`;
 
@@ -75,13 +75,13 @@ function ensureIgnored(mainRoot, commonDir) {
     if (gitIgnoresBase(mainRoot)) return { ignored: true, changed: false };
 
     const file = path.join(commonDir, 'info', 'exclude');
-    const overridden = `git still lists ${EXCLUDE_LINE} with that line in ${file}; a .gitignore rule re-includes it`;
+    const overridden = `git still lists ${IGNORE_ENTRY} with that line in ${file}; a .gitignore rule re-includes it`;
     const text = readOrEmpty(file);
-    if (text.split(/\r?\n/).includes(EXCLUDE_LINE)) return { ignored: false, reason: overridden };
+    if (text.split(/\r?\n/).includes(IGNORE_ENTRY)) return { ignored: false, reason: overridden };
 
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const separator = text !== '' && !text.endsWith('\n') ? '\n' : '';
-    fs.appendFileSync(file, `${separator}${EXCLUDE_LINE}\n`);
+    fs.appendFileSync(file, `${separator}${IGNORE_ENTRY}\n`);
 
     return gitIgnoresBase(mainRoot)
       ? { ignored: true, changed: true, file }
