@@ -9,7 +9,8 @@
 # required for the same reason - a merge queue only merges after its entry reports the checks.
 #
 # The App variable and secret are optional. When they are unset the checks run on the workflow's
-# own token, which the permissions below are sized for.
+# own token, which the permissions below are sized for. CI_READ_APP_* is a read-only App used only
+# to fetch AOForge's check script, which lives in an internal repository.
 name: AOForge
 
 on:
@@ -29,5 +30,7 @@ jobs:
     with:
       aoforge-ref: {{aoforge_ref}}
       app-client-id: ${{ vars.AOFORGE_APP_CLIENT_ID }}
+      read-app-client-id: ${{ vars.CI_READ_APP_CLIENT_ID }}
     secrets:
+      read-app-private-key: ${{ secrets.CI_READ_APP_KEY }}
       app-private-key: ${{ secrets.AOFORGE_APP_PRIVATE_KEY }}

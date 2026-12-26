@@ -181,7 +181,7 @@ describe('55-04 store objective issue footer', () => {
     const mirror = gh.buildIssueBody(state).split('\n').pop();
     assert.equal(
       mirror,
-      '_Tracked by [AOForge](https://github.com/AO-Cyber-Systems/aoforge-claude). Source of truth: `.aoforge/objectives/01-hello-cli/` in this repo._'
+      '_Tracked by [AOForge](https://github.com/AOCyber-OSS/aoforge-claude). Source of truth: `.aoforge/objectives/01-hello-cli/` in this repo._'
     );
     // The two builders agree on the store text.
     assert.equal(store, bodyLib.buildObjectiveSections({ ...state, store: true }).footer);

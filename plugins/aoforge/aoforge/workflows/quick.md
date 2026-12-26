@@ -6,7 +6,7 @@ Execute small features with AOForge guarantees (atomic commits, STATE.md trackin
 
 **Cutoff (advisory):** <5 files, <200 LOC, no new abstractions. For sub-30-LOC single-file changes, prefer `/aoforge:micro` (~2k token floor). For multi-subsystem features, use `/aoforge:build`.
 
-Quick mode spawns planner (quick mode) + executor(s). Each task's JOB and SUMMARY go through `aof-tools quick put` / `quick summary` (local mode: `.aoforge/quick/<N>-<slug>/`; with `github.store` on: a Quick issue). In local mode the task also gets a row in STATE.md's "Quick Tasks Completed" table.
+Quick mode spawns planner (quick mode) + executor(s). A request that is already a complete brief skips the planner (step 1). Each task's JOB and SUMMARY go through `aof-tools quick put` / `quick summary` (local mode: `.aoforge/quick/<N>-<slug>/`; with `github.store` on: a Quick issue). In local mode the task also gets a row in STATE.md's "Quick Tasks Completed" table.
 
 With `--full` flag: enables job-checking (max 2 iterations) and post-execution verification for quality guarantees without full milestone ceremony.
 </purpose>
@@ -20,11 +20,23 @@ Read all files referenced by the invoking prompt's execution_context before star
 
 Parse `$ARGUMENTS` for:
 - `--full` flag → store as `$FULL_MODE` (true/false)
+- `--no-plan` flag → the user says the request is the plan
 - Remaining text → use as `$DESCRIPTION` if non-empty
 
 If `$DESCRIPTION` is empty after parsing, ask in plain text: "What do you want to do?" The answer is free text: store it as `$DESCRIPTION`.
 
 If still empty, re-prompt: "Please provide a task description."
+
+**Decide whether the planner runs (`$SKIP_PLANNER`).** A request is a complete brief when it does all three:
+1. names the files to change;
+2. says what changes in each, concretely enough to edit from (not only the goal);
+3. says how to verify it: a command, a test or an observable result.
+
+- `--full` always plans: its checker and verifier need the planner's `must_haves`. If `--no-plan` came with it, say that it is ignored.
+- `--no-plan` → `$SKIP_PLANNER` = true. If one of the three is missing, ask for that part in plain text first.
+- No flag → true only when all three are clearly there. In doubt, plan.
+
+When `$SKIP_PLANNER`, keep the whole request as `$BRIEF`, set `$DESCRIPTION` to a one-line title for it, and tell the user: "The request is already a complete brief, so I'm skipping the planner."
 
 If `$FULL_MODE`:
 ```
@@ -86,7 +98,37 @@ Store `$QUICK_DIR` for use in orchestration.
 
 ---
 
+**Step 4.5: Write the job from the brief (only when `$SKIP_PLANNER`)**
+
+Write `${JOB_DRAFT}` yourself, without an agent: 1-3 tasks, the brief's own instructions, values and commands word for word. Add nothing it does not say.
+
+```markdown
+---
+quick: ${next_num}
+title: ${DESCRIPTION}
+source: brief
+---
+
+# Quick ${next_num}: ${DESCRIPTION}
+
+## Task 1: <name>
+- **files:** <paths>
+- **action:** <what changes>
+- **verify:** <command or observable result>
+- **done:** <what is true afterwards>
+```
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs quick put ${next_num} ${slug} --from "${JOB_DRAFT}"
+```
+
+Progress tracking (if available): create only the `Execute` task from step 5. Then go to step 6.
+
+---
+
 **Step 5: Spawn planner (quick mode)**
+
+Skip this step entirely if `$SKIP_PLANNER`.
 
 **Progress tracking (if available):** one task per step, created here in order. `Check plan` and `Verify` exist only when `$FULL_MODE`.
 
@@ -324,6 +366,7 @@ output, and end your turn without writing anything.
 <constraints>
 - Execute all tasks in the job
 - Commit each task atomically
+${SKIP_PLANNER ? '- This job is the request itself, not checked against the code. Before editing, confirm that the files, names and values it gives are right. Record a small correction as a deviation; if a wrong fact changes what to build, stop and report it.' : ''}
 - Put the summary in this draft file (outside .aoforge/; the orchestrator saves it with `quick summary`): ${SUMMARY_DRAFT}
 - Do NOT touch ROADMAP.md (quick tasks are separate from planned objectives)
 </constraints>
@@ -535,11 +578,12 @@ Ready for next task: /aoforge:quick
 <success_criteria>
 - [ ] ROADMAP.md validation passes
 - [ ] User provides task description (asked in plain text when missing)
-- [ ] `--full` flag parsed from arguments when present
+- [ ] `--full` and `--no-plan` flags parsed from arguments when present
+- [ ] Planner skipped only for a complete brief without `--full`; its job is saved from the brief
 - [ ] (task tools available) Plan and Execute tasks, plus Check plan and Verify under --full, each go in_progress as their step starts and completed as it ends
 - [ ] Slug generated (lowercase, hyphens, max 40 chars)
 - [ ] Next number calculated (001, 002, 003...)
-- [ ] `${next_num}-JOB.md` saved with `quick put` from the planner's draft (it makes `.aoforge/quick/NNN-slug/`)
+- [ ] `${next_num}-JOB.md` saved with `quick put` from the planner's draft, or from the brief (it makes `.aoforge/quick/NNN-slug/`)
 - [ ] (--full) Job checker validates plan, revision loop capped at 2
 - [ ] `${next_num}-SUMMARY.md` saved with `quick summary` from the executor's draft
 - [ ] (--full) `${next_num}-VERIFICATION.md` produced by verifier

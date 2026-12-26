@@ -86,9 +86,12 @@ with `/aoforge:plan-objective 4 --gaps`.
 ```text
 /aoforge:quick "add a --json flag to the status command"
 /aoforge:quick --full     # forces the full quick pipeline
+/aoforge:quick --no-plan "<files, changes, how to verify>"
 ```
 
-One executor, atomic commits, no planning ceremony. If the change turns out to be
+A short plan, one executor, atomic commits. When the request already names the files,
+the change in each and how to verify it, quick skips the planner; `--no-plan` says so
+explicitly. If the change turns out to be
 bigger than the cutoff, it tells you and suggests `/aoforge:build`.
 
 ## /aoforge:micro

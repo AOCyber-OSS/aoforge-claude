@@ -1390,6 +1390,7 @@ describe('buildIssueBody', () => {
     const body = gh.buildIssueBody(SAMPLE_STATE);
     const lastLine = body.trim().split('\n').pop();
     assert.ok(lastLine.startsWith('_Tracked by'), `last line must start with "_Tracked by", got: "${lastLine}"`);
+    assert.ok(lastLine.includes('](https://github.com/AOCyber-OSS/aoforge-claude)'), `links the public repository, got: "${lastLine}"`);
     assert.ok(lastLine.includes('AOForge'), 'footer must mention AOForge');
   });
 
