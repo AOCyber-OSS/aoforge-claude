@@ -102,6 +102,16 @@ test('skips node_modules, vendor, .aoforge, lock, minified and >1MB files', () =
   }
 });
 
+test('a worktree nested under .claude/worktrees is not counted (quick 52)', () => {
+  const root = makeFixture();
+  const before = facts({ root });
+  write(root, '.claude/worktrees/52-01/web/index.js', "require('only-in-the-worktree'); // TODO nested\n");
+  const r = facts({ root });
+  assert.ok(!JSON.stringify(r).includes('only-in-the-worktree'));
+  assert.deepEqual(r.languages, before.languages);
+  assert.deepEqual(r.markers, before.markers);
+});
+
 test('arch: top dirs, entry points; tests; markers; stubs; largest', () => {
   const root = makeFixture();
   const r = facts({ root });

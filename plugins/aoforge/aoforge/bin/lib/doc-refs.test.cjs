@@ -242,6 +242,20 @@ describe('walkFiles', () => {
       removeTmpDir(dir);
     }
   });
+
+  test('WF52: a worktree nested under .claude/worktrees is not walked; the rest of .claude is', () => {
+    const dir = makeFileTree([
+      'a.md',
+      '.claude/skills/b.md',
+      '.claude/worktrees/52-01/a.md',
+      '.claude/worktrees/ws-x/docs/c.md',
+    ]);
+    try {
+      assert.deepStrictEqual(walkFiles(dir, { include: ['**/*.md'] }), ['.claude/skills/b.md', 'a.md']);
+    } finally {
+      removeTmpDir(dir);
+    }
+  });
 });
 
 // ─── Group G: guard ───────────────────────────────────────────────────────────────
