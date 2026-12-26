@@ -66,3 +66,12 @@ jobs:
           fi
           # actions/checkout left the GITHUB_TOKEN credential in place, so this push uses it.
           node scripts/release-tag.cjs --dry-run "$RUN_ID"
+
+  # The public copy holds releases only: this is the one place that publishes to it.
+  publish:
+    needs: release
+    if: github.event_name == 'push' && !startsWith(github.ref_name, 'aoforge--')
+    uses: ./.github/workflows/oss-mirror.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
