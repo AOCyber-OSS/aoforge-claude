@@ -195,6 +195,7 @@ function shimSetup(t) {
 
 function jobOpts(h, more = {}) {
   const lines = [];
+  const refreshes = [];
   return {
     lines,
     opts: {
@@ -210,8 +211,11 @@ function jobOpts(h, more = {}) {
       stderr: (s) => lines.push(s),
       stdio: 'ignore',
       signals: new (require('events'))(),
+      // Never start a real capacity check from a test (TRD 93-08): the lazy refresh's spawn is a recorder.
+      spawnDetached: (cmd, args, o) => refreshes.push({ cmd, args, env: o.env }),
       ...more,
     },
+    refreshes,
   };
 }
 
@@ -314,4 +318,28 @@ test('20. SIGTERM to the runner reaches the child; the slot is released and the 
   assert.equal(code, 143);
   assert.deepEqual(fs.readdirSync(h.heavyDir), []);
   assert.equal(jobs(h)[0].signal, 'SIGTERM');
+});
+
+test('15 (93-08). a stale capacity file starts the refresh once, never awaited, and the job runs at once', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const paths = resourcePaths({ home: h.home });
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(Date.now() - 2 * 3600000).toISOString() })));
+  const { opts, refreshes, lines } = jobOpts(h);
+  const code = await runner.runJob({ ...opts, argv: [fakeJob, '--exit', '6'] });
+  assert.equal(code, 6, lines.join(''));
+  assert.equal(refreshes.length, 1);
+  assert.deepEqual(refreshes[0].args.slice(1), ['resources', 'check']);
+  assert.equal(refreshes[0].env.HOME, h.home);
+  assert.ok(fs.existsSync(paths.checkLock), 'the lock keeps a second runner from starting another check');
+  await runner.runJob({ ...opts, argv: [fakeJob] });
+  assert.equal(refreshes.length, 1, 'the lock holds for 10 minutes');
+  const fresh = jobOpts(h);
+  fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date().toISOString() })));
+  fs.rmSync(paths.checkLock);
+  await runner.runJob({ ...fresh.opts, argv: [fakeJob] });
+  assert.equal(fresh.refreshes.length, 0, 'a fresh check starts nothing');
+  const broken = jobOpts(h, { spawnDetached: () => { throw new Error('spawn failed'); } });
+  fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(Date.now() - 2 * 3600000).toISOString() })));
+  assert.equal(await runner.runJob({ ...broken.opts, argv: [fakeJob, '--exit', '7'] }), 7, 'a refresh error never stops the job');
 });

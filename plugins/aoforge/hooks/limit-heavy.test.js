@@ -186,7 +186,7 @@ function e2e(t) {
   const runShell = (command, sessionId) =>
     spawnSync('/bin/sh', ['-c', command], {
       cwd: work,
-      env: shim.env({ HOME: h.home, CLAUDE_CODE_SESSION_ID: sessionId }),
+      env: shim.env({ HOME: h.home, CLAUDE_CODE_SESSION_ID: sessionId, AOFORGE_RESOURCES_NO_REFRESH: '1' }),
       encoding: 'utf-8',
       timeout: 60000,
     });

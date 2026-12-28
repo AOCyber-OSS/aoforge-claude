@@ -37,7 +37,8 @@ function setup(t, capacityLimits) {
       JSON.stringify(fx.capacityFile({ checked_at: new Date().toISOString(), limits: { ...capacityLimits, admit_bytes: { '*heavy': 1, '*light': 1 } } })),
     );
   }
-  return { dir, home, shim, env: (extra = {}) => shim.env({ HOME: home, ...extra }) };
+  // AOFORGE_RESOURCES_NO_REFRESH: a real runner must not start a detached capacity check from a test (TRD 93-08).
+  return { dir, home, shim, env: (extra = {}) => shim.env({ HOME: home, AOFORGE_RESOURCES_NO_REFRESH: '1', ...extra }) };
 }
 
 function waitFor(cond, ms) {
