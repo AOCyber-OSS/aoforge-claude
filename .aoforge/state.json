@@ -1,6 +1,6 @@
 {
   "current_objective": "93",
-  "current_job": 1,
+  "current_job": 2,
   "total_jobs": 9,
   "progress_pct": 96,
   "status": "executing",
@@ -2654,6 +2654,16 @@
     {
       "objective": "93",
       "summary": "fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The docker system df argv lives inside readFull only, so the light reading cannot reach it",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "A worktree is a depth-1/2 directory with a .git FILE; a directory with a .git directory (main checkout) is neither measured nor descended",
       "rationale": null
     }
   ],

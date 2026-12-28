@@ -31531,6 +31531,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: no CLI verb and no CLAUDE.md change — the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only
 - [Objective 93]: The schema-1 reading's queue field is live waiter counts {heavy, light}, as 93-02 step 5 reads it
 - [Objective 93]: fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs
+- [Objective 93]: The docker system df argv lives inside readFull only, so the light reading cannot reach it
+- [Objective 93]: A worktree is a depth-1/2 directory with a .git FILE; a directory with a .git directory (main checkout) is neither measured nor descended
 
 ## Performance Metrics
 
@@ -31823,3 +31825,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P08 | 7min | 2 tasks | 2 files |
 | Objective 85 P09 | 17min | 2 tasks | 6 files |
 | Objective 93 P01 | 12min | 3 tasks | 4 files |
+| Objective 93 P02 | 8min | 3 tasks | 6 files |
