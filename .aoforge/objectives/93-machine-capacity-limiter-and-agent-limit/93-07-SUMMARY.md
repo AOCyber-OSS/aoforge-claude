@@ -31,6 +31,6 @@ completed: 2026-12-28
 # Objective 93 TRD 07: The limiter hook Summary
 
 ## Progress
-- [x] Task 1: limit-heavy.js — (this commit)
-- [ ] Task 2: updatedInput in pre-bash.js and the hook-runner model
+- [x] Task 1: limit-heavy.js — 7615eb5c
+- [x] Task 2: updatedInput in pre-bash.js and the hook-runner model — (this commit)
 - [ ] Task 3: End-to-end through a real shell, and CLAUDE.md

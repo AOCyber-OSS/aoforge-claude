@@ -1072,7 +1072,7 @@ describe('coexistence matrix', () => {
     });
 
     test('9. registrations are read from hooks.json and every script exists', () => {
-      // 19 since the PreToolUse(Bash) gates run inside hooks/pre-bash.js (one registration for five hooks).
+      // 19 since the PreToolUse(Bash) gates run inside hooks/pre-bash.js (one registration for six hooks).
       assert.ok(REGS.length >= 16, `only ${REGS.length} registrations were read from hooks.json`);
       assert.ok(REGS.every((r) => fs.existsSync(path.join(HOOKS_DIR, r.script))), 'a registered script is missing');
     });
