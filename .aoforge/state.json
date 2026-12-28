@@ -1,6 +1,6 @@
 {
   "current_objective": "93",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2694,6 +2694,21 @@
     {
       "objective": "93",
       "summary": "An old-script holder's age is read from its local HH:MM; a holder with an empty owner line shows as `slotN starting`",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The gate counts and reserves under one registry lock (agents.admit), so two Agent calls in one message cannot both pass even when their hooks run at the same time",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "Every Agent call is worth exactly one",
+      "rationale": "a reservation until its agent first appears (SubagentStart or async_launched), then the agent until it ends; a resumed agent consumes nothing"
+    },
+    {
+      "objective": "93",
+      "summary": "An internal agent (empty agent_type) is never counted",
       "rationale": null
     }
   ],

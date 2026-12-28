@@ -31539,6 +31539,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 93]: A floor over the slot arithmetic adds 1e-9 to defeat float noise (13.999999999 GiB budget is 14); inputs are never rounded
 - [Objective 93]: waited_ms is 0 when the slot was claimed on the first try; the wait is timed only once the runner has queued
 - [Objective 93]: An old-script holder's age is read from its local HH:MM; a holder with an empty owner line shows as `slotN starting`
+- [Objective 93]: The gate counts and reserves under one registry lock (agents.admit), so two Agent calls in one message cannot both pass even when their hooks run at the same time
+- [Objective 93]: Every Agent call is worth exactly one — a reservation until its agent first appears (SubagentStart or async_launched), then the agent until it ends; a resumed agent consumes nothing
+- [Objective 93]: An internal agent (empty agent_type) is never counted
 
 ## Performance Metrics
 
@@ -31835,3 +31838,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 93 P03 | 10min | 3 tasks | 4 files |
 | Objective 93 P04 | 10min | 3 tasks | 10 files |
 | Objective 93 P05 | 14min | 3 tasks | 6 files |
+| Objective 93 P06 | 22min | 3 tasks | 11 files |
