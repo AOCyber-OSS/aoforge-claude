@@ -1,6 +1,6 @@
 {
   "current_objective": "93",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 9,
   "progress_pct": 96,
   "status": "executing",
@@ -2664,6 +2664,16 @@
     {
       "objective": "93",
       "summary": "A worktree is a depth-1/2 directory with a .git FILE; a directory with a .git directory (main checkout) is neither measured nor descended",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "An already-limited runner holds its pipeline group",
+      "rationale": "a heavy command beside it becomes a 'runs alongside' note, which keeps the rewrite idempotent for 'a | b'"
+    },
+    {
+      "objective": "93",
+      "summary": "xargs and find -exec jobs are always heavy (arguments are appended at run time); heavy <cmd> takes its kind from --light, not from the classifier",
       "rationale": null
     }
   ],

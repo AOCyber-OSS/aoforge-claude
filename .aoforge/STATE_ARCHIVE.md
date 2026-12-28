@@ -31533,6 +31533,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 93]: fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs
 - [Objective 93]: The docker system df argv lives inside readFull only, so the light reading cannot reach it
 - [Objective 93]: A worktree is a depth-1/2 directory with a .git FILE; a directory with a .git directory (main checkout) is neither measured nor descended
+- [Objective 93]: An already-limited runner holds its pipeline group — a heavy command beside it becomes a 'runs alongside' note, which keeps the rewrite idempotent for 'a | b'
+- [Objective 93]: xargs and find -exec jobs are always heavy (arguments are appended at run time); heavy <cmd> takes its kind from --light, not from the classifier
 
 ## Performance Metrics
 
@@ -31826,3 +31828,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P09 | 17min | 2 tasks | 6 files |
 | Objective 93 P01 | 12min | 3 tasks | 4 files |
 | Objective 93 P02 | 8min | 3 tasks | 6 files |
+| Objective 93 P03 | 10min | 3 tasks | 4 files |
