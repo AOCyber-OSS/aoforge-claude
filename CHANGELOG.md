@@ -6,6 +6,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`checkpoint:live-change`**, a checkpoint no mode answers for you. A TRD uses it for any step that changes a
+  running system or an external service (deploy, apply, DNS, firewall, a release tag that deploys, restart). It lists
+  the targets, every step with its exact command, the expected result, stop conditions and rollback. It waits for your
+  reply in interactive, yolo and autonomous runs. It is never auto-approved, auto-selected, delegated to the verifier or
+  parked. An approval covers only the listed steps on the listed targets.
+- **`workflow.auto_decisions`** (default `true`). Set it to `false` and a `checkpoint:decision` waits for you even when
+  `workflow.auto_advance` is on. Existing projects behave as before.
+
+### Changed
+
+- The checkpoint reference no longer shows a deploy or a cloud database being run without an approval.
+- `/aoforge:settings` keeps the `workflow` keys it does not ask about when it rewrites the config.
+
 ## [3.2.2] - 2026-12-26
 
 ### Changed
