@@ -1,0 +1,142 @@
+'use strict';
+
+/**
+ * `aof-tools resources check|limits` (TRD 93-04). Unit cases inject exec/fs/now; case 19 spawns the real CLI with
+ * the 93-01 PATH shims and a fake HOME.
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const fx = require('../__fixtures__/resource-fixtures.cjs');
+const { makeScenario, fakeExec, installResourceShims } = require('../__fixtures__/resource-shims.cjs');
+const { resourcePaths } = require('./paths.cjs');
+const history = require('./history.cjs');
+const cli = require('./resources-cli.cjs');
+
+const GIB = 1073741824;
+const NOW = Date.parse('2026-12-28T12:00:00.000Z');
+const AOF_TOOLS = path.join(__dirname, '..', '..', 'aof-tools.cjs');
+
+function scenario() {
+  return makeScenario({
+    sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }],
+    docker: [{ argv: fx.DOCKER_PS_ARGV, stdout: '' }],
+  });
+}
+
+function run(h, argv, more = {}) {
+  return cli.runResourcesCli({
+    argv,
+    home: h.home,
+    env: {},
+    exec: fakeExec(scenario()),
+    fs,
+    now: () => NOW,
+    platform: 'darwin',
+    cpus: () => 10,
+    ...more,
+  });
+}
+
+test('15. resources check prints each limit with its reason; --json prints the record', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = run(h, ['check']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^heavy slots 1 {2}heavy_slots 1: budget /m);
+  assert.match(r.stdout, /^light slots 1 {2}light_slots 1/m);
+  assert.match(r.stdout, /^agents per session 1 {2}agents_per_session 1/m);
+  assert.match(r.stdout, /^state busy/m);
+  const j = run(h, ['check', '--json']);
+  assert.equal(j.code, 0);
+  const rec = JSON.parse(j.stdout);
+  assert.equal(rec.limits.heavy_slots, 1);
+  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits']);
+});
+
+test('16. resources limits: the defaults sentence without a check; the 24 h summary and job lines with history', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const none = run(h, ['limits']);
+  assert.equal(none.code, 0);
+  assert.match(none.stdout, /no capacity check yet; using defaults heavy 2, light 1, agents 1/);
+  assert.equal(run(h, []).stdout, none.stdout, 'bare resources = limits');
+
+  run(h, ['check']);
+  const ctx = { paths: resourcePaths({ home: h.home }), fs, now: () => NOW };
+  for (let i = 1; i <= 5; i++) {
+    history.appendHistory('jobs', fx.jobRecord({ at: '2026-12-28T11:00:00.000Z', peak_rss_bytes: i * GIB, duration_ms: 120000 }), ctx);
+  }
+  const r = run(h, ['limits']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^heavy slots 1 /m);
+  assert.match(r.stdout, /^Last 24 h: /m);
+  assert.match(r.stdout, /^ {2}go test \(heavy\): n 5, p50 RSS 3\.0 GiB, p90 RSS 5\.0 GiB, p50 2m00s/m);
+  const stale = run(h, ['limits'], { now: () => NOW + 3 * 3600000 });
+  assert.match(stale.stdout, /stale \(checked 3h ago\)/);
+  const j = JSON.parse(run(h, ['limits', '--json']).stdout);
+  assert.equal(j.limits.heavy_slots, 1);
+  assert.equal(j.stats.byLabel['go test'].n, 5);
+});
+
+test('17. limits --set writes an override (reason required); --clear removes it', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const noReason = run(h, ['limits', '--set', 'heavy_slots=1']);
+  assert.equal(noReason.code, 1);
+  assert.match(noReason.stderr, /--reason/);
+  const bad = run(h, ['limits', '--set', 'foo=1', '--reason', 'x']);
+  assert.equal(bad.code, 1);
+  const set = run(h, ['limits', '--set', 'heavy_slots=1', '--set', 'agents_per_session=2', '--hours', '2', '--reason', 'sim run'], {
+    env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id },
+  });
+  assert.equal(set.code, 0, set.stderr);
+  const o = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'overrides.json'), 'utf-8'));
+  assert.deepEqual(
+    { heavy_slots: o.heavy_slots, agents_per_session: o.agents_per_session, set_by: o.set_by, reason: o.reason, expires_at: o.expires_at },
+    { heavy_slots: 1, agents_per_session: 2, set_by: fx.SESSION_A.id, reason: 'sim run', expires_at: '2026-12-28T14:00:00.000Z' },
+  );
+  assert.match(run(h, ['limits']).stdout, /^override: heavy_slots=1 agents_per_session=2 by .* until \d\d:\d\d: sim run/m);
+  const clear = run(h, ['limits', '--clear']);
+  assert.equal(clear.code, 0);
+  assert.equal(fs.existsSync(path.join(h.stateDir, 'overrides.json')), false);
+});
+
+test('18. an unknown subcommand or flag exits 1 with usage', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  for (const argv of [['nope'], ['check', '--bogus'], ['limits', '--hours']]) {
+    const r = run(h, argv);
+    assert.equal(r.code, 1, argv.join(' '));
+    assert.match(r.stderr, /usage: aof-tools resources/);
+  }
+  assert.equal(fs.existsSync(path.join(h.stateDir, 'capacity.json')), false, 'nothing ran');
+});
+
+test('19. the spawned CLI writes the fake home\'s capacity.json, takes --raw globally and never touches the real home', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-res-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const shim = installResourceShims({ dir, scenario: scenario() });
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const realCapacity = path.join(os.homedir(), '.claude', 'aoforge', 'state', 'resources', 'capacity.json');
+  const before = fs.existsSync(realCapacity) ? fs.statSync(realCapacity).mtimeMs : null;
+  const r = spawnSync(process.execPath, [AOF_TOOLS, 'resources', 'check', '--raw'], {
+    cwd: home,
+    env: shim.env({ HOME: home }),
+    encoding: 'utf-8',
+    timeout: 60000,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /heavy slots \d/);
+  const written = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'aoforge', 'state', 'resources', 'capacity.json'), 'utf-8'));
+  assert.equal(written.schema, 1);
+  const after = fs.existsSync(realCapacity) ? fs.statSync(realCapacity).mtimeMs : null;
+  assert.equal(after, before, 'the real capacity file is untouched');
+  if (process.platform === 'darwin') assert.deepEqual(shim.calls('sysctl'), [fx.SYSCTL_ARGV]);
+});
