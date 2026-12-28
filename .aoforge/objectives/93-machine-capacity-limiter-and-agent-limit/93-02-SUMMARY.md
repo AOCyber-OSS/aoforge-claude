@@ -29,6 +29,6 @@ completed: 2026-12-28
 # Objective 93 TRD 02: Probe readings Summary
 
 ## Progress
-- [x] Task 1: paths.cjs and slot-dirs.cjs — (this commit)
-- [ ] Task 2: readMemory, treeRss and the Docker disk estimate
+- [x] Task 1: paths.cjs and slot-dirs.cjs — ea769af9
+- [x] Task 2: readMemory, treeRss and the Docker disk estimate — (this commit)
 - [ ] Task 3: readLight and readFull
