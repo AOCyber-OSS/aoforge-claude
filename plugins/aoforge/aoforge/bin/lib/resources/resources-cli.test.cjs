@@ -56,7 +56,7 @@ test('15. resources check prints each limit with its reason; --json prints the r
   assert.equal(j.code, 0);
   const rec = JSON.parse(j.stdout);
   assert.equal(rec.limits.heavy_slots, 1);
-  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots']);
+  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule']);
 });
 
 test('16. resources limits: the defaults sentence without a check; the 24 h summary and job lines with history', (t) => {
@@ -167,3 +167,28 @@ test('6 (93-08). resources slots --json parses; bare resources prints the limits
   assert.doesNotMatch(bare.stdout, /Jobs, 14 days/, 'the summary only, not the history');
 });
 
+test('11 (93-08). resources schedule: a bad action exits 1 with usage; Linux says macOS-only; status --json parses', (t) => {
+  const schedule = require('./schedule.cjs');
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  t.after(() => schedule._setRunExec(null));
+  schedule._setRunExec(() => {
+    throw new Error('launchctl must not run in this test');
+  });
+  const bad = run(h, ['schedule', 'bogus']);
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /unknown schedule action "bogus"/);
+  assert.match(bad.stderr, /usage: aof-tools resources/);
+  assert.equal(run(h, ['schedule']).code, 1, 'an action is required');
+  const linux = run(h, ['schedule', 'install'], { platform: 'linux' });
+  assert.equal(linux.code, 1);
+  assert.match(linux.stderr, /the schedule is macOS-only; the limiter refreshes a stale capacity check by itself/);
+  assert.equal(fs.existsSync(path.join(h.home, 'Library')), false);
+  const status = run(h, ['schedule', 'status', '--json'], { platform: 'linux' });
+  assert.equal(status.code, 0, status.stderr);
+  const s = JSON.parse(status.stdout);
+  assert.equal(s.supported, false);
+  assert.equal(s.hourly.installed, false);
+  const text = run(h, ['schedule', 'status'], { platform: 'linux' });
+  assert.match(text.stdout, /macOS-only/);
+});
