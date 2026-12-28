@@ -92,8 +92,9 @@ the same approval rule.
 
 - It keys on the **target**, not the working directory. It follows wrappers, `ssh host '…'`, functions, heredocs and project
   scripts where it can, and treats what it cannot resolve on a remote target as `live`.
-- It returns `deny` and names `ops propose`. It does not depend on `ask`: we found no documented statement that a hook's
-  `ask` prompts in bypass mode.
+- It returns `deny` and names `ops propose`, never `ask`. A hook's `ask` does prompt in bypass mode: transcripts record 44
+  such prompts from the Bash edit gate in one project, December 24–28, all approved. A gate that asks too often is
+  approved by habit.
 - It must block on its own errors when a managed environment is involved. Today `pre-bash.js` skips a hook that throws, so
   the dispatcher needs an explicit exception for this one.
 - It starts report-only.
@@ -127,7 +128,7 @@ environment; `doctor` reports standing write access where it can detect it.
 ## 9. Objectives
 
 1. **Kind, defaults and record.** `infra` in every place that lists kinds, defaults cells, adopt and new-project detection,
-   and the versioned JSON schema with fixtures. Spikes: hook `ask` in bypass mode; recording dialog answers.
+   and the versioned JSON schema with fixtures. Spike: recording dialog answers.
 2. **Change verbs and approval.** `ops` verbs, digest, expiry, the prompt hook, evidence.
 3. **Gate and pack contract.** Target-keyed gate in report-only mode, the `actions` section, project-declared actions.
 4. **Ops pack.** First tool group, then the second; the third as demand shows.
