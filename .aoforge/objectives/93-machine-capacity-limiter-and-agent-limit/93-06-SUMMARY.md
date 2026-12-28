@@ -29,6 +29,6 @@ completed: 2026-12-28
 # Objective 93 TRD 06: Agents per session Summary
 
 ## Progress
-- [x] Task 1: agents.cjs registry — (this commit)
-- [ ] Task 2: gate-agents.js and track-agents.js
+- [x] Task 1: agents.cjs registry — 6699d65a
+- [x] Task 2: gate-agents.js and track-agents.js — (this commit)
 - [ ] Task 3: Register the hooks and document them
