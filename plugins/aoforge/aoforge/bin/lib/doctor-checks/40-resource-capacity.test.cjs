@@ -1,0 +1,105 @@
+'use strict';
+
+/**
+ * Doctor check 40-resource-capacity (TRD 93-09, cases 1-4 and 9). Fake homes only; every launchctl call goes through
+ * the schedule exec seam.
+ */
+
+const { test, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const { makeDoctorHome } = require('../__fixtures__/doctor-fixtures.cjs');
+const fx = require('../__fixtures__/resource-fixtures.cjs');
+const doctor = require('../doctor.cjs');
+const { resourcePaths } = require('../resources/paths.cjs');
+const schedule = require('../resources/schedule.cjs');
+const check = require('./40-resource-capacity.cjs');
+
+const NOW = Date.parse('2026-12-28T15:00:00.000Z');
+
+afterEach(() => schedule._setRunExec(null));
+
+function setup(t, { platform = 'linux', checkedAgoMs } = {}) {
+  const home = makeDoctorHome();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { AOFORGE_PLATFORM: platform };
+  if (checkedAgoMs !== undefined) {
+    const paths = resourcePaths({ home });
+    fs.mkdirSync(paths.stateDir, { recursive: true });
+    fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(NOW - checkedAgoMs).toISOString() })));
+  }
+  const ctx = doctor.buildContext({ userHome: home, env, now: new Date(NOW) });
+  return { home, ctx };
+}
+
+function hhmm(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+test('1. no capacity file: warn naming the defaults and the check command', (t) => {
+  const { ctx } = setup(t);
+  const r = check.run(ctx);
+  assert.equal(r.severity, 'warn');
+  assert.match(r.finding, /no capacity check yet; limits are the defaults \(heavy 2, light 1, agents 1\)/);
+  assert.equal(r.fix_command, 'node ~/.claude/aoforge/bin/aof-tools.cjs resources check');
+  assert.equal(r.fixable, false);
+});
+
+test('2. a check 26 hours old warns with its age; one an hour old is ok and lists the limits', (t) => {
+  const old = setup(t, { checkedAgoMs: 26 * 3600000 });
+  const r = check.run(old.ctx);
+  assert.equal(r.severity, 'warn');
+  assert.match(r.finding, /capacity check is 26h old/);
+  assert.equal(r.fix_command, 'node ~/.claude/aoforge/bin/aof-tools.cjs resources check');
+  const fresh = setup(t, { checkedAgoMs: 3600000 });
+  const ok = check.run(fresh.ctx);
+  assert.equal(ok.severity, 'ok');
+  assert.equal(ok.finding, `heavy 2, light 1, agents 1 (busy, checked ${hhmm(NOW - 3600000)})`);
+});
+
+test('3. macOS: no schedule warns with the install command; installed and loaded is ok; a stale node path warns', (t) => {
+  const { home, ctx } = setup(t, { platform: 'darwin', checkedAgoMs: 3600000 });
+  const calls = [];
+  schedule._setRunExec((cmd, args) => {
+    calls.push([cmd, ...args]);
+    return { status: 0, stdout: '', stderr: '' };
+  });
+  const none = check.run(ctx);
+  assert.equal(none.severity, 'warn');
+  assert.match(none.finding, /schedule not installed/);
+  assert.equal(none.fix_command, 'node ~/.claude/aoforge/bin/aof-tools.cjs resources schedule install');
+
+  schedule.installSchedule({ home, uid: 501, platform: 'darwin' });
+  const ok = check.run(ctx);
+  assert.equal(ok.severity, 'ok', ok.finding);
+  assert.ok(calls.some((c) => c[1] === 'print'), 'loaded is read through the seam');
+
+  schedule.installSchedule({ home, uid: 501, platform: 'darwin', nodePath: '/old/node' });
+  const stale = check.run(ctx);
+  assert.equal(stale.severity, 'warn');
+  assert.match(stale.finding, /schedule runs an old node or aof-tools path/);
+  assert.equal(stale.fix_command, 'node ~/.claude/aoforge/bin/aof-tools.cjs resources schedule install');
+});
+
+test('4. on Linux the schedule is never reported', (t) => {
+  const { ctx } = setup(t, { platform: 'linux', checkedAgoMs: 3600000 });
+  schedule._setRunExec(() => {
+    throw new Error('launchctl must not run on Linux');
+  });
+  const r = check.run(ctx);
+  assert.equal(r.severity, 'ok');
+  assert.doesNotMatch(JSON.stringify(r), /schedule/);
+});
+
+test('9. the engine loads the check with no contract error and never touches the real home', (t) => {
+  const { home } = setup(t);
+  const report = doctor.runDoctor({ userHome: home, env: { AOFORGE_PLATFORM: 'linux' }, scope: 'global', checks: [check] });
+  const results = report.checks;
+  const mine = results.find((c) => c.id === 'resource-capacity');
+  assert.ok(mine, JSON.stringify(report));
+  assert.doesNotMatch(mine.finding, /invalid doctor check/);
+  assert.equal(path.isAbsolute(home), true);
+});
