@@ -30,5 +30,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: Attention fixtures (A1) — 59d11619
-- [x] Task 2: classify, journal, fold, plan, artifacts (rows 1-8) — (this commit)
-- [ ] Task 3: recordWait, the worker and its lock (rows 9-17) — next step: copy the staged work-ledger-attention-worker.test.cjs into bin/lib, run rows 9-17 red, then add recordWait, linkArtifacts, graceMs, the lock, runWorker and startWorker to work-ledger-attention.cjs
+- [x] Task 2: classify, journal, fold, plan, artifacts (rows 1-8) — 927d84da
+- [x] Task 3: recordWait, the worker and its lock (rows 9-17) — (this commit)

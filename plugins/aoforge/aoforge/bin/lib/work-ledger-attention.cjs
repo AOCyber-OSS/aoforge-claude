@@ -35,7 +35,15 @@
  * by `<key>@<opened at>`), `plan` says what the worker writes now. KIND_PREFIX is each kind's title prefix, which the
  * digest (83-23, 83-26) reads to know a wait's kind on any machine.
  *
- * Node builtins only: hooks load this module. classify, appendOps and readState never throw.
+ * The worker (one per session, `node work-ledger-attention.cjs --worker <id>`, started detached by startWorker and
+ * holding `<id>.lock/`) is the only part that talks to the ledger, through work-ledger-client: once a record has been
+ * open longer than the grace (graceMs: AOFORGE_WAIT_GRACE_S, else `work_ledger.wait_grace_seconds`, else 300 s) it
+ * runs core's `wait --on <the session's person>` as that session (recordWait), links its artifacts (linkArtifacts),
+ * and when the person answers runs `update <lg> --state resolved|withdrawn --reason R [--answer A]`. Offline and
+ * timeouts are retried (3 attempts, 30 s apart); a refusal is final. No person known, nothing is written.
+ *
+ * Node builtins only: hooks load this module (the client is loaded only when the worker writes). classify, appendOps,
+ * readState and startWorker never throw.
  */
 
 const fs = require('fs');
@@ -585,8 +593,360 @@ function plan(state, now, grace) {
   return { actions, nextWakeAt: next };
 }
 
+// ─── Writing to the ledger ───────────────────────────────────────────────────
+// The only part that talks to the ledger, always through work-ledger-client (loaded on first use, so a worker asleep
+// through the grace holds node builtins only).
+
+/** The default grace before an automatic wait reaches the ledger (Mark 2026-12-28, R4-7; Revision 3 said 60 s). */
+const GRACE_MS = 300000;
+const LIST_TIMEOUT_MS = 8000;
+const WRITE_TIMEOUT_MS = 15000;
+const MAX_ATTEMPTS = 3;
+const RETRY_MS = 30000;
+const DEFAULT_LEDGER_REPO = 'AOCyberAI/aoforge-ledger';
+const DROPPED_KEEP = 20;
+
+const ledgerClient = () => require('./work-ledger-client.cjs');
+const sessionNames = () => require('./work-ledger-session-name.cjs');
+
+/** `work_ledger.wait_grace_seconds` of the nearest `.aoforge/config.json` at or above `cwd`, in ms; else null. */
+function configGrace(cwd) {
+  if (!cwd) return null;
+  let dir = path.resolve(String(cwd));
+  for (let i = 0; i < 40; i += 1) {
+    const file = path.join(dir, '.aoforge', 'config.json');
+    if (fs.existsSync(file)) {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const s = cfg && cfg.work_ledger && cfg.work_ledger.wait_grace_seconds;
+        return Number.isInteger(s) && s >= 0 ? s * 1000 : null;
+      } catch {
+        return null;
+      }
+    }
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return null;
+}
+
+/** The grace in ms: AOFORGE_WAIT_GRACE_S (an integer ≥ 0), else the repo's `work_ledger.wait_grace_seconds`, else 300 s. */
+function graceMs({ env, cwd } = {}) {
+  const v = String((env && env.AOFORGE_WAIT_GRACE_S) || '').trim();
+  if (/^\d+$/.test(v)) return Number(v) * 1000;
+  const fromConfig = configGrace(cwd);
+  return fromConfig !== null ? fromConfig : GRACE_MS;
+}
+
+/** A client result as `{code, transient, reason, message, owner}`: offline and timeouts are worth a retry. */
+function outcome(r) {
+  const timedOut = Boolean(r.timed_out) || /timed out/.test(String(r.message || ''));
+  const transient = r.code === 4 || timedOut;
+  let reason;
+  if (r.code === 4) reason = 'offline';
+  else if (timedOut) reason = 'timed out';
+  else if (r.code === 3) reason = (r.json && r.json.reason) || 'refused';
+  else reason = oneLine(r.message || `exit ${r.code}`, 200);
+  const owner = r.json && r.json.owner && typeof r.json.owner === 'object' ? r.json.owner.name || null : null;
+  return { code: r.code, transient, reason, message: r.message || '', owner };
+}
+
+/** `--for <the one item this session holds>`, else `--repo` from the cwd's origin, AOFORGE_LEDGER_REPO or the default. */
+function waitTarget({ base, cwd, env, cache }) {
+  const k = cwd || '';
+  if (cache[k]) return cache[k];
+  const mine = ledgerClient().run('list', ['--mine'], { ...base, timeoutMs: LIST_TIMEOUT_MS });
+  const items = mine.code === 0 && mine.json && Array.isArray(mine.json.items)
+    ? mine.json.items.filter((it) => it && it.type !== 'wait' && typeof it.id === 'string')
+    : null;
+  let target;
+  if (items && items.length === 1) {
+    target = ['--for', items[0].id];
+  } else {
+    const repo = (cwd && sessionNames().gitFacts(cwd, { env }).repo) || (env && env.AOFORGE_LEDGER_REPO) || DEFAULT_LEDGER_REPO;
+    target = ['--repo', repo];
+  }
+  if (items) cache[k] = target;
+  return target;
+}
+
+/**
+ * Links a written wait's artifacts in one `update <lg> [--link <url>]... [--note <files note>]`. Returns `{}` when there
+ * are none, `{linked, noted, note}` when core took them, else `{link_error, link_retry}` with the exact command to run
+ * later: the wait itself stands either way (83-21 reuses this for `aof-tools ledger wait --artifact`).
+ */
+function linkArtifacts({ lg, links, files, sessionId, env, home } = {}) {
+  const urls = (links || []).filter(Boolean);
+  const paths = (files || []).filter(Boolean);
+  if (!lg || (!urls.length && !paths.length)) return {};
+  const note = paths.length ? filesNote(paths) : null;
+  const argv = [lg];
+  for (const u of urls) argv.push('--link', u);
+  if (note) argv.push('--note', note);
+  const r = ledgerClient().run('update', argv, { env, home, flags: { sessionId }, needsIdentity: true, timeoutMs: WRITE_TIMEOUT_MS });
+  if (r.code === 0) return { linked: urls, noted: paths.length, note };
+  const retry = ['aof-tools ledger update', lg, ...urls.map((u) => `--link ${u}`), ...(note ? [`--note "${note}"`] : [])].join(' ');
+  return { link_error: outcome(r).reason, link_retry: retry };
+}
+
+/**
+ * Records a wait on `on` (a person's handle; never chosen here) as session `sessionId`: one `list --mine` per run
+ * (`cache`) to find the one item the wait is for, then `wait --on <on> --title <title> [--for <it>|--repo <r>]
+ * [--option o]...`, then linkArtifacts. Returns `{code: 0, lg, ...the link result}` or `{code, transient, reason,
+ * message, owner}`. Never a scoped wait: an approval is core's and the person's, not this module's.
+ */
+function recordWait({ on, title, options, links, files, cwd, sessionId, env, home, cache = {} } = {}) {
+  const base = { env, home, flags: { sessionId }, needsIdentity: true };
+  const argv = ['--on', on, '--title', title, ...waitTarget({ base, cwd, env, cache })];
+  for (const o of options || []) argv.push('--option', o);
+  const w = ledgerClient().run('wait', argv, { ...base, timeoutMs: WRITE_TIMEOUT_MS });
+  if (w.code !== 0) return outcome(w);
+  const lg = w.json && w.json.item && typeof w.json.item.id === 'string' ? w.json.item.id : null;
+  if (!lg) return { code: 1, transient: false, reason: 'core answered the wait without an item id', message: '', owner: null };
+  return { code: 0, lg, ...linkArtifacts({ lg, links, files, sessionId, env, home }) };
+}
+
+// ─── The worker ──────────────────────────────────────────────────────────────
+
+/** How often a sleeping worker looks at the journal (a resolve must be seen within seconds). */
+const CHECK_MS = 2000;
+/** A lock whose pid is gone, or whose owner stamp is older than this, is taken over. */
+const LOCK_STALE_MS = 15 * 60 * 1000;
+/** A sleeping worker refreshes its owner stamp this often, so a long grace never makes its lock look stale. */
+const LOCK_REFRESH_MS = 60 * 1000;
+const MAX_PASSES = 10000;
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+function readOwner(p) {
+  try {
+    return JSON.parse(fs.readFileSync(p.owner, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a worker holds `p`'s lock now: its pid is alive and its stamp at most 15 minutes old. */
+function lockLive(p, now) {
+  if (!fs.existsSync(p.lock)) return false;
+  const owner = readOwner(p);
+  if (!owner) {
+    // Being created this instant (mkdir before the owner file), or left by a crash in between: live for 10 s.
+    try {
+      return Date.now() - fs.statSync(p.lock).mtimeMs < 10000;
+    } catch {
+      return false;
+    }
+  }
+  const at = Date.parse(owner.at);
+  return pidAlive(owner.pid) && Number.isFinite(at) && now() - at <= LOCK_STALE_MS;
+}
+
+function writeOwner(p, now) {
+  fs.writeFileSync(p.owner, `${JSON.stringify({ pid: process.pid, at: new Date(now()).toISOString() })}\n`, { mode: 0o600 });
+}
+
+/** Takes `p`'s lock (mkdir is the lock): a live one is left alone, a dead or stale one taken over. */
+function acquireLock(p, now) {
+  fs.mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      fs.mkdirSync(p.lock, { mode: 0o700 });
+      writeOwner(p, now);
+      return true;
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') return false;
+    }
+    if (lockLive(p, now)) return false;
+    fs.rmSync(p.lock, { recursive: true, force: true });
+  }
+  return false;
+}
+
+/** Releases the lock when this process still owns it. */
+function releaseLock(p) {
+  const owner = readOwner(p);
+  if (owner && owner.pid === process.pid) fs.rmSync(p.lock, { recursive: true, force: true });
+}
+
+function saveState(p, state, now) {
+  const tmp = `${p.state}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ ...state, updated_at: new Date(now()).toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, p.state);
+}
+
+function journalSize(p) {
+  try {
+    return fs.statSync(p.journal).size;
+  } catch {
+    return 0;
+  }
+}
+
+function sleepFor(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, ms));
+}
+
+/** The grace of a record, from its cwd's repo (cached per cwd for the run). */
+function graceFor(ctx, cwd) {
+  const k = cwd || '';
+  if (!ctx.grace.has(k)) ctx.grace.set(k, graceMs({ env: ctx.env, cwd }));
+  return ctx.grace.get(k);
+}
+
+/** Writes record `r`'s wait: on this session's person only; no person, nothing written. */
+function writeWait(ctx, r) {
+  const on = sessionNames().humanHandle({ env: ctx.env, home: ctx.home });
+  if (!on) {
+    r.status = 'no-person';
+    r.error = 'nobody to wait on: set AOFORGE_HUMAN to your handle in the ledger\'s humans';
+    return;
+  }
+  const res = recordWait({
+    on, title: r.title, options: r.options, links: r.links, files: r.files, cwd: r.cwd,
+    sessionId: ctx.sessionId, env: ctx.env, home: ctx.home, cache: ctx.cache,
+  });
+  if (res.code === 0) {
+    Object.assign(r, { lg: res.lg, status: 'written', written_at: new Date(ctx.now()).toISOString() });
+    delete r.retry_at;
+    delete r.error;
+    if (res.link_retry) r.link_retry = res.link_retry;
+    appendOps(ctx.sessionId, [{ op: 'written', id: r.id, lg: res.lg }], { env: ctx.env, home: ctx.home, now: ctx.now });
+    return;
+  }
+  r.attempts = (r.attempts || 0) + 1;
+  if (res.transient && r.attempts < MAX_ATTEMPTS) {
+    r.retry_at = ctx.now() + RETRY_MS;
+    r.error = res.reason;
+    return;
+  }
+  delete r.retry_at;
+  r.status = 'failed';
+  r.error = `failed: ${res.reason}`;
+}
+
+/** Closes record `r`'s wait as the person answered: resolved (with the option) or withdrawn. */
+function closeWait(ctx, state, r, a) {
+  const argv = [a.lg, '--state', a.state, '--reason', a.reason];
+  if (a.answer !== undefined) argv.push('--answer', a.answer);
+  const res = ledgerClient().run('update', argv, {
+    env: ctx.env, home: ctx.home, flags: { sessionId: ctx.sessionId }, needsIdentity: true, timeoutMs: WRITE_TIMEOUT_MS,
+  });
+  let outcomeOp = 'closed';
+  if (res.code !== 0) {
+    const o = outcome(res);
+    r.close_attempts = (r.close_attempts || 0) + 1;
+    if (o.transient && r.close_attempts < MAX_ATTEMPTS) {
+      r.retry_at = ctx.now() + RETRY_MS;
+      return;
+    }
+    // Refused (another session's wait, a transition core will not make) or given up: dropped, never retried.
+    outcomeOp = 'dropped';
+    state.dropped = [...state.dropped, { lg: a.lg, reason: o.reason, owner: o.owner, at: new Date(ctx.now()).toISOString() }].slice(-DROPPED_KEEP);
+  }
+  state.records = state.records.filter((x) => x !== r);
+  appendOps(ctx.sessionId, [{ op: 'closed', id: r.id, lg: a.lg, outcome: outcomeOp }], { env: ctx.env, home: ctx.home, now: ctx.now });
+}
+
+/** One pass: fold the new journal lines, do what is due, save the state. `{state, nextWakeAt, pending}`. */
+function workerPass(ctx) {
+  const state = currentState(ctx.paths, ctx.sessionId);
+  const graceOf = (r) => graceFor(ctx, r.cwd);
+  for (const a of plan(state, ctx.now(), graceOf).actions) {
+    const r = state.records.find((x) => x.id === a.id);
+    if (!r) continue;
+    if (a.type === 'wait') writeWait(ctx, r);
+    else closeWait(ctx, state, r, a);
+  }
+  saveState(ctx.paths, state, ctx.now);
+  const after = plan(state, ctx.now(), graceOf);
+  return { state, nextWakeAt: after.nextWakeAt, pending: after.actions.length > 0 || after.nextWakeAt !== null };
+}
+
+/**
+ * The worker for one session: take the lock (else return at once), then pass after pass: fold the journal, write the
+ * waits past their grace, close the answered ones, save the state; sleep until the next one comes due, looking at the
+ * journal every 2 s; release the lock and return once nothing is left to do. `once` does a single pass (tests).
+ * Only this session's journal, state and waits; identity `flags: {sessionId}`, so the name file names its calls.
+ * Returns `{ran: true}`, `{ran: false, locked: true}` or `{ran: false, reason}`.
+ */
+function runWorker({ sessionId, env = process.env, home, now = Date.now, sleep = sleepFor, once = false } = {}) {
+  const h = home || (env && env.HOME);
+  const paths = attentionPaths(sessionId, { env, home: h });
+  if (!paths) return { ran: false, reason: 'no session id or no state dir' };
+  if (!acquireLock(paths, now)) return { ran: false, locked: true };
+  const ctx = { sessionId, env, home: h, now, paths, cache: {}, grace: new Map() };
+  try {
+    let refreshed = now();
+    for (let pass = 0; pass < MAX_PASSES; pass += 1) {
+      const r = workerPass(ctx);
+      if (once || !r.pending) return { ran: true };
+      if (r.nextWakeAt === null) continue;
+      const seen = journalSize(paths);
+      while (now() < r.nextWakeAt) {
+        sleep(Math.min(CHECK_MS, r.nextWakeAt - now()));
+        if (now() - refreshed >= LOCK_REFRESH_MS) {
+          writeOwner(paths, now);
+          refreshed = now();
+        }
+        if (journalSize(paths) !== seen) break;
+      }
+    }
+    return { ran: true };
+  } finally {
+    releaseLock(paths);
+  }
+}
+
+let spawnImpl = null;
+
+/**
+ * Starts this session's worker as a detached child (`node work-ledger-attention.cjs --worker <id>`, stdio ignored,
+ * unref'd) unless one holds the lock. Never waits on it and never throws: `{started: true, pid}`, `{started: false,
+ * reason: 'running'}` or `{started: false, error}`.
+ */
+function startWorker(sessionId, { env = process.env, home, now = Date.now } = {}) {
+  try {
+    const paths = attentionPaths(sessionId, { env, home: home || (env && env.HOME) });
+    if (!paths) return { started: false, reason: 'no session id or no state dir' };
+    if (lockLive(paths, now)) return { started: false, reason: 'running' };
+    const spawn = spawnImpl || require('child_process').spawn;
+    const child = spawn(process.execPath, [__filename, '--worker', String(sessionId)], { detached: true, stdio: 'ignore', env });
+    if (child && typeof child.unref === 'function') child.unref();
+    return { started: true, pid: child ? child.pid : null };
+  } catch (err) {
+    return { started: false, error: String((err && err.message) || err) };
+  }
+}
+
+/** Replaces the spawn startWorker uses `(cmd, args, options) → child`; null restores child_process.spawn. */
+function _setSpawn(fn) { spawnImpl = fn || null; }
+
 module.exports = {
   KIND_PREFIX, classify, dialogKey, permissionTitle, extractQuestion, findArtifacts, filesNote,
   appendOps, readState, fold, plan,
+  graceMs, recordWait, linkArtifacts, runWorker, startWorker,
   attentionPaths, stateDirOf,
+  _setSpawn,
 };
+
+// The detached worker: `node work-ledger-attention.cjs --worker <session id>`; exit 0 always.
+if (require.main === module) {
+  if (process.argv[2] === '--worker' && process.argv[3]) {
+    try {
+      runWorker({ sessionId: process.argv[3], env: process.env, home: process.env.HOME });
+    } catch {
+      // A worker that fails leaves its records for the next one; it never reports to a hook.
+    }
+  }
+  process.exitCode = 0;
+}
