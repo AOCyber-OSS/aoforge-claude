@@ -31,6 +31,6 @@ completed: 2026-12-28
 # Objective 93 TRD 08: Slots view, schedule and lazy refresh Summary
 
 ## Progress
-- [x] Task 1: resources slots and the bare resources view — (this commit)
-- [ ] Task 2: schedule install, uninstall and status
+- [x] Task 1: resources slots and the bare resources view — c1848541
+- [x] Task 2: schedule install, uninstall and status — (this commit)
 - [ ] Task 3: Lazy refresh from the runner

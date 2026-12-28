@@ -987,7 +987,7 @@ async function main() {
     }
 
     case 'resources': {
-      // aof-tools resources <check [--full] [--json] | limits [...]> — TRD 93-04. Machine capacity: the derived
+      // aof-tools resources [check | limits | slots | schedule ...] — TRD 93-04, 93-08. Machine capacity: the derived
       // heavy/light slots and agents per session, their history and the expiring override. The module parses its
       // own flags and refuses an unknown one before it reads or writes state.
       const os = require('os');

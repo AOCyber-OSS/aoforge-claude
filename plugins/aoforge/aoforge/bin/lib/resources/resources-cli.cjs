@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * `aof-tools resources <check|limits|slots>` (TRD 93-04, 93-08). Parses its own flags: an unknown flag or subcommand
+ * `aof-tools resources <check|limits|slots|schedule>` (TRD 93-04, 93-08). Parses its own flags: an unknown flag or subcommand
  * exits 1 with usage before anything is read or written. Pure front end: `runResourcesCli(...)` returns
  * `{code, stdout, stderr}` and the aof-tools arm prints them. A bare `resources` prints the limits summary, then the
  * slots view.
@@ -12,11 +12,13 @@ const { resourcePaths } = require('./paths.cjs');
 const { readHistory, jobStats } = require('./history.cjs');
 const capacity = require('./capacity.cjs');
 const { slotsView, formatSlotsView } = require('./slots-view.cjs');
+const schedule = require('./schedule.cjs');
 
 const GIB = 1073741824;
-const SUBCOMMANDS = ['check', 'limits', 'slots'];
+const SUBCOMMANDS = ['check', 'limits', 'slots', 'schedule'];
+const SCHEDULE_ACTIONS = ['install', 'uninstall', 'status'];
 const USAGE =
-  'usage: aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json]]';
+  'usage: aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json] | schedule install|uninstall|status [--json]]';
 
 class UsageError extends Error {}
 
@@ -53,14 +55,20 @@ function parseArgs(argv) {
   if (args.length === 0) return { sub: 'overview', flags: { json: false } };
   const sub = args[0].startsWith('-') ? 'limits' : args.shift();
   if (!SUBCOMMANDS.includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
-  const flags = { json: false, full: false, set: [], hours: null, reason: null, clear: false };
+  const flags = { json: false, full: false, set: [], hours: null, reason: null, clear: false, action: null };
+  if (sub === 'schedule') {
+    const action = args.shift();
+    if (!action || action.startsWith('-')) throw new UsageError('schedule needs an action: install, uninstall or status');
+    if (!SCHEDULE_ACTIONS.includes(action)) throw new UsageError(`unknown schedule action "${action}"`);
+    flags.action = action;
+  }
   const value = (i, name) => {
     if (i + 1 >= args.length || args[i + 1].startsWith('--')) throw new UsageError(`${name} needs a value`);
     return args[i + 1];
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--json') flags.json = true;
+    if (a === '--json' && (sub !== 'schedule' || flags.action === 'status')) flags.json = true;
     else if (a === '--full' && sub === 'check') flags.full = true;
     else if (a === '--set' && sub === 'limits') flags.set.push(value(i++, '--set'));
     else if (a === '--hours' && sub === 'limits') flags.hours = value(i++, '--hours');
@@ -140,6 +148,30 @@ function runSlotsCommand(ctx, flags) {
   const view = slotsView({ home: ctx.home, env: ctx.env, now: ctx.now, fs: ctx.fs });
   if (flags.json) return { code: 0, stdout: JSON.stringify(view, null, 2) + '\n', stderr: '' };
   return { code: 0, stdout: formatSlotsView(view), stderr: '' };
+}
+
+function statusLines(st) {
+  if (!st.supported) return [schedule.MACOS_ONLY];
+  return ['hourly', 'daily'].map((k) => {
+    const e = st[k];
+    if (!e.installed) return `${e.label}: not installed`;
+    const parts = [e.loaded ? 'loaded' : 'not loaded'];
+    if (e.program_matches === false) parts.push('runs an old node or aof-tools path (run schedule install again)');
+    parts.push(e.last_run ? `last run ${e.last_run}` : 'no run recorded');
+    return `${e.label}: installed, ${parts.join(', ')}`;
+  });
+}
+
+/** `resources schedule install|uninstall|status`: the two LaunchAgents (schedule.cjs). A user step, never run by tests. */
+function runScheduleCommand(ctx, flags) {
+  const o = { home: ctx.home, env: ctx.env, platform: ctx.platform || process.platform, fs: ctx.fs, now: ctx.now };
+  if (flags.action === 'status') {
+    const st = schedule.scheduleStatus(o);
+    if (flags.json) return { code: 0, stdout: JSON.stringify(st, null, 2) + '\n', stderr: '' };
+    return { code: 0, stdout: statusLines(st).join('\n') + '\n', stderr: '' };
+  }
+  const r = flags.action === 'install' ? schedule.installSchedule(o) : schedule.uninstallSchedule(o);
+  return r.ok ? { code: 0, stdout: `${r.message}\n`, stderr: '' } : { code: 1, stdout: '', stderr: `resources schedule: ${r.message}\n` };
 }
 
 function runOverview(ctx) {
@@ -248,6 +280,7 @@ function runResourcesCli(opts = {}) {
     if (parsed.sub === 'overview') return runOverview(ctx);
     if (parsed.sub === 'check') return runCheckCommand(ctx, parsed.flags);
     if (parsed.sub === 'slots') return runSlotsCommand(ctx, parsed.flags);
+    if (parsed.sub === 'schedule') return runScheduleCommand(ctx, parsed.flags);
     return runLimitsCommand(ctx, parsed.flags);
   } catch (err) {
     if (err instanceof UsageError) return { code: 1, stdout: '', stderr: `resources: ${err.message}\n${USAGE}\n` };
