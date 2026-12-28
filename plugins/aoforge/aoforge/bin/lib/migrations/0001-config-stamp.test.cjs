@@ -302,4 +302,20 @@ describe('migration 0001 config-stamp', () => {
     const mine = { enabled: true, max_findings: 20 };
     assert.deepEqual(m.buildConfig({ ...withoutReview, review: mine }).review, mine, 'the user section stays as written');
   });
+
+  // quick 56: workflow.auto_decisions is a workflow key like the others: a flat form moves under workflow (where
+  // config-get reads it), an existing config gains no upgrade commit for lacking it, and a fill-in keeps behaviour.
+  test('14. auto_decisions: a flat false is nested as false; a nested config without the key does not apply and fills true', () => {
+    const m = m0001();
+    const nested = m.buildConfig({ auto_decisions: false });
+    assert.equal(nested.workflow.auto_decisions, false);
+    assert.equal(Object.prototype.hasOwnProperty.call(nested, 'auto_decisions'), false);
+
+    const older = template();
+    delete older.workflow.auto_decisions;
+    const root = makeConfigProject(older);
+    assert.equal(m.detect(ctxFor(root)).applies, false, 'a missing key alone is not an upgrade');
+    assert.equal(m.buildConfig(older).workflow.auto_decisions, true);
+    assert.equal(loadConfig(root).auto_decisions, true);
+  });
 });
