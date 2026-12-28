@@ -7,6 +7,7 @@
     "job_check": true,
     "verifier": true,
     "auto_advance": true,
+    "auto_decisions": true,
     "verifier_checkpoints": false,
     "decision_queue": false
   },

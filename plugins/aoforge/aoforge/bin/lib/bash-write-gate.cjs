@@ -208,6 +208,13 @@ function effectiveBashMode(editGate, bashEditGate) {
 /** What session-audit matches to count this text as its own category. */
 const BASH_GATE_CLASSIFIER = /Bash write to tracked source (?:denied|needs approval)/;
 
+/** Gated paths as the gate's texts name them: relative to the project root, three listed, then `(+N more)`. */
+function listedPaths(gatedAbs, projectRoot) {
+  const rels = gatedAbs.map((abs) => path.relative(projectRoot, abs));
+  const more = rels.length > 3 ? ` (+${rels.length - 3} more)` : '';
+  return `${rels.slice(0, 3).join(', ')}${more}`;
+}
+
 /**
  * The deny (strict) or ask (warn) text for gated Bash writes. One line. Paths
  * are relative to the project root: the first three are listed, then `(+N more)`.
@@ -219,16 +226,30 @@ const BASH_GATE_CLASSIFIER = /Bash write to tracked source (?:denied|needs appro
  */
 function bashGateReason(gatedAbs, projectRoot, mode) {
   const verb = mode === 'warn' ? 'needs approval' : 'denied';
-  const rels = gatedAbs.map((abs) => path.relative(projectRoot, abs));
-  const shown = rels.slice(0, 3).join(', ');
-  const more = rels.length > 3 ? ` (+${rels.length - 3} more)` : '';
   return [
-    `AOForge ambient mode active — Bash write to tracked source ${verb}: ${shown}${more}.`,
+    `AOForge ambient mode active — Bash write to tracked source ${verb}: ${listedPaths(gatedAbs, projectRoot)}.`,
     'Edit and Write are gated the same way.',
     'Route through a /aoforge: skill (for a small fix, /aoforge:quick or /aoforge:micro).',
     'To bypass once, include "skip aoforge" or "just edit" in your prompt.',
     'Never gated: .aoforge/, *.md, untracked files and paths outside the project.',
     'Severity: gates.bashEditGate (strict|warn|off) in .aoforge/config.json.',
+  ].join(' ');
+}
+
+/**
+ * The notice for a `warn` write under permission_mode bypassPermissions, where the hook decides nothing
+ * and only tells Claude. It is sent on every matching command, so it stays short. It is neither a denial
+ * nor an ask: it must not match BASH_GATE_CLASSIFIER, or session-audit would count it as one.
+ *
+ * @param {string[]} gatedAbs
+ * @param {string} projectRoot
+ * @returns {string}
+ */
+function bashGateNotice(gatedAbs, projectRoot) {
+  return [
+    `AOForge edit gate allowed a command that writes tracked source (${listedPaths(gatedAbs, projectRoot)})`,
+    'because permissions are bypassed.',
+    'The tracked route is an AOForge skill: /aoforge:quick or /aoforge:micro.',
   ].join(' ');
 }
 
@@ -314,6 +335,7 @@ module.exports = {
   effectiveBashMode,
   recommendDefault,
   bashGateReason,
+  bashGateNotice,
   BASH_GATE_CLASSIFIER,
   BASH_EDIT_GATE_DEFAULT,
   FP_THRESHOLD,

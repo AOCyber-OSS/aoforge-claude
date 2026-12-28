@@ -72,9 +72,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Objective 93 executed — 9/9 TRDs complete, ready for verification
-Last activity: 2026-12-26 - Completed quick task 55: internal checks workflow (#145) and quick without a planner (#118)
-**Progress:** [██████████] 97%
+**Status:** Objectives 85 and 86 complete and verified; objective 93 executed (9/9 TRDs), PR #176
+Last activity: 2026-12-28 - Merged main into feat/machine-resources (objective 93)
+**Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
 
@@ -166,6 +166,8 @@ None
 | 53 | The session-start auto-upgrade applies and commits nothing on a feature branch (#154); the commit child checks the branch again | 2026-12-26 | 653b77ce | Done | [53-auto-upgrade-leaves-feature-branches-alo](./quick/53-auto-upgrade-leaves-feature-branches-alo/) |
 | 54 | Issues 74, 78, 83, 113, 131, 150: checkpoint TRDs stay to run, commit --amend message, engine_version from the running tree, ui-eval missing path and text output, design-review output limit | 2026-12-26 | 2aa701f3 | Done | [54-issue-sweep-74-78-83-113-131-150](./quick/54-issue-sweep-74-78-83-113-131-150/) |
 | 55 | Checks workflow and its script read from the internal repository, footer links the public one (#145); quick skips the planner for a complete brief, --no-plan (#118) | 2026-12-26 | 70bce6e1 | Done | [55-internal-checks-and-quick-no-plan](./quick/55-internal-checks-and-quick-no-plan/) |
+| 56 | `checkpoint:live-change` (stops for the user in every mode) and `workflow.auto_decisions` (false: a decision checkpoint is never auto-selected) | 2026-12-28 | d1660d82 | Done | [56-add-checkpoint-live-change-and-workflow-](./quick/56-add-checkpoint-live-change-and-workflow-/) |
+| 57 | In bypass mode the Bash edit gate (`warn`) tells Claude and no longer prompts the user; `strict` still denies | 2026-12-28 | 5148710b | Done | [57-bash-gate-warns-in-bypass-mode](./quick/57-bash-gate-warns-in-bypass-mode/) |
 
 ## Accumulated Context
 

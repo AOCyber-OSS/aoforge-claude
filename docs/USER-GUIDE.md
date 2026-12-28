@@ -891,7 +891,8 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
     "research": true,
     "job_check": true,
     "verifier": true,
-    "auto_advance": true
+    "auto_advance": true,
+    "auto_decisions": true
   },
   "planning": {
     "commit_docs": true,
@@ -963,8 +964,21 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
 | `workflow.research` | `true`, `false` | `true` | Domain investigation before planning |
 | `workflow.job_check` | `true`, `false` | `true` | Plan verification loop (up to 3 iterations) |
 | `workflow.verifier` | `true`, `false` | `true` | Post-execution verification against objective goals |
+| `workflow.auto_decisions` | `true`, `false` | `true` | Whether an auto-advancing run takes the first option of a `checkpoint:decision`; `false` makes it wait for you |
 
-Disable these to speed up objectives in familiar domains or when conserving tokens.
+Disable the first three to speed up objectives in familiar domains or when conserving tokens.
+
+### Live changes and decisions
+
+`checkpoint:live-change` is the checkpoint a TRD uses for any step that changes a running system or an external service: a deploy, an apply, a DNS or firewall change, a release tag that deploys, a restart. It lists the targets, every step with its exact command, the expected result, the stop conditions and the rollback. It waits for you in interactive, yolo and autonomous runs, and no setting turns that off. Your approval covers only those steps on those targets. A changed step or an unexpected result asks again, and an unclear reply is not read as approval.
+
+A `checkpoint:decision` is different: an auto-advancing run takes its first option. A project whose decisions steer what goes live can keep them with a person:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs config-set workflow.auto_decisions false
+```
+
+TRDs planned before this release may still put a live step behind `checkpoint:decision` or `checkpoint:human-verify`. Re-plan them before running them unattended.
 
 ### Parallelization
 
@@ -1302,7 +1316,7 @@ AOForge installs hooks into Claude Code's `settings.json`. Hooks run in a separa
 | `pre-bash.js` | PreToolUse (Bash) | The one registration for the event: runs `gate-commits`, `changelog-on-tag`, `gate-interactive`, `gate-bash-writes` and `guard-no-progress` in one process with the same stdin and merges their decisions (deny over ask, every reason kept; a hook that throws is skipped). Five `node` processes per Bash call became one. The rows below describe the hooks it runs. | each hook's own |
 | `gate-commits.js` | PreToolUse (Bash) | Blocks raw `git commit` in AOForge projects; demands `aof-tools commit` so atomic per-task commits and STATE.md stay consistent. Merge, rebase and cherry-pick completions are allowed automatically. | Inline `AOFORGE_ALLOW_RAW_COMMIT=1 git commit …`, or `AOFORGE_ALLOW_RAW_COMMIT=1` exported before launching Claude Code (see below) |
 | `gate-edits.js` | PreToolUse (Edit/Write/MultiEdit) | **Strict DENY by default** in ambient mode. Allows edits when `.aoforge/.skill-active` marker exists (executor writes this), the editing agent is an AOForge agent (`agent_type` `aoforge:<name>`; since 3.1.0 the pre-rename namespace is not trusted), user prompt contains an override phrase (`skip aoforge`, `just edit`, `bypass aoforge`, `force edit`), or env var is set. Always permits `.aoforge/**` and `*.md` paths. (Prior `AOFORGE_STRICT_EDITS=1` behavior is now the default.) | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from disables the gate entirely (see [Bash writes and the edit gate](#bash-writes-and-the-edit-gate)) |
-| `gate-bash-writes.js` | PreToolUse (Bash) | Applies the Edit gate to Bash. In ambient mode, denies (`strict`) or asks (`warn`, the shipped default) when a command writes a tracked source file: a redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv` or inline python/node. Mentions, `.aoforge/`, `*.md`, untracked files and paths outside the project are never gated. Same escapes as `gate-edits.js`. Needs an installed plugin carrying objective 60. See [Bash writes and the edit gate](#bash-writes-and-the-edit-gate). | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from (not as an inline prefix), `gates.bashEditGate: off` |
+| `gate-bash-writes.js` | PreToolUse (Bash) | Applies the Edit gate to Bash. In ambient mode, denies (`strict`) or asks (`warn`, the shipped default) when a command writes a tracked source file: a redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv` or inline python/node. In bypass mode `warn` does not ask: the command runs and Claude is told. Mentions, `.aoforge/`, `*.md`, untracked files and paths outside the project are never gated. Same escapes as `gate-edits.js`. Needs an installed plugin carrying objective 60. See [Bash writes and the edit gate](#bash-writes-and-the-edit-gate). | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from (not as an inline prefix), `gates.bashEditGate: off` |
 | `gate-interactive.js` | PreToolUse (Bash) | Denies a command that needs a terminal or your shell's environment (auth logins, `passwd`, `ssh-keygen` without `-N` (or with `-y` but no `-P`), `nvm use`, `direnv allow`, ...) and queues it as `.aoforge-handoff/pending/<id>.json`, recording the session and agent that asked. Each call of a compound command is matched on its own words, so a quoted mention or heredoc data is never gated. With `aoforge-watch` running, Claude tells you in one line that the command waits in your aoforge-watch terminal, and the result comes back by itself; without it, Claude asks you to run `! cmd`. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_INTERACTIVE_GATE=1` |
 | `inject-handoff-results.js` | PostToolUse (`*`), Stop | Delivers a finished handoff result to the session and agent that queued it, once: after Claude's next tool call (PostToolUse, as added context), or when Claude ends its turn (Stop, as a block that tells Claude to continue). At Stop it waits up to 120 s for a command you are still answering in the aoforge-watch terminal; its Stop registration has a 150 s timeout. Silent when nothing is ready. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_HANDOFF_INJECT=1` (this hook), `AOFORGE_SKIP_HANDOFF_RESULTS=1` (all handoff delivery), `AOFORGE_HANDOFF_STOP_WAIT_MS=0` (no Stop wait) |
 | `changelog-on-tag.js` | PreToolUse (Bash) | Blocks `git tag -a vX.Y.Z` if `CHANGELOG.md` has no `## [X.Y.Z]` heading. Tells you to run `aof-tools changelog update --version vX.Y.Z` first. | `AOFORGE_SKIP_CHANGELOG_GATE=1` |
@@ -1365,7 +1379,7 @@ claude
 
 A hook runs in Claude Code's own process, so it never sees a variable set inside the Bash command. `AOFORGE_SKIP_EDIT_GATE=1 sed -i ...` typed as a prefix does not bypass the gate, and neither does an `export` run by the agent. (`gate-commits.js` differs: it reads an inline `AOFORGE_ALLOW_RAW_COMMIT=1` prefix out of the command text. The edit gates do not.)
 
-**Severity.** The effective rule is the least severe of `gates.editGate` and `gates.bashEditGate` (`off` < `warn` < `strict`). `strict` denies, `warn` asks you to approve, `off` allows. `gates.editGate` defaults to `strict` and an unknown value counts as `strict`. An unset or invalid `gates.bashEditGate` takes the default below.
+**Severity.** The effective rule is the least severe of `gates.editGate` and `gates.bashEditGate` (`off` < `warn` < `strict`). `strict` denies, `warn` asks you to approve (except in bypass mode, below), `off` allows. `gates.editGate` defaults to `strict` and an unknown value counts as `strict`. An unset or invalid `gates.bashEditGate` takes the default below.
 
 | `gates.editGate` | `gates.bashEditGate` | Bash write to a tracked file |
 |---|---|---|
@@ -1377,6 +1391,8 @@ A hook runs in Claude Code's own process, so it never sees a variable set inside
 | `warn` | `warn` | ask |
 | `warn` | `off` | allowed |
 | `off` | any | allowed |
+
+**Bypass mode.** Claude Code honours a hook's ask even in `bypassPermissions` mode, so an asking gate would prompt you after you turned prompts off. In that mode every `ask` row above does not ask: the command runs with no prompt, and Claude gets a short notice naming up to three of the files and the tracked route (`/aoforge:quick` or `/aoforge:micro`). The one-shot override is not spent. `deny` rows still deny, and every other permission mode still asks. This covers Bash writes only: with `gates.editGate: warn`, Edit and Write still ask in bypass mode.
 
 To opt in to denying, set `"gates": { "bashEditGate": "strict" }` in `.aoforge/config.json`.
 

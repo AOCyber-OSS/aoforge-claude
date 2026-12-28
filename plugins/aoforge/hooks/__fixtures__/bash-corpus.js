@@ -285,6 +285,12 @@ const CORPUS = [
     why: 'an aoforge:* agent is exempt from the Bash write gate' },
   { id: 'write-override-marker', category: 'writes', expect: null, command: 'echo x > src/a.cjs', setup: overrideMarker,
     why: 'a fresh override marker exempts the write and is consumed by it' },
+  { id: 'write-bypass-warn', category: 'writes', expect: null, command: 'echo x > src/a.cjs',
+    extra: { permission_mode: 'bypassPermissions' },
+    why: 'bypass mode under warn: no decision, only a notice (quick 57)' },
+  { id: 'write-bypass-strict', category: 'writes', expect: 'deny', command: 'echo x > src/a.cjs',
+    project: { bashEditGate: 'strict' }, extra: { permission_mode: 'bypassPermissions' },
+    why: 'bypass mode does not soften strict (quick 57)' },
 
   // ── escapes (env, set where Claude Code was launched) ──
   { id: 'esc-interactive', category: 'escapes', expect: null, command: 'gh auth login',
@@ -307,6 +313,9 @@ const CORPUS = [
   { id: 'combo-write-interactive', category: 'combined', expect: 'deny', reasons: 1,
     command: 'echo x > src/a.cjs && gh auth login',
     why: 'ask (write) and deny (interactive): the deny wins and the ask reason is dropped' },
+  { id: 'combo-bypass-write-interactive', category: 'combined', expect: 'deny', reasons: 1,
+    command: 'echo x > src/a.cjs && gh auth login', extra: { permission_mode: 'bypassPermissions' },
+    why: 'notice (write) and deny (interactive): the deny wins and the notice travels as context (quick 57)' },
   { id: 'combo-tag-commit', category: 'combined', expect: 'deny', reasons: 2,
     command: 'git tag -a v9.9.9 -m x && git commit -m y',
     why: 'two denials from changelog-on-tag and gate-commits' },

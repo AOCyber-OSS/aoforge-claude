@@ -15,6 +15,8 @@
 //  8. (quick 35) the shared matcher model (__fixtures__/claude-matcher.js) follows Claude Code's documented table
 //  9. (quick 35) under that rule the guard-no-progress matcher fires on every tool but exactly Bash, MCP tools and
 //     BashOutput included
+// 10. (quick 57) in bypass mode the Bash write gate's notice reaches stdout with no permissionDecision, and a deny
+//     from another hook still wins
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,6 +28,7 @@ const { spawnSync } = require('child_process');
 const HOOK = path.join(__dirname, 'pre-bash.js');
 const pre = require('./pre-bash.js');
 const { matcherFires } = require('./__fixtures__/claude-matcher.js');
+const corpus = require('./__fixtures__/bash-corpus.js');
 
 const json = (h) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...h } });
 const res = (file, over = {}) => ({ file, stdout: '', stderr: '', code: 0, error: null, ...over });
@@ -172,6 +175,29 @@ describe('pre-bash: as a process', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
       fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test('10. bypass mode: the write notice passes through with no permissionDecision; another deny still wins', () => {
+    const project = corpus.makeProject({});
+    const call = (command) => {
+      const { stdin, env } = corpus.caseInput({ command, extra: { permission_mode: 'bypassPermissions' } }, project);
+      const r = spawnSync(process.execPath, [HOOK], { cwd: project.root, env, input: stdin, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout).hookSpecificOutput;
+    };
+    try {
+      const notice = call('echo x > src/a.cjs');
+      assert.deepEqual(Object.keys(notice).sort(), ['additionalContext', 'hookEventName']);
+      assert.match(notice.additionalContext, /src\/a\.cjs/);
+
+      const denied = call('echo x > src/a.cjs && git commit -m y');
+      assert.equal(denied.permissionDecision, 'deny');
+      assert.match(denied.permissionDecisionReason, /Raw `git commit` is blocked/);
+      assert.doesNotMatch(denied.permissionDecisionReason, /needs approval/, 'the write gate added no reason');
+      assert.equal(denied.additionalContext, notice.additionalContext, 'the notice travels beside the deny');
+    } finally {
+      corpus.cleanup(project);
     }
   });
 });
