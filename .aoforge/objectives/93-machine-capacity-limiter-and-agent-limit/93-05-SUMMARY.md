@@ -29,6 +29,6 @@ completed: 2026-12-28
 # Objective 93 TRD 05: Slots and the job runner Summary
 
 ## Progress
-- [x] Task 1: slots.cjs (claim, release, reclaim, queue) — (this commit)
-- [ ] Task 2: runner admission, FIFO wait and deadline
+- [x] Task 1: slots.cjs (claim, release, reclaim, queue) — 4fb0400e
+- [x] Task 2: runner admission, FIFO wait and deadline — (this commit)
 - [ ] Task 3: runJob, peak RSS, job record and the aof-slot.cjs entrypoint

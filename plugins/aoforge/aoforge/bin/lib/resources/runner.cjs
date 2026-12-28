@@ -1,0 +1,360 @@
+'use strict';
+
+/**
+ * The heavy-job runner (TRD 93-05): admit a job by one memory reading, wait first come first served for a slot
+ * with a reason and a deadline, run the job, measure its peak process-tree RSS and record it.
+ *
+ *   waitForSlot(opts) -> {claimed: {slot, dir}, waitedMs, waited} | {gaveUp: true, reason, waitedMs, waited}
+ *   runJob(opts)      -> Promise<exit code>   (75 when the wait expired; the job never ran)
+ *   formatHolders(holders, nowMs)
+ *
+ * Fail open (93-CONTEXT P-6): any error of the limiter before the job starts runs the job without a slot and says
+ * so on stderr. A nested runner (AOFORGE_SLOT already set) runs straight through. Silent unless it waits or fails.
+ */
+
+const nodeFs = require('fs');
+const os = require('os');
+const path = require('path');
+const childProcess = require('child_process');
+const { resourcePaths } = require('./paths.cjs');
+const slotDirs = require('./slot-dirs.cjs');
+const slots = require('./slots.cjs');
+const probe = require('./probe.cjs');
+const { readCapacity } = require('./capacity.cjs');
+const { appendHistory } = require('./history.cjs');
+const { classifyArgv } = require('./classify-command.cjs');
+
+const GIB = 1073741824;
+const POLL_MS = 2000;
+const STATUS_EVERY_MS = 60000;
+const RECENT_ADMIT_MS = 60000;
+const DEFAULT_ADMIT = Object.freeze({ heavy: 5 * GIB, light: 2.5 * GIB });
+const FORWARDED_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+const SLOTS_HINT = 'node ~/.claude/aoforge/bin/aof-tools.cjs resources slots';
+
+function gib(bytes) {
+  return (bytes / GIB).toFixed(1);
+}
+
+/** `<m>m<ss>s` */
+function waitedText(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`;
+}
+
+function ageText(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '?';
+  const m = Math.floor(ms / 60000);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
+}
+
+/** Age of an old-script holder from its local `HH:MM`, read against local time. */
+function hhmmAge(hhmm, nowMs) {
+  const m = /^(\d\d):(\d\d)$/.exec(hhmm || '');
+  if (!m) return NaN;
+  const now = new Date(nowMs);
+  let minutes = now.getHours() * 60 + now.getMinutes() - (Number(m[1]) * 60 + Number(m[2]));
+  if (minutes < 0) minutes += 24 * 60;
+  return minutes * 60000;
+}
+
+/** `slot1 session aaaaaaaa go test 12m, slot2 old script flutter test 3m` */
+function formatHolders(holders, nowMs = Date.now()) {
+  return holders
+    .map((h) => {
+      if (h.pid === null && !h.owner_line) return `slot${h.slot} starting`;
+      const who = h.plugin ? `session ${String(h.session_id || '?').slice(0, 8)}` : 'old script';
+      const label = h.label || String(h.command || '').trim().split(/\s+/).slice(0, 2).join(' ') || '?';
+      const started = Date.parse(h.started_at);
+      const age = Number.isFinite(started) ? nowMs - started : hhmmAge(h.hhmm, nowMs);
+      return `slot${h.slot} ${who} ${label} ${ageText(age)}`;
+    })
+    .join(', ');
+}
+
+function seams(o) {
+  return {
+    paths: o.paths,
+    fs: o.fs || nodeFs,
+    isAlive: o.isAlive || slotDirs.isAlive,
+    now: o.now || (() => Date.now()),
+    sleep: o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))),
+    readMemory: o.readMemory || (() => probe.readMemory({ home: o.home, env: o.env })),
+    stderr: o.stderr || ((s) => process.stderr.write(s)),
+  };
+}
+
+/** Memory admitted to plugin jobs in the last 60 s (they may not have grown into it yet), other than ours. */
+function recentAdmissions(s, pid) {
+  const nowMs = s.now();
+  let sum = 0;
+  for (const dir of [s.paths.heavySlotsDir, s.paths.lightSlotsDir]) {
+    for (const h of slotDirs.listHolders(dir, { fs: s.fs, isAlive: s.isAlive })) {
+      const started = Date.parse(h.started_at);
+      if (!h.plugin || !h.alive || h.pid === pid || !Number.isFinite(started) || !Number.isFinite(h.admit_bytes)) continue;
+      if (nowMs - started < RECENT_ADMIT_MS) sum += h.admit_bytes;
+    }
+  }
+  return sum;
+}
+
+/**
+ * Wait for a slot of `kind` (count slots), admitting by memory, first come first served, until `waitS` seconds.
+ * @returns {Promise<{claimed?: {slot, dir}, gaveUp?: true, reason?: string, waitedMs: number, waited: boolean}>}
+ */
+async function waitForSlot(o) {
+  const s = seams(o);
+  const base = { paths: s.paths, fs: s.fs, isAlive: s.isAlive, now: s.now };
+  const selfPid = o.selfPid === undefined ? o.pid : o.selfPid;
+  const start = s.now();
+  let enqueued = false;
+  let lastPrint = null;
+  let waited = false;
+  for (;;) {
+    const reading = s.readMemory();
+    const m = reading && reading.memory;
+    const recent = recentAdmissions(s, o.pid);
+    const known = m && Number.isFinite(m.available_bytes);
+    const effective = known ? m.available_bytes - recent : null;
+    const critical = known && m.pressure === 'critical';
+    const memOk = !known || (effective >= o.admitBytes && !critical);
+
+    const free = slots.freeSlots({ ...base, kind: o.kind, count: o.count });
+    slots.pruneDeadWaiters({ ...base, kind: o.kind });
+    const waiters = slots.liveWaiters({ ...base, kind: o.kind });
+    const mine = waiters.findIndex((w) => w.pid === o.pid);
+    const ahead = mine === -1 ? waiters.length : mine;
+
+    if (memOk && ahead < free.free) {
+      const claimed = slots.claimSlot({
+        ...base,
+        kind: o.kind,
+        count: o.count,
+        pid: o.pid,
+        cwd: o.cwd,
+        command: o.command,
+        meta: { session_id: o.session_id, agent_id: o.agent_id, claude_pid: o.claude_pid, label: o.label, admit_bytes: o.admitBytes },
+      });
+      if (claimed) {
+        slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
+        return { claimed, waitedMs: s.now() - start, waited };
+      }
+    }
+
+    const heldNow = slots.freeSlots({ ...base, kind: o.kind, count: o.count }).held;
+    let reason;
+    if (!memOk) {
+      reason = critical
+        ? `memory: pressure critical, ${gib(effective)} GiB free`
+        : `memory: ${gib(effective)} GiB free (after ${gib(recent)} GiB just admitted), this job needs ${gib(o.admitBytes)} GiB`;
+    } else {
+      reason = `slots: ${heldNow.length}/${o.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
+    }
+    if (!enqueued && mine === -1) {
+      slots.enqueue({ ...base, kind: o.kind, pid: o.pid, session_id: o.session_id, agent_id: o.agent_id, label: o.label, cwd: o.cwd, reason });
+    } else {
+      slots.updateQueue({ ...base, kind: o.kind, pid: o.pid, reason });
+    }
+    enqueued = true;
+    waited = true;
+    const waitedMs = s.now() - start;
+    const position = slots.queuePosition({ ...base, kind: o.kind, pid: o.pid });
+    if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS) {
+      s.stderr(`[aoforge] waiting for a ${o.kind} slot: ${reason}; ${Math.max(0, position)} ahead; waited ${waitedText(waitedMs)}\n`);
+      lastPrint = s.now();
+    }
+    if (waitedMs >= o.waitS * 1000) {
+      slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
+      return { gaveUp: true, reason, waitedMs, waited };
+    }
+    await s.sleep(POLL_MS);
+  }
+}
+
+function signalNumber(signal) {
+  return (os.constants.signals && os.constants.signals[signal]) || 0;
+}
+
+/**
+ * Spawn the job and resolve with `{code, signal}`; samples the tree RSS while it runs when `sample` is given.
+ * ENOENT -> code 127 with a `command not found` line.
+ */
+function spawnJob(o, s, env, sample) {
+  return new Promise((resolve) => {
+    let child;
+    let settled = false;
+    const timers = [];
+    const handlers = [];
+    const signalSource = o.signals || process;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      for (const t of timers) clearTimeout(t);
+      for (const [sig, fn] of handlers) signalSource.removeListener(sig, fn);
+      resolve(result);
+    };
+    try {
+      child = (o.spawn || childProcess.spawn)(o.argv[0], o.argv.slice(1), {
+        env,
+        cwd: o.cwd,
+        stdio: o.stdio || 'inherit',
+        shell: false,
+      });
+    } catch (err) {
+      s.stderr(`${o.argv[0]}: ${err.code === 'ENOENT' ? 'command not found' : err.message}\n`);
+      finish({ code: err.code === 'ENOENT' ? 127 : 126, signal: null });
+      return;
+    }
+    for (const sig of FORWARDED_SIGNALS) {
+      const fn = () => {
+        try {
+          child.kill(sig);
+        } catch {
+          // The child already left.
+        }
+      };
+      handlers.push([sig, fn]);
+      signalSource.on(sig, fn);
+    }
+    child.on('error', (err) => {
+      if (err && err.code === 'ENOENT') s.stderr(`${o.argv[0]}: command not found\n`);
+      else s.stderr(`${o.argv[0]}: ${err && err.message}\n`);
+      finish({ code: err && err.code === 'ENOENT' ? 127 : 126, signal: null });
+    });
+    child.on('exit', (code, signal) => finish({ code: code === null ? 128 + signalNumber(signal) : code, signal: signal || null }));
+    if (sample && child.pid) {
+      const first = Number.isFinite(o.sampleFirstMs) ? o.sampleFirstMs : 1000;
+      const every = Number.isFinite(o.sampleEveryMs) ? o.sampleEveryMs : 5000;
+      const tick = (delay) => {
+        const t = setTimeout(() => {
+          if (settled) return;
+          sample(child.pid);
+          tick(every);
+        }, delay);
+        if (t.unref) t.unref();
+        timers.push(t);
+      };
+      tick(first);
+    }
+    if (o.onSpawn) o.onSpawn(child);
+  });
+}
+
+function labelOf(argv) {
+  const cls = classifyArgv(argv);
+  if (cls) return cls;
+  return { label: [path.basename(String(argv[0] || '')), argv[1]].filter(Boolean).join(' '), kind: null, creates_containers: false };
+}
+
+/**
+ * Run `argv` under a slot of `kind`.
+ * @param {{argv: string[], kind?: 'heavy'|'light', waitS: number, agentId?: string, env?: object, cwd?: string,
+ *          home: string, spawn?, onSpawn?, stdio?, signals?, exec?, readMemory?, now?, sleep?, stderr?, fs?,
+ *          sampleFirstMs?, sampleEveryMs?}} o
+ * @returns {Promise<number>} the job's exit code, 128 + signal, 127 not found, or 75 when the wait expired
+ */
+async function runJob(o) {
+  const env = o.env || {};
+  const kind = o.kind === 'light' ? 'light' : 'heavy';
+  const s = seams({ ...o, paths: null });
+  if (env.AOFORGE_SLOT) return (await spawnJob(o, s, { ...env }, null)).code;
+
+  const pid = o.pid || process.pid;
+  let claimed = null;
+  let waitedMs = 0;
+  let label;
+  let paths;
+  try {
+    paths = resourcePaths({ home: o.home, env });
+    const ss = seams({ ...o, paths });
+    const rc = readCapacity({ home: o.home, env, fs: ss.fs, now: ss.now });
+    const count = rc.limits[`${kind}_slots`];
+    label = labelOf(o.argv).label;
+    const admit = rc.limits.admit_bytes || {};
+    const admitBytes = Number.isFinite(admit[label]) ? admit[label] : Number.isFinite(admit[`*${kind}`]) ? admit[`*${kind}`] : DEFAULT_ADMIT[kind];
+    const w = await waitForSlot({
+      ...o,
+      paths,
+      kind,
+      count,
+      admitBytes,
+      label,
+      pid,
+      session_id: env.CLAUDE_CODE_SESSION_ID || null,
+      agent_id: o.agentId || null,
+      claude_pid: env.CLAUDE_PID ? Number(env.CLAUDE_PID) : null,
+      cwd: o.cwd,
+      command: o.argv.join(' '),
+      waitS: o.waitS,
+      readMemory: o.readMemory || (() => probe.readMemory({ home: o.home, env, exec: o.exec })),
+    });
+    if (w.gaveUp) {
+      s.stderr(
+        `[aoforge] gave up after ${waitedText(w.waitedMs)} waiting for a ${kind} slot (${w.reason}). ` +
+          `Re-run with run_in_background: true or a longer timeout; see: ${SLOTS_HINT}\n`,
+      );
+      return 75;
+    }
+    claimed = w.claimed;
+    waitedMs = w.waitedMs;
+    if (w.waited) s.stderr(`[aoforge] got ${kind} slot ${claimed.slot} after ${waitedText(waitedMs)}\n`);
+  } catch (err) {
+    s.stderr(`[aoforge] limiter error (${err.message}); running without a slot\n`);
+    if (claimed) {
+      try {
+        slots.releaseSlot({ paths, fs: s.fs, dir: claimed.dir, pid });
+      } catch {
+        // Fail open: the job still runs.
+      }
+    }
+    return (await spawnJob(o, s, { ...env }, null)).code;
+  }
+
+  const exec = o.exec || probe.realExec;
+  let peak = null;
+  const sample = (childPid) => {
+    try {
+      const res = exec('ps', probe.PS_TREE_ARGV.slice(), { timeout: 2000 });
+      if (res && res.status === 0) {
+        const rss = probe.treeRss(res.stdout, childPid);
+        if (rss > 0 && (peak === null || rss > peak)) peak = rss;
+      }
+    } catch {
+      // A failed sample is skipped.
+    }
+  };
+  const started = s.now();
+  const result = await spawnJob(o, s, { ...env, AOFORGE_SLOT: `${kind}:${claimed.slot}` }, sample);
+  const durationMs = s.now() - started;
+  try {
+    slots.releaseSlot({ paths, fs: s.fs, dir: claimed.dir, pid });
+  } catch (err) {
+    s.stderr(`[aoforge] could not release ${claimed.dir} (${err.message})\n`);
+  }
+  try {
+    appendHistory(
+      'jobs',
+      {
+        schema: 1,
+        at: new Date(s.now()).toISOString(),
+        label,
+        kind,
+        peak_rss_bytes: peak,
+        duration_ms: durationMs,
+        waited_ms: waitedMs,
+        exit: result.code,
+        signal: result.signal,
+        session_id: env.CLAUDE_CODE_SESSION_ID || null,
+        agent_id: o.agentId || null,
+        claude_pid: env.CLAUDE_PID ? Number(env.CLAUDE_PID) : null,
+        cwd: o.cwd || null,
+      },
+      { paths, fs: s.fs, now: s.now },
+    );
+  } catch (err) {
+    s.stderr(`[aoforge] could not record the job (${err.message})\n`);
+  }
+  return result.code;
+}
+
+module.exports = { waitForSlot, runJob, formatHolders, waitedText, DEFAULT_ADMIT };
