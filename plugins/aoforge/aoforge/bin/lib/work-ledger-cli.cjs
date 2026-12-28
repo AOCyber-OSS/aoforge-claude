@@ -13,10 +13,22 @@
  * goes in the child env, 83-02) and `--json`. Which flags each verb forwards is in VERBS and in FLAG_SPEC.ledger
  * (flag-spec.cjs), both from core's `cmd_<verb>.go` Usage lines; the dispatcher's flag guard refuses any other flag
  * before this module runs.
+ *
+ * Explicit waits (TRD 83-21, WLC-12): `wait` also takes the client's `--artifact URL|PATH` (repeatable, at most 10) and
+ * `--kind question|vote|review` (a `vote:`/`review:` title prefix), and `--on me` is the session's own person. Each is
+ * checked before core runs and none is forwarded. Once core's wait exits 0, the artifacts are linked to it (one
+ * `update`; a failure is a warning with the retry command, never a failed wait) and the session's journal
+ * (work-ledger-attention.cjs) gets `{op: "explicit"}`; a resolve, or an update of a wait to withdrawn or expired, that
+ * exits 0 gets `{op: "explicit-done"}`. `name [<new>]` (WLC-11) is local: it shows or sets the session's name file.
  */
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const client = require('./work-ledger-client.cjs');
 const render = require('./work-ledger-render.cjs');
+const attention = require('./work-ledger-attention.cjs');
+const sessionNames = require('./work-ledger-session-name.cjs');
 const { COMMANDS } = require('./help.cjs');
 
 /**
@@ -181,10 +193,14 @@ const VERBS = Object.freeze({
   }),
   // TRD 83-07 (core cmd_wait.go, contract 1.3): a wait on a person or a session, created and claimed in one call. Core
   // checks whom it waits on, the for item and the scope; the client forwards them as typed.
+  // TRD 83-21: `--artifact URL|PATH` (repeatable) and `--kind question|vote|review` are the client's, never forwarded;
+  // `--on me` is replaced by the session's own person before core runs.
   wait: Object.freeze({
     positional: 0,
     forwardValues: Object.freeze(['--on', '--for', '--scope', '--option', '--title', '--repo']),
     forwardBools: Object.freeze([]),
+    clientValues: Object.freeze({ '--artifact': 'artifacts', '--kind': 'kind' }),
+    clientRepeat: Object.freeze(['--artifact']),
     needsIdentity: true,
     timeoutMs: undefined,
   }),
@@ -273,14 +289,18 @@ const CLIENT_VALUES = Object.freeze({ '--session': 'session', '--session-id': 's
 
 /**
  * Splits `aof-tools ledger` argv into the verb, the client's flags and what is forwarded to core, in order:
- * `{verb, forward, flags: {session?, sessionId?}, json}`. A forwarded value flag keeps its value even when that value
- * looks like a flag (`--title --json` forwards both). Pure.
+ * `{verb, forward, flags: {session?, sessionId?, ...the verb's own client flags}, json}`. A verb's `clientValues`
+ * (wait's `--artifact` and `--kind`, TRD 83-21) are taken out the same way; one named in `clientRepeat` collects every
+ * value in order (`flags.artifacts`), and one with no value left collects ''. A forwarded value flag keeps its value even
+ * when that value looks like a flag (`--title --json` forwards both). Pure.
  */
 function parseLedgerArgs(args) {
   const argv = Array.isArray(args) ? args.map(String) : [];
   const verb = argv.length && !argv[0].startsWith('-') ? argv[0] : null;
-  const spec = verb ? VERBS[verb] : null;
+  const spec = verb && Object.prototype.hasOwnProperty.call(VERBS, verb) ? VERBS[verb] : null;
   const values = new Set(spec ? spec.forwardValues : []);
+  const own = { ...CLIENT_VALUES, ...((spec && spec.clientValues) || {}) };
+  const repeat = new Set((spec && spec.clientRepeat) || []);
   const forward = [];
   const flags = {};
   let json = false;
@@ -288,9 +308,14 @@ function parseLedgerArgs(args) {
     const token = argv[i];
     const eq = token.indexOf('=');
     const name = token.startsWith('--') && eq !== -1 ? token.slice(0, eq) : token;
-    if (Object.prototype.hasOwnProperty.call(CLIENT_VALUES, name)) {
-      if (eq !== -1 && token.startsWith('--')) flags[CLIENT_VALUES[name]] = token.slice(eq + 1);
-      else if (i + 1 < argv.length) flags[CLIENT_VALUES[name]] = argv[++i];
+    if (Object.prototype.hasOwnProperty.call(own, name)) {
+      let value;
+      if (eq !== -1 && token.startsWith('--')) value = token.slice(eq + 1);
+      else if (i + 1 < argv.length) value = argv[++i];
+      const verbOwn = !Object.prototype.hasOwnProperty.call(CLIENT_VALUES, name);
+      if (repeat.has(name)) flags[own[name]] = [...(flags[own[name]] || []), value === undefined ? '' : value];
+      else if (value !== undefined) flags[own[name]] = value;
+      else if (verbOwn) flags[own[name]] = '';
       continue;
     }
     if (token === '--json') {
@@ -324,6 +349,17 @@ async function cmdLedgerRoute(cwd, args, raw) {
     cmdInstall(parsed, raw);
     return;
   }
+  // TRD 83-21: wait's own flags are checked (and `--on me` resolved) before anything runs.
+  let explicit = null;
+  if (parsed.verb === 'wait') {
+    explicit = prepareWait(parsed, cwd);
+    if (explicit.error) {
+      process.stderr.write(`${explicit.error}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    parsed.forward = explicit.forward;
+  }
   const needsIdentity = typeof spec.needsIdentity === 'function' ? spec.needsIdentity(parsed.forward) : spec.needsIdentity;
   const opts = { flags: parsed.flags, needsIdentity };
   if (spec.timeoutMs !== undefined) opts.timeoutMs = spec.timeoutMs;
@@ -340,9 +376,12 @@ async function cmdLedgerRoute(cwd, args, raw) {
   const result = client.run(spec.core || parsed.verb, coreArgv(spec, parsed.forward), opts);
 
   process.exitCode = result.code;
+  // TRD 83-21: after core said yes, the artifacts are linked and the session's own record of its explicit waits kept.
+  const after = afterExplicit(parsed, explicit, result);
   // `--raw` / `--json`: core's JSON exactly as it printed it, whatever the exit code.
   if ((raw || parsed.json) && result.json && typeof result.stdout === 'string') {
     process.stdout.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`);
+    if (after.err.length) process.stderr.write(`${after.err.join('\n')}\n`);
     return;
   }
   // Core's answers (success, a refusal, offline) go to stdout; errors and usage, the client's own included, to stderr.
@@ -354,8 +393,145 @@ async function cmdLedgerRoute(cwd, args, raw) {
     : render.renderResult(parsed.verb, result, { subject, lane: valueOf(parsed.forward, '--lane'), verbs: Object.keys(VERBS) });
   const out = result.code === 1 || result.code === 2 ? process.stderr : process.stdout;
   out.write(text.endsWith('\n') ? text : `${text}\n`);
+  if (after.out.length) process.stdout.write(`${after.out.join('\n')}\n`);
+  if (after.err.length) process.stderr.write(`${after.err.join('\n')}\n`);
   const hint = noWaitsHint(result);
   if (hint) process.stderr.write(`${hint}\n`);
+}
+
+// ─── Explicit waits (TRD 83-21) ──────────────────────────────────────────────
+
+const MAX_ARTIFACTS = 10;
+const WAIT_KINDS = Object.freeze(['question', 'vote', 'review']);
+const ARTIFACT_TYPES = 'html, htm, png, jpg, jpeg, gif, webp, svg, pdf, md or txt';
+
+/** An https URL with a host → `{link}`; an existing regular file of an allowed type (relative to `cwd`) → `{file}`. */
+function artifactOf(value, cwd) {
+  const v = String(value);
+  if (/^https:\/\//i.test(v)) {
+    try {
+      const url = new URL(v);
+      if (url.protocol === 'https:' && url.hostname) return { link: v };
+    } catch {
+      // not a URL: refused below
+    }
+    return null;
+  }
+  if (!v || /^[a-z][a-z0-9+.-]*:/i.test(v)) return null;
+  const abs = path.resolve(cwd, v);
+  try {
+    if (attention.ARTIFACT_EXT.test(abs) && fs.statSync(abs).isFile()) return { file: abs };
+  } catch {
+    // missing: refused below
+  }
+  return null;
+}
+
+/** Replaces `--on me` (or `--on=me`) with `handle` in the forwarded argv. */
+function withPerson(forward, handle) {
+  const values = VERBS.wait.forwardValues;
+  const out = [...forward];
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] === '--on=me') out[i] = `--on=${handle}`;
+    else if (values.includes(out[i])) {
+      if (out[i] === '--on' && out[i + 1] === 'me') out[i + 1] = handle;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/** The forwarded argv with `--title`'s value given a kind's prefix (`vote: T`), not doubled; question has none. */
+function withKind(forward, kind) {
+  const prefix = kind === 'question' ? null : attention.KIND_PREFIX[kind];
+  if (!prefix) return forward;
+  const prefixed = (t) => (t.trimStart().toLowerCase().startsWith(prefix) ? t : `${prefix} ${t}`);
+  const values = VERBS.wait.forwardValues;
+  const out = [...forward];
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].startsWith('--title=')) out[i] = `--title=${prefixed(out[i].slice(8))}`;
+    else if (values.includes(out[i])) {
+      if (out[i] === '--title' && i + 1 < out.length) out[i + 1] = prefixed(out[i + 1]);
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Checks wait's client flags before anything runs: the kind, `--on me`, the artifacts. Returns `{forward, kind, links,
+ * files}` (the argv core gets) or `{error}` (exit 1, nothing spawned). Who may be waited on is core's to decide; only
+ * `me` is resolved here (83-19 humanHandle).
+ */
+function prepareWait(parsed, cwd) {
+  const kind = parsed.flags.kind === undefined ? 'question' : parsed.flags.kind;
+  if (!WAIT_KINDS.includes(kind)) return { error: `--kind ${kind}: use question, vote or review` };
+  let forward = parsed.forward;
+  if (valueOf(forward, '--on') === 'me') {
+    const handle = sessionNames.humanHandle({ env: process.env, home: process.env.HOME || os.homedir() });
+    if (!handle) return { error: 'who is "me"? set AOFORGE_HUMAN to your handle in the ledger\'s humans, or name the person: --on <handle>' };
+    forward = withPerson(forward, handle);
+  }
+  const given = parsed.flags.artifacts || [];
+  if (given.length > MAX_ARTIFACTS) return { error: `at most ${MAX_ARTIFACTS} --artifact values (got ${given.length})` };
+  const links = [];
+  const files = [];
+  for (const value of given) {
+    const a = artifactOf(value, cwd || process.cwd());
+    if (!a) return { error: `--artifact ${value}: not an https URL or an existing ${ARTIFACT_TYPES} file` };
+    if (a.link && !links.includes(a.link)) links.push(a.link);
+    if (a.file && !files.includes(a.file)) files.push(a.file);
+  }
+  forward = withKind(forward, kind);
+  return { forward, kind, links, files };
+}
+
+/** The forwarded `--option` values, in order. */
+function optionsOf(forward) {
+  const out = [];
+  const values = VERBS.wait.forwardValues;
+  for (let i = 0; i < forward.length; i++) {
+    if (forward[i] === '--option' && i + 1 < forward.length) out.push(forward[i + 1]);
+    else if (forward[i].startsWith('--option=')) out.push(forward[i].slice(9));
+    if (values.includes(forward[i])) i += 1;
+  }
+  return out;
+}
+
+/**
+ * After core answered: for a wait that exit 0, its artifacts linked (83-20 linkArtifacts; a failure is a warning with
+ * the retry, and the wait stands) and `{op: "explicit", lg, title, options, kind}` in the session's journal; for a
+ * resolve, or an update to withdrawn or expired of a wait, that exit 0, `{op: "explicit-done", lg}`. Nothing for any
+ * other exit, and nothing without a session id. Returns the lines to print, `{out, err}`.
+ */
+function afterExplicit(parsed, explicit, result) {
+  const lines = { out: [], err: [] };
+  if (!result || result.code !== 0 || !result.json) return lines;
+  const env = process.env;
+  const home = env.HOME || os.homedir();
+  const identity = client.resolveIdentity({ flags: parsed.flags, env, home });
+  const item = result.json.item && typeof result.json.item === 'object' ? result.json.item : {};
+  const lg = typeof item.id === 'string' ? item.id : null;
+  if (!lg) return lines;
+  if (parsed.verb === 'wait' && explicit) {
+    const linked = attention.linkArtifacts({
+      lg, links: explicit.links, files: explicit.files, sessionId: identity.sessionId, flags: parsed.flags, env, home,
+    });
+    for (const u of linked.linked || []) lines.out.push(`linked ${u}`);
+    if (linked.noted) lines.out.push(`noted ${linked.noted} local file${linked.noted === 1 ? '' : 's'} on ${os.hostname()}`);
+    if (linked.link_retry) lines.err.push(`${lg} was recorded; its artifacts were not linked (${linked.link_error}): ${linked.link_retry}`);
+    if (identity.sessionId) {
+      const op = { op: 'explicit', lg, title: valueOf(parsed.forward, '--title') || '', kind: explicit.kind };
+      const options = optionsOf(parsed.forward);
+      if (options.length) op.options = options;
+      attention.appendOps(identity.sessionId, [op], { env, home });
+    }
+    return lines;
+  }
+  const ended = parsed.verb === 'resolve'
+    || (parsed.verb === 'update' && item.type === 'wait' && ['withdrawn', 'expired'].includes(valueOf(parsed.forward, '--state')));
+  if (ended && identity.sessionId) attention.appendOps(identity.sessionId, [{ op: 'explicit-done', lg }], { env, home });
+  return lines;
 }
 
 /** A string field of core's JSON as one clean line (render.sanitize), or '' for anything else. */

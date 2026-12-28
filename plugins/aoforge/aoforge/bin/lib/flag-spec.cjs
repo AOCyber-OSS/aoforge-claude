@@ -448,7 +448,8 @@ const FLAG_SPEC = deepFreeze({
       install: { values: ['--version'], bools: ['--orchestrator', '--force', '--json'] },
       whoami: { values: [], bools: ['--json'] },
       // TRD 83-07 (core cmd_wait.go and cmd_update.go, contract 1.3): resolve is the client's name for update --state resolved.
-      wait: { values: [...LEDGER_CLIENT, '--on', '--for', '--scope', '--option', '--title', '--repo'], bools: ['--json'] },
+      // TRD 83-21: --artifact (repeatable, like --option) and --kind are the client's, never forwarded.
+      wait: { values: [...LEDGER_CLIENT, '--on', '--for', '--scope', '--option', '--title', '--repo', '--artifact', '--kind'], bools: ['--json'] },
       resolve: { values: [...LEDGER_CLIENT, '--reason', '--answer'], bools: ['--json'] },
     },
     default: {},

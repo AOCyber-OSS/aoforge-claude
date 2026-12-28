@@ -494,7 +494,7 @@ const COMMANDS = {
       '  ledger footprint <PR-URL> [--map PATH] [--dir PATH]',
       '  ledger install [--orchestrator] [--version vX.Y.Z] [--force]   (the core release this plugin needs, checked against SHA256SUMS, into the plugin\'s install dir; with your own gh login)',
       '  ledger whoami   (who the binary is signed in as)',
-      '  ledger wait --on HANDLE|SESSION --title T [--for LG-n|PR-URL] [--scope "VERB LG-n"] [--option A]... [--repo OWNER/NAME]   (created and claimed by this session; contract 1.3)',
+      '  ledger wait --on HANDLE|SESSION --title T [--for LG-n|PR-URL] [--scope "VERB LG-n"] [--option A]... [--repo OWNER/NAME] [--kind question|vote|review] [--artifact URL|PATH]...   (created and claimed by this session; contract 1.3; --on me: your own person; --artifact (repeatable, up to 10): an https link, or a local html, htm, png, jpg, jpeg, gif, webp, svg, pdf, md or txt file, noted with this host)',
       '  ledger resolve <LG-n> --reason T [--answer A]   (update --state resolved; only the wait\'s owner; a scoped wait resolves only when GitHub shows the approval)',
       '',
       '--session-id <id> (else AOFORGE_SESSION_ID, else CLAUDE_CODE_SESSION_ID) and --session <name> set this session\'s',

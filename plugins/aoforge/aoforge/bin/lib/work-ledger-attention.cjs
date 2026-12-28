@@ -676,7 +676,7 @@ function waitTarget({ base, cwd, env, cache }) {
  * are none, `{linked, noted, note}` when core took them, else `{link_error, link_retry}` with the exact command to run
  * later: the wait itself stands either way (83-21 reuses this for `aof-tools ledger wait --artifact`).
  */
-function linkArtifacts({ lg, links, files, sessionId, env, home } = {}) {
+function linkArtifacts({ lg, links, files, sessionId, flags, env, home } = {}) {
   const urls = (links || []).filter(Boolean);
   const paths = (files || []).filter(Boolean);
   if (!lg || (!urls.length && !paths.length)) return {};
@@ -684,7 +684,9 @@ function linkArtifacts({ lg, links, files, sessionId, env, home } = {}) {
   const argv = [lg];
   for (const u of urls) argv.push('--link', u);
   if (note) argv.push('--note', note);
-  const r = ledgerClient().run('update', argv, { env, home, flags: { sessionId }, needsIdentity: true, timeoutMs: WRITE_TIMEOUT_MS });
+  // `flags`: the CLI's own identity flags (83-21), so the link is written as the session that recorded the wait.
+  const who = flags ? { ...flags, sessionId: flags.sessionId || sessionId } : { sessionId };
+  const r = ledgerClient().run('update', argv, { env, home, flags: who, needsIdentity: true, timeoutMs: WRITE_TIMEOUT_MS });
   if (r.code === 0) return { linked: urls, noted: paths.length, note };
   const retry = ['aof-tools ledger update', lg, ...urls.map((u) => `--link ${u}`), ...(note ? [`--note "${note}"`] : [])].join(' ');
   return { link_error: outcome(r).reason, link_retry: retry };
@@ -935,6 +937,8 @@ module.exports = {
   KIND_PREFIX, classify, dialogKey, permissionTitle, extractQuestion, findArtifacts, filesNote,
   appendOps, readState, fold, plan,
   graceMs, recordWait, linkArtifacts, runWorker, startWorker,
+  // The file types an artifact may be (findArtifacts here; `aof-tools ledger wait --artifact`, 83-21).
+  ARTIFACT_EXT: FILE_EXT,
   attentionPaths, stateDirOf,
   _setSpawn,
 };
