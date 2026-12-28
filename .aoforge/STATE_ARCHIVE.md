@@ -31537,6 +31537,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 93]: xargs and find -exec jobs are always heavy (arguments are appended at run time); heavy <cmd> takes its kind from --light, not from the classifier
 - [Objective 93]: readCapacity applies the unexpired override on top of the stored derived limits, so limits --set takes effect at once and an expired override stops at once
 - [Objective 93]: A floor over the slot arithmetic adds 1e-9 to defeat float noise (13.999999999 GiB budget is 14); inputs are never rounded
+- [Objective 93]: waited_ms is 0 when the slot was claimed on the first try; the wait is timed only once the runner has queued
+- [Objective 93]: An old-script holder's age is read from its local HH:MM; a holder with an empty owner line shows as `slotN starting`
 
 ## Performance Metrics
 
@@ -31832,3 +31834,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 93 P02 | 8min | 3 tasks | 6 files |
 | Objective 93 P03 | 10min | 3 tasks | 4 files |
 | Objective 93 P04 | 10min | 3 tasks | 10 files |
+| Objective 93 P05 | 14min | 3 tasks | 6 files |

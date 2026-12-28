@@ -339,7 +339,7 @@ TRDs:
 | 90. Impact and test selection | v1.7 | 0/0 | Not started | - |
 | 91. Web and mobile UI review | v1.7 | 0/0 | Not started | - |
 | 92. Desktop UI and hardening | v1.7 | 0/0 | Not started | - |
-| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 4/9 | In Progress | - |
+| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 5/9 | In Progress | - |
 | 94. Session ownership: tags, cleanup, guards and doctor | v1.7 | 0/8 | Planned | - |
 
 ### Objective 83: Shared work ledger: aoforge-claude integration
@@ -385,7 +385,7 @@ TRDs:
 - [x] 93-02-probe-readings-TRD.md — (W2) `lib/resources/paths.cjs` + `probe.cjs`: light, full, memory and process-tree readings (darwin, linux)
 - [x] 93-03-heavy-command-classifier-TRD.md — (W2) `classify-command.cjs` on shell-words: heavy/light kinds, insertion offsets, already-limited, no-rewrite reasons
 - [x] 93-04-capacity-limits-and-history-TRD.md — (W3) `capacity.cjs`, `history.cjs`, overrides, `aof-tools resources check|limits`
-- [ ] 93-05-slots-and-job-runner-TRD.md — (W4) heavy-compatible `slots.cjs` with a FIFO queue, `runner.cjs`, `bin/aof-slot.cjs`
+- [x] 93-05-slots-and-job-runner-TRD.md — (W4) heavy-compatible `slots.cjs` with a FIFO queue, `runner.cjs`, `bin/aof-slot.cjs`
 - [ ] 93-06-agent-limit-TRD.md — (W4) `agents.cjs`, `track-agents.js`, `gate-agents.js` (PreToolUse Agent)
 - [ ] 93-07-limiter-hook-TRD.md — (W5) `limit-heavy.js` via `pre-bash.js`, `updatedInput` merge and hook-runner model
 - [ ] 93-08-slots-view-and-schedule-TRD.md — (W5) `resources slots`, `resources schedule install|uninstall|status`, lazy refresh

@@ -1,6 +1,6 @@
 {
   "current_objective": "93",
-  "current_job": 4,
+  "current_job": 5,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2684,6 +2684,16 @@
     {
       "objective": "93",
       "summary": "A floor over the slot arithmetic adds 1e-9 to defeat float noise (13.999999999 GiB budget is 14); inputs are never rounded",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "waited_ms is 0 when the slot was claimed on the first try; the wait is timed only once the runner has queued",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "An old-script holder's age is read from its local HH:MM; a holder with an empty owner line shows as `slotN starting`",
       "rationale": null
     }
   ],
