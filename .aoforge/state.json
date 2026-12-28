@@ -1,9 +1,9 @@
 {
   "current_objective": "93",
-  "current_job": 8,
+  "current_job": 9,
   "total_jobs": 9,
   "progress_pct": 97,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-28",
   "metrics": {
     "jobs_completed": 0,
@@ -2739,6 +2739,21 @@
     {
       "objective": "93",
       "summary": "Bare resources prints the limits summary (status line plus one line per limit) and the slots view; resources --json stays limits --json",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "Check 41's fix removes a slot dir only by the runner's own rule (slots.isReclaimable",
+      "rationale": "dead owner pid, or an owner file empty for over 60 s), re-evaluated at fix time"
+    },
+    {
+      "objective": "93",
+      "summary": "Check 40 and 41 are report-only for the schedule, the old script and permissions; doctor never installs the schedule or edits settings.json or ~/.local/bin/heavy",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns",
       "rationale": null
     }
   ],

@@ -151,7 +151,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 - [ ] **Objective 90: Impact and test selection** - pack `impact` hook, `verify` in the web and Flutter packs, affected-tests-first, dynamic matrix, PR tests run inside the Objective 89 sandbox
 - [ ] **Objective 91: Web and mobile UI review** - Playwright and Maestro replay, Android emulator, iOS Simulator, evidence bundles, advisory exploration
 - [ ] **Objective 92: Desktop UI and hardening** - desktop targets, local-agent tool-call suite, loop stop, stuck-check watchdog
-- [ ] **Objective 93: Machine capacity, heavy-job limiter and agent limit** - (Mark, aoforge-claude#171, planned 2026-12-28, 9 TRDs) hourly light capacity check plus a daily full one, limits derived from readings and per-job usage, the plugin's own limiter on the `~/.cache/heavy-slots` locks, a PreToolUse(Bash) hook that routes heavy commands through it, and a per-session subagent limit; independent of the PR review objectives. Detail at the end of this file
+- [x] **Objective 93: Machine capacity, heavy-job limiter and agent limit** - (Mark, aoforge-claude#171, planned 2026-12-28, 9 TRDs) hourly light capacity check plus a daily full one, limits derived from readings and per-job usage, the plugin's own limiter on the `~/.cache/heavy-slots` locks, a PreToolUse(Bash) hook that routes heavy commands through it, and a per-session subagent limit; independent of the PR review objectives. Detail at the end of this file (completed 2026-12-28)
 - [ ] **Objective 94: Session ownership: tags, cleanup, guards and doctor** - (Mark, aoforge-claude#171, planned 2026-12-28, 8 TRDs) session registry, `aoforge.session` labels from the CLI hook and a per-job Docker proxy, `aof-tools resources` per session, `reclaim`, guards against touching another live session's containers and processes, Docker disk headroom, Ryuk-off warning, doctor checks. Depends on 93. Detail at the end of this file
 
 ## Objective Details (v1.7)
@@ -339,7 +339,7 @@ TRDs:
 | 90. Impact and test selection | v1.7 | 0/0 | Not started | - |
 | 91. Web and mobile UI review | v1.7 | 0/0 | Not started | - |
 | 92. Desktop UI and hardening | v1.7 | 0/0 | Not started | - |
-| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 8/9 | In Progress | - |
+| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 9/9 | Complete | 2026-12-28 |
 | 94. Session ownership: tags, cleanup, guards and doctor | v1.7 | 0/8 | Planned | - |
 
 ### Objective 83: Shared work ledger: aoforge-claude integration
@@ -389,7 +389,7 @@ TRDs:
 - [x] 93-06-agent-limit-TRD.md — (W4) `agents.cjs`, `track-agents.js`, `gate-agents.js` (PreToolUse Agent)
 - [x] 93-07-limiter-hook-TRD.md — (W5) `limit-heavy.js` via `pre-bash.js`, `updatedInput` merge and hook-runner model
 - [x] 93-08-slots-view-and-schedule-TRD.md — (W5) `resources slots`, `resources schedule install|uninstall|status`, lazy refresh
-- [ ] 93-09-doctor-and-docs-TRD.md — (W6) doctor checks `40-resource-capacity` and `41-heavy-limiter`, `docs/RESOURCES.md`, CLAUDE.md, references, CHANGELOG, full suite
+- [x] 93-09-doctor-and-docs-TRD.md — (W6) doctor checks `40-resource-capacity` and `41-heavy-limiter`, `docs/RESOURCES.md`, CLAUDE.md, references, CHANGELOG, full suite
 
 ### Objective 94: Session ownership: tags, cleanup, guards and doctor
 

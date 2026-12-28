@@ -31548,6 +31548,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 93]: The refresh child carries AOFORGE_RESOURCES_REFRESH=<runner pid>; resources check removes the lock only when that pid wrote it, or when the lock is over 10 minutes old
 - [Objective 93]: AOFORGE_RESOURCES_NO_REFRESH=1 turns the lazy refresh off; every test that runs the real runner sets it
 - [Objective 93]: Bare resources prints the limits summary (status line plus one line per limit) and the slots view; resources --json stays limits --json
+- [Objective 93]: Check 41's fix removes a slot dir only by the runner's own rule (slots.isReclaimable — dead owner pid, or an owner file empty for over 60 s), re-evaluated at fix time
+- [Objective 93]: Check 40 and 41 are report-only for the schedule, the old script and permissions; doctor never installs the schedule or edits settings.json or ~/.local/bin/heavy
+- [Objective 93]: The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns
 
 ## Performance Metrics
 
@@ -31847,3 +31850,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 93 P06 | 22min | 3 tasks | 11 files |
 | Objective 93 P07 | 24min | 3 tasks | 10 files |
 | Objective 93 P08 | 30min | 3 tasks | 14 files |
+| Objective 93 P09 | 25min | 2 tasks | 12 files |
