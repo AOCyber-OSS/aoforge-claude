@@ -27,7 +27,8 @@
  * I12. `--json` → the result object; `ledger install --bogus` → exit 1 (flag guard), gh never called; `ledger --help`
  *     lists install and whoami.
  * W1. `ledger whoami` → core's `whoami --json` once (after the handshake), `signed in as mark_aocyber (app-user, user);
- *     token renews: refresh token`, exit 0, with no session identity; a session id changes nothing and is never passed.
+ *     expires <t>, renewal refresh` (core 01-10's fields), exit 0, with no session identity; a session id changes
+ *     nothing and is never passed.
  * W2. Not signed in → exit 1 with core's error and the sign-in hint (`run \`<path> setup\` in your own terminal`); an App
  *     sign-in → `signed in as the AOForge Ledger app (app, app-login)`; `--json` → core's JSON unchanged; no binary →
  *     the install hint.
@@ -294,7 +295,8 @@ describe('aof-tools ledger whoami: spawned against the fake aoforge-ledger', () 
     const f = fake({ whoami: ix.okWhoami() });
     const r = ledger(f.root, f.env(), ['whoami']);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, 'signed in as mark_aocyber (app-user, user); token renews: refresh token\n');
+    // Core 01-10's own text form: `<login> (<kind> token from <source>); expires <t>, renewal <refresh|none>`.
+    assert.equal(r.stdout, `signed in as mark_aocyber (app-user, user); expires ${fx.fixedTime(480)}, renewal refresh\n`);
     assert.deepEqual(f.readCalls().map((c) => c.argv), [['version', '--json'], ['whoami', '--json']]);
 
     // Another session asks: the same answer, core's alone; the client adds no identity flag and no token. whoami takes

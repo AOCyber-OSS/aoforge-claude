@@ -201,8 +201,10 @@ describe('install fixtures: whoami answers', () => {
   it('F4. okWhoami and whoamiSignedOut follow core whoami --json', () => {
     assert.deepEqual(ix.okWhoami(), {
       code: 0,
-      json: { ok: true, login: 'mark_aocyber', kind: 'app-user', source: 'user', expires_at: fx.fixedTime(480), renewal: 'refresh token' },
+      json: { ok: true, login: 'mark_aocyber', kind: 'app-user', source: 'user', expires_at: fx.fixedTime(480), renewal: 'refresh' },
     });
+    // Core 01-10 (cmd_whoami.go): renewal is "refresh" while the refresh token lives, "none" when it cannot renew.
+    assert.equal(ix.okWhoami({ renewal: 'none' }).json.renewal, 'none');
     assert.deepEqual(ix.okWhoami({ kind: 'app', source: 'app-login' }), {
       code: 0,
       json: { ok: true, login: 'aoforge-ledger[bot]', kind: 'app', source: 'app-login' },
