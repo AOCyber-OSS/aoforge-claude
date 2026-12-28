@@ -32,5 +32,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: resources slots and the bare resources view — c1848541
-- [x] Task 2: schedule install, uninstall and status — (this commit)
-- [ ] Task 3: Lazy refresh from the runner
+- [x] Task 2: schedule install, uninstall and status — 710af60a
+- [x] Task 3: Lazy refresh from the runner — (this commit)

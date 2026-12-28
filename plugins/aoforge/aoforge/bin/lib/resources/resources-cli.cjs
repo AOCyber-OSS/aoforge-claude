@@ -13,6 +13,7 @@ const { readHistory, jobStats } = require('./history.cjs');
 const capacity = require('./capacity.cjs');
 const { slotsView, formatSlotsView } = require('./slots-view.cjs');
 const schedule = require('./schedule.cjs');
+const { releaseCheckLock } = require('./refresh.cjs');
 
 const GIB = 1073741824;
 const SUBCOMMANDS = ['check', 'limits', 'slots', 'schedule'];
@@ -100,7 +101,20 @@ function overrideLine(o) {
   return `override: ${values} by ${o.set_by} until ${hhmm(Date.parse(o.expires_at))}: ${o.reason}`;
 }
 
+/** A check started by the runner's lazy refresh removes its lock when it ends, success or failure (refresh.cjs). */
 function runCheckCommand(ctx, flags) {
+  try {
+    return checkOutput(ctx, flags);
+  } finally {
+    try {
+      releaseCheckLock({ home: ctx.home, env: ctx.env, fs: ctx.fs, now: ctx.now });
+    } catch {
+      // The lock ages out after 10 minutes.
+    }
+  }
+}
+
+function checkOutput(ctx, flags) {
   const rec = capacity.runCheck({ ...ctx, kind: flags.full ? 'full' : 'light' });
   if (flags.json) return { code: 0, stdout: JSON.stringify(rec, null, 2) + '\n', stderr: '' };
   const lines = limitLines(rec.limits, rec.reasons, rec.override);

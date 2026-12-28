@@ -22,6 +22,7 @@ const slots = require('./slots.cjs');
 const probe = require('./probe.cjs');
 const { readCapacity } = require('./capacity.cjs');
 const { appendHistory } = require('./history.cjs');
+const refresh = require('./refresh.cjs');
 const { classifyArgv } = require('./classify-command.cjs');
 
 const GIB = 1073741824;
@@ -255,7 +256,8 @@ function labelOf(argv) {
  * Run `argv` under a slot of `kind`.
  * @param {{argv: string[], kind?: 'heavy'|'light', waitS: number, agentId?: string, env?: object, cwd?: string,
  *          home: string, spawn?, onSpawn?, stdio?, signals?, exec?, readMemory?, now?, sleep?, stderr?, fs?,
- *          sampleFirstMs?, sampleEveryMs?}} o
+ *          sampleFirstMs?, sampleEveryMs?, spawnDetached?}} o
+ * A missing or stale capacity check starts one detached `resources check` first (refresh.cjs); it is never awaited.
  * @returns {Promise<number>} the job's exit code, 128 + signal, 127 not found, or 75 when the wait expired
  */
 async function runJob(o) {
@@ -273,6 +275,11 @@ async function runJob(o) {
     paths = resourcePaths({ home: o.home, env });
     const ss = seams({ ...o, paths });
     const rc = readCapacity({ home: o.home, env, fs: ss.fs, now: ss.now });
+    try {
+      refresh.maybeRefresh({ home: o.home, env, fs: ss.fs, now: ss.now, spawnDetached: o.spawnDetached, readCapacity: () => rc });
+    } catch {
+      // The refresh is best effort: the job runs on the limits it has.
+    }
     const count = rc.limits[`${kind}_slots`];
     label = labelOf(o.argv).label;
     const admit = rc.limits.admit_bytes || {};
