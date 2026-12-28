@@ -1,6 +1,6 @@
 {
   "current_objective": "93",
-  "current_job": 7,
+  "current_job": 8,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2724,6 +2724,21 @@
     {
       "objective": "93",
       "summary": "The runner path is ~/.claude/aoforge/bin/aof-slot.cjs when the mirror has it, else the plugin's absolute path",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The refresh child carries AOFORGE_RESOURCES_REFRESH=<runner pid>; resources check removes the lock only when that pid wrote it, or when the lock is over 10 minutes old",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "AOFORGE_RESOURCES_NO_REFRESH=1 turns the lazy refresh off; every test that runs the real runner sets it",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "Bare resources prints the limits summary (status line plus one line per limit) and the slots view; resources --json stays limits --json",
       "rationale": null
     }
   ],
