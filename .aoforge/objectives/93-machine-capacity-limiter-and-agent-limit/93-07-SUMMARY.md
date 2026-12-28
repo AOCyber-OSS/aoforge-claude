@@ -32,5 +32,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: limit-heavy.js — 7615eb5c
-- [x] Task 2: updatedInput in pre-bash.js and the hook-runner model — (this commit)
-- [ ] Task 3: End-to-end through a real shell, and CLAUDE.md
+- [x] Task 2: updatedInput in pre-bash.js and the hook-runner model — 25bc9c49
+- [x] Task 3: End-to-end through a real shell, and CLAUDE.md — (this commit)
