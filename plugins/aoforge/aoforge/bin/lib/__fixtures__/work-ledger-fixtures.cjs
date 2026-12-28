@@ -951,5 +951,7 @@ module.exports = {
   queueLane, okQueue, footprintObj, okFootprint, gatesFile,
   realBinaryEnv,
   postBashPayload, stopPayload, sessionStartPayload, promptPayload,
+  // The common fields every hook event carries; 83-19's session fixtures build their payloads on it.
+  hookEnvelope,
   CONTRACT_ASSUMPTIONS,
 };
