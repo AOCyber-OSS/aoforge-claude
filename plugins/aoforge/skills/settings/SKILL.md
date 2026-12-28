@@ -47,11 +47,13 @@ AskUserQuestion({
   multiSelect: false,
   options: [
     { label: "Interactive (Default)", description: "All checkpoints present to user" },
-    { label: "Yolo", description: "Human-verify auto-approved, decisions auto-select first option (legacy)" },
+    { label: "Yolo", description: "Human-verify auto-approved, decisions auto-select first option unless workflow.auto_decisions is false (legacy)" },
     { label: "Autonomous", description: "Machine-verified checkpoints, parked decisions, auto-resume (mode: autonomous) — see unattended-operation runbook" }
   ]
 })
 ```
+
+A `checkpoint:live-change` stops for the user in all three modes.
 
 Write the selected mode with:
 

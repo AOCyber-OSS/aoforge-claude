@@ -166,7 +166,7 @@ describe('checkpoint:live-change (quick 56)', { skip: IS_AOFORGE_CHECKOUT ? fals
     assert.match(text, /interactive, yolo and autonomous/i);
     assert.match(text, /only the listed steps on the listed targets/i);
     assert.match(text, /any edit .{0,80}unexpected result .{0,80}new approval/i);
-    assert.match(text, /destructive steps .{0,120}own checkpoint/i);
+    assert.match(text, /destructive steps\b.{0,120}own checkpoint/i);
   });
 
   test('2. checkpoints.md golden rule 5, autonomous section, execution protocol and summary name it', () => {
@@ -196,7 +196,7 @@ describe('checkpoint:live-change (quick 56)', { skip: IS_AOFORGE_CHECKOUT ? fals
     const item = squash(bullet(autoModeSection(), 'checkpoint:decision', 'executor.md auto mode'));
     assert.match(item, /DECISIONS_CFG/);
     assert.match(item, /`"false"`.{0,60}STOP/);
-    assert.match(item, /Auto-select/);
+    assert.match(item, /auto-select/i);
   });
 
   test('5. executor.md return format and continuation handling carry the type', () => {

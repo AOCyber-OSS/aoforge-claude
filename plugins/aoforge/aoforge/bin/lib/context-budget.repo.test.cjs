@@ -17,7 +17,7 @@
 //     start of a line, each counted once) is at most SKILL_CHARS; every named file exists
 //  4. every agent body is at most AGENT_CHARS
 //  5. the executor spawn blocks of execute-objective.md carry no unconditional `@` reference line (an
-//     agent reads what it needs when it needs it; checkpoints.md alone is 42K)
+//     agent reads what it needs when it needs it; checkpoints.md alone is 49K)
 //  6. the budget numbers themselves are the documented ones (so a change to a cap is a reviewed diff)
 
 const { test, describe } = require('node:test');

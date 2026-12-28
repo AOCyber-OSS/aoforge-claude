@@ -26,6 +26,7 @@ const FLAT_TO_NESTED = Object.freeze({
   commit_docs: Object.freeze(['planning', 'commit_docs']),
   search_gitignored: Object.freeze(['planning', 'search_gitignored']),
   auto_advance: Object.freeze(['workflow', 'auto_advance']),
+  auto_decisions: Object.freeze(['workflow', 'auto_decisions']),
   research: Object.freeze(['workflow', 'research']),
   job_checker: Object.freeze(['workflow', 'job_check']),
   verifier: Object.freeze(['workflow', 'verifier']),
