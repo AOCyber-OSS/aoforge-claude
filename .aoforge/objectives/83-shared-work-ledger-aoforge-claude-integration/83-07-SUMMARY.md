@@ -30,5 +30,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: Precondition, then the wait fixtures (rows F1-F3) — 59a6bf47
-- [x] Task 2: wait, resolve, list --on and wait rendering (rows 1-13, R1-R3) — (this commit)
-- [ ] Task 3: Gated real-binary e2e on the test ledger (E1) — next step: run work-ledger-waits-e2e.test.cjs (skipped without AOFORGE_LEDGER_BIN and AOFORGE_LEDGER_E2E_OK=1), commit it, then the full suite
+- [x] Task 2: wait, resolve, list --on and wait rendering (rows 1-13, R1-R3) — fcbbbedb
+- [x] Task 3: Gated real-binary e2e on the test ledger (E1) — (this commit)
