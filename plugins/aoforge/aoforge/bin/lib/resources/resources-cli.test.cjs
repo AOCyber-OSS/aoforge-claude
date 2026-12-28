@@ -56,7 +56,7 @@ test('15. resources check prints each limit with its reason; --json prints the r
   assert.equal(j.code, 0);
   const rec = JSON.parse(j.stdout);
   assert.equal(rec.limits.heavy_slots, 1);
-  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits']);
+  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots']);
 });
 
 test('16. resources limits: the defaults sentence without a check; the 24 h summary and job lines with history', (t) => {
@@ -65,7 +65,7 @@ test('16. resources limits: the defaults sentence without a check; the 24 h summ
   const none = run(h, ['limits']);
   assert.equal(none.code, 0);
   assert.match(none.stdout, /no capacity check yet; using defaults heavy 2, light 1, agents 1/);
-  assert.equal(run(h, []).stdout, none.stdout, 'bare resources = limits');
+  assert.equal(run(h, ['--json']).stdout, run(h, ['limits', '--json']).stdout, 'resources --json = limits --json');
 
   run(h, ['check']);
   const ctx = { paths: resourcePaths({ home: h.home }), fs, now: () => NOW };
@@ -140,3 +140,30 @@ test('19. the spawned CLI writes the fake home\'s capacity.json, takes --raw glo
   assert.equal(after, before, 'the real capacity file is untouched');
   if (process.platform === 'darwin') assert.deepEqual(shim.calls('sysctl'), [fx.SYSCTL_ARGV]);
 });
+
+test('6 (93-08). resources slots --json parses; bare resources prints the limits summary, then the slots view', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.writeSlotDir(h.heavyDir, 1, {
+    pid: fx.SESSION_A.claudePid,
+    command: 'go test ./...',
+    meta: { kind: 'heavy', label: 'go test', session_id: fx.SESSION_A.id, started_at: new Date(NOW - 120000).toISOString() },
+  });
+  const env = { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id };
+  const j = run(h, ['slots', '--json'], { env });
+  assert.equal(j.code, 0, j.stderr);
+  const view = JSON.parse(j.stdout);
+  assert.equal(view.you, fx.SESSION_A.id);
+  assert.equal(view.heavy.holders[0].label, 'go test');
+  const text = run(h, ['slots'], { env });
+  assert.match(text.stdout, /^Heavy slots: 1 of 2 held/m);
+  const bare = run(h, [], { env });
+  assert.equal(bare.code, 0, bare.stderr);
+  const lines = bare.stdout.split('\n');
+  assert.match(lines[0], /no capacity check yet; using defaults heavy 2, light 1, agents 1/);
+  assert.deepEqual(lines.slice(1, 4), ['heavy slots 2', 'light slots 1', 'agents per session 1']);
+  assert.equal(lines[4], '');
+  assert.equal(lines.slice(5).join('\n'), text.stdout, 'the slots view follows the summary');
+  assert.doesNotMatch(bare.stdout, /Jobs, 14 days/, 'the summary only, not the history');
+});
+
