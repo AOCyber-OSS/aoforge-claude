@@ -115,3 +115,159 @@ test('5b. the fake-job shim honours --print, --exit and --touch and logs the env
   assert.equal(call.env.DOCKER_HOST, null);
   assert.equal(typeof call.started_at, 'number');
 });
+
+// ─── Task 2: text builders, canonical shapes, fake home and sessions ────────
+
+const fx = require('./__fixtures__/resource-fixtures.cjs');
+
+test('6. sysctlText() equals the six lines measured on 2026-12-28', () => {
+  assert.equal(
+    fx.sysctlText(),
+    '34359738368\n' +
+      '10\n' +
+      '40\n' +
+      '2\n' +
+      'total = 13312.00M  used = 12013.06M  free = 1298.94M  (encrypted)\n' +
+      '{ 5.75 7.41 8.06 }\n',
+  );
+  assert.deepEqual(fx.SYSCTL_ARGV, [
+    '-n', 'hw.memsize', 'hw.ncpu', 'kern.memorystatus_level', 'kern.memorystatus_vm_pressure_level', 'vm.swapusage', 'vm.loadavg',
+  ]);
+  const critical = fx.sysctlText({ pressure: 4, levelPct: 8, swapUsedMiB: 512, swapTotalMiB: 1024 });
+  assert.match(critical, /^34359738368\n10\n8\n4\ntotal = 1024\.00M {2}used = 512\.00M {2}free = 512\.00M {2}\(encrypted\)\n/);
+});
+
+test('7. psText and dockerPsText round-trip through their separators', () => {
+  const rows = [
+    { pid: 2304, ppid: 94489, rssKiB: 812336 },
+    { pid: 1, ppid: 0, rssKiB: 12 },
+    { pid: 94489, ppid: 1, rssKiB: 4096 },
+  ];
+  const text = fx.psText(rows);
+  assert.equal(text, ' 2304 94489 812336\n    1     0     12\n94489     1   4096\n');
+  const parsed = text.trim().split('\n').map((l) => {
+    const [pid, ppid, rssKiB] = l.trim().split(/\s+/).map(Number);
+    return { pid, ppid, rssKiB };
+  });
+  assert.deepEqual(parsed, rows);
+  assert.deepEqual(fx.PS_TREE_ARGV, ['-axo', 'pid=,ppid=,rss=']);
+
+  const containers = [
+    { id: 'c0ffee01', name: 'pg-a', image: 'pgvector/pgvector:pg17', status: 'Up 2 hours', session: fx.SESSION_A.id },
+    { id: 'c0ffee02', name: 'redis', image: 'redis:7', status: 'Exited (0) 3 days ago', session: '' },
+  ];
+  const ps = fx.dockerPsText(containers);
+  const back = ps.trim().split('\n').map((l) => {
+    const [id, name, image, status, session] = l.split('\t');
+    return { id, name, image, status, session };
+  });
+  assert.deepEqual(back, containers);
+  assert.deepEqual(fx.DOCKER_PS_ARGV, [
+    'ps', '--no-trunc', '--format', '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Label "aoforge.session"}}',
+  ]);
+  assert.deepEqual(fx.DOCKER_DF_ARGV, ['system', 'df', '--format', '{{json .}}']);
+  const df = fx.dockerSystemDfText([{ Type: 'Images', TotalCount: '12', Active: '3', Size: '9.1GB', Reclaimable: '6GB (65%)' }]);
+  assert.deepEqual(JSON.parse(df.trim()), { Type: 'Images', TotalCount: '12', Active: '3', Size: '9.1GB', Reclaimable: '6GB (65%)' });
+  assert.equal(fx.duText([{ kib: 1024, path: '/w/a' }, { kib: 7, path: '/w/b' }]), '1024\t/w/a\n7\t/w/b\n');
+});
+
+test('8. procFiles produce Linux-format meminfo, loadavg and PSI lines', (t) => {
+  const files = fx.procFiles({ memTotalKiB: 32768000, memAvailableKiB: 12000000, psiSomeAvg60: 12.5 });
+  assert.match(files.meminfo, /^MemTotal: {7}32768000 kB$/m);
+  assert.match(files.meminfo, /^MemAvailable: {3}12000000 kB$/m);
+  assert.match(files.meminfo, /^SwapTotal: +\d+ kB$/m);
+  assert.match(files.meminfo, /^SwapFree: +\d+ kB$/m);
+  assert.match(files.loadavg, /^\d+\.\d\d \d+\.\d\d \d+\.\d\d \d+\/\d+ \d+\n$/);
+  assert.match(files['pressure/memory'], /^some avg10=0\.00 avg60=12\.50 avg300=0\.00 total=0$/m);
+  const root = tempDir(t);
+  fx.writeProcRoot(root, files);
+  assert.equal(fs.readFileSync(path.join(root, 'pressure', 'memory'), 'utf-8'), files['pressure/memory']);
+  assert.equal(fs.readFileSync(path.join(root, 'meminfo'), 'utf-8'), files.meminfo);
+});
+
+test('9. reading() defaults to the 2026-12-28 machine and deep-merges overrides', () => {
+  const r = fx.reading();
+  assert.equal(r.schema, 1);
+  assert.equal(r.kind, 'light');
+  assert.equal(r.memory.total_bytes, 34359738368);
+  assert.equal(r.memory.available_pct, 40);
+  assert.equal(r.memory.pressure, 'warn');
+  assert.equal(r.cpu.count, 10);
+  assert.equal(r.cpu.load15, 8.06);
+  assert.equal(r.swap.total_bytes, 13312 * 1048576);
+  assert.equal(r.swap.used_bytes, Math.round(12013.06 * 1048576));
+  assert.deepEqual(r.docker.containers, []);
+  assert.deepEqual(r.slots, { heavy: [], light: [], held_rss_bytes: 0 });
+  assert.deepEqual(r.queue, { heavy: 0, light: 0 });
+  assert.deepEqual(r.errors, []);
+  const c = fx.reading({ memory: { pressure: 'critical' } });
+  assert.equal(c.memory.pressure, 'critical');
+  assert.equal(c.memory.total_bytes, 34359738368, 'siblings survive the merge');
+  assert.equal(fx.reading().memory.pressure, 'warn', 'defaults are not mutated');
+  const h = fx.holder({ pid: 42, session_id: fx.SESSION_B.id });
+  assert.equal(h.pid, 42);
+  assert.equal(h.session_id, fx.SESSION_B.id);
+  assert.equal(fx.jobRecord().label, 'go test');
+  assert.equal(fx.jobRecord({ exit: 3 }).exit, 3);
+  const cap = fx.capacityFile({ limits: { heavy_slots: 3 } });
+  assert.equal(cap.limits.heavy_slots, 3);
+  assert.equal(cap.limits.light_slots, 1);
+  assert.equal(cap.limits.admit_bytes['*heavy'], 5368709120);
+});
+
+test('10. writeSlotDir writes the old script\'s owner line, pid as the second field', (t) => {
+  const home = fx.makeResourceHome();
+  t.after(home.cleanup);
+  fx.writeSlotDir(home.heavyDir, 1, { pid: 66802, cwd: '/Users/x/wt', command: 'go -C /Users/x/wt test -p 1 ./internal/...' });
+  const owner = fs.readFileSync(path.join(home.heavyDir, 'slot1', 'owner'), 'utf-8');
+  assert.equal(owner, 'pid 66802 12:30 /Users/x/wt :: go -C /Users/x/wt test -p 1 ./internal/...\n');
+  assert.equal(owner.split(/\s+/)[1], '66802');
+  assert.equal(fs.existsSync(path.join(home.heavyDir, 'slot1', 'meta.json')), false);
+  fx.writeSlotDir(home.heavyDir, 2, { pid: 1, emptyOwner: true });
+  assert.equal(fs.readFileSync(path.join(home.heavyDir, 'slot2', 'owner'), 'utf-8'), '');
+  fx.writeSlotDir(home.lightDir, 1, { pid: 7, meta: { label: 'go test', session_id: fx.SESSION_A.id } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home.lightDir, 'slot1', 'meta.json'), 'utf-8')), {
+    label: 'go test',
+    session_id: fx.SESSION_A.id,
+  });
+  const q = fx.writeQueueEntry(home.stateDir, 'heavy', { pid: 99, session_id: fx.SESSION_B.id, label: 'npm test', since: 1000, reason: 'no free slot' });
+  assert.equal(q, path.join(home.stateDir, 'queue', 'heavy', '99.json'));
+  assert.equal(JSON.parse(fs.readFileSync(q, 'utf-8')).session_id, fx.SESSION_B.id);
+});
+
+test('11. makeResourceHome builds every directory under a temp root; cleanup removes it', () => {
+  const before = process.env.HOME;
+  const home = fx.makeResourceHome();
+  try {
+    assert.ok(home.home.startsWith(fs.realpathSync(os.tmpdir())) || home.home.startsWith(os.tmpdir()));
+    assert.notEqual(home.home, os.homedir());
+    for (const d of [
+      home.heavyDir,
+      home.lightDir,
+      home.stateDir,
+      path.join(home.stateDir, 'history'),
+      path.join(home.stateDir, 'queue', 'heavy'),
+      path.join(home.stateDir, 'queue', 'light'),
+      path.join(home.stateDir, 'agents'),
+    ]) {
+      assert.ok(fs.statSync(d).isDirectory(), d);
+    }
+    assert.equal(home.heavyDir, path.join(home.home, '.cache', 'heavy-slots'));
+    assert.equal(home.lightDir, path.join(home.home, '.cache', 'heavy-light-slots'));
+    assert.equal(home.stateDir, path.join(home.home, '.claude', 'aoforge', 'state', 'resources'));
+  } finally {
+    home.cleanup();
+  }
+  assert.equal(fs.existsSync(home.home), false);
+  assert.equal(process.env.HOME, before);
+});
+
+test('12. isolation fixture: two distinct live sessions and a provably dead pid', () => {
+  assert.notEqual(fx.SESSION_A.id, fx.SESSION_B.id);
+  assert.notEqual(fx.SESSION_A.claudePid, fx.SESSION_B.claudePid);
+  assert.doesNotThrow(() => process.kill(fx.SESSION_A.claudePid, 0));
+  assert.doesNotThrow(() => process.kill(fx.SESSION_B.claudePid, 0));
+  const dead = fx.deadPid();
+  assert.ok(Number.isInteger(dead) && dead > 0);
+  assert.throws(() => process.kill(dead, 0), { code: 'ESRCH' });
+});
