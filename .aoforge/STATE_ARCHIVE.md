@@ -31455,6 +31455,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: awareness-cache-populate's background refresh does not read the work ledger — its output is discarded and only peer and org are cached, so work-ledger-hook.js is the one ledger read at session start
 - [Objective 83]: SessionStart passes renderSnapshotLines max 7 — its max counts the lines under the header, so 7 plus the header is the 8-line cap
 - [Objective 83]: A failed heartbeat says the retry comes from the next Stop after 15 minutes — the stamp is written before the call, so a Stop inside 15 minutes is throttled
+- [Objective 83]: Built against the fake release, not BLOCKED (Mark, 2026-12-28 — speed): core 01-15 is not built (no release.sh, install.sh still present), so no workledger/v* release exists; the live check is E1, gated on AOFORGE_LEDGER_INSTALL_E2E=1
+- [Objective 83]: PINNED_VERSION is v0.2.0 — core 01-15's GO-LIVE step 1 names workledger/v0.2.0 as the first tag, and 01-15 depends on 01-16 (setup), so that release carries setup and login
+- [Objective 83]: Everything is checked in a temp dir under TMPDIR (sum, one-file archive, version, contract) before anything is placed; a failed install creates no install dir, so isConfigured stays false and the views stay silent
+- [Objective 83]: The install temp dir is under TMPDIR, not <stateDir>/tmp — the sandbox HOME then changes only under the install dir (I10), and a failure leaves no state dir behind
+- [Objective 83]: The client exports checkContract (its handshake rule) for the install check; install does not call handshake, which would write version.json outside the install dir
 
 ## Performance Metrics
 
@@ -31730,3 +31735,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P08 | 17min | 3 tasks | 12 files |
 | Objective 83 P11 | 35min | 3 tasks | 11 files |
 | Objective 83 P09 | 37min | 2 tasks | 13 files |
+| Objective 83 P15 | 27min | 3 tasks | 11 files |

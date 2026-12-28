@@ -1,10 +1,10 @@
 {
   "current_objective": "83",
-  "current_job": 8,
+  "current_job": 9,
   "total_jobs": 17,
   "progress_pct": 99,
   "status": "executing",
-  "last_activity": "2026-12-22",
+  "last_activity": "2026-12-28",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -2275,6 +2275,31 @@
       "objective": "83",
       "summary": "A failed heartbeat says the retry comes from the next Stop after 15 minutes",
       "rationale": "the stamp is written before the call, so a Stop inside 15 minutes is throttled"
+    },
+    {
+      "objective": "83",
+      "summary": "Built against the fake release, not BLOCKED (Mark, 2026-12-28",
+      "rationale": "speed): core 01-15 is not built (no release.sh, install.sh still present), so no workledger/v* release exists; the live check is E1, gated on AOFORGE_LEDGER_INSTALL_E2E=1"
+    },
+    {
+      "objective": "83",
+      "summary": "PINNED_VERSION is v0.2.0",
+      "rationale": "core 01-15's GO-LIVE step 1 names workledger/v0.2.0 as the first tag, and 01-15 depends on 01-16 (setup), so that release carries setup and login"
+    },
+    {
+      "objective": "83",
+      "summary": "Everything is checked in a temp dir under TMPDIR (sum, one-file archive, version, contract) before anything is placed; a failed install creates no install dir, so isConfigured stays false and the views stay silent",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "The install temp dir is under TMPDIR, not <stateDir>/tmp",
+      "rationale": "the sandbox HOME then changes only under the install dir (I10), and a failure leaves no state dir behind"
+    },
+    {
+      "objective": "83",
+      "summary": "The client exports checkContract (its handshake rule) for the install check; install does not call handshake, which would write version.json outside the install dir",
+      "rationale": null
     }
   ],
   "blockers": [

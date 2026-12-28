@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 8/17 | In Progress | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 9/17 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -340,7 +340,7 @@ TRDs:
 - [ ] 83-12-orchestrate-propose-and-prod-refusal-TRD.md — (W8, waits on core objective 3) `aof-tools ledger orchestrate status|propose|batch|confirm|check|land|eject|yield` over `aoforge-orchestrate`, `landing-ok`, the 1.2 refusals
 - [ ] 83-13-slice-2-skill-and-docs-TRD.md — (W9, waits on core objective 3) skill lines and docs for the orchestrator
 - [ ] 83-14-approvals-and-stage-c-TRD.md — (W7, waits on core 04-03, 04-04) `approvals`, the prod gate's refusals, Stage C in the merge preflight
-- [ ] 83-15-install-release-binaries-TRD.md — (W5, waits on core 01-15) `aof-tools ledger install [--orchestrator]` (release + SHA256SUMS) and `whoami`
+- [x] 83-15-install-release-binaries-TRD.md — (W5, waits on core 01-15) `aof-tools ledger install [--orchestrator]` (release + SHA256SUMS) and `whoami`
 - [x] 83-16-merge-preflight-hook-TRD.md — (W3) merge preflight: runbook Stage A (deny/ask) and Stage B before `gh pr merge`, replacing `merge-preflight.sh`
 - [ ] 83-17-check-todos-waiting-on-people-TRD.md — (W7, waits on core 04-02) check-todos "Waiting on people" lane
 - [ ] 83-18-slice-3-skill-and-docs-TRD.md — (W8, waits on core objective 4) skill, protocol line 4 (template v6) and docs for waits and approvals
