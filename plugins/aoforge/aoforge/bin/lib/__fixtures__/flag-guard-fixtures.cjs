@@ -340,6 +340,9 @@ const PROBES = {
   'ledger decide': ['ledger', 'decide', 'accept', 'https://github.com/o/r/pull/1'],
   'ledger queue': ['ledger', 'queue'],
   'ledger footprint': ['ledger', 'footprint', 'https://github.com/o/r/pull/1'],
+  // TRD 83-15: the guard refuses before installRelease runs, so no probe can reach gh or the install dir.
+  'ledger install': ['ledger', 'install'],
+  'ledger whoami': ['ledger', 'whoami'],
 };
 
 /**

@@ -444,6 +444,9 @@ const FLAG_SPEC = deepFreeze({
       decide: { values: [...LEDGER_CLIENT, '--reason', '--to', '--request', '--lane'], bools: ['--json'] },
       queue: { values: [...LEDGER_CLIENT, '--lane', '--pr'], bools: ['--json'] },
       footprint: { values: [...LEDGER_CLIENT, '--map', '--dir'], bools: ['--json'] },
+      // TRD 83-15: client-only (installs core's release; no identity, so no client identity flags) and core's whoami.
+      install: { values: ['--version'], bools: ['--orchestrator', '--force', '--json'] },
+      whoami: { values: [], bools: ['--json'] },
     },
     default: {},
   },

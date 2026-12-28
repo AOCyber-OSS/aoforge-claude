@@ -30,5 +30,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: Precondition, then the install and whoami fixtures (rows F1-F4) — c9f65ab4
-- [x] Task 2: work-ledger-install.cjs (rows U1-U3, then I1-I11 driven through installRelease) — (this commit)
-- [ ] Task 3: The install and whoami verbs, registrations and the gated e2e (rows I1-I12 spawned, W1-W2, E1) — next step: write work-ledger-cli.install.test.cjs (spawned aof-tools ledger install/whoami against the fake gh and fake ledger) and run it RED
+- [x] Task 2: work-ledger-install.cjs (rows U1-U3, then I1-I11 driven through installRelease) — 8e45b975
+- [x] Task 3: The install and whoami verbs, registrations and the gated e2e (rows I1-I12 spawned, W1-W2, E1) — (this commit)

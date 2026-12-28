@@ -469,8 +469,8 @@ const COMMANDS = {
     summary: 'Program-aware read-only terminal UI.',
   },
   'ledger': {
-    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
-    summary: 'Shared work ledger: claim, update and release items, run the lane heartbeat, and send queue requests and decisions through the core aoforge-ledger CLI.',
+    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint|install|whoami> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
+    summary: 'Shared work ledger: install the core binary, claim, update and release items, run the lane heartbeat, and send queue requests and decisions through the core aoforge-ledger CLI.',
     // claim, update, release, new, board --publish, import, heartbeat, the requests and decide write to the shared ledger;
     // list, show, queue and footprint read it.
     mutates: true,
@@ -492,6 +492,8 @@ const COMMANDS = {
       '  ledger decide accept|reject|remove|reorder <PR-URL> [--reason T] [--to N] [--request ID]... [--lane K]   (the lane\'s orchestrator only)',
       '  ledger queue [--lane K] [--pr PR-URL]',
       '  ledger footprint <PR-URL> [--map PATH] [--dir PATH]',
+      '  ledger install [--orchestrator] [--version vX.Y.Z] [--force]   (the core release this plugin needs, checked against SHA256SUMS, into the plugin\'s install dir; with your own gh login)',
+      '  ledger whoami   (who the binary is signed in as)',
       '',
       '--session-id <id> (else AOFORGE_SESSION_ID, else CLAUDE_CODE_SESSION_ID) and --session <name> set this session\'s',
       'identity for core; they are never forwarded. --raw or --json prints core\'s JSON unchanged.',

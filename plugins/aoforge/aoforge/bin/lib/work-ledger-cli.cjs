@@ -158,6 +158,25 @@ const VERBS = Object.freeze({
     needsIdentity: false,
     timeoutMs: undefined,
   }),
+  // TRD 83-15: the first client-only verb. It runs work-ledger-install.cjs's installRelease, never core (except the new
+  // binary's own `version --json`), and needs no identity: the core release this plugin needs, checked against
+  // SHA256SUMS, into the plugin's install dir.
+  install: Object.freeze({
+    local: true,
+    positional: 0,
+    forwardValues: Object.freeze(['--version']),
+    forwardBools: Object.freeze(['--orchestrator', '--force']),
+    needsIdentity: false,
+    timeoutMs: undefined,
+  }),
+  // TRD 83-15 (core cmd_whoami.go): who the binary is signed in as. Core resolves the sign-in; the client only shows it.
+  whoami: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze([]),
+    forwardBools: Object.freeze([]),
+    needsIdentity: false,
+    timeoutMs: undefined,
+  }),
 });
 
 /** The positional arguments of the forwarded argv: tokens that are neither a flag nor a value flag's value. */
@@ -256,6 +275,10 @@ async function cmdLedgerRoute(cwd, args, raw) {
     return;
   }
   const spec = VERBS[parsed.verb];
+  if (spec.local) {
+    cmdInstall(parsed, raw);
+    return;
+  }
   const needsIdentity = typeof spec.needsIdentity === 'function' ? spec.needsIdentity(parsed.forward) : spec.needsIdentity;
   const opts = { flags: parsed.flags, needsIdentity };
   if (spec.timeoutMs !== undefined) opts.timeoutMs = spec.timeoutMs;
@@ -281,9 +304,78 @@ async function cmdLedgerRoute(cwd, args, raw) {
   // The subject of a refusal is the key the person typed (`claim LG-212`), never a flag (`new --type ...`).
   const args0 = spec.positional > 0 ? positionals(parsed.forward, spec.forwardValues) : [];
   const subject = args0[spec.subjectAt || 0];
-  const text = render.renderResult(parsed.verb, result, { subject, lane: valueOf(parsed.forward, '--lane'), verbs: Object.keys(VERBS) });
+  const text = parsed.verb === 'whoami' && result.code === 0
+    ? renderWhoami(result.json)
+    : render.renderResult(parsed.verb, result, { subject, lane: valueOf(parsed.forward, '--lane'), verbs: Object.keys(VERBS) });
   const out = result.code === 1 || result.code === 2 ? process.stderr : process.stdout;
   out.write(text.endsWith('\n') ? text : `${text}\n`);
+}
+
+/** A string field of core's JSON as one clean line (render.sanitize), or '' for anything else. */
+function field(v) {
+  return typeof v === 'string' ? render.sanitize(v, 120) : '';
+}
+
+/**
+ * Core's `whoami --json` (`{ok, kind, source, login}`, plus `renewal` for a person's sign-in from core 01-10) as one
+ * line: `signed in as <login> (<kind>, <source>)[; token renews: <renewal>]`, or the app for an App token, which
+ * writes as the bot. The client reads no token: this is what core resolved.
+ */
+function renderWhoami(json) {
+  const j = json || {};
+  const kind = field(j.kind) || 'unknown';
+  const source = field(j.source) || 'unknown';
+  if (kind === 'app') return `signed in as the AOForge Ledger app (app, ${source})`;
+  const renewal = field(j.renewal);
+  return `signed in as ${field(j.login) || 'an unknown login'} (${kind}, ${source})${renewal ? `; token renews: ${renewal}` : ''}`;
+}
+
+/**
+ * The text of an install result: `{out, err}` line arrays. What was installed or already there, then the next step, go
+ * to stdout; what was skipped and the error go to stderr.
+ */
+function renderInstall(res) {
+  const out = [];
+  const err = [];
+  for (const b of res.installed || []) out.push(`installed ${b.name} ${b.version} (checked against SHA256SUMS): ${b.path}`);
+  for (const b of res.already || []) out.push(`${b.name} ${b.version} is already installed: ${b.path}`);
+  if (res.next && out.length) out.push(`next: ${res.next}`);
+  for (const s of res.skipped || []) err.push(`skipped: ${s.name} (${s.reason})`);
+  if (res.error) err.push(res.code === 2 ? res.error : `error: ${res.error}`);
+  return { out, err };
+}
+
+/**
+ * `aof-tools ledger install [--orchestrator] [--version vX.Y.Z] [--force]` (TRD 83-15): installRelease with this
+ * process's env, its text or (with `--raw`/`--json`) its result object, and `process.exitCode` = 0 ok, 1 failed or
+ * partly done, 2 usage. Signs nothing in: the next step names `<path> setup`, run in the person's own terminal.
+ */
+function cmdInstall(parsed, raw) {
+  const { installRelease } = require('./work-ledger-install.cjs');
+  const values = VERBS.install.forwardValues;
+  const extra = positionals(parsed.forward, values);
+  let res;
+  if (extra.length) {
+    res = { code: 2, error: `usage: install takes no arguments (got ${extra.join(' ')})` };
+  } else if (hasValue(parsed.forward, '--version') && valueOf(parsed.forward, '--version') === undefined) {
+    res = { code: 2, error: 'usage: --version takes vX.Y.Z' };
+  } else {
+    res = installRelease({
+      env: process.env,
+      names: hasBool(parsed.forward, '--orchestrator', values) ? ['aoforge-ledger', 'aoforge-orchestrate'] : ['aoforge-ledger'],
+      version: valueOf(parsed.forward, '--version'),
+      force: hasBool(parsed.forward, '--force', values),
+    });
+  }
+  process.exitCode = res.code;
+  if (raw || parsed.json) {
+    const { code, ...obj } = res;
+    process.stdout.write(`${JSON.stringify(obj, null, 2)}\n`);
+    return;
+  }
+  const text = renderInstall(res);
+  if (text.out.length) process.stdout.write(`${text.out.join('\n')}\n`);
+  if (text.err.length) process.stderr.write(`${text.err.join('\n')}\n`);
 }
 
 module.exports = { cmdLedgerRoute, VERBS, parseLedgerArgs };

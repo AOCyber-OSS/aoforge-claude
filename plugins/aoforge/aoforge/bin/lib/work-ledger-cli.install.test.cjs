@@ -297,11 +297,15 @@ describe('aof-tools ledger whoami: spawned against the fake aoforge-ledger', () 
     assert.equal(r.stdout, 'signed in as mark_aocyber (app-user, user); token renews: refresh token\n');
     assert.deepEqual(f.readCalls().map((c) => c.argv), [['version', '--json'], ['whoami', '--json']]);
 
-    // Another session asks: the same answer, core's alone; the client adds no identity flag and no token.
-    const other = ledger(f.root, f.env(), ['whoami', '--session-id', A5]);
+    // Another session asks: the same answer, core's alone; the client adds no identity flag and no token. whoami takes
+    // no client identity flags (FLAG_SPEC), so the session comes from the env.
+    const other = ledger(f.root, f.env({ AOFORGE_SESSION_ID: A5 }), ['whoami']);
     assert.equal(other.status, 0, other.stderr);
     assert.equal(other.stdout, r.stdout);
     for (const c of f.readCalls()) assert.ok(!c.argv.includes('--session-id') && !c.argv.includes('--session'), c.argv.join(' '));
+    const flagged = ledger(f.root, f.env(), ['whoami', '--session-id', A5]);
+    assert.equal(flagged.status, 1);
+    assert.match(flagged.stderr, /unknown flag --session-id for `ledger whoami`/);
   });
 
   it('W2. signed out gives the sign-in hint; an App sign-in names the app; --json is core\'s; no binary gives the install hint', () => {
