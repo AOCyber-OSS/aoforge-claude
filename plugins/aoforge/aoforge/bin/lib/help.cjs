@@ -469,17 +469,17 @@ const COMMANDS = {
     summary: 'Program-aware read-only terminal UI.',
   },
   'ledger': {
-    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint|install|whoami> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
-    summary: 'Shared work ledger: install the core binary, claim, update and release items, run the lane heartbeat, and send queue requests and decisions through the core aoforge-ledger CLI.',
-    // claim, update, release, new, board --publish, import, heartbeat, the requests and decide write to the shared ledger;
-    // list, show, queue and footprint read it.
+    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint|install|whoami|wait|resolve> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
+    summary: 'Shared work ledger: install the core binary, claim, update and release items, wait on a person or a session, run the lane heartbeat, and send queue requests and decisions through the core aoforge-ledger CLI.',
+    // claim, update, release, new, wait, resolve, board --publish, import, heartbeat, the requests and decide write to the
+    // shared ledger; list, show, queue and footprint read it.
     mutates: true,
     details: [
       '  ledger new --type task|batch|test-run --repo OWNER/NAME --title T [--batch LG-n] [--for KEY] [--link URL]...',
       '  ledger claim <LG-n|key> [--operator HUMAN] [--takeover --reason T] [--touches A,B [--map PATH] [--dir PATH]]',
-      '  ledger update <LG-n> [--state S [--reason T]] [--link URL]... [--batch LG-n|none] [--note T]',
+      '  ledger update <LG-n> [--state S [--reason T]] [--answer A] [--link URL]... [--batch LG-n|none] [--note T]',
       '  ledger release <LG-n|key> [--to NAME [--operator HUMAN]]',
-      '  ledger list [--mine] [--stale] [--type T] [--state S] [--repo OWNER/NAME] [--link URL]',
+      '  ledger list [--mine] [--stale] [--type T] [--state S] [--repo OWNER/NAME] [--link URL] [--on HANDLE|SESSION]',
       '  ledger show <LG-n>',
       '  ledger board [--publish]',
       '  ledger import --from FILE [--dry-run]   (no client timeout: core paces its writes)',
@@ -494,6 +494,8 @@ const COMMANDS = {
       '  ledger footprint <PR-URL> [--map PATH] [--dir PATH]',
       '  ledger install [--orchestrator] [--version vX.Y.Z] [--force]   (the core release this plugin needs, checked against SHA256SUMS, into the plugin\'s install dir; with your own gh login)',
       '  ledger whoami   (who the binary is signed in as)',
+      '  ledger wait --on HANDLE|SESSION --title T [--for LG-n|PR-URL] [--scope "VERB LG-n"] [--option A]... [--repo OWNER/NAME]   (created and claimed by this session; contract 1.3)',
+      '  ledger resolve <LG-n> --reason T [--answer A]   (update --state resolved; only the wait\'s owner; a scoped wait resolves only when GitHub shows the approval)',
       '',
       '--session-id <id> (else AOFORGE_SESSION_ID, else CLAUDE_CODE_SESSION_ID) and --session <name> set this session\'s',
       'identity for core; they are never forwarded. --raw or --json prints core\'s JSON unchanged.',

@@ -11,7 +11,8 @@
  * R2. renderWaitLine: `LG-31 prod go: for LG-12 (prod LG-12), asked by a1`; ` since <created_at>` only when core sends
  *     it (its item view has none today); no Date in the module (static scan).
  * R3. renderRefusal approval-missing: core's message, the scope line, `  none found` or one line per candidate
- *     (`<url> (<login>): <why>`) in core's order, the gate's count when core sends `need`, then `Nothing was written.`
+ *     (`<url> (<login>): <why>`) in core's order under `no verified approval of "<scope>" on GitHub; looked at:`, the
+ *     gate's count when core sends `need`, then `Nothing was written.`
  */
 
 const { describe, it } = require('node:test');
@@ -52,12 +53,12 @@ describe('work-ledger-render: waits', () => {
   it('R3. approval-missing lists what core looked at and why each did not count, and says nothing was written', () => {
     const none = render.renderRefusal(wx.approvalMissing().json, { verb: 'resolve', subject: 'LG-31' }).split('\n');
     assert.match(none[0], /^refused \(approval-missing\): LG-31 waits for the approval of "prod LG-12", and GitHub does not show it/);
-    assert.deepEqual(none.slice(1), ['no approval of "prod LG-12" counts yet; looked at:', '  none found', 'Nothing was written.']);
+    assert.deepEqual(none.slice(1), ['no verified approval of "prod LG-12" on GitHub; looked at:', '  none found', 'Nothing was written.']);
 
     const url = (n) => `https://github.com/AOCyberAI/aoforge-ledger/issues/12#issuecomment-${n}`;
     const one = render.renderRefusal(wx.approvalMissing({ found: [{ url: url(1), login: 'dev-one', why: 'not-approver' }] }).json, { verb: 'resolve' });
     assert.deepEqual(one.split('\n').slice(1), [
-      'no approval of "prod LG-12" counts yet; looked at:',
+      'no verified approval of "prod LG-12" on GitHub; looked at:',
       `  ${url(1)} (dev-one): not-approver`,
       'Nothing was written.',
     ]);
@@ -71,7 +72,7 @@ describe('work-ledger-render: waits', () => {
     }).json;
     three.need = { required: 2, have: 0, missing_roles: ['qa'] };
     assert.deepEqual(render.renderRefusal(three, { verb: 'resolve' }).split('\n').slice(1), [
-      'no approval of "prod LG-12" counts yet; looked at:',
+      'no verified approval of "prod LG-12" on GitHub; looked at:',
       `  ${url(1)} (dev-one): edited`,
       `  ${url(2)} (aoforge-ledger[bot]): bot`,
       `  ${url(3)}: wrong-target`,

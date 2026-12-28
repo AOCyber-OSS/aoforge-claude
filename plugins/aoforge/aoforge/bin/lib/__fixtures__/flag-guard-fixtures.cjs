@@ -343,6 +343,8 @@ const PROBES = {
   // TRD 83-15: the guard refuses before installRelease runs, so no probe can reach gh or the install dir.
   'ledger install': ['ledger', 'install'],
   'ledger whoami': ['ledger', 'whoami'],
+  'ledger wait': ['ledger', 'wait'],
+  'ledger resolve': ['ledger', 'resolve'],
 };
 
 /**

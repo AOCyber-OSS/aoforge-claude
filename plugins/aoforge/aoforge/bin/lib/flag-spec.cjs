@@ -427,9 +427,9 @@ const FLAG_SPEC = deepFreeze({
     subcommands: {
       new: { values: [...LEDGER_CLIENT, '--type', '--repo', '--title', '--batch', '--for', '--link'], bools: ['--json'] },
       claim: { values: [...LEDGER_CLIENT, '--operator', '--reason', '--touches', '--map', '--dir'], bools: ['--json', '--takeover'] },
-      update: { values: [...LEDGER_CLIENT, '--state', '--reason', '--link', '--batch', '--note'], bools: ['--json'] },
+      update: { values: [...LEDGER_CLIENT, '--state', '--reason', '--link', '--batch', '--note', '--answer'], bools: ['--json'] },
       release: { values: [...LEDGER_CLIENT, '--to', '--operator'], bools: ['--json'] },
-      list: { values: [...LEDGER_CLIENT, '--type', '--state', '--repo', '--link'], bools: ['--json', '--mine', '--stale'] },
+      list: { values: [...LEDGER_CLIENT, '--type', '--state', '--repo', '--link', '--on'], bools: ['--json', '--mine', '--stale'] },
       show: { values: [...LEDGER_CLIENT], bools: ['--json'] },
       board: { values: [...LEDGER_CLIENT], bools: ['--json', '--publish'] },
       import: { values: [...LEDGER_CLIENT, '--from'], bools: ['--json', '--dry-run'] },
@@ -447,6 +447,9 @@ const FLAG_SPEC = deepFreeze({
       // TRD 83-15: client-only (installs core's release; no identity, so no client identity flags) and core's whoami.
       install: { values: ['--version'], bools: ['--orchestrator', '--force', '--json'] },
       whoami: { values: [], bools: ['--json'] },
+      // TRD 83-07 (core cmd_wait.go and cmd_update.go, contract 1.3): resolve is the client's name for update --state resolved.
+      wait: { values: [...LEDGER_CLIENT, '--on', '--for', '--scope', '--option', '--title', '--repo'], bools: ['--json'] },
+      resolve: { values: [...LEDGER_CLIENT, '--reason', '--answer'], bools: ['--json'] },
     },
     default: {},
   },

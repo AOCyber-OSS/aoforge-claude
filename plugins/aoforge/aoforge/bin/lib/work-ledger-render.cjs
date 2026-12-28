@@ -99,11 +99,121 @@ function asObject(v) {
   return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 }
 
+// ─── Waits (TRD 83-07, contract 1.3) ─────────────────────────────────────────
+// Core decides who may end a wait, whether an approval counts and what is open; these only print it.
+
+/** A SessionRef as core's ownerWithHuman: `<name> (<human>)`, or the name alone. */
+function nameWithHuman(ref) {
+  const name = sessionName(ref);
+  const human = ref && typeof ref === 'object' ? text(ref.human) : '';
+  return name && human ? `${name} (${human})` : name;
+}
+
+/**
+ * Whom a wait waits on (contract/wait.go Party): a person by handle, a session as `<name> (<human>)` (core's waitText),
+ * the approval roles as `approvers (<role>, ...)` (core's waitText has no form for them yet).
+ */
+function partyText(on) {
+  const p = asObject(on);
+  if (text(p.human) && !text(p.name)) return text(p.human);
+  if (text(p.name)) return nameWithHuman(p);
+  const roles = list(p.roles).map(text).filter(Boolean);
+  return roles.length ? `approvers (${roles.join(', ')})` : '';
+}
+
+/** `for <id> (<scope>)`, `for <id>`, `(<scope>)` or nothing, as core's waitText joins them. */
+function forScope(w) {
+  const f = text(w.for);
+  const scope = text(w.scope);
+  return [f ? `for ${f}` : '', scope ? `(${scope})` : ''].filter(Boolean).join(' ');
+}
+
+/**
+ * `wait --json` (service/wait.go WaitView) in core's own words: `<id> waits on <party>[ for <id>][ (<scope>)], owned by
+ * <owner> (<human>)[; answers: a, b]`.
+ */
+function renderWait(json) {
+  const j = asObject(json);
+  const it = asObject(j.item);
+  const w = { for: j.for !== undefined ? j.for : it.for, scope: j.scope !== undefined ? j.scope : it.scope };
+  const fs = forScope(w);
+  let line = `${text(it.id)} waits on ${partyText(j.on || it.on) || 'nobody'}${fs ? ` ${fs}` : ''}`;
+  line += `, owned by ${nameWithHuman(j.owner || it.owner) || 'nobody'}`;
+  const options = list(j.options !== undefined ? j.options : it.options).map(text).filter(Boolean);
+  if (options.length) line += `; answers: ${options.join(', ')}`;
+  return line;
+}
+
+/**
+ * One open wait as check-todos prints it under its party (83-17): `<id> <title>: [for <id> (<scope>), ]asked by
+ * <owner>[ since <created_at>]`. `since` only when core sends a created time (its item view has none today); no clock.
+ */
+function renderWaitLine(it) {
+  const i = asObject(it);
+  const owner = sessionName(i.owner);
+  const parts = [forScope(i), `asked by ${owner || 'nobody (unclaimed)'}`].filter(Boolean);
+  const created = text(i.created_at);
+  const head = [text(i.id), text(i.title)].filter(Boolean).join(' ');
+  return `${head}: ${parts.join(', ')}${created ? ` since ${created}` : ''}`;
+}
+
+/** A wait's part of its item line: ` → <party>[, for <id>][ (<scope>)][, answer <a>]`; empty for any other item. */
+function waitSuffix(i) {
+  if (!i.on || typeof i.on !== 'object') return '';
+  const f = text(i.for);
+  const scope = text(i.scope);
+  const answer = text(i.answer);
+  let s = ` → ${partyText(i.on) || 'nobody'}`;
+  if (f) s += `, for ${f}`;
+  if (scope) s += ` (${scope})`;
+  if (answer) s += `, answer ${answer}`;
+  return s;
+}
+
+/** A wait's lines in `show`: on, for, scope, options, answer, evidence (each only when core sends it). */
+function waitShowLines(i) {
+  if (!i.on || typeof i.on !== 'object') return [];
+  const lines = [`on: ${partyText(i.on) || 'nobody'}`];
+  if (text(i.for)) lines.push(`for: ${text(i.for)}`);
+  if (text(i.scope)) lines.push(`scope: ${text(i.scope)}`);
+  const options = list(i.options).map(text).filter(Boolean);
+  if (options.length) lines.push(`options: ${options.join(', ')}`);
+  if (text(i.answer)) lines.push(`answer: ${text(i.answer)}`);
+  const ev = asObject(i.evidence);
+  if (text(ev.url) || text(ev.channel)) {
+    const who = [text(ev.approver), text(ev.login)].filter(Boolean).join(' as ');
+    const detail = [text(ev.channel), who].filter(Boolean).join(', ');
+    lines.push(`evidence: ${text(ev.url) || 'no url'}${detail ? ` (${detail})` : ''}`);
+  }
+  return lines;
+}
+
+/**
+ * approval-missing (protocol.md §5): what core looked at for the scope and why each did not count, in core's order, then
+ * the gate's count when core sends `need`. The client never decides whether an approval counts.
+ */
+function approvalMissingLines(json) {
+  const scope = text(json.scope);
+  const lines = [`no verified approval of "${scope || 'its scope'}" on GitHub; looked at:`];
+  const found = list(json.found).map(asObject);
+  if (!found.length) lines.push('  none found');
+  for (const f of found) {
+    const login = text(f.login);
+    lines.push(`  ${text(f.url) || 'no url'}${login ? ` (${login})` : ''}: ${text(f.why) || 'no reason given'}`);
+  }
+  const need = json.need && typeof json.need === 'object' ? json.need : null;
+  if (need) {
+    const missing = list(need.missing_roles).map(text).filter(Boolean);
+    lines.push(`counted ${text(need.have) || '0'} of ${text(need.required) || '?'} approvals${missing.length ? `; missing roles: ${missing.join(', ')}` : ''}`);
+  }
+  return lines;
+}
+
 // ─── Items, claims, list, board, show ────────────────────────────────────────
 
 /**
- * One item: `<id> [<type> <state>] <repo> — <title> (<owner>[, stale])`, `(unclaimed)` with no owner,
- * and ` · record behind: ...` when core reports the claim file and the events apart. `stale` is core's.
+ * One item: `<id> [<type> <state>] <repo> — <title>[ → <party>, for ...] (<owner>[, stale])`, `(unclaimed)` with no
+ * owner, and ` · record behind: ...` when core reports the claim file and the events apart. `stale` is core's.
  */
 function renderItemLine(it) {
   const i = asObject(it);
@@ -113,6 +223,7 @@ function renderItemLine(it) {
   let line = [text(i.id), kind ? `[${kind}]` : '', text(i.repo)].filter(Boolean).join(' ');
   const title = text(i.title);
   if (title) line += ` — ${title}`;
+  line += waitSuffix(i);
   line += ` (${who})`;
   if (i.mismatch && typeof i.mismatch === 'object') {
     const holder = sessionName(i.mismatch.holder);
@@ -292,7 +403,7 @@ function renderShow(json, opts = {}) {
   const j = asObject(json);
   const verbs = (opts || {}).verbs;
   const it = asObject(j.item);
-  const lines = [renderItemLine(it), `owner: ${sessionLong(it.owner) || 'none'}`];
+  const lines = [renderItemLine(it), `owner: ${sessionLong(it.owner) || 'none'}`, ...waitShowLines(it)];
   const lease = text(it.lease_until);
   if (lease) lines.push(`lease until ${lease}${it.stale === true ? ', stale' : ''}`);
   const ci = ciOf(it);
@@ -515,7 +626,8 @@ function renderSuccess(verb, json, verbs) {
       }
       return out;
     }
-    case 'update': {
+    case 'update':
+    case 'resolve': {
       const it = asObject(json.item);
       if (Array.isArray(json.changes)) {
         const changes = json.changes.map((c) => said(c, verbs)).filter(Boolean);
@@ -588,6 +700,8 @@ function refusalFix(reason, json, subject, session, o = {}) {
       return json.need === 'reason' ? ['this change needs a reason: add --reason "<why>"'] : [];
     case 'contract-too-new':
       return ['upgrade aoforge-ledger to write (reads still work): aof-tools ledger install'];
+    case 'approval-missing':
+      return approvalMissingLines(json);
     case 'session-name-required':
       return ["set AOFORGE_SESSION_NAME to this session's name (for example a5), or run through the work-ledger skill"];
     default:
@@ -685,6 +799,7 @@ function renderResult(verb, result, opts = {}) {
       if (verb === 'decide') return renderDecision(json, { verbs });
       if (verb === 'queue') return renderQueue(json, { verbs });
       if (verb === 'footprint') return [renderFootprint(json), ...warningLines(json, verbs)].join('\n');
+      if (verb === 'wait') return [renderWait(json), ...warningLines(json, verbs)].join('\n');
       return [...renderSuccess(verb, json, verbs), ...warningLines(json, verbs)].join('\n');
     }
     case 2:
@@ -705,4 +820,5 @@ module.exports = {
   renderResult, renderItemLine, renderList, renderShow, renderBoard, renderImport, renderRefusal, renderOffline,
   renderUnavailable, renderSnapshotLines, toClientCommand, sanitize, DATA_LABEL,
   renderClaimable, renderOverlaps, renderBeat, renderRequest, renderDecision, renderQueue, renderFootprint,
+  renderWait, renderWaitLine,
 };

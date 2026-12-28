@@ -116,7 +116,7 @@ describe('work-ledger-render', () => {
   });
 
   it('22. a reason this renderer does not know is a generic refusal; nested values never print [object Object]', () => {
-    for (const reason of ['proposal-stale', 'prod-needs-approval', 'relay-refused', 'approval-missing', 'made-up']) {
+    for (const reason of ['proposal-stale', 'prod-needs-approval', 'relay-refused', 'made-up']) {
       const json = refusal(reason, { message: `${reason} said no` }).json;
       assert.equal(render.renderRefusal(json, { verb: 'claim' }), `refused (${reason}): ${reason} said no\nNothing was written.`);
       assert.equal(render.renderResult('claim', { code: 3, json }), `refused (${reason}): ${reason} said no\nNothing was written.`);

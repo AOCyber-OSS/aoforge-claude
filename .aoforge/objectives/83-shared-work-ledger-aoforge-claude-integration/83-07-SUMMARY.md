@@ -29,6 +29,6 @@ completed: 2026-12-28
 # Objective 83 TRD 07: Waits Summary
 
 ## Progress
-- [x] Task 1: Precondition, then the wait fixtures (rows F1-F3) — (this commit)
-- [ ] Task 2: wait, resolve, list --on and wait rendering (rows 1-13, R1-R3) — next step: commit work-ledger-cli.waits.test.cjs and work-ledger-render.waits.test.cjs RED, then add VERBS wait/resolve and the renderers row by row
-- [ ] Task 3: Gated real-binary e2e on the test ledger (E1)
+- [x] Task 1: Precondition, then the wait fixtures (rows F1-F3) — 59a6bf47
+- [x] Task 2: wait, resolve, list --on and wait rendering (rows 1-13, R1-R3) — (this commit)
+- [ ] Task 3: Gated real-binary e2e on the test ledger (E1) — next step: run work-ledger-waits-e2e.test.cjs (skipped without AOFORGE_LEDGER_BIN and AOFORGE_LEDGER_E2E_OK=1), commit it, then the full suite

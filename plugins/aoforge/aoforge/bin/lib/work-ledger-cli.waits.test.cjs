@@ -120,7 +120,7 @@ describe('aof-tools ledger wait and resolve: spawned against the fake aoforge-le
     const lines = r.stdout.trimEnd().split('\n');
     assert.match(lines[0], /^refused \(approval-missing\): LG-31 waits for the approval of "prod LG-12"/);
     assert.deepEqual(lines.slice(1), [
-      'no approval of "prod LG-12" counts yet; looked at:',
+      'no verified approval of "prod LG-12" on GitHub; looked at:',
       `  ${url} (dev-one): not-approver`,
       'Nothing was written.',
     ]);

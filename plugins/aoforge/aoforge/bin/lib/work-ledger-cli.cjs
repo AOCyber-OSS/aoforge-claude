@@ -39,9 +39,10 @@ const VERBS = Object.freeze({
     needsIdentity: true,
     timeoutMs: undefined,
   }),
+  // TRD 83-07: `--answer` is core's (contract 1.3, a wait's answer with --state resolved).
   update: Object.freeze({
     positional: 1,
-    forwardValues: Object.freeze(['--state', '--reason', '--link', '--batch', '--note']),
+    forwardValues: Object.freeze(['--state', '--reason', '--link', '--batch', '--note', '--answer']),
     forwardBools: Object.freeze([]),
     needsIdentity: true,
     timeoutMs: undefined,
@@ -54,11 +55,12 @@ const VERBS = Object.freeze({
     timeoutMs: undefined,
   }),
   // A read; `--mine` is this session's items, so it needs the identity.
+  // TRD 83-07: `--on` lists the waits on a person or a session (core cmd_list.go, contract 1.3).
   list: Object.freeze({
     positional: 0,
-    forwardValues: Object.freeze(['--type', '--state', '--repo', '--link']),
+    forwardValues: Object.freeze(['--type', '--state', '--repo', '--link', '--on']),
     forwardBools: Object.freeze(['--mine', '--stale']),
-    needsIdentity: (forward) => hasBool(forward, '--mine', ['--type', '--state', '--repo', '--link']),
+    needsIdentity: (forward) => hasBool(forward, '--mine', ['--type', '--state', '--repo', '--link', '--on']),
     timeoutMs: undefined,
   }),
   show: Object.freeze({
@@ -177,7 +179,50 @@ const VERBS = Object.freeze({
     needsIdentity: false,
     timeoutMs: undefined,
   }),
+  // TRD 83-07 (core cmd_wait.go, contract 1.3): a wait on a person or a session, created and claimed in one call. Core
+  // checks whom it waits on, the for item and the scope; the client forwards them as typed.
+  wait: Object.freeze({
+    positional: 0,
+    forwardValues: Object.freeze(['--on', '--for', '--scope', '--option', '--title', '--repo']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
+  // TRD 83-07: a name for core's `update <LG-n> --state resolved`. Core decides who may end the wait, whether an answer
+  // is one of its options and whether a scoped wait's approval shows on GitHub; nothing is checked here.
+  resolve: Object.freeze({
+    core: 'update',
+    prefix: Object.freeze(['--state', 'resolved']),
+    positional: 1,
+    forwardValues: Object.freeze(['--reason', '--answer']),
+    forwardBools: Object.freeze([]),
+    needsIdentity: true,
+    timeoutMs: undefined,
+  }),
 });
+
+/**
+ * The argv core gets for a verb: the forwarded argv, or for an alias (`resolve`) its first positional, the alias's
+ * prefix flags, then the rest as typed. With no positional, the prefix goes first and core's usage error says what is
+ * missing.
+ */
+function coreArgv(spec, forward) {
+  if (!spec.prefix) return forward;
+  const first = positionals(forward, spec.forwardValues)[0];
+  if (first === undefined) return [...spec.prefix, ...forward];
+  const at = forward.indexOf(first);
+  return [first, ...spec.prefix, ...forward.slice(0, at), ...forward.slice(at + 1)];
+}
+
+/**
+ * A binary built before contract 1.3 answers a wait verb or flag with a usage error (core cli/app.go and the flag
+ * package's words); this says how to get one that has waits (TRD 83-15's install).
+ */
+const NO_WAITS = /unknown command "wait"|flag provided but not defined: -(answer|on|option|scope)\b/;
+function noWaitsHint(result) {
+  const error = result && result.code === 2 && result.json && typeof result.json.error === 'string' ? result.json.error : '';
+  return NO_WAITS.test(error) ? 'this aoforge-ledger has no waits (contract 1.3): aof-tools ledger install' : '';
+}
 
 /** The positional arguments of the forwarded argv: tokens that are neither a flag nor a value flag's value. */
 function positionals(forward, values) {
@@ -292,7 +337,7 @@ async function cmdLedgerRoute(cwd, args, raw) {
     return;
   }
 
-  const result = client.run(parsed.verb, parsed.forward, opts);
+  const result = client.run(spec.core || parsed.verb, coreArgv(spec, parsed.forward), opts);
 
   process.exitCode = result.code;
   // `--raw` / `--json`: core's JSON exactly as it printed it, whatever the exit code.
@@ -309,6 +354,8 @@ async function cmdLedgerRoute(cwd, args, raw) {
     : render.renderResult(parsed.verb, result, { subject, lane: valueOf(parsed.forward, '--lane'), verbs: Object.keys(VERBS) });
   const out = result.code === 1 || result.code === 2 ? process.stderr : process.stdout;
   out.write(text.endsWith('\n') ? text : `${text}\n`);
+  const hint = noWaitsHint(result);
+  if (hint) process.stderr.write(`${hint}\n`);
 }
 
 /** A string field of core's JSON as one clean line (render.sanitize), or '' for anything else. */
