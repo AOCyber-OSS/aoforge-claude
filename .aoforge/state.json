@@ -1,8 +1,8 @@
 {
   "current_objective": "93",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 9,
-  "progress_pct": 96,
+  "progress_pct": 97,
   "status": "executing",
   "last_activity": "2026-12-28",
   "metrics": {
@@ -2674,6 +2674,16 @@
     {
       "objective": "93",
       "summary": "xargs and find -exec jobs are always heavy (arguments are appended at run time); heavy <cmd> takes its kind from --light, not from the classifier",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "readCapacity applies the unexpired override on top of the stored derived limits, so limits --set takes effect at once and an expired override stops at once",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "A floor over the slot arithmetic adds 1e-9 to defeat float noise (13.999999999 GiB budget is 14); inputs are never rounded",
       "rationale": null
     }
   ],
