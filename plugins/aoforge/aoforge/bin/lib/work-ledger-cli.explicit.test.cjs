@@ -226,3 +226,90 @@ describe('aof-tools ledger wait: explicit waits with artifacts (spawned, fake le
     assert.deepEqual(fs.readFileSync(journalPath(fake, A1)), a1Before, 'A1\'s journal unchanged byte for byte');
   });
 });
+
+describe('aof-tools ledger name: this session\'s name in the work ledger (local, spawned)', () => {
+  const nameFile = (fake, id) => path.join(fake.stateDir, 'sessions', `${id}.json`);
+  const readName = (fake, id) => JSON.parse(fs.readFileSync(nameFile(fake, id), 'utf8'));
+
+  it('8. name shows the name and where it comes from; name <new> sets it for every later call; bad input is refused', () => {
+    const fake = install({ list: fx.okList([]) });
+    const none = ledger(fake, ['name']);
+    assert.equal(none.status, 0, none.stderr);
+    assert.equal(none.stdout, 'a1 (fallback)\n', 'no name file yet');
+
+    sfx.seedNameFile(fake.stateDir, sfx.nameFileFor(A1, { surfaces: { wave: sfx.WAVE_IDS, node_session: 'node-7' } }));
+    const shown = ledger(fake, ['name']);
+    assert.equal(shown.stdout, 'aoforge-claude-ledger-build-a1 (derived, provisional)\n');
+    const env = ledger(fake, ['name'], { extra: { AOFORGE_SESSION_NAME: 'coord' } });
+    assert.equal(env.stdout, 'coord (AOFORGE_SESSION_NAME)\n');
+
+    const set = ledger(fake, ['name', 'Release Coordinator']);
+    assert.equal(set.status, 0, set.stderr);
+    assert.equal(set.stdout, 'this session is release-coordinator in the work ledger from its next call; its title follows at your next message\n');
+    const file = readName(fake, A1);
+    assert.equal(file.name, 'release-coordinator');
+    assert.equal(file.source, 'set');
+    assert.equal(file.provisional, false);
+    assert.deepEqual(file.surfaces, { wave: sfx.WAVE_IDS, node_session: 'node-7' }, 'where the session runs is kept');
+    assert.equal(file.cwd, '/work/aoforge-claude/ledger-build');
+    assert.equal('suggestions' in file, false);
+    assert.equal(fs.statSync(nameFile(fake, A1)).mode & 0o777, 0o600);
+    assert.equal(ledger(fake, ['name']).stdout, 'release-coordinator (set)\n');
+
+    assert.equal(ledger(fake, ['list', '--mine']).status, 0);
+    const calls = verbCalls(fake);
+    assert.equal(calls.length, 1, 'name never calls core');
+    assert.equal(calls[0].env.AOFORGE_SESSION_NAME, 'release-coordinator');
+
+    const before = fs.readFileSync(nameFile(fake, A1));
+    const bad = ledger(fake, ['name', '!!!']);
+    assert.equal(bad.status, 1);
+    assert.equal(bad.stderr, 'a session name needs a letter or a digit: "!!!"\n');
+    assert.deepEqual(fs.readFileSync(nameFile(fake, A1)), before, 'the file is unchanged');
+
+    const anon = ledger(fake, ['name', 'x'], { id: null });
+    assert.equal(anon.status, 1);
+    assert.equal(anon.stderr, 'error: no session identity: run through the work-ledger skill or set AOFORGE_SESSION_ID\n');
+    const two = ledger(fake, ['name', 'a', 'b']);
+    assert.equal(two.status, 1);
+    assert.match(two.stderr, /^usage: name \[<new name>\]/);
+    assert.equal(verbCalls(fake).length, 1);
+  });
+
+  it('8a. a name set with no name file writes a fresh one; --json shows the same facts', () => {
+    const fake = install({});
+    assert.equal(ledger(fake, ['name', 'Drive Picker', '--json']).stdout, `${JSON.stringify({ ok: true, session_id: A1, name: 'drive-picker', source: 'set', provisional: false })}\n`);
+    const file = readName(fake, A1);
+    assert.deepEqual([file.v, file.session_id, file.name, file.source, file.provisional, file.host], [1, A1, 'drive-picker', 'set', false, os.hostname()]);
+    assert.equal(file.cwd, fake.work);
+    assert.equal(ledger(fake, ['name', '--json']).stdout, `${JSON.stringify({ ok: true, session_id: A1, name: 'drive-picker', source: 'set', provisional: false })}\n`);
+    assert.deepEqual(fake.readCalls(), [], 'never a core call');
+  });
+
+  it('9. (I) A1 naming itself leaves B7\'s name file unchanged byte for byte', () => {
+    const fake = install({});
+    sfx.seedNameFile(fake.stateDir, sfx.nameFileFor(A1));
+    sfx.seedNameFile(fake.stateDir, sfx.nameFileFor(B7, { name: 'b7-own-name', source: 'set' }));
+    const before = fs.readFileSync(nameFile(fake, B7));
+    assert.equal(ledger(fake, ['name', 'x']).status, 0);
+    assert.equal(readName(fake, A1).name, 'x');
+    assert.deepEqual(fs.readFileSync(nameFile(fake, B7)), before);
+    assert.equal(ledger(fake, ['name'], { id: B7 }).stdout, 'b7-own-name (set)\n');
+  });
+
+  it('10. help lists name and --artifact; the guard refuses an unknown flag and passes wait\'s own', () => {
+    const fake = install({});
+    const help = ledger(fake, ['--help']);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /^ {2}ledger name \[<new name>\]/m);
+    assert.match(help.stdout, /^ {2}ledger wait --on HANDLE\|SESSION --title T .*\[--kind question\|vote\|review\] \[--artifact URL\|PATH\]\.\.\./m);
+    const bogus = ledger(fake, ['name', '--bogus']);
+    assert.equal(bogus.status, 1);
+    assert.match(bogus.stderr, /unknown flag --bogus for `ledger name`/);
+    const own = ledger(fake, ['wait', '--on', 'mark', '--title', 't', '--kind', 'vote', '--artifact', 'ftp://x']);
+    assert.equal(own.status, 1);
+    assert.doesNotMatch(own.stderr, /unknown flag/);
+    assert.match(own.stderr, /^--artifact ftp:\/\/x: not an https URL/);
+    assert.deepEqual(fake.readCalls(), [], 'nothing spawned');
+  });
+});
