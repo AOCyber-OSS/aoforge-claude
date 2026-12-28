@@ -15,11 +15,11 @@ autonomous: true
 requirements: [WLC-12, WLC-11, WLC-02]
 must_haves:
   truths:
-    - "`aof-tools ledger wait --on me|<handle> --title T [--for] [--option]... [--artifact URL|PATH]...` records a wait on the person with its artifacts: https URLs as links, local files (html, png, jpg, gif, webp, svg, pdf, md, txt) as one note naming the host"
+    - "`aof-tools ledger wait --on me|<handle> --title T [--kind question|vote|review] [--for] [--option]... [--artifact URL|PATH]...` records a wait on the person with its artifacts: https URLs as links, local files (html, png, jpg, gif, webp, svg, pdf, md, txt) as one note naming the host; `--kind vote|review` prefixes the title (`vote:`, `review:`) so every machine's list knows the kind"
     - "`--on me` is the session's own person (AOFORGE_HUMAN, else the learned handle); unknown → refused before anything runs"
     - "A bad artifact (not https, missing, an executable type) is refused before core runs; a link that fails after the wait is a warning with the exact retry command, and the wait stands"
     - "The session's own explicit waits are tracked locally (so UserPromptSubmit can remind it) and dropped when it resolves, withdraws or expires them; another session's resolve changes nothing here"
-    - "`aof-tools ledger name [<new>]` prints or sets this session's ledger name"
+    - "`aof-tools ledger name [<new>]` prints or sets this session's ledger name; a set name is no longer provisional, and 83-22 applies it to the Claude title (and 83-30 to the Wave block) at the next prompt: the command the SessionStart name-ask line (83-19) tells Claude to run"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
       provides: "wait --artifact/--on me, the journal ops after wait/resolve/update, the local `name` verb"
@@ -43,8 +43,8 @@ Let a session (or a skill) say "I am waiting on my person for this, and here is 
 wait --on me --title … --artifact <url|file>`. Track the session's explicit waits locally so 83-22 can remind it, and
 give sessions a way to name themselves (`aof-tools ledger name`).
 
-Purpose: WLC-12 (explicit waits, R3-3) and WLC-11 (`ledger name`), 83-CONTEXT "Revision 3"; WLC-02's verb table.
-aoforge-claude#175.
+Purpose: WLC-12 (explicit waits, R3-3) and WLC-11 (`ledger name`), 83-CONTEXT "Revision 3" as changed by "Revision 4"
+(R4-1 kinds on the list, R4-8 the asked name); WLC-02's verb table. aoforge-claude#175.
 Output: CLI changes, a new spawned test file, help, FLAG_SPEC and PROBES rows.
 </objective>
 
@@ -102,6 +102,9 @@ A new verb adds its VERBS row, FLAG_SPEC entry, PROBES row and help `details` li
   cwd), existing regular file, extension in the allowed list → file (absolute in the note); else exit 1, stderr
   `--artifact <v>: not an https URL or an existing html, htm, png, jpg, jpeg, gif, webp, svg, pdf, md or txt file`.
   At most 10 artifacts (exit 1 above).
+- `--kind` (client flag, never forwarded): `question` (default, title unchanged), `vote` → title `vote: <T>`, `review`
+  → `review: <T>` (KIND_PREFIX, 83-20; a title already carrying the prefix is not doubled); any other value → exit 1
+  naming the three, nothing spawned. The kind goes into the explicit op too.
 - `--on me` → humanHandle({env, home}) (83-19); null → exit 1, `who is "me"? set AOFORGE_HUMAN to your handle in the
   ledger's humans, or name the person: --on <handle>`, nothing spawned.
 - After `wait` exit 0: lg = json.item.id; linkArtifacts when any; output = the 83-07 wait line, then `linked <url>` per
@@ -111,11 +114,12 @@ A new verb adds its VERBS row, FLAG_SPEC entry, PROBES row and help `details` li
 - `resolve` exit 0, and `update <lg> --state withdrawn|expired` exit 0 on a wait → appendOps `{op: "explicit-done",
   lg}`. Nothing on any other exit.
 - `name`: no positional → `<name> (<source>)` from resolveIdentity and the name file (source `fallback` when none);
-  one positional → slug(value, 40), empty → exit 1; writeNameFile source set (keep cwd, host, pid, socket from an
-  existing file, else the current ones); prints `this session is <name> in the work ledger from its next call; Claude
-  Code's own name: /rename <name>`. No session id → exit 1 with the client's no-identity message.
-- Registrations: help details `wait: … --artifact URL|PATH (repeatable), --on me`, `name: show or set this session's
-  name in the work ledger`; FLAG_SPEC `wait.values` gains `--artifact`, `name: {values: ['--session-id'], bools:
+  one positional → slug(value, 40), empty → exit 1; writeNameFile source set, provisional false (keep cwd, host, pid,
+  socket, surfaces from an existing file, else the current ones); prints `this session is <name> in the work ledger
+  from its next call; its title follows at your next message`. No session id → exit 1 with the client's no-identity
+  message.
+- Registrations: help details `wait: … --artifact URL|PATH (repeatable), --kind question|vote|review, --on me`, `name:
+  show or set this session's name in the work ledger`; FLAG_SPEC `wait.values` gains `--artifact` and `--kind`, `name: {values: ['--session-id'], bools:
   ['--json']}`; PROBES `'ledger name': ['ledger', 'name']`.
 </gotchas>
 
@@ -128,6 +132,9 @@ outermost first:
    Save to… copy --for LG-12 --option a --option b --json`, then `update LG-31 --link https://claude.ai/public/artifacts/abc
    --note artifacts on <host>: <abs>/mockups/save-to.html --json`; stdout the wait line, `linked …`, `noted 1 local file
    on <host>`; exit 0; A1's journal ends with `{op: "explicit", lg: "LG-31", options: ["a", "b"]}`.
+1a. `--kind vote --title 'Family browser screens, better or worse per screen'` → core sees `--title vote: Family browser
+   screens, better or worse per screen` and no `--kind`; the op carries `kind: "vote"`; `--kind review` → `review: …`;
+   `--kind poll` → exit 1, zero calls; a title already starting `vote:` with `--kind vote` → not doubled.
 2. `--on me`: AOFORGE_HUMAN=mark → `--on mark`; no env and human.json `justin` → `--on justin`; neither → exit 1, the
    message, zero calls.
 3. `--artifact ftp://x`, `--artifact missing.png`, `--artifact run.command` (exists) → exit 1 naming it, zero calls;
@@ -138,8 +145,9 @@ outermost first:
    withdrawn --reason 'not needed'` → the same; a refused resolve → no op.
 7. (I) Session B7 runs `resolve LG-31` (A1's) → core's not-owner naming a1 (83-07), exit 3; B7's journal gets nothing;
    A1's journal unchanged byte for byte.
-8. `name` → `aoforge-claude-ledger-build-a1 (derived)` from A1's name file; `name 'Release Coordinator'` → file
-   `{name: "release-coordinator", source: "set"}` and the next `list --mine` child env carries it; `name '!!!'` → exit 1;
+8. `name` → `aoforge-claude-ledger-build-a1 (derived, provisional)` from A1's name file; `name 'Release Coordinator'` →
+   file `{name: "release-coordinator", source: "set", provisional: false}` (surfaces kept) and the next `list --mine`
+   child env carries it; `name '!!!'` → exit 1;
    no session id → exit 1.
 9. (I) A1's `name x` leaves B7's name file unchanged.
 10. `ledger --help` lists name and `--artifact`; `name --bogus` → exit 1, nothing spawned; `wait --artifact` passes the

@@ -15,14 +15,15 @@ requirements: [WLC-12]
 must_haves:
   truths:
     - "A hook payload where the session stops for its person (an AskUserQuestion, a permission dialog, an MCP elicitation, a turn that ends on a question or an approval request) becomes an open record; a later sign that the person answered resolves it; SessionEnd withdraws it"
-    - "Nothing reaches the ledger before the grace delay (default 60 s): a prompt answered inside it costs zero ledger calls"
+    - "Nothing reaches the ledger before the grace delay (default 300 s, Mark 2026-12-28): a prompt answered inside it costs zero ledger calls"
+    - "A permission dialog and an AskUserQuestion have keys every hook can compute from the payload alone (a hash of the tool and its input, of the questions), so 83-28's answer-wait finds the record the attention hook opened for the same dialog"
     - "Past the grace delay the worker runs core's `wait --on <the session's person>` as that session, then links https artifacts and notes local ones; when the person answers it resolves the wait with a reason (and the chosen option)"
     - "Isolation: a worker only reads and writes its own session's journal and waits; a wait is only on the session's own person; with no known person nothing is written"
     - "One worker per session (a lock); a dead worker's lock is taken over; hooks never wait on it"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-attention.cjs
       provides: "classify, the ops journal, fold, plan, recordWait, artifacts, extractQuestion, permissionTitle, runWorker, startWorker, readState, openExplicit"
-      exports: [classify, appendOps, readState, fold, plan, recordWait, findArtifacts, extractQuestion, permissionTitle, runWorker, startWorker, graceMs, KIND_PREFIX]
+      exports: [classify, appendOps, readState, fold, plan, recordWait, findArtifacts, extractQuestion, permissionTitle, dialogKey, runWorker, startWorker, graceMs, KIND_PREFIX]
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-attention-worker.test.cjs
       provides: "the worker against the 83-01 fake ledger with a fake clock"
   key_links:
@@ -44,7 +45,7 @@ classifier of hook payloads, an append-only per-session ops journal, a state fol
 session that writes `wait`, links artifacts and resolves, after a grace delay. 83-22 wires the hooks to it; 83-21 adds
 explicit waits through the same `recordWait`.
 
-Purpose: WLC-12 (83-CONTEXT "Revision 3", R3-3 to R3-5; aoforge-claude#175).
+Purpose: WLC-12 (83-CONTEXT "Revision 3", R3-3 to R3-5, with "Revision 4" R4-7: grace 300 s; aoforge-claude#175).
 Output: attention fixtures, `work-ledger-attention.cjs`, pure and worker tests.
 </objective>
 
@@ -116,13 +117,19 @@ The client never throws and returns `{code, json, message, identity}` (83-02). C
   key, reason, answer?, at}`, `{op: "withdraw", match: "auto", reason, at}`, `{op: "explicit", lg, title, at}` and
   `{op: "explicit-done", lg, at}` (83-21 writes these two). Kinds: ask, permission, question, elicitation, explicit;
   "auto" = every kind but explicit.
-- classify(payload): PreToolUse AskUserQuestion → open ask, key `ask:<tool_use_id>`, title `asks: <first question>`
+- dialogKey(payload): `ask:<h>` for AskUserQuestion where h = the first 12 hex characters of sha256 of the canonical
+  JSON (keys sorted) of `tool_input.questions`; `permission:<h>` for any other tool where h = sha256 of `tool_name`, a
+  newline and the canonical JSON of `tool_input`. Pure; the same payload gives the same key in every hook (PreToolUse,
+  PermissionRequest and PostToolUse carry the same `tool_input`). The ask op also keeps `tool_use_id` when present.
+- classify(payload): PreToolUse AskUserQuestion → open ask, key dialogKey, title `asks: <first question>`
   (`(+N more)` when several), options = the labels when there is one question, not multiSelect, 2-10 distinct
-  non-blank labels. PostToolUse AskUserQuestion → resolve key `ask:<id>`, reason `answered in the session`, answer = the
-  map's value for that question when it is one of the options (map from `tool_response.answers`, else
-  `tool_input.answers`). PostToolUseFailure AskUserQuestion → resolve key, `dismissed in the session`. PermissionRequest
-  → open permission, key `permission:<at>`, title from permissionTitle. Notification permission_prompt → the same open
-  with title `permission: <message>` (83-22 drops it when a permission record is already open); elicitation_dialog →
+  non-blank labels, and `questions` (the array as given, ≤ 4 KB, for 83-28's updatedInput). PostToolUse
+  AskUserQuestion → resolve that key, reason `answered in the session`, answer = the map's value for that question
+  when it is one of the options (map from `tool_response.answers`, else `tool_input.answers`). PostToolUseFailure
+  AskUserQuestion → resolve key, `dismissed in the session`. PermissionRequest for AskUserQuestion → [] (PreToolUse
+  opened it). PermissionRequest for another tool → open permission, key dialogKey, title from permissionTitle.
+  Notification permission_prompt → open permission with key `permission:notified` and title `permission: <message>`
+  (83-22 drops it when a permission record is already open); elicitation_dialog →
   open elicitation, `mcp: <message>`; idle_prompt, auth_success → nothing. Stop (not stop_hook_active) → resolve
   `permission` (the turn ended) plus, when extractQuestion finds one, open question, key `question`. UserPromptSubmit
   and Interrupt → resolve auto (`answered in the session` / `dismissed in the session`). PermissionDenied → resolve
@@ -136,7 +143,8 @@ The client never throws and returns `{code, json, message, identity}` (83-02). C
   `token|secret|passw|key=` (any case) becomes `<redacted>`, each cut to 32, then `…`; Edit/Write/MultiEdit/NotebookEdit
   → basename of the path; WebFetch → the URL's host; else the tool name. `permission: <Tool> <summary>`.
 - Titles: whitespace collapsed, control characters removed, ≤ 140 chars (cut with `…`). KIND_PREFIX maps kind →
-  prefix (`asks:`, `permission:`, `question:`, `mcp:`), which 83-23 reads to decide what may be relayed.
+  prefix (`asks:`, `permission:`, `question:`, `mcp:`, and for 83-21's explicit kinds `vote:`, `review:`), which
+  83-23 and 83-26 read to know the kind of a wait on any machine.
 - findArtifacts: https URLs (`URL` parses, has a host; trailing `.,;:!?)` stripped; deduped; ≤ 5); absolute paths with
   extension html, htm, png, jpg, jpeg, gif, webp, svg, pdf, md or txt that exist as regular files (≤ 5). Note text:
   `artifacts on <host>: <p1>, <p2>` (≤ 400 chars).
@@ -152,7 +160,9 @@ The client never throws and returns `{code, json, message, identity}` (83-02). C
   reason; exit 3 → `failed` at once with core's reason (no retry). A not-owner answer to a resolve drops the record
   with the owner named.
 - graceMs({env, cwd}): AOFORGE_WAIT_GRACE_S (integer ≥ 0) → `.aoforge/config.json` `work_ledger.wait_grace_seconds` →
-  60 s.
+  300 s (83-CONTEXT R4-7; Revision 3 said 60 s).
+- The worker sleeps up to the grace, so one worker per waiting session lives at least 5 minutes: keep it lean (node
+  builtins, no client require until it writes; the 2 s journal check is one fstat).
 </gotchas>
 
 ## Test list
@@ -163,13 +173,16 @@ Fixtures (Task 1, `work-ledger-attention-fixtures.test.cjs`):
   composing 83-07's okWait with that id; all deterministic.
 
 Pure (Task 2, `work-ledger-attention.test.cjs`), outermost behavior first:
-1. AskUserQuestion with one question (options a, b) → open ask `asks: Which copy?`, options [a, b]; two questions →
-   `(+1 more)`, no options; multiSelect → no options; 11 labels → no options.
-2. AskUserQuestion answered `b` → resolve `ask:<id>` answer b; answered `Other: x` → no answer.
+1. AskUserQuestion with one question (options a, b) → open ask `asks: Which copy?`, options [a, b], questions kept;
+   two questions → `(+1 more)`, no options; multiSelect → no options; 11 labels → no options.
+2. AskUserQuestion answered `b` → resolve `ask:<h>` answer b; answered `Other: x` → no answer.
+2a. dialogKey: the PreToolUse, PermissionRequest and PostToolUse payloads of one AskUserQuestion give one `ask:<h>`;
+   one Bash command gives one `permission:<h>` from PermissionRequest and PostToolUse; reordered input keys give the
+   same key; a different command a different key; PermissionRequest(AskUserQuestion) classifies to [].
 3. permissionTitle: `gh pr merge 1542 --squash` → `permission: Bash gh pr merge…`; a 36-char `ghp_…` token →
    `<redacted>`; Edit `/a/b/c.ts` → `permission: Edit c.ts`; WebFetch → host.
 4. Notification permission_prompt → open permission; idle_prompt → []; elicitation_dialog → `mcp: …`.
-5. Stop ending "Which of the two layouts should ship?" → open question; "Want me to also add tests?" → only the
+5. Stop ending "Which of the two layouts should ship?" → open question (key `question`); "Want me to also add tests?" → only the
    permission resolve; "Waiting for your approval of the copy." → open question; stop_hook_active → []; a `?` inside a
    code fence is ignored.
 6. UserPromptSubmit and Interrupt → resolve auto; PermissionDenied → resolve permission dismissed; PostToolUse(Read) →
@@ -180,8 +193,8 @@ Pure (Task 2, `work-ledger-attention.test.cjs`), outermost behavior first:
 8. findArtifacts: three URLs with trailing punctuation, one duplicate; a png that exists, a `.command` file and a
    missing path → one file; caps at 5.
 
-Worker (Task 3, `work-ledger-attention-worker.test.cjs`, fake ledger, fake clock, grace 60, session A1, person mark):
-9. Open ask at t0, run at t0+61 → exactly `wait --on mark --title asks: Which copy? --repo AOCyberAI/aoforge-claude
+Worker (Task 3, `work-ledger-attention-worker.test.cjs`, fake ledger, fake clock, grace 300, session A1, person mark):
+9. Open ask at t0, run at t0+299 → no call; at t0+301 → exactly `wait --on mark --title asks: Which copy? --repo AOCyberAI/aoforge-claude
    --option a --option b --json` with A1's id and name file name in the child env; state lg LG-31.
 10. `list --mine` holds only LG-12 → `--for LG-12`, no `--repo`; two items → `--repo` from git; a non-repo cwd →
     AOFORGE_LEDGER_REPO.
@@ -235,7 +248,7 @@ recordWait is exported for 83-21's explicit waits (same argv, same artifact hand
 # GOTCHA: the worker's identity is `flags: {sessionId}` from the journal's session, so the name file names it.
   </action>
   <verify>mkdir -p $SP/83-20/tmp $SP/83-20/home && TMPDIR=$SP/83-20/tmp HOME=$SP/83-20/home node --test plugins/aoforge/aoforge/bin/lib/work-ledger-attention-worker.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-attention.test.cjs plugins/aoforge/aoforge/bin/lib/work-ledger-client.test.cjs → RED per row before code, then exit 0</verify>
-  <done>Rows 9-17 pass; no test waits on a real clock (each file under 20 s); commits test/feat (83-20).</done>
+  <done>Rows 9-17 pass (graceMs with no env and no config is 300000); no test waits on a real clock (each file under 20 s); commits test/feat (83-20).</done>
   <recovery>If the fake cannot answer `list --mine` then `wait` then `update` in one run, extend nothing in 83-01: queue per-verb answers through its existing API, or stub client.run with `_setRunner` for that row and say so in the SUMMARY.</recovery>
 </task>
 
@@ -253,8 +266,9 @@ recordWait is exported for 83-21's explicit waits (same argv, same artifact hand
 </verification>
 
 <success_criteria>
-- A session that stops for its person for more than a minute has an open wait on that person in the ledger, named for
-  what it needs, with its artifacts; answering in the session closes it; a quick answer leaves no trace.
+- A session that stops for its person for more than five minutes has an open wait on that person in the ledger, named
+  for what it needs, with its artifacts; answering in the session closes it; an answer inside five minutes leaves no
+  trace.
 </success_criteria>
 
 <output>

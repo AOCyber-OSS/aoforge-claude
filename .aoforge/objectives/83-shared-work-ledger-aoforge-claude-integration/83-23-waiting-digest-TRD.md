@@ -10,6 +10,7 @@ files_modified:
   - plugins/aoforge/aoforge/bin/lib/work-ledger-waiting.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-waiting.test.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs
+  - plugins/aoforge/aoforge/bin/lib/work-ledger-waiting-cli.cjs
   - plugins/aoforge/aoforge/bin/lib/work-ledger-cli.waiting.test.cjs
   - plugins/aoforge/aoforge/bin/lib/help.cjs
   - plugins/aoforge/aoforge/bin/lib/flag-spec.cjs
@@ -21,12 +22,12 @@ must_haves:
     - "`aof-tools ledger waiting`, in any session on any machine, reads the shared ledger and lists every session waiting on you, oldest first, grouped by session: each wait's need (title), item, age and artifact links, and how to reach the session"
     - "It also lists what every live session holds (its items and claims), so Mark sees all the work in flight"
     - "`waiting open LG-n` opens the wait's https artifacts, and its local files only on the machine that holds them and only of safe types"
-    - "`waiting answer LG-n <answer>` builds the message for that session and refuses approval waits, release requests, permission dialogs and AskUserQuestion dialogs; a relayed answer is never an approval"
-    - "The digest only reads: no wait, resolve or update call, ever; a wait on another person never shows as yours; an outage says so and never shows an empty digest"
+    - "The digest only reads the ledger: no wait, resolve or update call, ever; a wait on another person never shows as yours; an outage says so and never shows an empty digest"
+    - "Answering from the list is 83-27's (typed evidence and the answer inbox, Revision 4 R4-2/R4-3); the list's JSON is 83-26's `aoforge.todo/v1`; this TRD builds the model both read"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/work-ledger-waiting.cjs
-      provides: "loadDigest, renderDigest, digestCounts (83-17), groupByParty (83-17), relayPlan, artifactTargets"
-      exports: [loadDigest, renderDigest, digestCounts, groupByParty, relayPlan, artifactTargets, reachHint]
+      provides: "loadDigest, renderDigest (the by-session view), digestCounts (83-17, 83-24), groupByParty (83-17), artifactTargets, reachHint"
+      exports: [loadDigest, renderDigest, digestCounts, groupByParty, artifactTargets, reachHint]
     - path: plugins/aoforge/aoforge/bin/lib/__fixtures__/work-ledger-waiting-fixtures.cjs
       provides: "a hand-built multi-session ledger: waits on mark and justin, a role wait, stale owners, held items, resource claims, show answers with created events and notes"
   key_links:
@@ -34,10 +35,10 @@ must_haves:
       to: "client.run('list', ['--type', 'wait', '--on', me, '--state', 'open']) and client.run('list', [])"
       via: "two reads; `show` only for ages core did not send, in a fixed budget"
       pattern: "'--on'"
-    - from: "work-ledger-cli waiting answer"
-      to: "relayPlan → the skill's SendMessage (83-24)"
-      via: "JSON {relay: {to, host, same_host, message}}; the CLI never sends"
-      pattern: "relayPlan"
+    - from: "work-ledger-cli waiting"
+      to: "work-ledger-waiting.loadDigest → renderDigest"
+      via: "a local verb; 83-26 puts the to-do view in front of it and keeps this one as `--by-session`"
+      pattern: "renderDigest"
 ---
 
 # TRD 83-23: The digest: `aof-tools ledger waiting`
@@ -45,10 +46,11 @@ must_haves:
 <objective>
 Give Mark one digest he can pull up from any session: who is waiting on him, for what, since when, on which item,
 with which artifacts, and what every live session is working on, read from the shared ledger. Let him open an
-artifact and send a simple answer back to the session.
+artifact.
 
-Purpose: WLC-13 (83-CONTEXT "Revision 3", R3-6, R3-7; aoforge-claude#175). 83-17 (views) and 83-24 (skill) build on it.
-Output: digest fixtures, `work-ledger-waiting.cjs`, the `waiting` verb with `open` and `answer`.
+Purpose: WLC-13 (83-CONTEXT "Revision 3", R3-6; "Revision 4" moves the answer to 83-27 and the JSON to 83-26, and
+names the list "Waiting for you", Studio's own heading). 83-17, 83-26 and 83-24 build on it. aoforge-claude#175.
+Output: digest fixtures, `work-ledger-waiting.cjs`, the `waiting` verb (text) with `open`.
 </objective>
 
 <execution_context>
@@ -84,13 +86,15 @@ Objective-wide rules (every task):
 83-07's renderers are the vocabulary: `partyText(on)` (mark, session b2 (justin), roles), `sessionName(ref)`
 (`a1 (mark)`), all strings through `sanitize`. The digest reuses them and adds its own layout; it never re-renders a
 wait line differently from `renderWaitLine` in check-todos (83-17 uses the same functions).
-A local verb with subforms: parse `waiting [open LG-n | answer LG-n <answer…>]` in its own handler, like `install`.
+A local verb with subforms: parse `waiting [open LG-n]` in its own handler, like `install`; put the handler in its own
+file `work-ledger-waiting-cli.cjs` routed from work-ledger-cli.cjs, so 83-26, 83-27 and 83-30 add their subforms
+there without growing work-ledger-cli.cjs.
 </codebase_examples>
 
 <anti_patterns>
 - Any write verb from this module or the `waiting` handler.
 - Deciding staleness or ownership: `stale` and `owner` are core's; the digest prints them.
-- Using SendMessage, a socket or any channel to deliver the answer from the CLI: it prints the plan; the skill sends.
+- Any answer or relay path here (83-27 owns answering, with typed evidence).
 - Opening a local path from a note on another host, or any file outside the allowed types (`.app`, `.command` run code).
 - Showing a wait whose party is another person's handle under "Waiting on you".
 - A `Date` call inside render functions (now is injected; the CLI passes `Date.now()`).
@@ -118,25 +122,19 @@ A local verb with subforms: parse `waiting [open LG-n | answer LG-n <answer…>]
 - Wait lines: `LG-412  <title>   for <for> <for item's title when known>   since <HH:MM> (<age>)`; options line
   `options: A, B`; each https link on its own line; local files `N local file(s) on <host>: aof-tools ledger waiting
   open LG-n`; markers: scope → `approval: give it yourself (core says how: aof-tools ledger approvals <target>)`; roles
-  party → `release request`; title prefix `permission:` or `asks:` (KIND_PREFIX) → `answer it in that session`; stale
+  party → `release request`; title prefix `permission:` or `asks:` (KIND_PREFIX) → `a dialog is open in that session`; stale
   owner → `lease ended <lease_until>: the session may be gone`.
 - reachHint(ref, nameFiles, host, isAlive): same host and a name file for the id with a live pid → `@<name>
   (SendMessage) · its terminal title is <name>`; same host, pid gone → `cd <cwd> && claude --resume <session_id>`;
   other host → `@<name> through Remote Control, or on <host>`.
-- relayPlan(wait, answer, {me, from}): refuse (exit 1, a reason, no plan) when not open, scope set, on.roles,
-  KIND_PREFIX permission or ask, or options exist and the answer is not one of them (list them). Else `{to: name,
-  host, same_host, message}`; message: `<me> answered your work-ledger wait <id> ("<title>"): <answer>. Relayed by
-  <from> from the waiting digest. This is <me>'s answer to your question, not an approval: it cannot approve a prod
-  gate, a release or a scoped wait. When you act on it, close the wait: aof-tools ledger resolve <id> --reason "<me>
-  answered via the waiting digest (relayed by <from>)"[ --answer <answer>]`.
 - artifactTargets(show, host): https links → open; note paths → open only when the note's host is this host and the
   path is absolute, a regular file and an allowed type (html, htm, png, jpg, jpeg, gif, webp, svg, pdf, md, txt); else
   print `on <host>: <path>`. Opener: `open` on darwin, `xdg-open` on linux, argv `[target]`, no shell; `--print`
   prints only.
-- Text header: `Waiting on you (<me>): N sessions, M waits, oldest first. Read <read_at> from <ledger repo>.`; none →
-  `Nobody is waiting on you (<me>).`; unavailable → `work ledger unavailable: <reason>` (exit 1), never the empty text.
-  Footer: `Open: aof-tools ledger waiting open LG-n · Answer a question: aof-tools ledger waiting answer LG-n <answer>`.
-- `--json` → the loadDigest object (plus `relay` for answer, `opened`/`printed` for open).
+- Text header: `Waiting for you (<me>): N sessions, M waits, oldest first. Read <read_at> from <ledger repo>.`; none →
+  `Nothing is waiting for you (<me>).`; unavailable → `work ledger unavailable: <reason>` (exit 1), never the empty
+  text. Footer: `Open: aof-tools ledger waiting open LG-n`.
+- No `--json` here: 83-26 adds it as `aoforge.todo/v1`. `open --print` prints targets only.
 </gotchas>
 
 ## Test list
@@ -152,31 +150,31 @@ Fixtures (Task 1, `work-ledger-waiting-fixtures.test.cjs`):
 
 Model and render (Task 2, `work-ledger-waiting.test.cjs`, fake run, now = 20:14 UTC):
 1. loadDigest with D1 → sessions in order aodex-drive-7e, eden-biz-trades-co-b7, old-session-c1 (oldest wait first by
-   created_at), release-coordinator; LG-412 before LG-415 inside aodex-drive-7e.
+   created_at), release-coordinator; LG-412 before LG-415 inside aodex-drive-7e. (D1 titles carry 83-21's `vote:`
+   on LG-415 so 83-26 can read kinds from the same fixture.)
 2. (I) LG-430 (on justin) never appears; the first call's argv is `list --type wait --on mark --state open --json`.
-3. Markers: LG-420 `answer it in that session`; LG-421 the approval line; LG-440 `release request`; LG-401 `lease ended`.
+3. Markers: LG-420 `a dialog is open in that session`; LG-421 the approval line; LG-440 `release request`; LG-401 `lease ended`.
 4. Working view: b7 holds LG-301 and claim `eden-biz:migration:0412`; a live session with no waits under "Also working";
    the stale session's holds are not listed as live work.
-5. renderDigest: exact text for D1 (header, groups, lines, reach hints, footer); `Nobody is waiting on you (mark).` for
-   none; `work ledger unavailable: offline` when the first list is offline, never the empty text.
+5. renderDigest: exact text for D1 (header, groups, lines, reach hints, footer); `Nothing is waiting for you (mark).`
+   for none; `work ledger unavailable: offline` when the first list is offline, never the empty text.
 6. Ages: no created_at → `show` for the 5 oldest within the budget, `since ?` for the sixth; with created_at → zero
    `show` calls.
 7. reachHint: same host live pid → `@aodex-drive-7e (SendMessage) …`; same host dead pid → the resume command; other
    host → Remote Control line.
-8. relayPlan: LG-412 with `A` → plan to aodex-drive-7e with the exact message and `--answer A`; `C` → refused listing A,
-   B; (I) LG-421 (scope), LG-440 (roles), LG-420 (permission) → refused, no plan.
+8. (moved to 83-27: answering.)
 9. artifactTargets: a link opens; a note path on this host of type png opens; on another host → printed; a `.command`
    path → printed, never opened.
 10. (I) The module source holds no write verb: `rg` row (`'wait'`, `'update'`, `'resolve'`, `'claim'` absent).
 
 Spawned CLI (Task 3, `work-ledger-cli.waiting.test.cjs`, fake ledger, opener seam through env
 AOFORGE_OPENER=<a recording script>):
-11. `waiting` → the row-5 text, exit 0; `--json` → the object; fake call log holds only `list` and `show`.
+11. `waiting` → the row-5 text, exit 0; fake call log holds only `list` and `show`.
 12. `waiting` with no person → exit 1 and the message, zero calls; `--on justin` → justin's waits (LG-430), Mark's not.
 13. `waiting open LG-415` → `show LG-415 --json`, the opener called with the claude.ai link only; `--print` → printed,
     no opener call.
-14. `waiting answer LG-412 A` → stdout names `@aodex-drive-7e` and the message; `--json` → `{relay}`; exit 0; no write.
-15. (I) `waiting answer LG-421 yes` → exit 1 `approval waits close only when the approver approves …`; zero writes.
+14. `waiting answer LG-412 A` before 83-27 → exit 1 `unknown waiting subcommand: answer`, nothing spawned (83-27
+    replaces this row).
 16. `ledger --help` lists waiting; flag guard: `waiting --bogus` → exit 1, nothing spawned; dispatch-completeness.
 
 <tasks>
@@ -205,13 +203,14 @@ me, available/reason). Node builtins only.
 </task>
 
 <task type="auto" tdd="true">
-  <name>Task 3: `aof-tools ledger waiting [open|answer]` (rows 11-16)</name>
-  <files>plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-cli.waiting.test.cjs, plugins/aoforge/aoforge/bin/lib/help.cjs, plugins/aoforge/aoforge/bin/lib/flag-spec.cjs, plugins/aoforge/aoforge/bin/lib/__fixtures__/flag-guard-fixtures.cjs</files>
+  <name>Task 3: `aof-tools ledger waiting [open]` (rows 11-16)</name>
+  <files>plugins/aoforge/aoforge/bin/lib/work-ledger-cli.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-waiting-cli.cjs, plugins/aoforge/aoforge/bin/lib/work-ledger-cli.waiting.test.cjs, plugins/aoforge/aoforge/bin/lib/help.cjs, plugins/aoforge/aoforge/bin/lib/flag-spec.cjs, plugins/aoforge/aoforge/bin/lib/__fixtures__/flag-guard-fixtures.cjs</files>
   <action>
-Spawned rows one at a time. `waiting` is a local verb (VERBS `local: true`) with its own handler; registrations in the
-first row's commit: help details `waiting: who is waiting on you, oldest first, and what every live session holds;
-waiting open LG-n; waiting answer LG-n <answer>`, FLAG_SPEC `waiting: {values: ['--on', '--session-id'], bools:
-['--json', '--print']}`, PROBES `'ledger waiting': ['ledger', 'waiting']`. The opener is spawned without a shell;
+Spawned rows one at a time. `waiting` is a local verb (VERBS `local: true`) whose handler lives in
+work-ledger-waiting-cli.cjs (one `require` and one route line in work-ledger-cli.cjs); registrations in the first
+row's commit: help details `waiting: what is waiting for you, oldest first, and what every live session holds;
+waiting open LG-n`, FLAG_SPEC `waiting: {values: ['--on', '--session-id'], bools: ['--print']}`, PROBES `'ledger
+waiting': ['ledger', 'waiting']`. The opener is spawned without a shell;
 AOFORGE_OPENER overrides the binary for tests only.
 
 # CRITICAL: read-only. The handler calls list and show, never a write verb, and never sends a message itself.
@@ -235,7 +234,7 @@ AOFORGE_OPENER overrides the binary for tests only.
 
 <success_criteria>
 - From any session Mark runs one command and sees which sessions wait on him, for what, since when, with the links to
-  open; he opens a mockup and sends a plain answer back without leaving that session.
+  open; he opens a mockup without leaving that session (answering follows in 83-27).
 </success_criteria>
 
 <output>

@@ -18,7 +18,8 @@ must_haves:
     - "An AskUserQuestion, a permission dialog, an MCP elicitation or a turn that ends on a question records an open wait on the session's person through 83-20, without the hook waiting on anything but one local append"
     - "Typing in the session, answering the dialog, a denial, an interrupt or a later tool call resolves the session's automatic waits; ending the session withdraws them"
     - "On the person's next prompt the session is reminded of its own open explicit waits with the exact `aof-tools ledger resolve` command, and told once about a wait that could not be recorded"
-    - "A `/rename` mid-session (UserPromptSubmit `session_title`) renames the session in the ledger from its next call"
+    - "A `/rename` mid-session (UserPromptSubmit `session_title`) renames the session in the ledger from its next call; a name the person chose when asked (`aof-tools ledger name`, source set) becomes the Claude session title at the next prompt (UserPromptSubmit `sessionTitle`); a provisional derived name never does"
+    - "A session the AOCore Node runs (AOCORE_NODE_SESSION_ID set) records no permission waits: the Node's own approvals board, shown in Studio, already holds them"
     - "A tool call with no open permission record costs one stat and no module load; a machine without the ledger is silent"
   artifacts:
     - path: plugins/aoforge/hooks/work-ledger-attention.js
@@ -44,7 +45,8 @@ Wire Claude Code's hook events to 83-20's attention core: one small hook script 
 the ops to the session's journal, starts the detached worker, reminds the session of its explicit waits, and keeps the
 session's name in step with `/rename`.
 
-Purpose: WLC-12 (83-CONTEXT "Revision 3", R3-3 to R3-5) and the rename part of WLC-11. aoforge-claude#175.
+Purpose: WLC-12 (83-CONTEXT "Revision 3", R3-3 to R3-5) and the rename part of WLC-11, with "Revision 4" R4-5 (3)
+and R4-8. aoforge-claude#175. This hook never decides a dialog; 83-28's answer-wait is the only AOForge hook that does.
 Output: `hooks/work-ledger-attention.js`, its tests, the hooks.json entries.
 </objective>
 
@@ -111,10 +113,13 @@ UserPromptSubmit output: `{hookSpecificOutput: {hookEventName: 'UserPromptSubmit
   `<stateDir>/attention/<id>.perm`; absent → exit with no require. The marker is created when this hook appends an
   open permission op and removed when it appends a permission or auto resolve.
 - Then: client.isConfigured({env, home}) false → exit silently. classify(payload) (83-20) → [] → exit. Notification
-  permission_prompt while `.perm` exists → drop (PermissionRequest already opened it). appendOps → startWorker
-  (skipped under AOFORGE_ATTENTION_NO_WORKER=1).
+  permission_prompt while `.perm` exists → drop (PermissionRequest already opened it). AOCORE_NODE_SESSION_ID set →
+  drop every open permission op (the Node's board has it; R4-5). appendOps → startWorker (skipped under
+  AOFORGE_ATTENTION_NO_WORKER=1).
 - UserPromptSubmit, besides resolve auto: (a) `session_title` present and different from the name file's `title` →
-  writeNameFile source title (83-19); (b) readState: explicit records still open (no `explicit-done`), at most 3 →
+  writeNameFile source title (83-19); (a2) no (a), the name file's source is `set` and its name differs from the
+  payload's `session_title` (absent counts as different) → output `hookSpecificOutput.sessionTitle = <name>` beside
+  any additionalContext (once: Claude Code then sends that title back as `session_title`); provisional names never; (b) readState: explicit records still open (no `explicit-done`), at most 3 →
   additionalContext `work ledger: open waits on <person> from this session: LG-31 "<title>" (+N more). If this message
   answers one, close it: aof-tools ledger resolve LG-31 --reason "<person> answered in the session" [--answer <one of:
   a, b>]`; (c) records `failed` or `no-person` not yet surfaced → one line each (`work ledger: a wait on you was not
@@ -140,6 +145,10 @@ Spawned (Task 1, `work-ledger-attention.test.js`, AOFORGE_ATTENTION_NO_WORKER=1,
 6. UserPromptSubmit with `session_title: "drive picker"` while the name file says `aoforge-claude-ledger-build-a1` →
    name file `{name: "drive-picker", source: "title"}`; the next `aof-tools ledger list --mine` (spawned, fake) runs as
    drive-picker.
+6a. Name file `{source: "set", name: "release-coordinator"}` (the person answered the name ask) and no
+   `session_title` → stdout `hookSpecificOutput.sessionTitle` is `release-coordinator` and hook-output-schema accepts
+   it; with `session_title: "release-coordinator"` → no sessionTitle; a provisional derived name → no sessionTitle.
+6b. AOCORE_NODE_SESSION_ID set: PermissionRequest(Bash) → no journal line and no `.perm`; AskUserQuestion still opens.
 7. A failed record (`offline`) and a `no-person` record → one line each on the next UserPromptSubmit, then never again.
 8. SessionEnd → withdraw line; Interrupt and PermissionDenied → resolve lines.
 9. (I) B7's UserPromptSubmit and SessionEnd write only B7's journal; A1's journal and `.perm` untouched; A1's explicit
@@ -166,7 +175,8 @@ Cost (Task 2, `work-ledger-attention.cost.test.js`) and registration:
 Spawned rows one at a time. Structure: header comment (events, what each becomes, never blocks, escapes, cost),
 cheap path, then the per-event branch calling 83-20 (classify, appendOps, readState, startWorker) and 83-19
 (readNameFile, writeNameFile, humanHandle for the reminder's person). Output only for UserPromptSubmit
-(additionalContext), nothing for the other events.
+(additionalContext and, per gotcha (a2), sessionTitle), nothing for the other events. 83-27 adds the typed-evidence
+capture to this same hook later; leave the UserPromptSubmit branch a small function it can extend.
   </action>
   <verify>mkdir -p $SP/83-22/tmp $SP/83-22/home && TMPDIR=$SP/83-22/tmp HOME=$SP/83-22/home node --test plugins/aoforge/hooks/work-ledger-attention.test.js → RED per row before code, then exit 0</verify>
   <done>Rows 1-11 pass; commits test/feat (83-22).</done>
@@ -192,14 +202,15 @@ work-ledger-hook.js entries.
 
 <verification>
 - Rows 1-14 pass.
-- `rg -n -e 'permissionDecision' -e '"decision"' -e 'updatedInput' plugins/aoforge/hooks/work-ledger-attention.js` prints nothing.
+- `rg -n -e 'permissionDecision' -e '"decision"' -e 'updatedInput' plugins/aoforge/hooks/work-ledger-attention.js` prints nothing (decisions are 83-28's answer-wait only).
 - `rg -n 'work-ledger-attention.js' plugins/aoforge/hooks/hooks.json` shows ten entries.
 - Full suite green.
 </verification>
 
 <success_criteria>
-- Mark leaves a session at an AskUserQuestion or a permission dialog for a minute and the ledger shows that session
-  waiting on him; he answers and the wait closes; a session's `/rename` shows in the ledger from its next call.
+- Mark leaves a session at an AskUserQuestion or a permission dialog for five minutes and the ledger shows that
+  session waiting on him; he answers and the wait closes; a session's `/rename`, or the name he gave when asked, shows
+  in the ledger and in its title from its next call.
 </success_criteria>
 
 <output>

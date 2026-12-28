@@ -2,7 +2,7 @@
 objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "18"
 type: tdd
-wave: 13
+wave: 17
 depends_on: ["83-10", "83-14", "83-25"]
 core_depends_on: ["AOCyberAI/aoforge objective 4 through 04-04 (via 83-07, 83-14)"]
 files_modified:
@@ -54,6 +54,8 @@ cut (R7 replaced it).
 Output: skill lines, template v6, route-intent phrases, help lines, docs, regenerated site data, contract rows.
 Revised 2026-12-28 (83-CONTEXT "Revision 3"): moved to wave 13, after 83-25, so it can name `/aoforge:waiting`; "what
 is waiting on me" routes there, not here; template v6 gains line 7 (record a wait when you stop for your person).
+Revision 4 (2026-12-28): wave 17 (83-25 moved to 16); line 7 reads `aof-tools ledger wait --on me --kind vote --title
+… --artifact <url>`, and the docs say an answer from the list arrives by itself (83-28, 83-29).
 </objective>
 
 <execution_context>

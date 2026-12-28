@@ -4,7 +4,8 @@
 **Revised:** 2026-12-10, for Mark's release-orchestration layer (core `RELEASE-ORCHESTRATION-PLAN.md`), then for
 its §12 Resolutions (core commit 015cf55); 2026-12-22, against the real core CLI ("Revision 2026-12-22: against the
 real CLI"), then the same day against Mark's approved core re-plan (last section, "Revision 2: against the re-plan of
-2026-12-22"; where it differs from anything above, it wins)
+2026-12-22"; where it differs from anything above, it wins); 2026-12-28 for waits on you ("Revision 3") and for Mark's
+answers on the list, Wave and AODex Studio ("Revision 4", the last section; it wins over Revision 3)
 **Status:** Ready for execution (83-01 done; 83-02, 83-03, 83-16, 83-06, 83-08, 83-11 and 83-09 buildable now; the
 rest wait on named core TRDs, see "Revision 2")
 
@@ -666,3 +667,184 @@ mockup, doc or PR, record it: `aof-tools ledger wait --on me --title … --artif
 - Keep a waiting session's leases alive while it waits on you: an idle session runs no Stop, so after 2 h its claims
   show under "Claimable now". Proposed: when the worker writes a wait, start the binary's own `heartbeat --every 15m
   --while-pid <CLAUDE_PID>` once per session, stopped when the session's last wait resolves.
+
+## Revision 4: one to-do list, answered from anywhere, in Wave and in Studio (2026-12-28)
+
+Where this section differs from "Revision 3", this section wins. It changes R3-1 (names), R3-5 (grace), R3-6 (the
+digest writes answers, still never to the ledger) and R3-7 (relay), and adds TRDs 83-26 to 83-30.
+
+### What Mark said (2026-12-28, his words)
+
+1. "Digest should start as essentially a to-do list that can be rendered in a visual way."
+2. Grace before an automatic wait reaches the ledger: 5 minutes.
+3. "I want even the complex ones to be handled from the session with the digest - aoforge is orchestrating, not the
+   session."
+4. "I do need sessions to be named; aoforge should ask when we start a new session."
+5. "Our work with AOForge should complement and leverage AODex Studio."
+6. "It should support both 'terminal' I use wave and AODex studio." Wave (waveterm.dev) is a first surface, not a
+   fallback.
+
+### Research (2026-12-28)
+
+**AODex Studio** (Justin; aodex `--dart-define=AODEX_EDITION=studio`, epic aodex#680, #683, #2002/#2014 merged, #2004
+open). A desktop edition of AODex that runs on **AOCore Node** (AOCyberAI/aocore-node, Go daemon on a 0600 unix socket,
+no TCP listener). Studio already has, on `main`:
+- "Waiting for you (N)" in the sidebar (`flutter/lib/src/features/studio/presentation/approvals/waiting_for_you.dart`,
+  TRD 683-09): every pending Node approval across sessions, soonest expiry first, a row opens its session.
+- The approvals inbox at `/studio/approvals` (`approvals_inbox_page.dart`, 680-03; `kStudioApprovalsLocation`), with
+  `ApprovalCard` (`approval_card.dart`): Allow once, Allow for this session, Deny; "Jump to session".
+- The live session list (`session_list.dart`, `WatchSessions`), terminals (aoforge-term, libghostty-vt), CLI sessions.
+- Node APIs it uses: `ApprovalService` (`ListApprovals`, `WatchApprovals`, `Decide`; TIER_SENSITIVE; only the person
+  decides: a local_ipc caller or the owner's paired device), `SessionService`, `ForgeService` (Objective 15:
+  `ListForgeProjects`/`WatchForgeProjects` from a planning cache of `.aoforge/`, `RunForgeGates`, `StartForgePack`,
+  `StartForgeRun` (asks a member `/aoforge:plan-objective|execute-objective|verify-work`), `TakeOverForgeSession`;
+  member state `AWAITING_APPROVAL` from the approvals board).
+- How the Node runs Claude Code: a child process in a terminal session with `--setting-sources ""`,
+  `--strict-mcp-config` and `--settings` carrying only the Node's PreToolUse hook, which waits for the person's
+  answer on the approvals board (hook deadline 10 min 30 s, Claude's hook timeout 660 s). So a Studio-run session's
+  tool permissions are already answered remotely, in Studio. AOForge's plugin hooks do not run in those sessions today.
+- aodex#710 (push with Approve/Deny on APNs, PR aodex#2051) and #708 (Inbox: Needs approval / Updates / Activity) are
+  the AODex app's notification path. Mark rejected notifications for this feature; not used.
+- aoforge-claude#174 (`docs/PROPOSAL-operations-mode.md`, Justin): approvals bound to a digest of a change record; "A
+  UserPromptSubmit hook binds a typed reply to the pending change"; "No agent-reachable verb creates an approval";
+  §10 "AODex Studio: changes appear in its approvals inbox; session scope is not offered for them". #173 added
+  `checkpoint:live-change`.
+- AOCyberAI/aoforge is the desktop harness plan (nothing built; its daemon role moved into AOCore Node);
+  aoforge-term is Studio's terminal package; aoforge-oc is an OpenCode distribution (nothing built). Studio builds on
+  aocore-node and aoforge-term, not on aoforge or aoforge-oc.
+
+**Wave 0.14.5** (installed; sessions carry `WAVETERM_BLOCKID`, `WAVETERM_TABID`, `WAVETERM_WORKSPACEID`): `wsh badge
+<icon> --color --priority [--beep] [--clear] -b <block>` (a badge on the block and its tab header, highest priority
+wins, cleared when the block is focused); Wave's own Claude Code integration sets badges from Notification
+permission_prompt/elicitation_dialog, PreToolUse(AskUserQuestion) and Stop. `wsh view <file>` (markdown rendered in a
+preview block), `wsh web open <url> [-r <block>]`, `wsh run`, `wsh launch <widget>` with widgets in Wave's
+`widgets.json` (a term block with `controller: "cmd"` and `cmd`, or a web block with `url`), `wsh setmeta -b <block>
+key=value`, `wsh focusblock -b <block>` (current tab), `wsh blocks list --json`, `wsh termscrollback -b <block>`,
+`wsh ai` (attach to Wave AI). There is no wsh command that types into another block.
+
+**Claude Code 2.1.358 hooks** (docs read 2026-12-28): PermissionRequest returns `hookSpecificOutput.decision`
+`{behavior: allow|deny, updatedInput?, updatedPermissions?, message?, interrupt?}`; "If you or a PermissionRequest
+hook answer sooner, Claude Code doesn't run permission_prompt" (the dialog and the hook race; whichever decides first
+applies: spike 83-28 confirms in the TUI). AskUserQuestion and ExitPlanMode need `updatedInput`; a PreToolUse hook
+answers AskUserQuestion with `permissionDecision: "allow"` and `updatedInput: {questions, answers: {<question>:
+<label>}}`. Command hook timeout default 600 s (configurable per hook, no documented maximum). `asyncRewake: true`
+runs in the background and "An asyncRewake hook that exits with code 2 wakes an idle session immediately"; its stderr
+reaches Claude as a system reminder; its timeout is enforced. UserPromptSubmit gives `prompt` (as typed) and
+`session_title`, and may output `sessionTitle`. SessionStart may output `sessionTitle` and `additionalContext`; it
+cannot prompt the person itself.
+
+### Decisions (Revision 4; LOCKED unless Mark changes a default below)
+
+- **R4-1. One list, many surfaces.** The list is "Waiting for you" (Studio's own words, so it reads the same
+  everywhere): a to-do list of what waits on the person, as `aoforge.todo/v1` JSON
+  (`plugins/aoforge/aoforge/references/aoforge-todo-v1.schema.json`, mirrored to `~/.claude/aoforge/references/`).
+  Only AOForge builds it (`aof-tools ledger waiting --json`); every surface renders it and none computes its own:
+  the terminal (numbered to-do text), Wave (badges, a rendered markdown block, a widget), Studio (its existing
+  "Waiting for you" and approvals inbox, through the Node: asks J1-J6), a claude.ai doc or artifact (the markdown).
+  Snapshot: `<stateDir>/waiting/todo.json` and `todo.md`, rewritten atomically by every `waiting` run and by the
+  attention worker after each wait it writes or closes.
+- **R4-2. AOForge orchestrates the answer.** Every kind of wait can be answered from the session showing the list
+  (or from Studio). The answer goes into the waiting session's answer inbox (`<stateDir>/answers/<session id>/`), the
+  waiting session's own hooks deliver it, the session continues and closes its own wait with `resolve --answer` (core's
+  owner rule is unchanged). The digest never writes to the ledger. Cross-host answers need core ask 5; until then the
+  list says which host the session is on.
+- **R4-3. Typed by the person.** An answer counts only with evidence that the person typed it: in a Claude session,
+  a hook-captured UserPromptSubmit `prompt` or an AskUserQuestion answer from PostToolUse (journal
+  `<stateDir>/typed/<session id>.jsonl`, only entries addressed to the list); from Studio, the Node's person check
+  (the caller ApprovalService.Decide accepts). `waiting answer` takes the text from the evidence, never from arguments
+  the model writes; the waiting session's hook checks the evidence, the person and the session again. One evidence
+  entry answers one wait. This guards against relays and mistakes; it is not a security boundary (the same stance as
+  ops mode §8). The same journal is what ops mode's typed-reply binding can reuse.
+- **R4-4. Safety line (a): approvals stay Touch ID.** A production or release approval is given with core's
+  `aoforge-ledger approve <id> --env <env>` (core 04-11: "works in the approver's terminal and in the approver's own
+  Claude session; Touch ID is the human step"), run from the list's session on Mark's Mac. Never an answer file,
+  never a relayed message. After it, `waiting approved LG-n` only tells the waiting session (same host) to re-check
+  its gate. 83-14 still adds no client `approve`; its "core refuses approve in sessions" predates 04-11.
+- **R4-5. Safety line (b): dialogs.** Claude Code cannot click a dialog in another session. Three ways, stated in
+  the docs and the list: (1) the waiting session's own PermissionRequest hook (AOForge's `answer-wait`) waits for the
+  person's answer and returns it: allow once or deny with a reason for a permission, the chosen label or typed text
+  for an AskUserQuestion; the dialog stays usable and whichever answers first wins; never `updatedPermissions` (no
+  remote "always allow"); setting `work_ledger.remote_dialogs` (default on); (2) jump to the session (Wave
+  `focusblock`, Studio "Jump to session") and answer there; (3) Studio-run sessions already answer permissions on the
+  Node's approvals board (ApprovalCard), so AOForge records no second wait for them. If spike 83-28 T1 finds the
+  dialog hidden while the hook waits, (1) ships off and the item says "answer in that session".
+- **R4-6. Delivery by kind.** ask and permission (dialog open): answer-wait (83-28). question, vote, review,
+  explicit (session idle): the Stop hook `answer-rewake` with `asyncRewake` wakes it with the answer (83-29); after
+  its timeout, the next prompt's UserPromptSubmit or `aof-tools ledger answers` delivers it, and the list's skill may
+  nudge the session with SendMessage (a pointer, never the answer). elicitation: answered in its session (v1).
+  approval and release request: Touch ID (R4-4), then `waiting approved` (83-27) wakes the session.
+- **R4-7. Grace 300 s** (`work_ledger.wait_grace_seconds`, `AOFORGE_WAIT_GRACE_S`). Wave badges are set at once
+  (local, on the waiting block only, cleared on focus): an in-app marker, not a notification; no beep, no Mac
+  notification.
+- **R4-8. AOForge asks for the name.** No silent auto-title. At SessionStart (source startup) when the session has no
+  custom title and no name chosen for its id, the hook adds context telling Claude to ask the person first, with
+  AskUserQuestion (header "Session name", two suggestions from the derived name, Other to type), then run `aof-tools
+  ledger name <answer>`. The next UserPromptSubmit sets the Claude title (`sessionTitle`) and the Wave block title.
+  Until then the ledger uses the derived name, marked provisional. `claude -n` and `/rename` count as named and are
+  never overwritten. Not asked: sessions with AOFORGE_SESSION_NAME set (a tool started them, e.g. the Node), resumed,
+  cleared or compacted sessions, or `work_ledger.ask_session_name: false`. `work_ledger.session_title` is dropped.
+- **R4-9. Wave is a first surface.** The name file records the Wave block, tab and workspace of each session. A
+  wait sets a badge on the waiting session's block (`message-question` for questions and votes, `bell-exclamation`
+  for permissions, `stamp` for approvals; priority 20; cleared when it closes). `waiting --view` opens the rendered
+  list in one Wave preview block (reused), `waiting --watch` runs in a Wave widget (`aoforge-waiting`, installed only
+  by `waiting wave-widget --install`), `waiting jump LG-n` focuses the waiting block. AOForge's badges replace Wave's
+  own Claude Code snippet (the docs say not to install both).
+- **R4-10. Studio is a first surface, through Justin's repos.** AOForge supplies the list, the answer inbox and the
+  contract (`docs/todo-contract.md`); Studio and the Node render and answer. No TRD here edits aodex or aocore-node.
+- **R4-11. Ops mode alignment.** Approval items never offer session scope (ops §10); the typed-evidence journal is
+  generic (`typed-evidence.cjs`) so ops objective 2 can reuse it; the to-do JSON carries `kind: "change"` reserved
+  for ops change records.
+
+### Asks for Justin (aocore-node and aodex Studio; not TRDs here)
+
+| # | Repo | Ask |
+|---|---|---|
+| J1 | aocore-node | `ForgeService.ListForgeTodos` / `WatchForgeTodos` (TIER_SENSITIVE: titles and links): serve `~/.claude/aoforge/state/work-ledger/waiting/todo.json` (schema `aoforge.todo/v1`), watched with the planning cache's fsnotify-plus-poll pattern; malformed or too large → unavailable, never empty |
+| J2 | aocore-node | `ForgeService.AnswerForgeTodo(todo_id, choice or text or decision)`: only the person (the caller `Decide` accepts); writes one answer file into `~/.claude/aoforge/state/work-ledger/answers/<session id>/` in `docs/todo-contract.md`'s format with `by.via: "studio"` and the caller kind and device; refuses `approval` items |
+| J3 | aodex Studio | Render Forge to-dos in "Waiting for you" (`waiting_for_you.dart`) and `/studio/approvals` beside Node approvals: an `ApprovalCard` variant with the options, a text box and the artifact links for question, vote and review items; Allow once / Deny only (no "Allow for this session") for AOForge permission items |
+| J4 | aodex Studio | Approval items (`answer.mode: "touch_id"`): open a Studio terminal tab with `answer.command` typed and not run; the person presses Return and Touch ID shows (core refuses a daemon) |
+| J5 | aocore-node | Forge runs: load the aoforge plugin (or pass AOForge's hooks in the Node's `--settings`), start Claude with `-n <name>` and set `AOFORGE_SESSION_NAME` and `AOCORE_NODE_SESSION_ID`, so Forge sessions are named, record their questions and map to Studio's "Jump to session"; AOForge then skips permission waits for them (the Node's board has those) |
+| J6 | aodex Studio | Show the to-do JSON's `sessions[]` (name, held items) in the session list and the project screen's Agents view (aodex#2004) |
+
+### Defaults Mark can change (Revision 4)
+
+| Setting | Default | Where |
+|---|---|---|
+| Grace before an automatic wait reaches the ledger and the list | 300 s | `work_ledger.wait_grace_seconds`, `AOFORGE_WAIT_GRACE_S` |
+| Answer a permission or AskUserQuestion dialog from the list | on (allow once, deny; never "always") | `work_ledger.remote_dialogs` |
+| How long a dialog or an idle session waits for an answer from the list | 2 h (hook timeout 7200 s) | hooks.json |
+| Ask for a session name at start | on | `work_ledger.ask_session_name` |
+| Wave badges | on, no beep | `work_ledger.wave_badges` |
+
+### Core asks (Revision 4 adds one)
+
+5. `answer LG-n --text T` (or `--option O`) by the person the wait is on, from any session they sign in to: the
+   answer reaches the ledger and a waiting session on another host without the owner writing it.
+
+### Requirements (Revision 4)
+
+- **WLC-14** — The to-do contract: `aoforge.todo/v1` schema, `waiting --json`, the snapshot files, the to-do text and
+  markdown renderings.
+- **WLC-15** — Answers from the list reach the waiting session: typed evidence, the answer inbox, delivery into an
+  open dialog and into an idle session, Touch ID approvals left to core.
+- **WLC-16** — Wave: badges, block titles, the list in a Wave block and widget, jump to the waiting block.
+
+### TRDs (Revision 4)
+
+| Wave | TRD | Scope | Depends on |
+|---|---|---|---|
+| 6 | 83-19 | Names (revised: provisional derived name, the ask line, Wave ids in the name file) | 83-02, 83-09 |
+| 7 | 83-20 | Attention core (revised: 300 s, stable dialog keys) | 83-19, 83-07 |
+| 9 | 83-21 | Explicit waits (revised: `--kind` vote, review or question), `ledger name` (revised: applies at the next prompt) | 83-20 |
+| 10 | 83-22 | Attention hook (revised: sessionTitle after a chosen name, no decisions here) | 83-20 |
+| 10 | 83-23 | Digest model and text (revised: `answer` moves to 83-27, `--json` to 83-26) | 83-21 |
+| 11 | 83-17 | check-todos lane (unchanged) | 83-23 |
+| 11 | 83-26 | The to-do contract: schema, `waiting --json`/`--write`, to-do text and markdown | 83-23 |
+| 12 | 83-27 | Typed evidence, the answer inbox, `waiting answer`, `waiting approved` | 83-26, 83-22 |
+| 13 | 83-28 | Spike, then `answer-wait` (PermissionRequest) for permission and AskUserQuestion dialogs | 83-27 |
+| 13 | 83-30 | Wave: badges, block titles, `waiting --view`, `--watch`, `jump`, the widget | 83-26, 83-27 |
+| 14 | 83-29 | `answer-rewake` (Stop, asyncRewake), next-prompt pickup, `ledger answers` | 83-28 |
+| 15 | 83-24 | `/aoforge:waiting` (revised: answers, Touch ID, Wave), SessionStart count and name lines | 83-29, 83-30 |
+| 16 | 83-25 | Routing, help, docs (adds `docs/todo-contract.md`, Wave and Studio sections) | 83-24, 83-17 |
+
+83-18 moves to wave 17 and 83-13 to wave 18 (they follow 83-25, as before).

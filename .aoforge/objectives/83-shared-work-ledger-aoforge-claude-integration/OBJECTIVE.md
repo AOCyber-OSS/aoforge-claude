@@ -37,9 +37,18 @@ a question, or an explicit `ledger wait --on me --artifact`) records a wait on t
 when, with the artifacts, and what every live session holds (83-23, 83-24); SessionStart shows the count; 83-17's
 check-todos lane is rewritten on the same model; docs and routing close it (83-25). 83-CONTEXT.md "Revision 3".
 
+Revision 4 (2026-12-28, Mark's answers: "a to-do list that can be rendered in a visual way"; grace 5 minutes; "aoforge
+is orchestrating, not the session"; "aoforge should ask" for session names; "complement and leverage AODex Studio";
+"support both 'terminal' I use wave and AODex studio"): the list becomes `aoforge.todo/v1` JSON with text and markdown
+renderings (83-26); every kind of wait is answered from the session showing the list, from typed evidence, through an
+answer inbox the waiting session's own hooks read (83-27 to 83-29); approvals stay Touch ID through core; Wave gets
+badges, block names, a list block and widget (83-30); AODex Studio renders the same JSON through the AOCore Node
+(asks J1-J6 for Justin, not TRDs here). 83-CONTEXT.md "Revision 4".
+
 ## TRDs
 
-24 TRDs in 14 waves (83-05 cut). Every TRD is `type: tdd`, tests against hand-built fakes (83-01's fake
+29 TRDs in 18 waves (83-05 cut; the count is waived for this objective, so `verify trd-pre`'s scope_sanity fails on
+the count by design). Every TRD is `type: tdd`, tests against hand-built fakes (83-01's fake
 `aoforge-ledger`, plus a fake gh for install and a second fake for `aoforge-orchestrate`), and any real-binary run sets
 `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test`.
 
@@ -59,21 +68,27 @@ check-todos lane is rewritten on the same model; docs and routing close it (83-2
 | 7 | 83-10 | `/aoforge:ledger` skill (slice 1), protocol block, routing, help, docs, full suite | 83-04, 83-06, 83-08, 83-09, 83-11, 83-15, 83-16 | waits (via 83-04, 83-15) |
 | 7 | 83-14 | Approvals from GitHub, the prod gate's refusals, Stage C in the merge preflight | 83-07, 83-16; core 04-03, 04-04 | waits on core |
 | 8 | 83-12 | Orchestrator client over `aoforge-orchestrate`, and `landing-ok` | 83-11, 83-14, 83-15; core objective 3 (03-24, 03-08 to 03-13, 03-22) | waits on core |
-| 13 | 83-18 | Skill and docs for waits and approvals (template v6, seven lines) | 83-10, 83-14, 83-25 | waits (via 83-14) |
-| 14 | 83-13 | Skill and docs for the orchestrator | 83-12, 83-18 | waits (via 83-12) |
-| 6 | 83-19 | Readable session names, the session's person, hook payload fixtures | 83-02, 83-09 | ready |
-| 7 | 83-20 | Waits on you, the core: classify, ops journal, grace, detached worker, artifacts | 83-19, 83-07 | ready after 83-19 |
-| 9 | 83-21 | `ledger wait --on me --artifact`, explicit-wait bookkeeping, `ledger name` | 83-20 | ready after 83-20 |
-| 10 | 83-22 | The attention hook (ten hooks.json entries), CLAUDE.md hook bullet | 83-20 | ready after 83-20 |
-| 10 | 83-23 | The digest: `aof-tools ledger waiting [open|answer]` | 83-21 | ready after 83-21 |
+| 17 | 83-18 | Skill and docs for waits and approvals (template v6, seven lines) | 83-10, 83-14, 83-25 | waits (via 83-14) |
+| 18 | 83-13 | Skill and docs for the orchestrator | 83-12, 83-18 | waits (via 83-12) |
+| 6 | 83-19 | Session names (AOForge asks; provisional derived name; Wave and Node ids), the session's person, hook payload fixtures | 83-02, 83-09 | ready |
+| 7 | 83-20 | Waits on you, the core: classify, stable dialog keys, ops journal, 300 s grace, detached worker, artifacts | 83-19, 83-07 | ready after 83-19 |
+| 9 | 83-21 | `ledger wait --on me --kind --artifact`, explicit-wait bookkeeping, `ledger name` | 83-20 | ready after 83-20 |
+| 10 | 83-22 | The attention hook, the chosen name as the title, CLAUDE.md hook bullet | 83-20 | ready after 83-20 |
+| 10 | 83-23 | The digest model and `aof-tools ledger waiting [open]` | 83-21 | ready after 83-21 |
 | 11 | 83-17 | check-todos "Waiting on people" lane, rewritten on the digest's model (Revision 3) | 83-23 | ready after 83-23 |
-| 11 | 83-24 | `/aoforge:waiting` skill; SessionStart count and protocol lines | 83-23, 83-22, 83-21 | ready after them |
-| 12 | 83-25 | Routing, help, `docs/waiting-on-you.md`, CLAUDE.md, CHANGELOG | 83-24, 83-17, 83-22, 83-21 | ready after them |
+| 11 | 83-26 | The `aoforge.todo/v1` contract: schema, to-do text and markdown, `--json`, snapshot | 83-23 | ready after 83-23 |
+| 12 | 83-27 | Typed evidence, the answer inbox, `waiting answer`, `waiting approved` | 83-26, 83-22 | ready after them |
+| 13 | 83-28 | Spike, then `answer-wait.sh`: answers reach an open dialog | 83-27 | ready after 83-27 |
+| 13 | 83-30 | Wave: badges, block titles, `--view`, `--watch`, `jump`, the widget | 83-26, 83-27 | ready after them |
+| 14 | 83-29 | `answer-rewake.sh` (asyncRewake), next-prompt pickup, `ledger answers` | 83-28 | ready after 83-28 |
+| 15 | 83-24 | `/aoforge:waiting` skill; SessionStart count and protocol lines | 83-29, 83-30, 83-26, 83-21 | ready after them |
+| 16 | 83-25 | Routing, help, `docs/waiting-on-you.md`, `docs/todo-contract.md`, CLAUDE.md, CHANGELOG | 83-24, 83-17 | ready after them |
 | — | 83-05 | Prompt-digest recorder | — | CUT (replaced by R7) |
 
 No two TRDs in a wave share a file; the client CLI files pass through 83-03, 83-11, 83-15, 83-07, 83-14, 83-12, 83-21
 and 83-23, one per wave. The Revision 3 TRDs (83-19 to 83-25, 83-17) wait on nothing in core and on no core-blocked TRD:
-build them in order 83-19, 83-20, then 83-21 and 83-22, then 83-23, then 83-17 and 83-24, then 83-25. Each TRD that waits on core starts by checking core's SUMMARYs and the binary's `help --json` and stops
+build them in order 83-19, 83-20, then 83-21 and 83-22, then 83-23, then 83-17 and 83-26, then 83-27, then 83-28 and
+83-30, then 83-29, then 83-24, then 83-25 (Revision 4 TRDs 83-26 to 83-30 wait on nothing in core either). Each TRD that waits on core starts by checking core's SUMMARYs and the binary's `help --json` and stops
 BLOCKED, writing nothing, if they are missing.
 
 Follow-up: `.aoforge/todos/pending/2026-12-22-work-ledger-client-slice-4-hooks-spool-harvest.md` (T2: `import
