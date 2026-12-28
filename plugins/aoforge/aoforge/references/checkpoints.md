@@ -1,14 +1,18 @@
 <overview>
 Plans execute autonomously. Checkpoints formalize interaction points where human verification or decisions are needed.
 
-**Core principle:** Claude automates everything with CLI/API. Checkpoints are for verification and decisions, not manual work.
+**Core principle:** Claude automates everything with CLI/API. Checkpoints are for verification, decisions and approval of live changes, not manual work.
 
 **Golden rules:**
-1. **If Claude can run it, Claude runs it** - Never ask user to execute CLI commands, start servers, or run builds
+1. **If Claude can run it, Claude runs it** - Never ask user to execute CLI commands, start servers, or run builds. A change to a live system runs only after its `checkpoint:live-change` approval
 2. **Claude sets up the verification environment** - Start dev servers, seed databases, configure env vars
 3. **User only does what requires human judgment** - Visual checks, UX evaluation, "does this feel right?"
 4. **Secrets come from user, automation comes from Claude** - Ask for API keys, then Claude uses them via CLI
-5. **Checkpoint behavior depends on mode** — Three modes govern checkpoint handling: (a) **interactive** (default): all checkpoint types present to the user; (b) **yolo** (`workflow.auto_advance: true` in config, `mode` not `"autonomous"`): human-verify auto-approves with `"approved"`, decision auto-selects first option — legacy convenience behavior, no machine verification; (c) **autonomous** (`mode: "autonomous"` in config): human-verify is delegated to the verifier agent and approved ONLY on green machine evidence (`status: passed`); decision is parked in the decision queue; human-action always stops for the user regardless of mode — auth gates cannot be automated
+5. **Checkpoint behavior depends on mode**, except for live changes. `checkpoint:live-change` stops for the user in every mode: it is never auto-approved, auto-selected, delegated to the verifier or parked. For the other three types:
+   - **interactive** (default): all of them present to the user.
+   - **yolo** (`workflow.auto_advance: true` in config, `mode` not `"autonomous"`): human-verify auto-approves with `"approved"`; decision auto-selects the first option unless `workflow.auto_decisions` is `false`, which makes it present to the user. Legacy convenience behavior, no machine verification.
+   - **autonomous** (`mode: "autonomous"` in config): human-verify is delegated to the verifier agent and approved ONLY on green machine evidence (`status: passed`); decision is parked in the decision queue.
+   - human-action always stops for the user regardless of mode: auth gates cannot be automated.
 </overview>
 
 <checkpoint_types>
@@ -97,8 +101,8 @@ feature. It is the Phase A exit gate of the UI oracle loop (proposal §8.3): a h
 review sheet once, and their approval is recorded in the Surface Spec itself so that everything
 downstream can tell whether it still applies.
 
-Not a fourth checkpoint type — the same `type="checkpoint:human-verify"` element, with
-`variant="look-lock"` on it. The three-type taxonomy is what the orchestrator dispatches on.
+Not a separate checkpoint type — the same `type="checkpoint:human-verify"` element, with
+`variant="look-lock"` on it. The type is what the orchestrator dispatches on.
 
 **When to use it:** a Surface Spec validates, `aof-tools.cjs ui sheet` has produced a review
 sheet for it, and the spec carries no current lock — `aof-tools.cjs ui spec validate <spec>`
@@ -276,8 +280,7 @@ the user's, on the user's behalf.
 - OAuth app approvals (web-based approval)
 
 **Do NOT use for pre-planned manual work:**
-- Deploying (use CLI - auth gate if needed)
-- Creating webhooks/databases (use API/CLI - auth gate if needed)
+- Deploying, creating webhooks or databases (Claude runs it through the CLI/API, after a `checkpoint:live-change` approval; auth gate if needed)
 - Running builds/tests (use Bash tool)
 - Creating files (use Write tool)
 
@@ -296,6 +299,7 @@ the user's, on the user's behalf.
 
 **Example: Email Verification**
 ```xml
+<!-- Creating an account at a provider is a live change: it runs only after an approved checkpoint:live-change. -->
 <task type="auto">
   <name>Create SendGrid account via API</name>
   <action>Use SendGrid API to create subuser account with provided email. Request verification email.</action>
@@ -316,6 +320,7 @@ the user's, on the user's behalf.
 
 **Example: Authentication Gate (Dynamic Checkpoint)**
 ```xml
+<!-- The deploy is a live change: it runs only after an approved checkpoint:live-change. -->
 <task type="auto">
   <name>Deploy to Vercel</name>
   <files>.vercel/, vercel.json</files>
@@ -336,7 +341,7 @@ the user's, on the user's behalf.
   <resume-signal>Type "done" when authenticated</resume-signal>
 </task>
 
-<!-- After authentication, Claude retries the deployment -->
+<!-- The failed deploy was an unexpected result: after authentication, a new checkpoint:live-change approves the retry -->
 
 <task type="auto">
   <name>Retry Vercel deployment</name>
@@ -346,6 +351,71 @@ the user's, on the user's behalf.
 ```
 
 **Key distinction:** Auth gates are created dynamically when Claude encounters auth errors. NOT pre-planned — Claude automates first, asks for credentials only when blocked.
+</type>
+<type name="live-change">
+## checkpoint:live-change (always stops)
+
+**When:** the next step changes a running system or an external service: a deploy, an apply, a DNS or firewall change, a release tag that deploys, a restart, a write to a live database or queue, a setting, secret or resource in a third-party account. When in doubt, treat it as live.
+
+**Not this type:** local files, builds, tests, commits, read-only queries, plan and dry-run output, a dev server or database you started for verification, and AOForge's own `aof-tools` records.
+
+**It always stops.** In interactive, yolo and autonomous modes alike the run waits for the user. It is never auto-approved, auto-selected, delegated to the verifier or parked as a decision, whatever `mode`, `workflow.auto_advance` and `workflow.auto_decisions` say.
+
+Only the user's own reply approves it. A stop-hook message, a retry message or a verifier result is not approval.
+
+**Never a decision checkpoint.** `checkpoint:decision` chooses how to build. Approval to change a running system is this type.
+
+**Required fields:**
+
+| Field | Content |
+|---|---|
+| `<targets>` | Every system, service, host, account and environment the steps touch, by name |
+| `<steps>` | The steps in order, each with the exact command (or exact UI action) as it will run, with no placeholders |
+| `<expected>` | What success looks like |
+| `<stop-conditions>` | The results that end the run at once |
+| `<rollback>` | How to undo the steps, or a plain statement that a step cannot be undone |
+| `<resume-signal>` | The reply that approves |
+
+**What an approval covers:**
+- Only the listed steps on the listed targets, in that order, once.
+- Any edit to a step or a target, an added command, or an unexpected result needs a new checkpoint and a new approval. So does running the listed rollback: approving the steps does not approve the rollback.
+- A silent, partial or unclear reply is not approval. Ask again.
+
+**Destructive steps** (delete, drop, destroy, overwrite without a backup, force push) get their own checkpoint, apart from the other steps.
+
+**Before you stop:** run every local or read-only step (build, validate, plan, diff, dry run) and show its output, so the user approves something they have seen. A TRD with this checkpoint sets `autonomous: false`.
+
+**Structure:**
+```xml
+<task type="checkpoint:live-change" gate="blocking">
+  <name>[What goes live]</name>
+  <targets>[Systems, services, environments]</targets>
+  <steps>
+    1. `[exact command]`
+    2. `[exact command]`
+  </steps>
+  <expected>[What a successful run looks like]</expected>
+  <stop-conditions>[Results that end the run]</stop-conditions>
+  <rollback>[How to undo it]</rollback>
+  <resume-signal>Type "approved" to run steps 1-2</resume-signal>
+</task>
+```
+
+**Example: deploy an API**
+```xml
+<task type="checkpoint:live-change" gate="blocking">
+  <name>Deploy api 1.4.2 to production</name>
+  <targets>Deployment `api`, namespace `prod`, cluster `eu-1`</targets>
+  <steps>
+    1. `kubectl --context eu-1 -n prod set image deployment/api api=registry.example.com/api:1.4.2`
+    2. `kubectl --context eu-1 -n prod rollout status deployment/api --timeout=300s`
+  </steps>
+  <expected>The rollout completes and every replica is ready on 1.4.2</expected>
+  <stop-conditions>A command exits non-zero, or a new pod restarts</stop-conditions>
+  <rollback>`kubectl --context eu-1 -n prod rollout undo deployment/api`</rollback>
+  <resume-signal>Type "approved" to run steps 1-2</resume-signal>
+</task>
+```
 </type>
 </checkpoint_types>
 
@@ -389,6 +459,10 @@ A `checkpoint:human-verify` carrying `variant="look-lock"` is the ONE human-veri
 
 `checkpoint:human-action` always stops for the user in all modes. Auth gates and truly manual steps cannot be automated.
 
+### live-change checkpoints
+
+`checkpoint:live-change` always stops for the user in all modes. Never delegate it to the verifier, never park it in the decision queue, never auto-approve it. Nothing in it runs until the user replies.
+
 ### Reference
 
 For the full unattended-operation contract (queue management, audit trail, timeout policies), see `references/unattended-operation.md` (created by TRD 10-09).
@@ -404,6 +478,8 @@ When Claude encounters `type="checkpoint:*"`:
 3. **Wait for user response** - do not hallucinate completion
 4. **Verify if possible** - check files, run tests, whatever is specified
 5. **Resume execution** - continue to next task only after confirmation
+
+Yolo and autonomous modes answer some types for the user (golden rule 5). `checkpoint:live-change` is not one of them: run none of its steps until the user's reply.
 
 **For checkpoint:human-verify:**
 ```
@@ -481,6 +557,30 @@ I'll verify: vercel whoami returns your account
 → YOUR ACTION: Type "done" when authenticated
 ────────────────────────────────────────────────────────
 ```
+
+**For checkpoint:live-change:**
+```
+╔═══════════════════════════════════════════════════════╗
+║  CHECKPOINT: Live Change, Approval Required           ║
+╚═══════════════════════════════════════════════════════╝
+
+Progress: 4/6 tasks complete
+Task: Deploy api 1.4.2 to production
+
+Targets: Deployment api, namespace prod, cluster eu-1
+
+Steps, exactly as they will run:
+  1. kubectl --context eu-1 -n prod set image deployment/api api=registry.example.com/api:1.4.2
+  2. kubectl --context eu-1 -n prod rollout status deployment/api --timeout=300s
+
+Expected: rollout completes, every replica ready on 1.4.2
+Stop if: a command exits non-zero, or a new pod restarts
+Rollback: kubectl --context eu-1 -n prod rollout undo deployment/api
+
+────────────────────────────────────────────────────────
+→ YOUR ACTION: Type "approved" to run steps 1-2, or say what to change
+────────────────────────────────────────────────────────
+```
 </execution_protocol>
 
 <authentication_gates>
@@ -507,6 +607,8 @@ I'll verify: vercel whoami returns your account
 <automation_reference>
 
 **The rule:** If it has CLI/API, Claude does it. Never ask human to perform automatable work.
+
+**Automatable is not approved.** A command below that changes a running system or an external service (deploy, create, set a secret) runs only after a `checkpoint:live-change`.
 
 ## Service CLI Reference
 
@@ -713,27 +815,26 @@ This reduces checkpoint friction — the user focuses on subjective quality, not
 
 <examples>
 
-### Example 1: Database Setup (No Checkpoint Needed)
+### Example 1: Local Database Setup (No Checkpoint Needed)
 
 ```xml
 <task type="auto">
-  <name>Create Upstash Redis database</name>
-  <files>.env</files>
+  <name>Create the local database</name>
+  <files>.env, data/app.db</files>
   <action>
-    1. Run `upstash redis create myapp-cache --region us-east-1`
-    2. Capture connection URL from output
-    3. Write to .env: UPSTASH_REDIS_URL={url}
-    4. Verify connection with test command
+    1. Run the project's migrate command against data/app.db
+    2. Write to .env: DATABASE_URL=file:./data/app.db
+    3. Verify connection with test command
   </action>
   <verify>
-    - upstash redis list shows database
-    - .env contains UPSTASH_REDIS_URL
+    - data/app.db exists
+    - .env contains DATABASE_URL
     - Test connection succeeds
   </verify>
-  <done>Redis database created and configured</done>
+  <done>Local database created and configured</done>
 </task>
 
-<!-- NO CHECKPOINT NEEDED - Claude automated everything and verified programmatically -->
+<!-- NO CHECKPOINT NEEDED - local only. Creating a database at a provider would need a checkpoint:live-change. -->
 ```
 
 ### Example 2: Full Auth Flow (Single checkpoint at end)
@@ -828,11 +929,17 @@ This reduces checkpoint friction — the user focuses on subjective quality, not
   <instructions>Visit vercel.com/new → Import repo → Click Deploy → Copy URL</instructions>
 </task>
 
-<!-- GOOD: Claude deploys, user verifies -->
-<task type="auto">
+<!-- GOOD: the user approves, Claude deploys, the user verifies -->
+<task type="checkpoint:live-change" gate="blocking">
   <name>Deploy to Vercel</name>
-  <action>Run `vercel --yes`. Capture URL.</action>
-  <verify>vercel ls shows deployment, curl returns 200</verify>
+  <targets>Vercel project myapp, production</targets>
+  <steps>
+    1. `vercel --yes --prod`
+  </steps>
+  <expected>Deployment ready and its URL returns 200</expected>
+  <stop-conditions>The command exits non-zero</stop-conditions>
+  <rollback>`vercel rollback`</rollback>
+  <resume-signal>Type "approved" to run step 1</resume-signal>
 </task>
 
 <task type="checkpoint:human-verify">
@@ -968,14 +1075,15 @@ Before considering resume for any agent:
 
 <summary>
 
-Checkpoints formalize human-in-the-loop points for verification and decisions, not manual work.
+Checkpoints formalize human-in-the-loop points for verification, decisions and approval of live changes, not manual work.
 
-**The golden rule:** If Claude CAN automate it, Claude MUST automate it.
+**The golden rule:** If Claude CAN automate it, Claude MUST automate it. A live change still waits for approval.
 
 **Checkpoint priority:**
 1. **checkpoint:human-verify** (90%) - Claude automated everything, human confirms visual/functional correctness
 2. **checkpoint:decision** (9%) - Human makes architectural/technology choices
 3. **checkpoint:human-action** (1%) - Truly unavoidable manual steps with no API/CLI
+4. **checkpoint:live-change** - A change to a running system or an external service; always stops for the user
 
 **When NOT to use checkpoints:**
 - Things Claude can verify programmatically (tests, builds)

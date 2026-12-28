@@ -119,6 +119,7 @@ Merge new settings into existing config.json:
   ...existing_config,
   "model_profile": "quality" | "balanced" | "budget",
   "workflow": {
+    ...existing_config.workflow,
     "research": true/false,
     "job_check": true/false,
     "verifier": true/false,
@@ -130,7 +131,7 @@ Merge new settings into existing config.json:
 }
 ```
 
-Write updated config to `.aoforge/config.json`.
+Write updated config to `.aoforge/config.json`. Keep every `workflow` key that no question asks about. `workflow.auto_decisions: false` in particular keeps decision checkpoints waiting for the user, and dropping it would auto-select them again.
 </step>
 
 <step name="save_as_defaults">
@@ -169,7 +170,8 @@ Write `{runtime_root}/defaults.json` with:
     "research": <current>,
     "job_check": <current>,
     "verifier": <current>,
-    "auto_advance": <current>
+    "auto_advance": <current>,
+    "auto_decisions": <current>
   }
 }
 ```

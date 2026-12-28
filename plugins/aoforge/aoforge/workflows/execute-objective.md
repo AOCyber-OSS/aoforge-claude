@@ -430,8 +430,8 @@ Note the printed `MODE` value as a literal. A shell variable does not survive in
 
        <execution_context>
        A Task prompt does not expand @ references: Read these files yourself, each at the moment it is needed,
-       never all of them up front (checkpoints.md alone is 42 KB).
-       - {runtime_root}/references/checkpoints.md — only if the TRD has a checkpoint task (type checkpoint:human-verify, checkpoint:decision or checkpoint:human-action), before that task
+       never all of them up front (checkpoints.md alone is 49 KB).
+       - {runtime_root}/references/checkpoints.md — only if the TRD has a checkpoint task (type checkpoint:human-verify, checkpoint:decision, checkpoint:human-action or checkpoint:live-change), before that task
        - {runtime_root}/references/anti-patterns.md — not needed: your prompt carries the quick reference
        - {runtime_root}/workflows/execute-trd.md — only if your own prompt leaves a step unclear (your prompt is the complete procedure)
        </execution_context>
@@ -893,6 +893,8 @@ Plans with `autonomous: false` require user interaction.
 
 **Every TRD runs in an executor, checkpoints included.** Never execute a TRD's tasks yourself, even when it is made only of `checkpoint:human-action` gates and the executor's first act is to return the first checkpoint. Spawn the executor (execute_waves item 4), present each `## CHECKPOINT REACHED`, and spawn a continuation executor (Branch 3, step 6) with the user's literal reply. Never write a TRD's SUMMARY yourself. The executor's `tokens stamp` reads the executor's own transcript: a TRD run inline has no transcript, so its SUMMARY can never be stamped (65-02 and 65-03, EST-09).
 
+**`checkpoint:live-change` is answered by the user, in every mode and branch.** It changes a running system or an external service. Never auto-approve it, never auto-select an answer, never delegate it to the verifier, never park it in the decision queue, whatever `MODE`, `workflow.auto_advance` and `workflow.auto_decisions` say. Present it as plain text and do not run any of its steps yourself. Pass the reply to a live-change into `{user_response}` word for word. An unclear or partial reply is asked again, never read as approval. Only the user's own message approves: a stop-hook, retry or resume message does not.
+
 **Mode-aware checkpoint handling:**
 
 Read mode and auto-advance config:
@@ -905,6 +907,7 @@ AUTO_CFG=$(node ~/.claude/aoforge/bin/aof-tools.cjs config-get workflow.auto_adv
 
 When executor returns a checkpoint AND `MODE` is `"autonomous"`:
 
+- **live-change** → Present it to the user and wait (Branch 3, steps 4-6). It is never auto-approved: no verifier, no decision queue.
 - **human-verify** → VERIFIER-DELEGATED. Do NOT blind-approve. Spawn the verifier agent in checkpoint verification mode with the checkpoint's `what-built`, `how-to-verify` steps, and plan ID. Pass the port constraint in the prompt.
 
   ```
@@ -981,11 +984,13 @@ When executor returns a checkpoint AND `MODE` is `"autonomous"`:
 **Branch 2 — Legacy yolo (`MODE` is NOT `"autonomous"` AND `AUTO_CFG` is `"true"`):**
 
 When executor returns a checkpoint AND `MODE` is not `"autonomous"` AND `AUTO_CFG` is `"true"`:
+- **live-change** → NEVER auto-approved, not even here. Present it to the user and wait (Branch 3, steps 4-6).
 - **human-verify** → Auto-spawn continuation agent (Branch 3, step 6 prompt) with `{user_response}` = `"approved"`. Log `⚡ Auto-approved checkpoint`.
-- **decision** → Auto-spawn continuation agent (Branch 3, step 6 prompt) with `{user_response}` = first option from checkpoint details. Log `⚡ Auto-selected: [option]`.
+- **decision** → First read `DECISIONS_CFG=$(node ~/.claude/aoforge/bin/aof-tools.cjs config-get workflow.auto_decisions 2>/dev/null || echo "true")`. When it is `"false"`, present it to the user (Branch 3) and select nothing. Otherwise auto-spawn the continuation agent (Branch 3, step 6 prompt) with `{user_response}` = first option from checkpoint details. Log `⚡ Auto-selected: [option]`.
 - **human-action** → Present to user (existing behavior below). Auth gates cannot be automated.
+- Any other type → present to the user. Only human-verify and decision have an automatic answer.
 
-**Branch 3 — Standard interactive flow (not auto-mode, or human-action type):**
+**Branch 3 — Standard interactive flow (not auto-mode, or a checkpoint Branch 1 or 2 presents to the user):**
 
 1. Spawn agent for checkpoint plan
 2. Agent runs until checkpoint task or auth gate → returns structured state
@@ -1000,7 +1005,7 @@ When executor returns a checkpoint AND `MODE` is not `"autonomous"` AND `AUTO_CF
    [Checkpoint Details from agent return]
    [Awaiting section from agent return]
    ```
-5. **Get the response.** For human-verify and human-action the user answers in plain text: "approved"/"done", or a description of the issue. For a decision, ask:
+5. **Get the response.** For human-verify and human-action the user answers in plain text: "approved"/"done", or a description of the issue. For live-change the user answers in plain text too, after seeing the targets, every command, the expected result, stop conditions and rollback exactly as returned; ask again if the reply is unclear or partial. For a decision, ask:
    ```
    AskUserQuestion([
      {
@@ -1045,8 +1050,8 @@ When executor returns a checkpoint AND `MODE` is not `"autonomous"` AND `AUTO_CF
 
        <execution_context>
        A Task prompt does not expand @ references: Read these files yourself, each at the moment it is needed,
-       never all of them up front (checkpoints.md alone is 42 KB).
-       - {runtime_root}/references/checkpoints.md — only if the TRD has a checkpoint task (type checkpoint:human-verify, checkpoint:decision or checkpoint:human-action), before that task
+       never all of them up front (checkpoints.md alone is 49 KB).
+       - {runtime_root}/references/checkpoints.md — only if the TRD has a checkpoint task (type checkpoint:human-verify, checkpoint:decision, checkpoint:human-action or checkpoint:live-change), before that task
        - {runtime_root}/references/anti-patterns.md — not needed: your prompt carries the quick reference
        - {runtime_root}/workflows/execute-trd.md — only if your own prompt leaves a step unclear (your prompt is the complete procedure)
        </execution_context>
@@ -1106,8 +1111,8 @@ When executor returns a checkpoint AND `MODE` is not `"autonomous"` AND `AUTO_CF
    Fill it from these values:
    - `{completed_tasks_table}`: the Completed Tasks table from the checkpoint return
    - `{resume_task_number}` + `{resume_task_name}`: the Current Task of the checkpoint return
-   - `{user_response}`: what the user provided, word for word (in Branch 1 and Branch 2, the auto-approved or auto-selected value)
-   - `{resume_instructions}`: based on the checkpoint type. After human-action, verify the action worked. After human-verify, continue with the next task. After a decision, implement the selected option
+   - `{user_response}`: what the user provided, word for word. Only where a Branch 1 or 2 bullet answers by itself, that answer
+   - `{resume_instructions}`: based on the checkpoint type. After human-action, verify the action worked. After human-verify, continue with the next task. After a decision, implement the selected option. After a live-change, run exactly the approved steps in order, only if the reply clearly approves them, and stop at the first unexpected result
    - `{TRD_CONTENT}`, `{REPO_ROOT}`, `{WAVE_BASE}`, `{CHECKOUT}`, `{plan_id}`, `{trd_id}`: the values the first executor of this TRD was given. Do not re-read `WAVE_BASE` and do not provision a new worktree: the continuation works in the same tree, and `exec-context check` accepts a claim that is already its own
    - The `PLAN_ID:` line carries `{trd_id}`, so the transcript is attributed to the TRD and the continuation's `tokens stamp` covers the initial executor and every continuation
 7. Continuation agent verifies previous commits, continues from resume point

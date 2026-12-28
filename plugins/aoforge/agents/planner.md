@@ -148,6 +148,7 @@ Every task has four required fields:
 | `checkpoint:human-verify` | Visual/functional verification | Pauses for user |
 | `checkpoint:decision` | Implementation choices | Pauses for user |
 | `checkpoint:human-action` | Truly unavoidable manual steps (rare) | Pauses for user |
+| `checkpoint:live-change` | A change to a running system or external service | Pauses for user in every mode |
 
 **Automation-first rule:** If Claude CAN do it via CLI/API, Claude MUST do it. Checkpoints verify AFTER automation, not replace it.
 
@@ -503,14 +504,17 @@ Read `<runtime>/references/goal-backward.md` before `break_into_tasks` (always):
 </goal_backward>
 
 <checkpoints>
-Three checkpoint types plan for user interaction:
+Four checkpoint types plan for user interaction:
 - `checkpoint:human-verify` (90%): human confirms Claude's automated work
 - `checkpoint:decision` (9%): human chooses implementation direction
 - `checkpoint:human-action` (1%): action with no CLI/API equivalent (rare)
+- `checkpoint:live-change`: approval to change a running system or external service. Its fields: targets, exact commands in order, expected result, stop conditions, rollback, resume signal. Destructive steps get their own checkpoint
+
+A TRD with a step that changes a live system (deploy, apply, DNS, firewall, a release tag that deploys, restart) must use `checkpoint:live-change` for that step, not `checkpoint:decision`, and set `autonomous: false`.
 
 Automation-first rule: if Claude CAN do it via CLI/API, Claude MUST — checkpoints verify AFTER automation. Auth gates are created dynamically on auth errors, never pre-planned.
 
-Read `<runtime>/references/checkpoints.md` only when a TRD you are writing needs a checkpoint task (it is 42 KB; the three bullets above are enough to decide whether one is needed).
+Read `<runtime>/references/checkpoints.md` only when a TRD you are writing needs a checkpoint task (it is 49 KB; the four bullets above are enough to decide whether one is needed).
 </checkpoints>
 
 <tdd_integration>

@@ -891,7 +891,8 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
     "research": true,
     "job_check": true,
     "verifier": true,
-    "auto_advance": true
+    "auto_advance": true,
+    "auto_decisions": true
   },
   "planning": {
     "commit_docs": true,
@@ -963,8 +964,21 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
 | `workflow.research` | `true`, `false` | `true` | Domain investigation before planning |
 | `workflow.job_check` | `true`, `false` | `true` | Plan verification loop (up to 3 iterations) |
 | `workflow.verifier` | `true`, `false` | `true` | Post-execution verification against objective goals |
+| `workflow.auto_decisions` | `true`, `false` | `true` | Whether an auto-advancing run takes the first option of a `checkpoint:decision`; `false` makes it wait for you |
 
-Disable these to speed up objectives in familiar domains or when conserving tokens.
+Disable the first three to speed up objectives in familiar domains or when conserving tokens.
+
+### Live changes and decisions
+
+`checkpoint:live-change` is the checkpoint a TRD uses for any step that changes a running system or an external service: a deploy, an apply, a DNS or firewall change, a release tag that deploys, a restart. It lists the targets, every step with its exact command, the expected result, the stop conditions and the rollback. It waits for you in interactive, yolo and autonomous runs, and no setting turns that off. Your approval covers only those steps on those targets. A changed step or an unexpected result asks again, and an unclear reply is not read as approval.
+
+A `checkpoint:decision` is different: an auto-advancing run takes its first option. A project whose decisions steer what goes live can keep them with a person:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs config-set workflow.auto_decisions false
+```
+
+TRDs planned before this release may still put a live step behind `checkpoint:decision` or `checkpoint:human-verify`. Re-plan them before running them unattended.
 
 ### Parallelization
 
