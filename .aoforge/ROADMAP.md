@@ -339,7 +339,7 @@ TRDs:
 | 90. Impact and test selection | v1.7 | 0/0 | Not started | - |
 | 91. Web and mobile UI review | v1.7 | 0/0 | Not started | - |
 | 92. Desktop UI and hardening | v1.7 | 0/0 | Not started | - |
-| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 0/9 | Planned | - |
+| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 1/9 | In Progress | - |
 | 94. Session ownership: tags, cleanup, guards and doctor | v1.7 | 0/8 | Planned | - |
 
 ### Objective 83: Shared work ledger: aoforge-claude integration
@@ -381,7 +381,7 @@ TRDs:
 **TRDs**: 9 plans (6 waves; every TRD `type: tdd` against PATH shims, with wrong-session isolation cases)
 
 TRDs:
-- [ ] 93-01-resource-fixtures-TRD.md — (W1) PATH shims for sysctl, vm_stat, docker, ps, du, launchctl; builders for readings, jobs, hook payloads and a fake home with slot dirs
+- [x] 93-01-resource-fixtures-TRD.md — (W1) PATH shims for sysctl, vm_stat, docker, ps, du, launchctl; builders for readings, jobs, hook payloads and a fake home with slot dirs
 - [ ] 93-02-probe-readings-TRD.md — (W2) `lib/resources/paths.cjs` + `probe.cjs`: light, full, memory and process-tree readings (darwin, linux)
 - [ ] 93-03-heavy-command-classifier-TRD.md — (W2) `classify-command.cjs` on shell-words: heavy/light kinds, insertion offsets, already-limited, no-rewrite reasons
 - [ ] 93-04-capacity-limits-and-history-TRD.md — (W3) `capacity.cjs`, `history.cjs`, overrides, `aof-tools resources check|limits`

@@ -72,9 +72,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Objectives 85 and 86 complete and verified; next /aoforge:plan-objective 87
+**Status:** Executing objective 93 — 1/9 TRDs complete
 Last activity: 2026-12-26 - Completed quick task 55: internal checks workflow (#145) and quick without a planner (#118)
-**Progress:** [██████████] 98%
+**Progress:** [██████████] 96%
 
 ## Branch State (post-merge)
 
@@ -175,6 +175,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-23T16:22:19.664Z
+Last session: 2026-12-28T18:27:53.898Z
 Resume file: `None`
-Stopped at: Completed 86-06-report-cli-and-docs-TRD.md
+Stopped at: Completed 93-01-resource-fixtures-TRD.md

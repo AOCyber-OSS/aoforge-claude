@@ -1,10 +1,10 @@
 {
-  "current_objective": "86",
-  "current_job": 6,
-  "total_jobs": 6,
-  "progress_pct": 98,
-  "status": "ready_for_verification",
-  "last_activity": "2026-12-23",
+  "current_objective": "93",
+  "current_job": 1,
+  "total_jobs": 9,
+  "progress_pct": 96,
+  "status": "executing",
+  "last_activity": "2026-12-28",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -2645,6 +2645,16 @@
       "objective": "85",
       "summary": "no CLI verb and no CLAUDE.md change",
       "rationale": "the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only"
+    },
+    {
+      "objective": "93",
+      "summary": "The schema-1 reading's queue field is live waiter counts {heavy, light}, as 93-02 step 5 reads it",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs",
+      "rationale": null
     }
   ],
   "blockers": [

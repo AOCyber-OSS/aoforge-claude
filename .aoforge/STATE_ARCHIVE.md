@@ -31529,6 +31529,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: runBatch treats recordSkip as optional and swallows a throw from it — the ledger is a report, never part of a call's answer, and a gateway without one behaves exactly as in 85-08
 - [Objective 85]: a call skipped at preflight is not recorded a second time by runBatch — preflight already writes one ledger skip per role, and the ask path writes its own
 - [Objective 85]: no CLI verb and no CLAUDE.md change — the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only
+- [Objective 93]: The schema-1 reading's queue field is live waiter counts {heavy, light}, as 93-02 step 5 reads it
+- [Objective 93]: fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs
 
 ## Performance Metrics
 
@@ -31820,3 +31822,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P07 | 10min | 2 tasks | 3 files |
 | Objective 85 P08 | 7min | 2 tasks | 2 files |
 | Objective 85 P09 | 17min | 2 tasks | 6 files |
+| Objective 93 P01 | 12min | 3 tasks | 4 files |
