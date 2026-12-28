@@ -58,6 +58,12 @@ function hhmmAge(hhmm, nowMs) {
   return minutes * 60000;
 }
 
+/** How long a holder has held its slot: from the plugin's `started_at`, else the old script's local `HH:MM`. */
+function holderAgeMs(h, nowMs) {
+  const started = Date.parse(h.started_at);
+  return Number.isFinite(started) ? nowMs - started : hhmmAge(h.hhmm, nowMs);
+}
+
 /** `slot1 session aaaaaaaa go test 12m, slot2 old script npm test 3m` */
 function formatHolders(holders, nowMs = Date.now()) {
   return holders
@@ -65,9 +71,7 @@ function formatHolders(holders, nowMs = Date.now()) {
       if (h.pid === null && !h.owner_line) return `slot${h.slot} starting`;
       const who = h.plugin ? `session ${String(h.session_id || '?').slice(0, 8)}` : 'old script';
       const label = h.label || String(h.command || '').trim().split(/\s+/).slice(0, 2).join(' ') || '?';
-      const started = Date.parse(h.started_at);
-      const age = Number.isFinite(started) ? nowMs - started : hhmmAge(h.hhmm, nowMs);
-      return `slot${h.slot} ${who} ${label} ${ageText(age)}`;
+      return `slot${h.slot} ${who} ${label} ${ageText(holderAgeMs(h, nowMs))}`;
     })
     .join(', ');
 }
@@ -358,4 +362,4 @@ async function runJob(o) {
   return result.code;
 }
 
-module.exports = { waitForSlot, runJob, formatHolders, waitedText, DEFAULT_ADMIT };
+module.exports = { waitForSlot, runJob, formatHolders, waitedText, ageText, holderAgeMs, DEFAULT_ADMIT };

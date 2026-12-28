@@ -1,20 +1,22 @@
 'use strict';
 
 /**
- * `aof-tools resources <check|limits>` (TRD 93-04). Parses its own flags: an unknown flag or subcommand exits 1 with
- * usage before anything is read or written. Pure front end: `runResourcesCli(...)` returns `{code, stdout, stderr}`
- * and the aof-tools arm prints them.
+ * `aof-tools resources <check|limits|slots>` (TRD 93-04, 93-08). Parses its own flags: an unknown flag or subcommand
+ * exits 1 with usage before anything is read or written. Pure front end: `runResourcesCli(...)` returns
+ * `{code, stdout, stderr}` and the aof-tools arm prints them. A bare `resources` prints the limits summary, then the
+ * slots view.
  */
 
 const nodeFs = require('fs');
 const { resourcePaths } = require('./paths.cjs');
 const { readHistory, jobStats } = require('./history.cjs');
 const capacity = require('./capacity.cjs');
+const { slotsView, formatSlotsView } = require('./slots-view.cjs');
 
 const GIB = 1073741824;
-const SUBCOMMANDS = ['check', 'limits'];
+const SUBCOMMANDS = ['check', 'limits', 'slots'];
 const USAGE =
-  'usage: aof-tools resources <check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear>';
+  'usage: aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json]]';
 
 class UsageError extends Error {}
 
@@ -42,10 +44,14 @@ function hhmm(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** Parse argv into {sub, flags}; throws UsageError. A bare `resources` (or one starting with a flag) is `limits`. */
+/**
+ * Parse argv into {sub, flags}; throws UsageError. An empty argv is `overview` (the limits summary and the slots view);
+ * one starting with a flag is `limits`.
+ */
 function parseArgs(argv) {
   const args = argv.slice();
-  const sub = args.length === 0 || args[0].startsWith('-') ? 'limits' : args.shift();
+  if (args.length === 0) return { sub: 'overview', flags: { json: false } };
+  const sub = args[0].startsWith('-') ? 'limits' : args.shift();
   if (!SUBCOMMANDS.includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
   const flags = { json: false, full: false, set: [], hours: null, reason: null, clear: false };
   const value = (i, name) => {
@@ -112,6 +118,36 @@ function last24(records) {
   return { checks: records.length, available: range(avail), swap_used: range(swap), heavy_slots: range(heavy), pressure };
 }
 
+/** The status line and one line per limit (the first lines of `resources limits`). */
+function summaryLines(rc) {
+  if (rc.missing) {
+    return [
+      rc.capacity
+        ? `capacity check is over 24 h old (checked ${ago(rc.ageMs)} ago); using defaults heavy 2, light 1, agents 1`
+        : 'no capacity check yet; using defaults heavy 2, light 1, agents 1',
+      `heavy slots ${rc.limits.heavy_slots}`,
+      `light slots ${rc.limits.light_slots}`,
+      `agents per session ${rc.limits.agents_per_session}`,
+    ];
+  }
+  return [
+    `checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`,
+    ...limitLines(rc.limits, rc.capacity.reasons, rc.override),
+  ];
+}
+
+function runSlotsCommand(ctx, flags) {
+  const view = slotsView({ home: ctx.home, env: ctx.env, now: ctx.now, fs: ctx.fs });
+  if (flags.json) return { code: 0, stdout: JSON.stringify(view, null, 2) + '\n', stderr: '' };
+  return { code: 0, stdout: formatSlotsView(view), stderr: '' };
+}
+
+function runOverview(ctx) {
+  const summary = summaryLines(capacity.readCapacity(ctx)).join('\n');
+  const slots = runSlotsCommand(ctx, { json: false }).stdout;
+  return { code: 0, stdout: `${summary}\n\n${slots}`, stderr: '' };
+}
+
 function runLimitsCommand(ctx, flags) {
   const { env } = ctx;
   if (flags.clear) {
@@ -158,18 +194,7 @@ function runLimitsCommand(ctx, flags) {
     return { code: 0, stdout: JSON.stringify(out, null, 2) + '\n', stderr: '' };
   }
 
-  const lines = [];
-  if (rc.missing) {
-    lines.push(
-      rc.capacity
-        ? `capacity check is over 24 h old (checked ${ago(rc.ageMs)} ago); using defaults heavy 2, light 1, agents 1`
-        : 'no capacity check yet; using defaults heavy 2, light 1, agents 1',
-    );
-    lines.push(`heavy slots ${rc.limits.heavy_slots}`, `light slots ${rc.limits.light_slots}`, `agents per session ${rc.limits.agents_per_session}`);
-  } else {
-    lines.push(`checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`);
-    lines.push(...limitLines(rc.limits, rc.capacity.reasons, rc.override));
-  }
+  const lines = summaryLines(rc);
   const admit = Object.entries(rc.limits.admit_bytes || {})
     .map(([label, bytes]) => `${label} ${gib(bytes)} GiB`)
     .join(', ');
@@ -220,7 +245,9 @@ function runResourcesCli(opts = {}) {
   let parsed;
   try {
     parsed = parseArgs(opts.argv || []);
+    if (parsed.sub === 'overview') return runOverview(ctx);
     if (parsed.sub === 'check') return runCheckCommand(ctx, parsed.flags);
+    if (parsed.sub === 'slots') return runSlotsCommand(ctx, parsed.flags);
     return runLimitsCommand(ctx, parsed.flags);
   } catch (err) {
     if (err instanceof UsageError) return { code: 1, stdout: '', stderr: `resources: ${err.message}\n${USAGE}\n` };
