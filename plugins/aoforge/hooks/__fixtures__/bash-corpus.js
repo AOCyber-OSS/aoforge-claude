@@ -2,7 +2,7 @@
 
 /**
  * A hand-built corpus of Bash commands and an isolated fixture project, for proving that the one-process
- * PreToolUse(Bash) dispatcher (hooks/pre-bash.js) decides exactly what the five dispatched hooks decide when each
+ * PreToolUse(Bash) dispatcher (hooks/pre-bash.js) decides exactly what the six dispatched hooks decide when each
  * runs as its own process (TRD 79-03). Used by hooks/pre-bash-equivalence.test.js.
  *
  * Not a test file: no `*.test.js` glob picks it up. Plain CommonJS, synchronous fs, no dependencies.
@@ -129,6 +129,14 @@ function makeProject({ merging = false, marker = false, bashEditGate, aoforge = 
   return { base, root, home, guardDir, env };
 }
 
+/** The runner limit-heavy.js names when the scratch HOME has no runtime mirror: the plugin's own copy. */
+const RUNNER = path.resolve(__dirname, '..', '..', 'aoforge', 'bin', 'aof-slot.cjs');
+
+/** Replace the `<R>` placeholder with the runner path. */
+function fillRunner(text) {
+  return String(text).split('<R>').join(RUNNER);
+}
+
 /** Replace the `<P>` and `<H>` placeholders with this project's paths. */
 function fill(text, project) {
   return String(text).split('<P>').join(project.root).split('<H>').join(project.home);
@@ -175,10 +183,12 @@ function overrideMarker(project) {
 }
 
 /**
- * The corpus. Each entry: { id, category, why, command, expect, reasons?, project?, setup?, env?, extra?, stdin? }.
+ * The corpus. Each entry: { id, category, why, command, expect, reasons?, rewrite?, project?, setup?, env?, extra?, stdin? }.
  *   expect   the merged permissionDecision the code gives ('deny' | 'ask'), or null for a silent pass
  *   reasons  when given, how many reasons the merged decision carries (combined cases: every deny kept, an ask
  *            dropped under a deny)
+ *   rewrite  (TRD 93-07) the command the merged updatedInput carries (`<R>` is the runner path), or null for none;
+ *            absent means the entry expects no updatedInput
  *   project  makeProject options; setup(project) runs on both sides' projects after it
  *   env      added to the child env (values may use `<P>` / `<H>`); extra is merged into the payload;
  *            stdin, when a string, replaces the payload entirely
@@ -313,6 +323,22 @@ const CORPUS = [
     why: 'a non-Bash payload: the Bash gates pass and guard-no-progress counts it once' },
   { id: 'edge-no-command', category: 'input', expect: null, command: '', extra: { tool_input: {} },
     why: 'a Bash payload with no command' },
+
+  // ── heavy jobs (TRD 93-07: limit-heavy.js rewrites through updatedInput; `<R>` is the runner path) ──
+  { id: 'heavy-go-test', category: 'heavy', expect: null, command: 'go test ./...',
+    rewrite: 'node <R> --kind heavy --wait 100 -- go test ./...',
+    why: 'a heavy test run is rewritten to go through the limiter, with no permission decision' },
+  { id: 'heavy-cd-build-tail', category: 'heavy', expect: null, command: 'cd x && go build ./... | tail',
+    rewrite: 'cd x && node <R> --kind heavy --wait 100 -- go build ./... | tail',
+    why: 'only the heavy simple command gets the prefix; cd and the pipe stay with the shell' },
+  { id: 'heavy-old-script', category: 'heavy', expect: null, command: 'heavy go test ./...',
+    rewrite: 'node <R> --kind heavy --wait 100 -- go test ./...',
+    why: 'a call through the old ~/.local/bin/heavy script is replaced by the runner, not wrapped twice' },
+  { id: 'heavy-quoted', category: 'heavy', expect: null, command: 'echo "go test"', rewrite: null,
+    why: 'a quoted mention of a heavy command is data' },
+  { id: 'heavy-commit-deny', category: 'heavy', expect: 'deny', reasons: 1, command: 'git commit -m x && go test ./...',
+    rewrite: null,
+    why: 'gate-commits denies the raw commit, so the rewrite is dropped with it' },
 ];
 
 /**
@@ -357,6 +383,7 @@ module.exports = {
   normalize,
   cleanup,
   cleanEnv,
+  fillRunner,
   liveWatcher,
   overrideMarker,
 };

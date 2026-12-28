@@ -221,3 +221,64 @@ describe('pre-bash: registration contract', () => {
     assert.deepEqual(missed, [], `matcher ${JSON.stringify(guard.matcher)} gives these tools no guard`);
   });
 });
+
+// TRD 93-07: limit-heavy.js returns `updatedInput`; the dispatcher carries one rewrite through and drops it on a deny or
+// when two hooks rewrite.
+describe('pre-bash: updatedInput (TRD 93-07)', () => {
+  const rewrite = (command) => json({ updatedInput: { command, description: 'd' }, additionalContext: `[aoforge] ${command}` });
+
+  test('10. one rewrite and no decision: the JSON carries updatedInput and the context', () => {
+    const m = pre.merge([res('gate-commits.js'), res('limit-heavy.js', { stdout: rewrite('node r -- go test ./...') })]);
+    assert.equal(m.code, 0);
+    assert.deepEqual(JSON.parse(m.stdout), {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        updatedInput: { command: 'node r -- go test ./...', description: 'd' },
+        additionalContext: '[aoforge] node r -- go test ./...',
+      },
+    });
+    assert.equal(m.stderr, '');
+  });
+
+  test('11. a deny drops the rewrite and its context', () => {
+    const m = pre.merge([
+      res('gate-commits.js', { stdout: json({ permissionDecision: 'deny', permissionDecisionReason: 'raw commit' }) }),
+      res('limit-heavy.js', { stdout: rewrite('git commit -m x && node r -- go test ./...') }),
+    ]);
+    const h = JSON.parse(m.stdout).hookSpecificOutput;
+    assert.equal(h.permissionDecision, 'deny');
+    assert.equal(h.permissionDecisionReason, 'raw commit');
+    assert.equal('updatedInput' in h, false);
+    assert.equal('additionalContext' in h, false);
+  });
+
+  test('12. an ask from another hook keeps the rewrite, so the user is asked about the command that will run', () => {
+    const m = pre.merge([
+      res('gate-bash-writes.js', { stdout: json({ permissionDecision: 'ask', permissionDecisionReason: 'tracked write' }) }),
+      res('limit-heavy.js', { stdout: rewrite('node r -- go test ./... > src/a.cjs') }),
+    ]);
+    const h = JSON.parse(m.stdout).hookSpecificOutput;
+    assert.equal(h.permissionDecision, 'ask');
+    assert.deepEqual(h.updatedInput, { command: 'node r -- go test ./... > src/a.cjs', description: 'd' });
+  });
+
+  test('13. two rewrites: neither is applied, and stderr names both hooks', () => {
+    const m = pre.merge([
+      res('a-hook.js', { stdout: rewrite('one') }),
+      res('limit-heavy.js', { stdout: rewrite('two') }),
+    ]);
+    assert.equal(m.stdout, '');
+    assert.equal(m.stderr, '[aoforge] a-hook.js, limit-heavy.js each rewrote the command; running it as written');
+  });
+
+  test('13b. limit-heavy.js is dispatched last, and the hook-runner model carries one updatedInput the same way', () => {
+    assert.equal(pre.DISPATCHED_HOOKS[pre.DISPATCHED_HOOKS.length - 1], 'limit-heavy.js');
+    const { classifyOutput, composeEvent } = require('./__fixtures__/hook-runner.js');
+    const out = (stdout) => classifyOutput('PreToolUse', { code: 0, stdout });
+    const one = composeEvent('PreToolUse', [out(''), out(rewrite('x'))]);
+    assert.deepEqual(one.updatedInput, { command: 'x', description: 'd' });
+    assert.equal(composeEvent('PreToolUse', [out(rewrite('x')), out(rewrite('y'))]).updatedInput, undefined);
+    const denied = composeEvent('PreToolUse', [out(json({ permissionDecision: 'deny', permissionDecisionReason: 'no' })), out(rewrite('x'))]);
+    assert.equal(denied.updatedInput, undefined);
+  });
+});
