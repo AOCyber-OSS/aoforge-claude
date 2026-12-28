@@ -317,17 +317,20 @@ function field(v) {
 }
 
 /**
- * Core's `whoami --json` (`{ok, kind, source, login}`, plus `renewal` for a person's sign-in from core 01-10) as one
- * line: `signed in as <login> (<kind>, <source>)[; token renews: <renewal>]`, or the app for an App token, which
- * writes as the bot. The client reads no token: this is what core resolved.
+ * Core's `whoami --json` (`{ok, kind, source, login}`, plus `expires_at` and `renewal` for a person's sign-in, core
+ * 01-10) as one line, in core's own order: `signed in as <login> (<kind>, <source>)[; expires <t>, renewal
+ * <refresh|none>]`, or the app for an App token, which writes as the bot. The client reads no token: this is what core
+ * resolved.
  */
 function renderWhoami(json) {
   const j = json || {};
   const kind = field(j.kind) || 'unknown';
   const source = field(j.source) || 'unknown';
   if (kind === 'app') return `signed in as the AOForge Ledger app (app, ${source})`;
+  const expires = field(j.expires_at);
   const renewal = field(j.renewal);
-  return `signed in as ${field(j.login) || 'an unknown login'} (${kind}, ${source})${renewal ? `; token renews: ${renewal}` : ''}`;
+  const tail = expires ? `; expires ${expires}, renewal ${renewal || 'unknown'}` : '';
+  return `signed in as ${field(j.login) || 'an unknown login'} (${kind}, ${source})${tail}`;
 }
 
 /**

@@ -296,15 +296,16 @@ const NO_TOKEN = 'no ledger token: run aoforge-ledger login, or aoforge-ledger l
   '(or set AOFORGE_LEDGER_TOKEN or AOFORGE_LEDGER_APP_KEY)';
 
 /**
- * `whoami --json`: `{ok, kind, source, login}` today (core 01-14); 01-10 adds `expires_at` and `renewal` for a
- * person's sign-in. The default is a person signed in through the app (kind app-user, source user). An App sign-in
- * (`kind: 'app'`, source app-key or app-login) names the bot and has no renewal. A key set to undefined is left out.
+ * `whoami --json`: `{ok, kind, source, login}` (core 01-14), plus `expires_at` and `renewal` for a person's sign-in
+ * (core 01-10, cmd_whoami.go: renewal "refresh" while the refresh token lives, "none" when it cannot renew). The
+ * default is a person signed in through the app (kind app-user, source user). An App sign-in (`kind: 'app'`, source
+ * app-key or app-login) names the bot and has no expiry. A key set to undefined is left out.
  */
 function okWhoami(o = {}) {
   const app = o.kind === 'app';
   const json = app
     ? { ok: true, login: BOT_LOGIN, kind: 'app', source: 'app-login', ...o }
-    : { ok: true, login: 'mark_aocyber', kind: 'app-user', source: 'user', expires_at: fixedTime(480), renewal: 'refresh token', ...o };
+    : { ok: true, login: 'mark_aocyber', kind: 'app-user', source: 'user', expires_at: fixedTime(480), renewal: 'refresh', ...o };
   for (const k of Object.keys(json)) if (json[k] === undefined) delete json[k];
   return { code: 0, json };
 }
