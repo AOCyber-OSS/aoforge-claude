@@ -92,8 +92,9 @@ test('5. a shim fails loudly on an unknown argv and its PATH never reaches /usr/
   assert.equal(env.HOME, dir);
   const entries = env.PATH.split(':');
   assert.equal(entries[0], shim.binDir);
-  assert.ok(!entries.includes('/usr/bin'), env.PATH);
-  assert.ok(!entries.some((p) => p.includes('homebrew') && p !== path.dirname(process.execPath)), env.PATH);
+  // Only the shim dir and the running node's own dir: nothing else a real tool could be found in.
+  assert.deepEqual(entries, [shim.binDir, path.dirname(process.execPath)]);
+  if (path.dirname(process.execPath) !== '/usr/bin') assert.ok(!entries.includes('/usr/bin'), env.PATH);
 });
 
 test('5b. the fake-job shim honours --print, --exit and --touch and logs the env it received', (t) => {
