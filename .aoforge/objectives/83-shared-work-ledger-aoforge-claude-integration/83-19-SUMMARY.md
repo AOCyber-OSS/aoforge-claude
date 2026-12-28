@@ -29,6 +29,6 @@ completed: 2026-12-28
 # Objective 83 TRD 19: Readable session names and the session's person Summary
 
 ## Progress
-- [x] Task 1: Hook payload and git fixtures (F1-F3) — (this commit)
-- [ ] Task 2: The name module, the client's name file and the person (rows 8-13) — next step: write work-ledger-session-name.test.cjs rows 11-13 and work-ledger-client.names.test.cjs rows 8-10, run them red, then build work-ledger-session-name.cjs
-- [ ] Task 3: SessionStart writes the name file and asks for a name (rows 1-8)
+- [x] Task 1: Hook payload and git fixtures (F1-F3) — 15d445e3
+- [x] Task 2: The name module, the client's name file and the person (rows 8-13) — (this commit)
+- [ ] Task 3: SessionStart writes the name file and asks for a name (rows 1-8) — next step: write hooks/work-ledger-hook.names.test.js rows 1-8 (spawned, git shim on PATH for row 5), run them red, then add the naming step to sessionStartEvent in hooks/work-ledger-hook.js

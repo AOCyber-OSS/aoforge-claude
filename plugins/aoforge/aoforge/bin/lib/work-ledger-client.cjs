@@ -21,7 +21,12 @@
  *   Compatible when the binary's contract range includes 1.x.
  * - Identity: the child env is the caller's env plus AOFORGE_HARNESS=claude, AOFORGE_SESSION_ID and
  *   AOFORGE_SESSION_NAME. Nothing else is added or removed: the caller's ledger repo, AOFORGE_HUMAN and
- *   gh variables reach core as they are, and argv never carries a session or ledger flag.
+ *   gh variables reach core as they are, and argv never carries a session or ledger flag. The name is
+ *   --session, else AOFORGE_SESSION_NAME, else this session's name file (work-ledger-session-name.cjs,
+ *   TRD 83-19), else the id's first two hex characters.
+ * - The person (83-19): after a successful answer, the handle core reported for this session's own owner
+ *   ref is cached in `<stateDir>/human.json` (learnHuman) when AOFORGE_HUMAN is unset; it never enters the
+ *   child env.
  * - Exit codes: core's 0 ok, 1 error, 2 usage, 3 refused and 4 offline pass through unchanged. Any other
  *   exit, a timeout, a failed spawn or unreadable JSON is exit 1 with the reason.
  * - `run`, `handshake` and `readSnapshot` never throw: hooks rely on it.
@@ -34,6 +39,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+
+const sessionNames = require('./work-ledger-session-name.cjs');
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -183,11 +190,14 @@ function signInHint(bin, source) {
 /**
  * This session's identity, in core's own order (core 01-14): `flags.sessionId` (the CLI's --session-id),
  * then AOFORGE_SESSION_ID, then CLAUDE_CODE_SESSION_ID. A value that is not a UUID (a literal
- * `${CLAUDE_SESSION_ID}` included) is skipped with a warning. The name is `flags.session`, else
- * AOFORGE_SESSION_NAME, else the id's first two hex characters, lowercased (CONTEXT decision 10).
- * Returns `{sessionId, name, warnings}`; either may be null.
+ * `${CLAUDE_SESSION_ID}` included) is skipped with a warning. The name (TRD 83-19, R3-1) is `flags.session`,
+ * else AOFORGE_SESSION_NAME, else, when `home` is given, the name in this session's name file
+ * (`<stateDir>/sessions/<session id>.json`, written by SessionStart or `aof-tools ledger name`), else the
+ * id's first two hex characters, lowercased. A name file that cannot be used is one warning. No git and no
+ * network here: SessionStart derives a name and stores it in the file. Without `home` the name file is not
+ * read. Returns `{sessionId, name, warnings}`; either may be null.
  */
-function resolveIdentity({ flags, env } = {}) {
+function resolveIdentity({ flags, env, home } = {}) {
   const f = flags || {};
   const e = env || {};
   const warnings = [];
@@ -205,7 +215,13 @@ function resolveIdentity({ flags, env } = {}) {
     }
     warnings.push(`${label}="${value}" ignored: not a session UUID`);
   }
-  const name = f.session || e.AOFORGE_SESSION_NAME || (sessionId ? sessionId.slice(0, 2).toLowerCase() : null);
+  let name = f.session || e.AOFORGE_SESSION_NAME || null;
+  if (!name && sessionId && home) {
+    const read = sessionNames.readNameFile({ sessionId, env: e, home });
+    if (read.warning) warnings.push(read.warning);
+    if (read.file) name = read.file.name;
+  }
+  if (!name && sessionId) name = sessionId.slice(0, 2).toLowerCase();
   return { sessionId, name, warnings };
 }
 
@@ -448,7 +464,7 @@ function runUnguarded(verb, args, opts) {
   const what = `${name} ${verb}`;
   if (isOff(env)) return { code: 1, message: 'work ledger disabled (AOFORGE_WORK_LEDGER=off)', disabled: true };
   const timeoutMs = resolveTimeout(opts, env);
-  const identity = resolveIdentity({ flags: opts.flags, env });
+  const identity = resolveIdentity({ flags: opts.flags, env, home });
   if (opts.needsIdentity && !identity.sessionId) return { code: 1, message: NO_IDENTITY, identity, no_identity: true };
 
   const found = discoverBinary({ env, home, name });
@@ -493,6 +509,11 @@ function runUnguarded(verb, args, opts) {
   if (!json) return { ...base, code: 1, message: `unreadable JSON from ${what}` };
   const result = { ...base, code: r.status, json, message: json.message || json.error || '' };
   result.signin = isSignInError(result);
+  // The session's person (TRD 83-19, R3-2): from this session's own owner ref in core's answer, cached in
+  // <stateDir>/human.json, only when AOFORGE_HUMAN is unset. Never into the child env; never throws.
+  if (result.code === 0 && identity.sessionId) {
+    sessionNames.learnHuman({ json, sessionId: identity.sessionId, verb, env, home });
+  }
   return result;
 }
 
