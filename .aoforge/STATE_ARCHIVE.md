@@ -31464,6 +31464,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: 83-09's SessionStart rows 9-14 and RF7 give a5 and b7 name files with their handles — SessionStart now names an unnamed session from the payload's cwd, so without a name file those rows would see a derived name that depends on where the repo is checked out
 - [Objective 83]: With AOFORGE_SESSION_NAME set, SessionStart still writes the name file (derived, provisional) for its Wave and Node ids, and never asks; every ledger call of that session uses the env name, which wins over the file
 - [Objective 83]: source dir is used whenever git gave no repo (outside a repo, or git out of time), source derived when it did
+- [Objective 83]: The worker writes `written` and `closed` ops to the journal itself, so state.json can always be rebuilt from the journal alone and a re-fold never writes a wait twice
+- [Objective 83]: A journal line is capped at 8 KB (questions dropped first, then files, links, options, then the title shortened) rather than 2 KB — an ask's questions (at most 4 KB) must reach 83-28's dialog answer
+- [Objective 83]: PostToolUse and PostToolUseFailure of any tool other than AskUserQuestion resolve an open permission record — the tool ran or failed, so the dialog was answered
+- [Objective 83]: A close the ledger refuses (another session's wait, a transition core will not make) drops the record into state.dropped {lg, reason, owner} once, never retried; offline and time-outs are retried 3 times, 30 s apart
 
 ## Performance Metrics
 
@@ -31741,3 +31745,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P09 | 37min | 2 tasks | 13 files |
 | Objective 83 P15 | 27min | 3 tasks | 11 files |
 | Objective 83 P19 | 23min | 3 tasks | 10 files |
+| Objective 83 P20 | 20min | 3 tasks | 5 files |

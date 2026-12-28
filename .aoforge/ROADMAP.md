@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 11/29 | In Progress | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 12/29 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -347,7 +347,7 @@ TRDs:
 - [ ] 83-17-check-todos-waiting-on-people-TRD.md — (W11, rewritten in Revision 3) check-todos "Waiting on people" lane on the digest's model
 - [ ] 83-18-slice-3-skill-and-docs-TRD.md — (W17, after 83-25; waits on core objective 4) skill, protocol lines 4 and 7 (template v6) and docs for waits and approvals
 - [x] 83-19-session-names-TRD.md — (W6) readable session names (title, provisional derived `<repo>-<leaf>-<hex2>`), AOForge asks for a name at start, Wave and Node ids in the name file, the session's person, hook payload fixtures
-- [ ] 83-20-attention-waits-core-TRD.md — (W7) waits on you core: classify hook payloads, stable dialog keys, ops journal, 300 s grace, detached worker, artifacts
+- [x] 83-20-attention-waits-core-TRD.md — (W7) waits on you core: classify hook payloads, stable dialog keys, ops journal, 300 s grace, detached worker, artifacts
 - [ ] 83-21-explicit-waits-and-name-verb-TRD.md — (W9) `ledger wait --on me --kind --artifact`, explicit-wait bookkeeping, `ledger name`
 - [ ] 83-22-attention-hook-wiring-TRD.md — (W10) the attention hook: hooks.json entries, reminders, rename refresh, the chosen name as the session title, no permission waits for Node-run sessions
 - [ ] 83-23-waiting-digest-TRD.md — (W10) the digest model and `aof-tools ledger waiting [open]` (the by-session view)

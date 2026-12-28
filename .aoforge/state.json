@@ -1,6 +1,6 @@
 {
   "current_objective": "83",
-  "current_job": 11,
+  "current_job": 12,
   "total_jobs": 29,
   "progress_pct": 98,
   "status": "executing",
@@ -2319,6 +2319,26 @@
     {
       "objective": "83",
       "summary": "source dir is used whenever git gave no repo (outside a repo, or git out of time), source derived when it did",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "The worker writes `written` and `closed` ops to the journal itself, so state.json can always be rebuilt from the journal alone and a re-fold never writes a wait twice",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "A journal line is capped at 8 KB (questions dropped first, then files, links, options, then the title shortened) rather than 2 KB",
+      "rationale": "an ask's questions (at most 4 KB) must reach 83-28's dialog answer"
+    },
+    {
+      "objective": "83",
+      "summary": "PostToolUse and PostToolUseFailure of any tool other than AskUserQuestion resolve an open permission record",
+      "rationale": "the tool ran or failed, so the dialog was answered"
+    },
+    {
+      "objective": "83",
+      "summary": "A close the ledger refuses (another session's wait, a transition core will not make) drops the record into state.dropped {lg, reason, owner} once, never retried; offline and time-outs are retried 3 times, 30 s apart",
       "rationale": null
     }
   ],
