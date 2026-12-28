@@ -30,5 +30,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: agents.cjs registry — 6699d65a
-- [x] Task 2: gate-agents.js and track-agents.js — (this commit)
-- [ ] Task 3: Register the hooks and document them
+- [x] Task 2: gate-agents.js and track-agents.js — c9d1d0c7
+- [x] Task 3: Register the hooks and document them — (this commit)
