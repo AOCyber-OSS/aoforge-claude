@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Events: PostToolUse(Bash) (83-08); Stop, SessionStart (83-09)
+// Events: PostToolUse(Bash) (83-08); Stop, SessionStart (83-09; SessionStart names the session, 83-19)
 'use strict';
 
 /**
@@ -31,6 +31,14 @@
  *     (offline, timed out, not signed in, not found) — never an empty list. A machine that never configured the ledger
  *     is silent. awareness-cache-populate's background refresh never reads the ledger (AOFORGE_WORK_LEDGER=off), so
  *     this is the one ledger read at session start.
+ *   SessionStart, the session's name (TRD 83-19), before the snapshot: this session's name file
+ *     `<stateDir>/sessions/<session id>.json` (work-ledger-session-name.cjs) is written from the payload's
+ *     `session_title` (the person's own title, as typed, slugged), else kept when one exists (resume, clear, compact:
+ *     only its pid, socket and Wave/Node ids are refreshed), else derived from git (two bounded calls; provisional),
+ *     and the snapshot runs as that name. On source startup with a provisional name, no AOFORGE_SESSION_NAME and
+ *     `work_ledger.ask_session_name` on (AOFORGE_ASK_SESSION_NAME=off turns it off), the first context line tells
+ *     Claude to ask the person for a name and run `aof-tools ledger name`; it counts toward the 8 lines. It never sets
+ *     the Claude session title: the person names the session (83-22 applies a chosen name to the title).
  *
  * NEVER BLOCKS: exit 0 on every path and no decision key. Its PostToolUse output is one additionalContext, lines `work
  * ledger: ...`: a move, a refusal (core's reason and the owner, then `aof-tools ledger show`), or an outage with the
@@ -617,10 +625,67 @@ function stopEvent(payload, env) {
 
 // ─── SessionStart: what this session holds ───────────────────────────────────
 
+/** `work_ledger.ask_session_name` of the repo at `root` (default true); AOFORGE_ASK_SESSION_NAME=off turns it off. */
+function askSessionName(root, env) {
+  if (String(env.AOFORGE_ASK_SESSION_NAME || '').trim().toLowerCase() === 'off') return false;
+  try {
+    const { planningRoot } = require(path.join(LIB, 'compat.cjs'));
+    const cfg = JSON.parse(fs.readFileSync(path.join(planningRoot(root), 'config.json'), 'utf8'));
+    if (cfg && cfg.work_ledger && cfg.work_ledger.ask_session_name === false) return false;
+  } catch {
+    // no config, or no key: the default
+  }
+  return true;
+}
+
 /**
- * SessionStart, every source (startup, resume, clear, compact): never configured → silent; else one `list --mine` as
- * this session through readSnapshot (4 s, or what the deadline leaves) and at most 8 lines: the header and this
- * session's items and claims (core's `stale` marked), `... no claims`, or `work ledger unavailable: <reason>`.
+ * The naming step (TRD 83-19, R3-1, R4-8): writes this session's name file before the snapshot reads it, and returns
+ * the name-ask line when the person should be asked, else null.
+ *   - The payload's `session_title` (`claude -n`, `/rename`): the name as typed, slugged; source title. Never asked.
+ *   - Else a name file for this id: kept (stable across resume, clear and compact; git not run again), with only its
+ *     pid, socket and surfaces refreshed.
+ *   - Else git (two bounded calls) → the derived name, provisional (source dir when git gave no repo).
+ * The ask line goes out only on source startup, for a provisional name, with AOFORGE_SESSION_NAME unset and the
+ * setting on. It never sets the session title: the person names the session, and 83-22 applies the name they chose.
+ */
+function nameSession(ctx, payload) {
+  const names = require(path.join(LIB, 'work-ledger-session-name.cjs'));
+  const { env, home } = ctx;
+  const sessionId = ctx.client.resolveIdentity({ flags: { sessionId: ctx.sessionId }, env }).sessionId;
+  if (!sessionId) return null;
+  const cwd = typeof payload.cwd === 'string' && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
+  const title = typeof payload.session_title === 'string' && payload.session_title.trim() ? payload.session_title : null;
+  let record;
+  let git = null;
+  if (title) {
+    record = names.nameRecord({ sessionId, name: names.slug(title, names.TITLE_MAX), source: 'title', title, cwd, env });
+  } else {
+    const existing = names.readNameFile({ sessionId, env, home });
+    if (existing.warning) ctx.errors.push(`work ledger: ${clean(existing.warning)}; the name is derived again`);
+    if (existing.file) {
+      record = names.refreshRecord(existing.file, env);
+    } else {
+      // git gets what the deadline leaves after the snapshot's own bound, at most GIT_TIMEOUT_MS for both calls.
+      git = names.gitFacts(cwd, { env, timeoutMs: Math.min(GIT_TIMEOUT_MS, ctx.left() - PER_CALL_MS.SessionStart) });
+      const suggestions = names.suggestNames({ git, cwd, sessionId });
+      record = names.nameRecord({ sessionId, name: suggestions[0], source: git.top ? 'derived' : 'dir', suggestions, cwd, env });
+    }
+  }
+  try {
+    names.writeNameFile(record, { env, home });
+  } catch (err) {
+    ctx.errors.push(`work ledger: cannot write this session's name file (${clean(err && err.message)}): it writes as ${record.name} for now`);
+  }
+  const asks = payload.source === 'startup' && record.provisional && !env.AOFORGE_SESSION_NAME
+    && askSessionName((git && git.top) || cwd, env);
+  return asks ? names.askNameLine({ suggestions: record.suggestions || [record.name] }) : null;
+}
+
+/**
+ * SessionStart, every source (startup, resume, clear, compact): never configured → silent; else the naming step
+ * (nameSession), then one `list --mine` as this session through readSnapshot (4 s, or what the deadline leaves) and at
+ * most 8 lines: the name-ask line first when there is one, then the header and this session's items and claims (core's
+ * `stale` marked), `... no claims`, or `work ledger unavailable: <reason>`.
  */
 function sessionStartEvent(payload, env) {
   const client = require(path.join(LIB, 'work-ledger-client.cjs'));
@@ -628,6 +693,12 @@ function sessionStartEvent(payload, env) {
   if (!client.isConfigured({ env, home })) return;
   const sessionId = typeof payload.session_id === 'string' && payload.session_id ? payload.session_id : undefined;
   const ctx = makeContext(client, env, sessionId, { event: 'SessionStart' });
+  let ask = null;
+  try {
+    ask = nameSession(ctx, payload);
+  } catch (err) {
+    ctx.errors.push(`work ledger: naming this session failed: ${clean(err && err.message)}`);
+  }
   const bound = boundFor(ctx);
   let snapshot = { configured: true, available: false, session: null, reason: `timed out (${ctx.lateText})` };
   if (bound) {
@@ -637,9 +708,13 @@ function sessionStartEvent(payload, env) {
     }
   }
   const render = require(path.join(LIB, 'work-ledger-render.cjs'));
-  // renderSnapshotLines' `max` counts the lines under the header, so the header is the eighth. The header carries the
-  // data label (review fix 7): the lines under it are what sessions wrote, cleaned and capped by the renderer.
-  emit('SessionStart', render.renderSnapshotLines(snapshot, { max: SESSION_START_LINES - 1, label: render.DATA_LABEL }));
+  // renderSnapshotLines' `max` counts the lines under the header, so the header is the eighth (the seventh when the
+  // name-ask line comes first). The header carries the data label (review fix 7): the lines under it are what sessions
+  // wrote, cleaned and capped by the renderer.
+  const max = SESSION_START_LINES - 1 - (ask ? 1 : 0);
+  const lines = render.renderSnapshotLines(snapshot, { max, label: render.DATA_LABEL });
+  emit('SessionStart', ask ? [ask, ...lines] : lines);
+  if (ctx.errors.length) process.stderr.write(`${ctx.errors.join('\n')}\n`);
 }
 
 // ─── Entry ───────────────────────────────────────────────────────────────────

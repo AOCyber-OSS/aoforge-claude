@@ -30,5 +30,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: Hook payload and git fixtures (F1-F3) — 15d445e3
-- [x] Task 2: The name module, the client's name file and the person (rows 8-13) — (this commit)
-- [ ] Task 3: SessionStart writes the name file and asks for a name (rows 1-8) — next step: write hooks/work-ledger-hook.names.test.js rows 1-8 (spawned, git shim on PATH for row 5), run them red, then add the naming step to sessionStartEvent in hooks/work-ledger-hook.js
+- [x] Task 2: The name module, the client's name file and the person (rows 8-13) — 3bbff92e
+- [x] Task 3: SessionStart writes the name file and asks for a name (rows 1-8) — (this commit)
