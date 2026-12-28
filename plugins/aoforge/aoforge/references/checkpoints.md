@@ -299,6 +299,7 @@ the user's, on the user's behalf.
 
 **Example: Email Verification**
 ```xml
+<!-- Creating an account at a provider is a live change: it runs only after an approved checkpoint:live-change. -->
 <task type="auto">
   <name>Create SendGrid account via API</name>
   <action>Use SendGrid API to create subuser account with provided email. Request verification email.</action>
@@ -377,7 +378,7 @@ Only the user's own reply approves it. A stop-hook message, a retry message or a
 
 **What an approval covers:**
 - Only the listed steps on the listed targets, in that order, once.
-- Any edit to a step or a target, an added command, or an unexpected result needs a new checkpoint and a new approval. Running the rollback after a failure is included.
+- Any edit to a step or a target, an added command, or an unexpected result needs a new checkpoint and a new approval. So does running the listed rollback: approving the steps does not approve the rollback.
 - A silent, partial or unclear reply is not approval. Ask again.
 
 **Destructive steps** (delete, drop, destroy, overwrite without a backup, force push) get their own checkpoint, apart from the other steps.
