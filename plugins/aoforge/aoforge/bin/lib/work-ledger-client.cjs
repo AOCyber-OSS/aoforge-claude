@@ -557,5 +557,7 @@ function _resetClient() {
 module.exports = {
   BINARIES, discoverBinary, isConfigured, stateDir, installDir, resolveIdentity, handshake, run, readSnapshot,
   isSignInError, installHint, signInHint, SUPPORTED_CONTRACT_MAJOR,
+  // The handshake's contract rule, also applied by `aof-tools ledger install` (83-15) before a binary counts.
+  checkContract,
   _setRunner, _resetClient,
 };
