@@ -281,7 +281,7 @@ describe('work-ledger-attention: fold and plan (pure)', () => {
     assert.equal(attn.readState(B7, { env }).records.length, 1, 'B7 has its own open ask');
     assert.equal(attn.readState(A1, { env }).records.length, 0, '(I) A1 never sees it');
 
-    const huge = { op: 'open', kind: 'ask', key: 'ask:cccccccccccc', title: 'asks: big', questions: [{ question: 'x'.repeat(3900) }, { question: 'y'.repeat(3900) }] };
+    const huge = { op: 'open', kind: 'ask', key: 'ask:cccccccccccc', title: 'asks: big', questions: [{ question: 'x'.repeat(4200) }, { question: 'y'.repeat(4200) }] };
     assert.equal(attn.appendOps(A1, [huge], { env, now: clock.now }).ok, true);
     const last = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').pop());
     assert.equal('questions' in last, false, 'a line over the cap drops its questions');

@@ -29,6 +29,6 @@ completed: 2026-12-28
 # Objective 83 TRD 20: Waits on you, the core Summary
 
 ## Progress
-- [x] Task 1: Attention fixtures (A1) — (this commit)
-- [ ] Task 2: classify, journal, fold, plan, artifacts (rows 1-8) — next step: copy the staged work-ledger-attention.test.cjs into bin/lib, run rows 1-8 red, then write work-ledger-attention.cjs (pure functions first)
-- [ ] Task 3: recordWait, the worker and its lock (rows 9-17)
+- [x] Task 1: Attention fixtures (A1) — 59d11619
+- [x] Task 2: classify, journal, fold, plan, artifacts (rows 1-8) — (this commit)
+- [ ] Task 3: recordWait, the worker and its lock (rows 9-17) — next step: copy the staged work-ledger-attention-worker.test.cjs into bin/lib, run rows 9-17 red, then add recordWait, linkArtifacts, graceMs, the lock, runWorker and startWorker to work-ledger-attention.cjs
