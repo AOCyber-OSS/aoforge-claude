@@ -345,6 +345,8 @@ const PROBES = {
   'ledger whoami': ['ledger', 'whoami'],
   'ledger wait': ['ledger', 'wait'],
   'ledger resolve': ['ledger', 'resolve'],
+  // TRD 83-21: the guard refuses before the name file is read or written.
+  'ledger name': ['ledger', 'name'],
 };
 
 /**

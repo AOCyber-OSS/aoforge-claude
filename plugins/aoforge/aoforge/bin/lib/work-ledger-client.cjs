@@ -577,6 +577,8 @@ function _resetClient() {
 
 module.exports = {
   BINARIES, discoverBinary, isConfigured, stateDir, installDir, resolveIdentity, handshake, run, readSnapshot,
+  // The no-identity message, also `aof-tools ledger name`'s (83-21), which needs a session id and runs no core.
+  NO_IDENTITY,
   isSignInError, installHint, signInHint, SUPPORTED_CONTRACT_MAJOR,
   // The handshake's contract rule, also applied by `aof-tools ledger install` (83-15) before a binary counts.
   checkContract,

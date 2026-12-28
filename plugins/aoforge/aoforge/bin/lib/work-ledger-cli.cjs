@@ -183,6 +183,16 @@ const VERBS = Object.freeze({
     needsIdentity: false,
     timeoutMs: undefined,
   }),
+  // TRD 83-21: the second client-only verb. `name` prints this session's ledger name and where it comes from; `name
+  // <new>` sets it in the session's name file (83-19), which every later call and hook of the session reads. No core.
+  name: Object.freeze({
+    local: true,
+    positional: 1,
+    forwardValues: Object.freeze([]),
+    forwardBools: Object.freeze([]),
+    needsIdentity: false,
+    timeoutMs: undefined,
+  }),
   // TRD 83-15 (core cmd_whoami.go): who the binary is signed in as. Core resolves the sign-in; the client only shows it.
   whoami: Object.freeze({
     positional: 0,
@@ -346,7 +356,8 @@ async function cmdLedgerRoute(cwd, args, raw) {
   }
   const spec = VERBS[parsed.verb];
   if (spec.local) {
-    cmdInstall(parsed, raw);
+    if (parsed.verb === 'name') cmdName(parsed, raw);
+    else cmdInstall(parsed, raw);
     return;
   }
   // TRD 83-21: wait's own flags are checked (and `--on me` resolved) before anything runs.
@@ -532,6 +543,75 @@ function afterExplicit(parsed, explicit, result) {
     || (parsed.verb === 'update' && item.type === 'wait' && ['withdrawn', 'expired'].includes(valueOf(parsed.forward, '--state')));
   if (ended && identity.sessionId) attention.appendOps(identity.sessionId, [{ op: 'explicit-done', lg }], { env, home });
   return lines;
+}
+
+// ─── `ledger name` (TRD 83-21) ───────────────────────────────────────────────
+
+/** Where this session's name comes from, for `name` with no argument. */
+function nameSource(parsed, read) {
+  if (parsed.flags.session) return '--session';
+  if (process.env.AOFORGE_SESSION_NAME) return 'AOFORGE_SESSION_NAME';
+  if (read.file) return read.file.provisional ? `${read.file.source}, provisional` : read.file.source;
+  return 'fallback';
+}
+
+/**
+ * `aof-tools ledger name [<new name>]`: with no argument, `<name> (<where it comes from>)`; with one, the name slugged
+ * (at most 40 characters) into this session's name file, source set, no longer provisional, keeping where the session
+ * runs. Exit 0, or 1 (no session id, no letters or digits, more than one argument, the file not written). The Claude
+ * title follows at the next prompt (83-22); nothing here talks to core.
+ */
+function cmdName(parsed, raw) {
+  const env = process.env;
+  const home = env.HOME || os.homedir();
+  const fail = (message) => {
+    process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
+  };
+  const args0 = positionals(parsed.forward, []);
+  const stray = parsed.forward.filter((t) => t.startsWith('-'));
+  if (stray.length || args0.length > 1) return fail('usage: name [<new name>]   (quote a name that has spaces)');
+  const identity = client.resolveIdentity({ flags: parsed.flags, env, home });
+  for (const w of identity.warnings) process.stderr.write(`warning: ${w}\n`);
+  if (!identity.sessionId) return fail(`error: ${client.NO_IDENTITY}`);
+  const read = sessionNames.readNameFile({ sessionId: identity.sessionId, env, home });
+  const json = raw || parsed.json;
+
+  if (!args0.length) {
+    process.exitCode = 0;
+    const source = nameSource(parsed, read);
+    if (json) {
+      const provisional = Boolean(read.file && read.file.provisional && source === `${read.file.source}, provisional`);
+      process.stdout.write(`${JSON.stringify({ ok: true, session_id: identity.sessionId, name: identity.name, source: source.replace(/, provisional$/, ''), provisional })}\n`);
+    } else {
+      process.stdout.write(`${identity.name} (${source})\n`);
+    }
+    return undefined;
+  }
+
+  const value = args0[0];
+  const folded = value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+  if (!/[a-z0-9]/.test(folded)) return fail(`a session name needs a letter or a digit: "${value}"`);
+  const name = sessionNames.slug(value, sessionNames.TITLE_MAX);
+  const base = read.file
+    ? { ...read.file }
+    : sessionNames.nameRecord({ sessionId: identity.sessionId, name, source: 'set', cwd: process.cwd(), env });
+  delete base.suggestions;
+  delete base.title;
+  const record = { ...base, name, source: 'set', provisional: false, set_at: new Date().toISOString() };
+  try {
+    sessionNames.writeNameFile(record, { env, home });
+  } catch (err) {
+    return fail(`error: the name file was not written: ${(err && err.message) || err}`);
+  }
+  process.exitCode = 0;
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ ok: true, session_id: identity.sessionId, name, source: 'set', provisional: false })}\n`);
+  } else {
+    process.stdout.write(`this session is ${name} in the work ledger from its next call; its title follows at your next message\n`);
+  }
+  if (env.AOFORGE_SESSION_NAME) process.stderr.write(`note: AOFORGE_SESSION_NAME=${env.AOFORGE_SESSION_NAME} is set here, and wins over the name file while it is\n`);
+  return undefined;
 }
 
 /** A string field of core's JSON as one clean line (render.sanitize), or '' for anything else. */

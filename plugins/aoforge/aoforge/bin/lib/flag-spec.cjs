@@ -451,6 +451,9 @@ const FLAG_SPEC = deepFreeze({
       // TRD 83-21: --artifact (repeatable, like --option) and --kind are the client's, never forwarded.
       wait: { values: [...LEDGER_CLIENT, '--on', '--for', '--scope', '--option', '--title', '--repo', '--artifact', '--kind'], bools: ['--json'] },
       resolve: { values: [...LEDGER_CLIENT, '--reason', '--answer'], bools: ['--json'] },
+      // TRD 83-21: client-only, this session's name file; --session-id names the session (a --session name would be
+      // circular).
+      name: { values: ['--session-id'], bools: ['--json'] },
     },
     default: {},
   },

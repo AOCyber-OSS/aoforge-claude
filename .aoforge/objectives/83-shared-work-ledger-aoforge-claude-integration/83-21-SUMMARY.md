@@ -29,5 +29,5 @@ completed: 2026-12-28
 # Objective 83 TRD 21: Explicit waits with artifacts, and ledger name Summary
 
 ## Progress
-- [x] Task 1: Explicit waits with artifacts and their journal ops (rows 1-7) — (this commit)
-- [ ] Task 2: ledger name (rows 8-10) — next step: append the staged rows 8-10 (stage/name-rows.txt) to work-ledger-cli.explicit.test.cjs, run them red, then copy the staged CLI, help, FLAG_SPEC, PROBES and client (NO_IDENTITY export) back in
+- [x] Task 1: Explicit waits with artifacts and their journal ops (rows 1-7) — 43db0560
+- [x] Task 2: ledger name (rows 8-10) — (this commit)

@@ -469,8 +469,8 @@ const COMMANDS = {
     summary: 'Program-aware read-only terminal UI.',
   },
   'ledger': {
-    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint|install|whoami|wait|resolve> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
-    summary: 'Shared work ledger: install the core binary, claim, update and release items, wait on a person or a session, run the lane heartbeat, and send queue requests and decisions through the core aoforge-ledger CLI.',
+    usage: 'aof-tools ledger <new|claim|update|release|list|show|board|import|heartbeat|submit|withdraw|bump|pair|hold|decide|queue|footprint|install|name|whoami|wait|resolve> [args] [--session <name>] [--session-id <id>] [--raw|--json]',
+    summary: 'Shared work ledger: install the core binary, name this session, claim, update and release items, wait on a person or a session, run the lane heartbeat, and send queue requests and decisions through the core aoforge-ledger CLI.',
     // claim, update, release, new, wait, resolve, board --publish, import, heartbeat, the requests and decide write to the
     // shared ledger; list, show, queue and footprint read it.
     mutates: true,
@@ -493,6 +493,7 @@ const COMMANDS = {
       '  ledger queue [--lane K] [--pr PR-URL]',
       '  ledger footprint <PR-URL> [--map PATH] [--dir PATH]',
       '  ledger install [--orchestrator] [--version vX.Y.Z] [--force]   (the core release this plugin needs, checked against SHA256SUMS, into the plugin\'s install dir; with your own gh login)',
+      '  ledger name [<new name>]   (show or set this session\'s name in the work ledger; local, no core call)',
       '  ledger whoami   (who the binary is signed in as)',
       '  ledger wait --on HANDLE|SESSION --title T [--for LG-n|PR-URL] [--scope "VERB LG-n"] [--option A]... [--repo OWNER/NAME] [--kind question|vote|review] [--artifact URL|PATH]...   (created and claimed by this session; contract 1.3; --on me: your own person; --artifact (repeatable, up to 10): an https link, or a local html, htm, png, jpg, jpeg, gif, webp, svg, pdf, md or txt file, noted with this host)',
       '  ledger resolve <LG-n> --reason T [--answer A]   (update --state resolved; only the wait\'s owner; a scoped wait resolves only when GitHub shows the approval)',
