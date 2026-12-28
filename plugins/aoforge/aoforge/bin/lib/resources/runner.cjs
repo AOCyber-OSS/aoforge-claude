@@ -58,7 +58,7 @@ function hhmmAge(hhmm, nowMs) {
   return minutes * 60000;
 }
 
-/** `slot1 session aaaaaaaa go test 12m, slot2 old script flutter test 3m` */
+/** `slot1 session aaaaaaaa go test 12m, slot2 old script npm test 3m` */
 function formatHolders(holders, nowMs = Date.now()) {
   return holders
     .map((h) => {
@@ -137,7 +137,8 @@ async function waitForSlot(o) {
       });
       if (claimed) {
         slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
-        return { claimed, waitedMs: s.now() - start, waited };
+        // A claim on the first try took no waiting, however long the reads took.
+        return { claimed, waitedMs: waited ? s.now() - start : 0, waited };
       }
     }
 
