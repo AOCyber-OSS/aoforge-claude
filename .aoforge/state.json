@@ -1,6 +1,6 @@
 {
   "current_objective": "83",
-  "current_job": 12,
+  "current_job": 13,
   "total_jobs": 29,
   "progress_pct": 98,
   "status": "executing",
@@ -2339,6 +2339,26 @@
     {
       "objective": "83",
       "summary": "A close the ledger refuses (another session's wait, a transition core will not make) drops the record into state.dropped {lg, reason, owner} once, never retried; offline and time-outs are retried 3 times, 30 s apart",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "--artifact and --kind are wait's own client flags (VERBS.wait.clientValues, --artifact repeatable), taken out by parseLedgerArgs like --session, so core never sees them; the flag guard accepts them because FLAG_SPEC lists them as values (repeats are never refused)",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "An explicit question keeps its title as typed",
+      "rationale": "KIND_PREFIX.question is the automatic Stop question's prefix (83-20), so only vote and review are prefixed"
+    },
+    {
+      "objective": "83",
+      "summary": "explicit-done is written for a resolve that exits 0, and for an update to withdrawn or expired that exits 0 when core's item is a wait; the explicit op only after core's wait exits 0 with an item id",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "ledger name keeps the existing name file's cwd, host, pid, socket and surfaces, drops suggestions and title, and sets source set, provisional false; with no file it builds one from where the command runs",
       "rationale": null
     }
   ],

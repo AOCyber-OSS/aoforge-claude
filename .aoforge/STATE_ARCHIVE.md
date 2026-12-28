@@ -31468,6 +31468,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: A journal line is capped at 8 KB (questions dropped first, then files, links, options, then the title shortened) rather than 2 KB — an ask's questions (at most 4 KB) must reach 83-28's dialog answer
 - [Objective 83]: PostToolUse and PostToolUseFailure of any tool other than AskUserQuestion resolve an open permission record — the tool ran or failed, so the dialog was answered
 - [Objective 83]: A close the ledger refuses (another session's wait, a transition core will not make) drops the record into state.dropped {lg, reason, owner} once, never retried; offline and time-outs are retried 3 times, 30 s apart
+- [Objective 83]: --artifact and --kind are wait's own client flags (VERBS.wait.clientValues, --artifact repeatable), taken out by parseLedgerArgs like --session, so core never sees them; the flag guard accepts them because FLAG_SPEC lists them as values (repeats are never refused)
+- [Objective 83]: An explicit question keeps its title as typed — KIND_PREFIX.question is the automatic Stop question's prefix (83-20), so only vote and review are prefixed
+- [Objective 83]: explicit-done is written for a resolve that exits 0, and for an update to withdrawn or expired that exits 0 when core's item is a wait; the explicit op only after core's wait exits 0 with an item id
+- [Objective 83]: ledger name keeps the existing name file's cwd, host, pid, socket and surfaces, drops suggestions and title, and sets source set, provisional false; with no file it builds one from where the command runs
 
 ## Performance Metrics
 
@@ -31746,3 +31750,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P15 | 27min | 3 tasks | 11 files |
 | Objective 83 P19 | 23min | 3 tasks | 10 files |
 | Objective 83 P20 | 20min | 3 tasks | 5 files |
+| Objective 83 P21 | 75min | 2 tasks | 7 files |
