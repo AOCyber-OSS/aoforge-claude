@@ -14,6 +14,7 @@
  *   8. the payload cwd wins over the process cwd
  *   9. fail open when the libs are missing
  *  10. run() in process: cheapest-first order, git only when a candidate exists
+ *  11. quick 57: under permission_mode bypassPermissions, warn gives no decision, only a notice to Claude
  *
  * Every spawn gets a hermetic git env with AOFORGE_SKIP_EDIT_GATE and AOFORGE_ALLOW_RAW_COMMIT removed.
  */
@@ -98,9 +99,13 @@ function spawnHook(repo, { payload, input, cwd, env, hook = HOOK_PATH }) {
   return r;
 }
 
-/** A Bash call in `repo` (the payload cwd is the repo root unless `cwd` is given). */
-function bash(repo, command, { cwd, agentType, env, hook } = {}) {
+/**
+ * A Bash call in `repo` (the payload cwd is the repo root unless `cwd` is given). The payload carries
+ * `permission_mode` only when `permissionMode` is given.
+ */
+function bash(repo, command, { cwd, agentType, env, hook, permissionMode } = {}) {
   const payload = preToolUsePayload({ tool: 'Bash', command, cwd: cwd || repo.root, agentType });
+  if (permissionMode !== undefined) payload.permission_mode = permissionMode;
   return spawnHook(repo, { payload, env, hook });
 }
 
@@ -419,6 +424,90 @@ describe('gate-bash-writes hook', { skip: !hasGit && 'git is not available' }, (
       const { deps } = spies();
       const out = run(input('echo x > src/a.js', { cwd: 'relative/dir' }), { cwd: repo.root, env: quietEnv(), deps });
       assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+    });
+  });
+
+  describe('11. quick 57: in bypass mode warn tells Claude and does not prompt the user', () => {
+    const write = 'echo x > src/a.js';
+    const bypass = { permissionMode: 'bypassPermissions' };
+    const marker = () => editOverrideMarkerPath(planningOf(repo.root));
+
+    /** No decision of any kind, and Claude is told which file was written and which route is tracked. */
+    function assertNotice(r, ...files) {
+      const out = decision(r);
+      assert.deepEqual(Object.keys(out).sort(), ['additionalContext', 'hookEventName'], 'no permissionDecision, no reason');
+      const notice = out.additionalContext;
+      for (const file of files) assert.ok(notice.includes(file), `the notice names ${file}: ${notice}`);
+      assert.match(notice, /allowed/);
+      assert.match(notice, /\/aoforge:quick/);
+      assert.match(notice, /\/aoforge:micro/);
+      assert.ok(notice.length < 300, `short: ${notice.length} characters`);
+      assert.doesNotMatch(notice, BASH_GATE_CLASSIFIER);
+    }
+
+    test('bashEditGate warn: no permissionDecision, and the notice names the file', () => {
+      setGates(repo.root, { bashEditGate: 'warn' });
+      assertNotice(bash(repo, write, bypass), 'src/a.js');
+    });
+
+    test('every gated file of the command is named', () => {
+      setGates(repo.root, { bashEditGate: 'warn' });
+      assertNotice(bash(repo, 'printf x | tee src/a.js src/a.go', bypass), 'src/a.js', 'src/a.go');
+    });
+
+    test('no bashEditGate key (the shipped default) is the same', () => {
+      setGates(repo.root, null);
+      const r = bash(repo, write, bypass);
+      if (BASH_EDIT_GATE_DEFAULT === 'strict') assert.equal(decision(r).permissionDecision, 'deny');
+      else assertNotice(r, 'src/a.js');
+    });
+
+    test('gates.editGate warn over a strict bashEditGate is the same', () => {
+      setGates(repo.root, { editGate: 'warn', bashEditGate: 'strict' });
+      assertNotice(bash(repo, write, bypass), 'src/a.js');
+    });
+
+    test('strict still denies', () => {
+      setGates(repo.root, { bashEditGate: 'strict' });
+      const d = decision(bash(repo, write, bypass));
+      assert.equal(d.permissionDecision, 'deny');
+      assert.match(d.permissionDecisionReason, BASH_GATE_CLASSIFIER);
+    });
+
+    test('off is silent', () => {
+      setGates(repo.root, { bashEditGate: 'off' });
+      assertAllowed(bash(repo, write, bypass));
+    });
+
+    for (const permissionMode of ['default', 'acceptEdits', 'auto', 'plan', 'dontAsk', undefined]) {
+      test(`warn still asks with permission_mode ${permissionMode === undefined ? 'missing' : permissionMode}`, () => {
+        setGates(repo.root, { bashEditGate: 'warn' });
+        const d = decision(bash(repo, write, { permissionMode }));
+        assert.equal(d.permissionDecision, 'ask');
+        assert.match(d.permissionDecisionReason, BASH_GATE_CLASSIFIER);
+        assert.equal(d.additionalContext, undefined, 'the ask carries its own reason');
+      });
+    }
+
+    test('the notice leaves the .edit-override marker unspent', () => {
+      setGates(repo.root, { bashEditGate: 'warn' });
+      assert.ok(writeEditOverrideMarker(planningOf(repo.root)));
+      assertNotice(bash(repo, write, bypass), 'src/a.js');
+      assert.ok(fs.existsSync(marker()), 'a write that is not stopped does not spend the override');
+    });
+
+    test('a command that would not be gated gets no notice', () => {
+      setGates(repo.root, { bashEditGate: 'warn' });
+      for (const command of ['ls -la', 'echo x >> README.md', 'echo x > src/new.js', 'echo "x > src/a.js"']) {
+        assertAllowed(bash(repo, command, bypass), `silent for ${command}`);
+      }
+    });
+
+    test('an aoforge agent and a live skill marker get no notice either', () => {
+      setGates(repo.root, { bashEditGate: 'warn' });
+      assertAllowed(bash(repo, write, { ...bypass, agentType: 'aoforge:executor' }));
+      skillMarker(repo.root, Date.now() + 60 * 60 * 1000);
+      assertAllowed(bash(repo, write, bypass));
     });
   });
 });
