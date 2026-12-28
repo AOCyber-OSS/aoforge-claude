@@ -6,6 +6,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Machine capacity check** (objective 93): `aof-tools resources check [--full]` reads memory, swap, memory
+  pressure, load and Docker and derives heavy slots, light slots and agents per session, each with a reason line.
+  `resources limits` shows the arithmetic, the last 24 hours and per-label job statistics; `limits --set ... --reason`
+  sets an override that expires. Without a check the limits are heavy 2, light 1, agents 1.
+- **Heavy-job limiter**: the Bash hook `limit-heavy.js` routes full test runs and builds through
+  `node ~/.claude/aoforge/bin/aof-slot.cjs`, which waits first come, first served for a slot and enough free memory,
+  and exits 75 without running the job when the wait runs out. It shares `~/.cache/heavy-slots` with the old
+  `~/.local/bin/heavy`. `resources slots` shows who holds and who waits. Escapes: an `AOFORGE_LIMIT=off` prefix,
+  `resources.enabled` false. Permission rules see the rewritten `node` command (`docs/RESOURCES.md`).
+- **Agents per session**: `gate-agents.js` refuses an Agent call above the session's limit; `track-agents.js` keeps
+  the count.
+- **Capacity schedule**: `resources schedule install|uninstall|status` manages an hourly check and a daily full check
+  at 03:45 on macOS. Without it, a starting job refreshes a check over 90 minutes old in the background.
+- **Doctor checks 40 and 41**: `resource-capacity` (a missing or day-old check, the schedule) and `heavy-limiter`
+  (the old script's slot count, slot directories left by exited processes, which `--fix` removes, and a permission
+  setup in which routed commands would ask).
+
 ## [3.2.2] - 2026-12-26
 
 ### Changed

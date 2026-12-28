@@ -29,5 +29,5 @@ completed: 2026-12-28
 # Objective 93 TRD 09: Doctor checks 40-41 and the objective-93 docs Summary
 
 ## Progress
-- [x] Task 1: Doctor checks 40-resource-capacity and 41-heavy-limiter — (this commit)
-- [ ] Task 2: docs/RESOURCES.md, references, CLAUDE.md, CHANGELOG and the full suite
+- [x] Task 1: Doctor checks 40-resource-capacity and 41-heavy-limiter — 40b93436
+- [x] Task 2: docs/RESOURCES.md, references, CLAUDE.md, CHANGELOG and the full suite — (this commit)
