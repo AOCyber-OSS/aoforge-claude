@@ -124,6 +124,8 @@ const GLOBAL_IDS = [
   'guard-state',
   'awareness-state',
   'backups',
+  'resource-capacity',
+  'heavy-limiter',
 ];
 const PROJECT_IDS = ['legacy-runtime-state', 'pending-migrations', 'validate-health', 'skill-markers', 'legacy-planning-layout'];
 
@@ -136,7 +138,8 @@ function childEnv(state) {
   for (const key of Object.keys(env)) {
     if (key.startsWith(NAMES.envPrefix) || key.startsWith(LEGACY.envPrefix)) delete env[key];
   }
-  return { ...env, ...state.env };
+  // AOFORGE_PLATFORM=linux keeps check 40 from asking the real launchctl about the schedule (objective 93).
+  return { ...env, AOFORGE_PLATFORM: 'linux', ...state.env };
 }
 
 /** Spawn the real dispatcher: `aof-tools doctor <args> --json`, cwd = fixture project. */
@@ -189,7 +192,13 @@ function nonOk(report) {
 function assertConverged(report, label) {
   assert.equal(report.summary.fixable, 0, `${label}: fixable should be 0 (${nonOk(report).join(', ')})`);
   assert.equal(report.summary.error, 0, `${label}: error should be 0 (${nonOk(report).join(', ')})`);
-  assert.deepEqual(nonOk(report), ['plugin-cache:warn'], `${label}: only the report-only plugin-cache warn may remain`);
+  // Report-only warns that a fix cannot clear: the stale plugin cache, no capacity check yet (check 40) and a
+  // permission setup in which rewritten heavy commands would ask (check 41; the fake home has no settings.json).
+  assert.deepEqual(
+    nonOk(report),
+    ['plugin-cache:warn', 'resource-capacity:warn', 'heavy-limiter:warn'],
+    `${label}: only the report-only warns may remain`,
+  );
   const pc = byId(report.checks)['plugin-cache'];
   assert.equal(pc.fixable, false);
   assert.deepEqual(pc.details.stale.map((s) => s.version), fixtures.AODEX_STALE_CACHE_VERSIONS);

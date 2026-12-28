@@ -65,6 +65,11 @@ function reclaimable(s, dir) {
   return s.now() - mtime > EMPTY_OWNER_GRACE_MS;
 }
 
+/** The same rule for callers outside this module (doctor check 41): `{fs, isAlive, now}` seams, real by default. */
+function isReclaimable(dir, o = {}) {
+  return reclaimable(seams(o), dir);
+}
+
 /**
  * Claim the first free slot of 1..count. Returns `{slot, dir}` or null.
  * @param {{kind, count, pid, cwd, command, meta, paths, fs, isAlive, now}} o
@@ -215,6 +220,7 @@ function queuePosition(o) {
 
 module.exports = {
   ownerLine,
+  isReclaimable,
   claimSlot,
   releaseSlot,
   freeSlots,
