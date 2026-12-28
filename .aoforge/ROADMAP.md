@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 9/17 | In Progress | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 11/29 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -334,7 +334,7 @@ TRDs:
 - [ ] 83-04-doctor-check-and-cutover-runbook-TRD.md — (W6, waits on core 01-16) doctor check 18-work-ledger via `setup --no-login --json`, report-only; docs/work-ledger-migration.md
 - [ ] ~~83-05-prompt-digest-recorder-TRD.md~~ — CUT (replaced by GitHub-verified approvals, R7)
 - [x] 83-06-read-views-tui-awareness-check-todos-TRD.md — (W4) tui Ledger panel, awareness Work ledger section, honest degraded states
-- [ ] 83-07-waits-TRD.md — (W6, waits on core 04-01, 04-02) `wait`, `resolve`, `list --on`, wait rendering
+- [x] 83-07-waits-TRD.md — (W6, waits on core 04-01, 04-02) `wait`, `resolve`, `list --on`, wait rendering
 - [x] 83-08-merge-and-tag-hooks-TRD.md — (W4) PostToolUse(Bash) merge trigger (`merged`) and tag trigger (tag link), never blocking
 - [x] 83-09-stop-and-session-start-hooks-TRD.md — (W5) Stop heartbeat (15-minute throttle), SessionStart ≤ 8-line summary
 - [ ] 83-10-skill-protocol-routing-docs-TRD.md — (W7) `/aoforge:ledger` skill (slice 1), CLAUDE.md protocol block (template v5), route-intent, help, docs, full suite
@@ -346,7 +346,7 @@ TRDs:
 - [x] 83-16-merge-preflight-hook-TRD.md — (W3) merge preflight: runbook Stage A (deny/ask) and Stage B before `gh pr merge`, replacing `merge-preflight.sh`
 - [ ] 83-17-check-todos-waiting-on-people-TRD.md — (W11, rewritten in Revision 3) check-todos "Waiting on people" lane on the digest's model
 - [ ] 83-18-slice-3-skill-and-docs-TRD.md — (W17, after 83-25; waits on core objective 4) skill, protocol lines 4 and 7 (template v6) and docs for waits and approvals
-- [ ] 83-19-session-names-TRD.md — (W6) readable session names (title, provisional derived `<repo>-<leaf>-<hex2>`), AOForge asks for a name at start, Wave and Node ids in the name file, the session's person, hook payload fixtures
+- [x] 83-19-session-names-TRD.md — (W6) readable session names (title, provisional derived `<repo>-<leaf>-<hex2>`), AOForge asks for a name at start, Wave and Node ids in the name file, the session's person, hook payload fixtures
 - [ ] 83-20-attention-waits-core-TRD.md — (W7) waits on you core: classify hook payloads, stable dialog keys, ops journal, 300 s grace, detached worker, artifacts
 - [ ] 83-21-explicit-waits-and-name-verb-TRD.md — (W9) `ledger wait --on me --kind --artifact`, explicit-wait bookkeeping, `ledger name`
 - [ ] 83-22-attention-hook-wiring-TRD.md — (W10) the attention hook: hooks.json entries, reminders, rename refresh, the chosen name as the session title, no permission waits for Node-run sessions

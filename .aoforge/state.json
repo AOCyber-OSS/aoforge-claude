@@ -1,8 +1,8 @@
 {
   "current_objective": "83",
-  "current_job": 9,
-  "total_jobs": 17,
-  "progress_pct": 99,
+  "current_job": 11,
+  "total_jobs": 29,
+  "progress_pct": 98,
   "status": "executing",
   "last_activity": "2026-12-28",
   "metrics": {
@@ -2299,6 +2299,26 @@
     {
       "objective": "83",
       "summary": "The client exports checkContract (its handshake rule) for the install check; install does not call handshake, which would write version.json outside the install dir",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "gitFacts makes two git calls that work on an unborn branch and in a linked worktree",
+      "rationale": "rev-parse --show-toplevel --git-path HEAD (HEAD's file names the branch) and remote get-url origin; rev-parse --abbrev-ref HEAD fails on a repo with no commit, which is what the fixture repos are"
+    },
+    {
+      "objective": "83",
+      "summary": "83-09's SessionStart rows 9-14 and RF7 give a5 and b7 name files with their handles",
+      "rationale": "SessionStart now names an unnamed session from the payload's cwd, so without a name file those rows would see a derived name that depends on where the repo is checked out"
+    },
+    {
+      "objective": "83",
+      "summary": "With AOFORGE_SESSION_NAME set, SessionStart still writes the name file (derived, provisional) for its Wave and Node ids, and never asks; every ledger call of that session uses the env name, which wins over the file",
+      "rationale": null
+    },
+    {
+      "objective": "83",
+      "summary": "source dir is used whenever git gave no repo (outside a repo, or git out of time), source derived when it did",
       "rationale": null
     }
   ],

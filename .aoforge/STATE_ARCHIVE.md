@@ -31460,6 +31460,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: Everything is checked in a temp dir under TMPDIR (sum, one-file archive, version, contract) before anything is placed; a failed install creates no install dir, so isConfigured stays false and the views stay silent
 - [Objective 83]: The install temp dir is under TMPDIR, not <stateDir>/tmp — the sandbox HOME then changes only under the install dir (I10), and a failure leaves no state dir behind
 - [Objective 83]: The client exports checkContract (its handshake rule) for the install check; install does not call handshake, which would write version.json outside the install dir
+- [Objective 83]: gitFacts makes two git calls that work on an unborn branch and in a linked worktree — rev-parse --show-toplevel --git-path HEAD (HEAD's file names the branch) and remote get-url origin; rev-parse --abbrev-ref HEAD fails on a repo with no commit, which is what the fixture repos are
+- [Objective 83]: 83-09's SessionStart rows 9-14 and RF7 give a5 and b7 name files with their handles — SessionStart now names an unnamed session from the payload's cwd, so without a name file those rows would see a derived name that depends on where the repo is checked out
+- [Objective 83]: With AOFORGE_SESSION_NAME set, SessionStart still writes the name file (derived, provisional) for its Wave and Node ids, and never asks; every ledger call of that session uses the env name, which wins over the file
+- [Objective 83]: source dir is used whenever git gave no repo (outside a repo, or git out of time), source derived when it did
 
 ## Performance Metrics
 
@@ -31736,3 +31740,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P11 | 35min | 3 tasks | 11 files |
 | Objective 83 P09 | 37min | 2 tasks | 13 files |
 | Objective 83 P15 | 27min | 3 tasks | 11 files |
+| Objective 83 P19 | 23min | 3 tasks | 10 files |
