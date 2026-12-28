@@ -8,6 +8,7 @@
 | **Reviewed against** | `main` @ `a4d21f07` (3.2.2) |
 | **Relates to** | [PROPOSAL-kind-and-work.md](PROPOSAL-kind-and-work.md) (the table this extends) · [PROPOSAL-stack-packs.md](PROPOSAL-stack-packs.md) (the pack contract this extends) · objective 83, shared work ledger (locks) |
 | **Prerequisite** | `checkpoint:live-change` and `workflow.auto_decisions` (separate quick task) |
+| **Walkthrough** | [interactive page](https://claude.ai/artifact/ABYMtv4WDfLMqWM1nhx5dJ) (private to the owner) |
 | **Next step** | `/aoforge:milestone new` for v1.8, after v1.7 closes: the six objectives of §9 |
 
 ## 1. Summary
