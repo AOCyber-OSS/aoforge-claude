@@ -541,3 +541,128 @@ CLAUDE.md), 83-09 (5), 83-14 (7: merge-preflight). Docs: 83-04 (6: runbook), 83-
 - A `post-bash.js` dispatcher that folds gh-flush and work-ledger-hook into one process per Bash call (83-08 notes it).
 - Stage B shows the PR's subsystems and the ledger's on-main items side by side; matching them is core's job if it
   ever wants to (`footprint` per item), never the client's.
+
+## Revision 3: waits on you and the digest (aoforge-claude#175, 2026-12-28)
+
+### What Mark asked for (2026-12-28, his words)
+
+"I also need AOForge to let me know which session is blocked on me for input on mockups or approvals. It's painful
+keeping track of which work a session is executing on (which may be 5 or more things) and I'm not properly notified of
+items blocked on me." Then: "Actually mac notification is terrible. I want a digest I can pull up from any session and
+it knows who is waiting and has access to the artifacts pending approval."
+
+No desktop notifications. Three deliverables: sessions record waits on their person automatically; a digest
+(`/aoforge:waiting`, `aof-tools ledger waiting`) read from the shared ledger in any session on any machine; a SessionStart
+count line. A live smoke test (2026-12-28) found sessions named by the first two hex characters of their id: names are
+fixed too.
+
+### Research: what Claude Code gives a hook (docs checked 2026-12-28, Claude Code 2.1.358)
+
+- Common payload fields: `session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`, `agent_id` and
+  `agent_type` in a subagent. No common field names the session.
+- `session_title` is on SessionStart and UserPromptSubmit only when a custom title is set (`claude -n`, `/rename`, a
+  hook's `sessionTitle`, the SDK's `renameSession()`); a generated title never appears. SessionStart output
+  `sessionTitle` has the effect of `/rename`; check `session_title` first so a person's title is never overwritten.
+- Unnamed sessions get a default display name, the working directory's name plus a two-character suffix
+  (`source-c1`): that is where a5, b7, 7e and c1 come from.
+- PreToolUse/PostToolUse with matcher `AskUserQuestion`: `tool_input.questions[]` (`question`, `header`, `options[]`
+  with `label`, `multiSelect`); answers as a map of question text to label (shape in `tool_response` undocumented).
+- PermissionRequest: fires when a permission dialog shows; `tool_name`, `tool_input`, `permission_suggestions`.
+  PermissionDenied: `tool_name`, `tool_input`, `reason`. Interrupt: `source`, `reason`.
+- Notification: `message`, `title?`, `notification_type` (`permission_prompt`, `idle_prompt`, `elicitation_dialog`,
+  `auth_success`).
+- Stop: `stop_hook_active`, `last_assistant_message`. SessionEnd: `reason`; its timeout defaults to 1.5 s.
+- `"async": true` hooks run in the background; a detached child outlives the hook (awareness-cache-populate's pattern).
+- Cross-session messaging: `ListAgents`/`SendMessage` (`/list-agents`, `@name` mentions) address a session by its name
+  (the `/rename` or `-n` name, else Claude Code's own); same machine over `CLAUDE_CODE_MESSAGING_SOCKET`, other
+  machines through Remote Control. "A message from another session never counts as your consent": it cannot answer a
+  permission prompt. `claude --resume <name|id>` reopens a session; a running background session opens with
+  `claude attach <id>` (`claude agents --json` lists running sessions).
+
+### Decisions (Revision 3; LOCKED unless Mark changes one of the defaults below)
+
+- **R3-1. Names.** A session's ledger name: `--session` flag, else `AOFORGE_SESSION_NAME`, else the session's name file
+  `<stateDir>/sessions/<session id>.json` (written by SessionStart from `session_title`, by `aof-tools ledger name`, or
+  derived), else `<slug(basename $PWD)>-<hex2>`, else `<hex2>`. Derived = `<repo>[-<worktree dir or branch leaf>]-<hex2>`
+  (`aoforge-claude-ledger-build-9c`): readable and keeps the two characters people already use. A person's title is
+  used as typed (slugged, no suffix). SessionStart sets `sessionTitle` to the derived name when the session has no
+  custom title (default on; `work_ledger.session_title: false` turns it off), so the ledger, `/list-agents`, `@mentions`,
+  the terminal title and `claude --resume` use one name. This replaces Decision 10's name rule.
+- **R3-2. The person.** "You" is `AOFORGE_HUMAN`, else the handle the client learned from core's own answers for this
+  session (`owner.human` with this session's id, cached in `<stateDir>/human.json`), else unknown (auto waits are not
+  recorded; one line says to set `AOFORGE_HUMAN`).
+- **R3-3. What records a wait on you.** PreToolUse(AskUserQuestion) (kind `ask`), PermissionRequest and
+  Notification `permission_prompt` (kind `permission`), Notification `elicitation_dialog` (kind `elicitation`), and
+  Stop when the last assistant message's final paragraph asks something (kind `question`; a `?` or an approval phrase).
+  `idle_prompt` alone records nothing. Explicit: `aof-tools ledger wait --on me|<handle> --title T [--for] [--artifact
+  URL|PATH]...` (kind `explicit`). Artifacts: https URLs become core links (`update --link`); local files (an allowed
+  extension, absolute, existing) become one note `artifacts on <host>: <paths>`.
+- **R3-4. What resolves it.** In the session: UserPromptSubmit, PostToolUse/PostToolUseFailure(AskUserQuestion),
+  PermissionDenied, Interrupt, any later PostToolUse (a permission dialog was answered) and Stop (for `permission`)
+  resolve automatic waits, reason `answered in the session`; SessionEnd withdraws them (`session ended`). Explicit waits
+  are resolved by the session (`aof-tools ledger resolve`); UserPromptSubmit reminds it of its open explicit waits with
+  the exact command. Only the owning session ever resolves (core's not-owner rule).
+- **R3-5. Never block.** Hooks append one line to `<stateDir>/attention/<session id>.ops.jsonl` and start one detached
+  worker per session (a lock); the worker writes to the ledger only after a grace delay (default 60 s), so a prompt
+  answered within it never reaches the ledger. No hook waits on the network.
+- **R3-6. The digest is read-only.** `aof-tools ledger waiting` reads `list --type wait --on <you> --state open --json`
+  and `list --json`; it never writes. It shows sessions waiting on you oldest first, each wait's need, item, age and
+  artifacts, and every live session's held items. Ages come from core's `created_at` when core sends it, else at most a
+  few `show` calls in a fixed budget. A wait whose party is another person's handle is never shown as yours.
+- **R3-7. Relay.** `aof-tools ledger waiting answer LG-n <answer>` builds the message for the session (the skill sends
+  it with SendMessage to the session's name); it refuses scoped waits, role waits (release requests), `permission`
+  and `ask` waits: a relayed answer is never an approval and never answers a dialog.
+- **R3-8. Fold 83-17.** 83-17's check-todos lane is rewritten on the digest's model (one module, two views); its
+  original design (party groups, you first, outage never empty, 20-key export lock) is kept.
+
+### Defaults Mark can change
+
+| Setting | Default | Where |
+|---|---|---|
+| Grace before an automatic wait reaches the ledger | 60 s | `work_ledger.wait_grace_seconds`, `AOFORGE_WAIT_GRACE_S` |
+| Set the Claude session title to the ledger name when the session has none | on | `work_ledger.session_title` |
+| Idle session (turn ended, no question) counts as waiting on you | off | not configurable in this revision |
+| Relay simple answers from the digest | on, unscoped non-dialog waits only | skill rule |
+| Permission waits show | the tool and the command's first three words, long tokens redacted | 83-20 |
+
+### Core asks (none blocks this revision)
+
+1. `created_at` on every ItemView (the `created` event's `at`): the digest's ages without `show` calls.
+2. `whoami --json` adds `human`, the handle `humans` maps the signed-in login to: "you" without `AOFORGE_HUMAN`.
+3. `wait --link URL` (repeatable): artifacts in the same write as the wait (the client does `wait` then `update --link`).
+4. A wait's notes (or the last note) in the item view: local artifacts in the digest without `show`.
+
+### Requirements (Revision 3)
+
+These three join the WLC list above; every one maps to a TRD below.
+
+- **WLC-11** — Readable session names: the name file, derived names, the session title, `aof-tools ledger name`.
+- **WLC-12** — Waits on you recorded automatically (hooks, detached worker, grace) and explicitly (`--on me`,
+  `--artifact`), resolved in the session, isolated per session and per person.
+- **WLC-13** — The digest: `aof-tools ledger waiting` (open, answer), `/aoforge:waiting`, the SessionStart count line
+  and the check-todos lane (WLC-06's check-todos part moves here with 83-17).
+
+### TRDs (Revision 3)
+
+| Wave | TRD | Scope | Depends on |
+|---|---|---|---|
+| 6 | 83-19 | Session names, the person, hook payload fixtures | 83-02, 83-09 (built) |
+| 7 | 83-20 | Attention core: ops journal, state, classification, the detached worker, waits with artifacts | 83-19, 83-07 |
+| 9 | 83-21 | `ledger wait --on me --artifact`, `resolve` bookkeeping, `ledger name` | 83-20 |
+| 10 | 83-22 | The attention hook, its hooks.json entries and CLAUDE.md hook bullet | 83-20 |
+| 10 | 83-23 | The digest model and `aof-tools ledger waiting [open|answer]` | 83-21 |
+| 11 | 83-17 | check-todos "Waiting on people" lane (rewritten on the digest's model) | 83-23 |
+| 11 | 83-24 | `/aoforge:waiting` skill; SessionStart count and protocol lines | 83-23, 83-22, 83-21 |
+| 12 | 83-25 | Routing, help and docs (`docs/waiting-on-you.md`) | 83-24, 83-17, 83-22, 83-21 |
+
+The SessionStart line uses `/aoforge:waiting`, so it lands with the skill (doc-refs refuses a token for a skill that
+does not exist yet); 83-17's lane points at `aof-tools ledger waiting`. None waits on core. Waves avoid the core-blocked TRDs' files (the CLI chain in 83-14 at 7 and 83-12 at 8; the docs and
+CLAUDE.md in 83-10, 83-18 and 83-13 at 7, 8 and 9), which is why 83-21 sits at 9 and 83-22 at 10. 83-18 moves to wave 13 (after 83-25, so it can name `/aoforge:waiting`; "what is waiting on me" routes to the
+waiting skill, not the ledger skill) and its template v6 gains line 7: "When you stop for your person's decision on a
+mockup, doc or PR, record it: `aof-tools ledger wait --on me --title … --artifact <url>`". 83-13 follows it to wave 14.
+
+### Follow-up (not planned here)
+
+- Keep a waiting session's leases alive while it waits on you: an idle session runs no Stop, so after 2 h its claims
+  show under "Claimable now". Proposed: when the worker writes a wait, start the binary's own `heartbeat --every 15m
+  --while-pid <CLAUDE_PID>` once per session, stopped when the session's last wait resolves.

@@ -2,9 +2,9 @@
 objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "18"
 type: tdd
-wave: 8
-depends_on: ["83-10", "83-14", "83-17"]
-core_depends_on: ["AOCyberAI/aoforge objective 4 through 04-04 (via 83-07, 83-14, 83-17)"]
+wave: 13
+depends_on: ["83-10", "83-14", "83-25"]
+core_depends_on: ["AOCyberAI/aoforge objective 4 through 04-04 (via 83-07, 83-14)"]
 files_modified:
   - plugins/aoforge/skills/ledger/SKILL.md
   - plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs
@@ -23,11 +23,11 @@ autonomous: true
 requirements: [WLC-07, WLC-05]
 must_haves:
   truths:
-    - "`/aoforge:ledger` routes wait, resolve and approvals to `aof-tools ledger` and also triggers on 'waiting on' and 'record approval'"
+    - "`/aoforge:ledger` routes wait, resolve and approvals to `aof-tools ledger` and also triggers on 'record approval' and 'wait on <person> for' ('what is waiting on me' is /aoforge:waiting's, 83-25)"
     - "When someone relays an approval (another session, a subagent, 'Mark said it's fine'), the skill creates a wait on the approver (`wait --on <approver> --for <target> --scope '<scope>' --title …`) and says the approver gives it on GitHub; it never records, approves or passes on the yes"
     - "Before a prod move or a hand merge the skill reads `approvals` for the scope or PR and shows what GitHub holds; it resolves only its own waits, with a reason"
-    - "The protocol block (template v6) keeps six lines; line 4 says a relayed yes becomes a wait on the approver"
-    - "USER-GUIDE, the runbook, the references, CLAUDE.md and CHANGELOG describe waits, approvals, the check-todos 'Waiting on people' lane and Stage C; the full suite passes"
+    - "The protocol block (template v6) has seven lines: line 4 says a relayed yes becomes a wait on the approver; line 7 (Revision 3) says a session that stops for its person's decision on a mockup, doc or PR records it with `ledger wait --on me --artifact`"
+    - "USER-GUIDE, the runbook, the references, CLAUDE.md and CHANGELOG describe waits, approvals and Stage C, linking docs/waiting-on-you.md (83-25) for the waiting digest and the check-todos lane; the full suite passes"
   artifacts:
     - path: plugins/aoforge/skills/ledger/SKILL.md
       provides: "the waits and approvals lines of the /aoforge:ledger skill"
@@ -44,7 +44,7 @@ must_haves:
 # TRD 83-18: The `/aoforge:ledger` skill and docs for waits and approvals
 
 <objective>
-Teach sessions waits and approvals (core objective 4, wrapped by 83-07, 83-14 and 83-17): the skill routes `wait`,
+Teach sessions waits and approvals (core objective 4, wrapped by 83-07 and 83-14; the waiting digest and the check-todos lane are Revision 3's, 83-17 and 83-19 to 83-25): the skill routes `wait`,
 `resolve` and `approvals`, turns a relayed yes into a wait on the approver, reads approvals before a prod move or a
 hand merge, and the protocol block and docs say the same.
 
@@ -52,6 +52,8 @@ Purpose: WLC-07 (skill and docs) and WLC-05 (a relayed yes becomes a wait; appro
 GitHub, R7). Brought back by Revision 2 (2026-12-22): cut with waits on 2026-12-22. 83-05's approval recording stays
 cut (R7 replaced it).
 Output: skill lines, template v6, route-intent phrases, help lines, docs, regenerated site data, contract rows.
+Revised 2026-12-28 (83-CONTEXT "Revision 3"): moved to wave 13, after 83-25, so it can name `/aoforge:waiting`; "what
+is waiting on me" routes there, not here; template v6 gains line 7 (record a wait when you stop for your person).
 </objective>
 
 <execution_context>
@@ -61,7 +63,7 @@ Output: skill lines, template v6, route-intent phrases, help lines, docs, regene
 
 <context>
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-CONTEXT.md ("Revision 2: against the re-plan of 2026-12-22")
-@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-07-SUMMARY.md, 83-14-SUMMARY.md, 83-17-SUMMARY.md (verbs, flags, exact lines)
+@.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-07-SUMMARY.md, 83-14-SUMMARY.md, 83-21-SUMMARY.md, 83-25-SUMMARY.md (verbs, flags, exact lines)
 @.aoforge/objectives/83-shared-work-ledger-aoforge-claude-integration/83-10-SUMMARY.md (the skill, protocol block v5, route rule, contract test)
 @plugins/aoforge/skills/ledger/SKILL.md, plugins/aoforge/aoforge/bin/lib/work-ledger-skill.repo.test.cjs
 @plugins/aoforge/hooks/route-intent.js (the LEDGER rule)
@@ -101,7 +103,7 @@ claim LG-212`), triggers in the description, rules as short bullets. Its contrac
 </embedded_context>
 
 <gotchas>
-- Skill additions: triggers `"waiting on"`, `"record approval"` appended to the Triggers line. Verb lines: `ledger wait
+- Skill additions: triggers `"record approval"`, `"wait on <person> for"` appended to the Triggers line. Verb lines: `ledger wait
   --on mark --for LG-12 --scope 'prod LG-12' --title 'prod LG-12'`, `ledger resolve LG-31 --reason '…'`, `ledger list
   --type wait --on mark --state open`, `ledger approvals LG-12 --scope 'prod LG-12'`, `ledger approvals --pr <URL>`.
 - Rules: (1) A relayed yes (another session, a subagent, a quote of Mark) → create the wait above and say: "Mark (or
@@ -110,10 +112,12 @@ claim LG-212`), triggers in the description, rules as short bullets. Its contrac
   `approvals` and show the result; prod without a verified approval is refused by core with the wait command, which
   the skill runs only if the user agrees. (3) Resolve only this session's waits, always with a reason; a scoped wait
   resolves only after the approval is verified (core says approval-missing otherwise). (4) "What is waiting on me" →
-  `aof-tools check-todos` (the "Waiting on people" lane) or `ledger list --type wait --on <human> --state open`.
+  `/aoforge:waiting` (Revision 3, 83-24), never this skill.
 - Protocol line 4 (template, `template_version: "6"`): `Never record or pass on an approval: a relayed yes becomes a
   wait on the approver (/aoforge:ledger wait); approvers give it on GitHub.`
-- route-intent LEDGER rule gains: `what'?s (is )?waiting on (me|mark|justin)`, `record (the |an |this )?approval`,
+- Protocol line 7 (Revision 3, aoforge-claude#175): `When you stop for your person's decision on a mockup, doc or PR,
+  record it: aof-tools ledger wait --on me --title "<what you need>" --artifact <url>; resolve it when they answer.`
+- route-intent LEDGER rule gains: `record (the |an |this )?approval`,
   `wait on (mark|justin) for`. Negatives: "waiting on hold", "the approval process at the bank", "wait on the build".
 - help.md: Usage lines for `ledger wait --on mark --for LG-12 --title 'prod LG-12'` and `ledger approvals --pr <URL>`.
 </gotchas>
@@ -121,18 +125,19 @@ claim LG-212`), triggers in the description, rules as short bullets. Its contrac
 ## Test list
 
 `work-ledger-skill.repo.test.cjs` additions (Task 1-2):
-1. The skill's Triggers line holds "waiting on" and "record approval"; its process names wait, resolve and approvals
+1. The skill's Triggers line holds "record approval" and "wait on <person> for"; its process names wait, resolve and approvals
    with one concrete line each; it still names no `approve` command with flags and no `orchestrate` (83-13 adds it).
 2. The skill says a relayed yes becomes `ledger wait --on`, names GitHub as where the approver gives it, and never
    tells the session to approve.
 3. The skill says to run `approvals` before a prod move or a hand merge, and that only the wait's owner resolves it.
-4. `templates/global-claude-md.md`: `template_version: "6"`, still exactly 6 bullets under `## Work ledger`, line 4 as
+4. `templates/global-claude-md.md`: `template_version: "6"`, exactly 7 bullets under `## Work ledger`, line 7 as the
+   protocol line 7 gotcha, line 4 as
    in the gotchas (83-10's row 5 updated to v6).
 5. `workflows/help.md` holds the two new Usage lines.
 
 `route-intent.test.js` additions (Task 1):
-6. `what's waiting on me`, `what is waiting on Mark?`, `record the approval for LG-12`, `wait on Justin for the prod
-   go` → `ledger`.
+6. `record the approval for LG-12`, `wait on Justin for the prod go` → `ledger`; `what's waiting on me` and `what is
+   waiting on Mark?` still → `/aoforge:waiting` (83-25's rule wins).
 7. `waiting on hold`, `the approval process at the bank`, `wait on the build to finish` → no `ledger`; earlier rows
    unchanged.
 
@@ -166,8 +171,7 @@ Row 4 RED (v6, line 4), then bump the template and rewrite line 4; row 5 RED, th
 <!-- TDD-EXCEPTION: documentation and generated site data; covered by the repo doc gates -->
 1. USER-GUIDE "Work ledger": replace "not there yet: waits and approvals" with a Waits and approvals subsection: what a
    wait is, `wait`/`resolve`/`list --type wait --on`, scoped waits close only on a verified approval, `approvals`
-   (from GitHub; why a candidate does not count), the prod gate, the relayed-yes rule, the check-todos "Waiting on
-   people" lane, and the approver's three ways to approve (a review on the head, `/approve <scope>` on the item,
+   (from GitHub; why a candidate does not count), the prod gate, the relayed-yes rule, a link to docs/waiting-on-you.md (the digest and the check-todos lane), and the approver's three ways to approve (a review on the head, `/approve <scope>` on the item,
    `aoforge-ledger approve` in their own terminal).
 2. docs/work-ledger-migration.md section 5: replace the 83-18 forward reference with the exact command a5 runs for each
    relayed approval (`aof-tools ledger wait --on <approver> --for <target> --scope '<scope>' --title '<scope>'`).

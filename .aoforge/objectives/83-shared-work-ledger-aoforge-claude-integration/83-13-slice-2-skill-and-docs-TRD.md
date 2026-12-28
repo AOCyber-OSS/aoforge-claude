@@ -2,7 +2,7 @@
 objective: 83-shared-work-ledger-aoforge-claude-integration
 trd: "13"
 type: tdd
-wave: 9
+wave: 14
 depends_on: ["83-12", "83-18"]
 core_depends_on: ["AOCyberAI/aoforge objective 3 through 03-13 (via 83-12)"]
 files_modified:

@@ -29,9 +29,17 @@ hook (R8, 83-16, 83-14), and the tag hook is back. Waits and GitHub-verified app
 objective 4 (83-07, 83-14, 83-17, 83-18). The prompt-digest recorder (83-05) stays cut: R7's verified approvals replace
 it.
 
+Revision 3 (2026-12-28, aoforge-claude#175, Mark: "I want a digest I can pull up from any session and it knows who
+is waiting and has access to the artifacts pending approval"; no desktop notifications): sessions get readable names
+(83-19); a session that stops for its person (AskUserQuestion, a permission dialog, an MCP elicitation, a turn ending on
+a question, or an explicit `ledger wait --on me --artifact`) records a wait on them through a detached worker after a
+60 s grace (83-20 to 83-22); `aof-tools ledger waiting` and `/aoforge:waiting` show who waits on you, for what, since
+when, with the artifacts, and what every live session holds (83-23, 83-24); SessionStart shows the count; 83-17's
+check-todos lane is rewritten on the same model; docs and routing close it (83-25). 83-CONTEXT.md "Revision 3".
+
 ## TRDs
 
-17 TRDs in 9 waves (83-05 cut). Every TRD is `type: tdd`, tests against hand-built fakes (83-01's fake
+24 TRDs in 14 waves (83-05 cut). Every TRD is `type: tdd`, tests against hand-built fakes (83-01's fake
 `aoforge-ledger`, plus a fake gh for install and a second fake for `aoforge-orchestrate`), and any real-binary run sets
 `AOFORGE_LEDGER_REPO=AOCyberAI/aoforge-ledger-test`.
 
@@ -50,29 +58,38 @@ it.
 | 6 | 83-07 | Waits: `wait`, `resolve`, `list --on` | 83-02, 83-03, 83-15; core 04-01, 04-02 | waits on core |
 | 7 | 83-10 | `/aoforge:ledger` skill (slice 1), protocol block, routing, help, docs, full suite | 83-04, 83-06, 83-08, 83-09, 83-11, 83-15, 83-16 | waits (via 83-04, 83-15) |
 | 7 | 83-14 | Approvals from GitHub, the prod gate's refusals, Stage C in the merge preflight | 83-07, 83-16; core 04-03, 04-04 | waits on core |
-| 7 | 83-17 | check-todos "Waiting on people" lane | 83-07 | waits (via 83-07) |
 | 8 | 83-12 | Orchestrator client over `aoforge-orchestrate`, and `landing-ok` | 83-11, 83-14, 83-15; core objective 3 (03-24, 03-08 to 03-13, 03-22) | waits on core |
-| 8 | 83-18 | Skill and docs for waits and approvals (template v6) | 83-10, 83-14, 83-17 | waits (via 83-14, 83-17) |
-| 9 | 83-13 | Skill and docs for the orchestrator | 83-12, 83-18 | waits (via 83-12) |
+| 13 | 83-18 | Skill and docs for waits and approvals (template v6, seven lines) | 83-10, 83-14, 83-25 | waits (via 83-14) |
+| 14 | 83-13 | Skill and docs for the orchestrator | 83-12, 83-18 | waits (via 83-12) |
+| 6 | 83-19 | Readable session names, the session's person, hook payload fixtures | 83-02, 83-09 | ready |
+| 7 | 83-20 | Waits on you, the core: classify, ops journal, grace, detached worker, artifacts | 83-19, 83-07 | ready after 83-19 |
+| 9 | 83-21 | `ledger wait --on me --artifact`, explicit-wait bookkeeping, `ledger name` | 83-20 | ready after 83-20 |
+| 10 | 83-22 | The attention hook (ten hooks.json entries), CLAUDE.md hook bullet | 83-20 | ready after 83-20 |
+| 10 | 83-23 | The digest: `aof-tools ledger waiting [open|answer]` | 83-21 | ready after 83-21 |
+| 11 | 83-17 | check-todos "Waiting on people" lane, rewritten on the digest's model (Revision 3) | 83-23 | ready after 83-23 |
+| 11 | 83-24 | `/aoforge:waiting` skill; SessionStart count and protocol lines | 83-23, 83-22, 83-21 | ready after them |
+| 12 | 83-25 | Routing, help, `docs/waiting-on-you.md`, CLAUDE.md, CHANGELOG | 83-24, 83-17, 83-22, 83-21 | ready after them |
 | — | 83-05 | Prompt-digest recorder | — | CUT (replaced by R7) |
 
-No two TRDs in a wave share a file; the client CLI files pass through 83-03, 83-11, 83-15, 83-07, 83-14 and 83-12, one
-per wave. Each TRD that waits on core starts by checking core's SUMMARYs and the binary's `help --json` and stops
+No two TRDs in a wave share a file; the client CLI files pass through 83-03, 83-11, 83-15, 83-07, 83-14, 83-12, 83-21
+and 83-23, one per wave. The Revision 3 TRDs (83-19 to 83-25, 83-17) wait on nothing in core and on no core-blocked TRD:
+build them in order 83-19, 83-20, then 83-21 and 83-22, then 83-23, then 83-17 and 83-24, then 83-25. Each TRD that waits on core starts by checking core's SUMMARYs and the binary's `help --json` and stops
 BLOCKED, writing nothing, if they are missing.
 
 Follow-up: `.aoforge/todos/pending/2026-12-22-work-ledger-client-slice-4-hooks-spool-harvest.md` (T2: `import
 --harvest`, tag-moves-state). T1 is closed by Revision 2.
 
-## Waiver: 17 TRDs in one objective
+## Waiver: 24 TRDs in one objective
 
 `verify trd-pre 83` fails `scope_sanity` on the TRD count alone (above the 10 of comprehensive depth; no oversized TRD).
 Waived by the job-checker, 2026-12-10, at 12 TRDs, keeping one objective; the 2026-12-22 revisions cut 83-05, added
 83-13 to 83-18 and brought 83-07 back, so the count is now 17 (count-only finding waived again by the orchestrator for
-Revision 2). The rationale stands:
+Revision 2); Revision 3 (2026-12-28) adds 83-19 to 83-25 and rewrites 83-17, bringing it to 24 (count-only, to be
+waived again). The rationale stands:
 - Every TRD has at most 3 tasks and stays under the 40,000-character budget.
 - The CLI TRDs edit the same seam, `work-ledger-cli.cjs`, render, help, flag-spec and PROBES files in a chain, and the
   docs TRDs document them; a split would add cross-objective ordering on the same files.
 - WLC-09 is Mark's slice-1 priority, so it stays beside the slice-1 TRDs.
 
 ---
-*Created: 2026-12-10 (auto-scaffold via bootstrapObjectiveMd). Revised 2026-12-10 for release orchestration (TRDs 83-11, 83-12) and for its §12 Resolutions (core commit 015cf55). Revised 2026-12-22 against the real core CLI (83-05 and 83-07 cut, 83-13 added), then against Mark's approved core re-plan (Revision 2: 83-07 back, 83-14 to 83-18 added, 83-12 retargeted to aoforge-orchestrate).*
+*Created: 2026-12-10 (auto-scaffold via bootstrapObjectiveMd). Revised 2026-12-10 for release orchestration (TRDs 83-11, 83-12) and for its §12 Resolutions (core commit 015cf55). Revised 2026-12-22 against the real core CLI (83-05 and 83-07 cut, 83-13 added), then against Mark's approved core re-plan (Revision 2: 83-07 back, 83-14 to 83-18 added, 83-12 retargeted to aoforge-orchestrate). Revised 2026-12-28 for waits on you and the digest (Revision 3, aoforge-claude#175: 83-19 to 83-25 added, 83-17 rewritten).*
