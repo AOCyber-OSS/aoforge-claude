@@ -9,7 +9,7 @@
  *                     process-tree RSS (one `ps` call) and the live waiter counts. Never `docker system df`.
  *   readFull(opts)    the daily reading: readLight plus `docker system df` and `du -sk` of every worktree.
  *
- * Every reading has the schema-1 shape documented in `__fixtures__/resource-fixtures.cjs`, and none throws: a source
+ * Every reading has the schema-1 shape documented in the 93-01 resource fixtures, and none throws: a source
  * that fails becomes null fields plus `{source, message}` in `errors`. Everything is injected (exec, fs, platform,
  * procRoot, home, env, now, cpus) so tests run on the 93-01 fakes only.
  */
