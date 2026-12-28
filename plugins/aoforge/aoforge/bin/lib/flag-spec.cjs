@@ -249,6 +249,10 @@ const FLAG_SPEC = deepFreeze({
     ownParser: true,
     reason: 'doctor-cli.cjs parseArgs rejects unknown flags (usage: aof-tools doctor [--fix] [--json] [--path <dir>] [--global])',
   },
+  resources: {
+    ownParser: true,
+    reason: 'resources-cli.cjs rejects an unknown flag or subcommand before it reads or writes state',
+  },
 
   // Estimation data and telemetry. Their parsers check flags per subcommand and reject before reading or writing.
   tokens: {

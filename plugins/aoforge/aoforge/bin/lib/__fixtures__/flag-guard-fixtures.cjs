@@ -253,6 +253,7 @@ const PROBES = {
   'adopt scaffold': ['adopt', 'scaffold'],
   'adopt report': ['adopt', 'report'],
   'doctor': ['doctor'],
+  'resources': ['resources', 'limits'],
   'transcript-export': ['transcript-export'],
   'tokens': ['tokens', 'coverage'],
   'calibrate': ['calibrate', '--dry-run'],

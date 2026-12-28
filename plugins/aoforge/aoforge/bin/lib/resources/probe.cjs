@@ -1,0 +1,557 @@
+'use strict';
+
+/**
+ * Machine readings for the capacity check and the heavy-job limiter (TRD 93-02).
+ *
+ *   readMemory(opts)  the ~20 ms reading a job takes at start: one `sysctl` call on macOS, /proc reads on Linux.
+ *   readLight(opts)   the hourly reading (well under 1 s): memory, swap, CPU, load, `docker ps`, the Docker VM
+ *                     memory, a Docker free-disk estimate that never asks Docker, the slot holders with their
+ *                     process-tree RSS (one `ps` call) and the live waiter counts. Never `docker system df`.
+ *   readFull(opts)    the daily reading: readLight plus `docker system df` and `du -sk` of every worktree.
+ *
+ * Every reading has the schema-1 shape documented in the 93-01 resource fixtures, and none throws: a source
+ * that fails becomes null fields plus `{source, message}` in `errors`. Everything is injected (exec, fs, platform,
+ * procRoot, home, env, now, cpus) so tests run on the 93-01 fakes only.
+ */
+
+const nodeFs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { resourcePaths, resourceConfig } = require('./paths.cjs');
+const { listHolders, listWaiters } = require('./slot-dirs.cjs');
+
+const SYSCTL_ARGV = Object.freeze([
+  '-n',
+  'hw.memsize',
+  'hw.ncpu',
+  'kern.memorystatus_level',
+  'kern.memorystatus_vm_pressure_level',
+  'vm.swapusage',
+  'vm.loadavg',
+]);
+const PS_TREE_ARGV = Object.freeze(['-axo', 'pid=,ppid=,rss=']);
+const DOCKER_PS_ARGV = Object.freeze([
+  'ps',
+  '--no-trunc',
+  '--format',
+  '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Label "aoforge.session"}}',
+]);
+
+const SYSCTL_TIMEOUT_MS = 2000;
+const DOCKER_PS_TIMEOUT_MS = 3000;
+const PS_TIMEOUT_MS = 2000;
+const DOCKER_DF_TIMEOUT_MS = 60000;
+const DU_TIMEOUT_MS = 300000;
+const DU_BATCH = 200;
+const TOP_WORKTREES = 20;
+
+const PRESSURE_LEVELS = Object.freeze({ 1: 'normal', 2: 'warn', 4: 'critical' });
+const UNITS = Object.freeze({ K: 1024, M: 1048576, G: 1073741824, T: 1099511627776 });
+
+function realExec(cmd, args, { timeout = 3000 } = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+  return {
+    status: r.status,
+    stdout: r.stdout || '',
+    stderr: r.stderr || '',
+    error: r.error,
+    timedOut: !!(r.error && r.error.code === 'ETIMEDOUT'),
+  };
+}
+
+function withDefaults(opts = {}) {
+  return {
+    exec: opts.exec || realExec,
+    fs: opts.fs || nodeFs,
+    platform: opts.platform || process.platform,
+    procRoot: opts.procRoot || '/proc',
+    home: opts.home,
+    env: opts.env || {},
+    now: opts.now || (() => Date.now()),
+    cpus: opts.cpus || (() => os.cpus().length),
+    config: opts.config,
+  };
+}
+
+function safeCpus(cpus) {
+  try {
+    const n = cpus();
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why an exec result is not a usable answer, or null when it is. */
+function execFailure(cmd, res, timeout) {
+  if (!res) return `${cmd} returned nothing`;
+  if (res.timedOut) return `${cmd} timed out after ${timeout} ms`;
+  if (res.error) return `${cmd} failed: ${res.error.code || res.error.message}`;
+  if (res.status !== 0) return `${cmd} exited ${res.status}: ${String(res.stderr || '').trim().slice(0, 200)}`;
+  return null;
+}
+
+function nullMemory() {
+  return { total_bytes: null, available_bytes: null, available_pct: null, pressure: null };
+}
+
+function nullCpu(cpus) {
+  return { count: safeCpus(cpus), load1: null, load5: null, load15: null };
+}
+
+function parseLoad(text) {
+  const m = /([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(String(text || ''));
+  if (!m) return null;
+  return { load1: Number(m[1]), load5: Number(m[2]), load15: Number(m[3]) };
+}
+
+function sizeBytes(n, unit) {
+  return Math.round(Number(n) * (UNITS[unit] || 1));
+}
+
+function readDarwin(o, errors) {
+  const res = o.exec('sysctl', SYSCTL_ARGV.slice(), { timeout: SYSCTL_TIMEOUT_MS });
+  const failure = execFailure('sysctl', res, SYSCTL_TIMEOUT_MS);
+  if (failure) {
+    errors.push({ source: 'sysctl', message: failure });
+    return { memory: nullMemory(), swap: null, cpu: nullCpu(o.cpus) };
+  }
+  const lines = String(res.stdout).split('\n');
+  const total = Number(lines[0]);
+  const ncpu = Number(lines[1]);
+  const level = Number(lines[2]);
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(level)) {
+    errors.push({ source: 'sysctl', message: 'sysctl output unreadable' });
+    return { memory: nullMemory(), swap: null, cpu: nullCpu(o.cpus) };
+  }
+  const memory = {
+    total_bytes: total,
+    available_bytes: Math.round((total * level) / 100),
+    available_pct: level,
+    pressure: PRESSURE_LEVELS[Number(lines[3])] || null,
+  };
+  const sm = /total = ([\d.]+)([KMGT])\s+used = ([\d.]+)([KMGT])/.exec(lines[4] || '');
+  const swap = sm ? { total_bytes: sizeBytes(sm[1], sm[2]), used_bytes: sizeBytes(sm[3], sm[4]) } : null;
+  if (!sm) errors.push({ source: 'sysctl', message: 'vm.swapusage unreadable' });
+  const load = parseLoad(lines[5]);
+  const cpu = {
+    count: Number.isInteger(ncpu) && ncpu > 0 ? ncpu : safeCpus(o.cpus),
+    load1: load ? load.load1 : null,
+    load5: load ? load.load5 : null,
+    load15: load ? load.load15 : null,
+  };
+  return { memory, swap, cpu };
+}
+
+function readLinux(o, errors) {
+  const read = (rel) => {
+    try {
+      return o.fs.readFileSync(path.join(o.procRoot, rel), 'utf-8');
+    } catch {
+      return null;
+    }
+  };
+  let memory = nullMemory();
+  let swap = null;
+  const meminfo = read('meminfo');
+  if (meminfo === null) {
+    errors.push({ source: 'meminfo', message: `cannot read ${path.join(o.procRoot, 'meminfo')}` });
+  } else {
+    const kib = (key) => {
+      const m = new RegExp(`^${key}:\\s+(\\d+) kB`, 'm').exec(meminfo);
+      return m ? Number(m[1]) : null;
+    };
+    const total = kib('MemTotal');
+    const avail = kib('MemAvailable');
+    if (total && avail !== null) {
+      const pct = Math.round((avail / total) * 1000) / 10;
+      memory = { total_bytes: total * 1024, available_bytes: avail * 1024, available_pct: pct, pressure: null };
+      const psi = read('pressure/memory');
+      const pm = psi && /^some avg10=[\d.]+ avg60=([\d.]+)/m.exec(psi);
+      if (pm) {
+        const avg60 = Number(pm[1]);
+        memory.pressure = avg60 >= 40 ? 'critical' : avg60 >= 10 ? 'warn' : 'normal';
+      } else {
+        memory.pressure = pct < 10 ? 'critical' : pct < 20 ? 'warn' : 'normal';
+      }
+    } else {
+      errors.push({ source: 'meminfo', message: 'MemTotal or MemAvailable missing' });
+    }
+    const swapTotal = kib('SwapTotal');
+    const swapFree = kib('SwapFree');
+    if (swapTotal !== null && swapFree !== null) swap = { total_bytes: swapTotal * 1024, used_bytes: (swapTotal - swapFree) * 1024 };
+  }
+  const loadText = read('loadavg');
+  const load = parseLoad(loadText);
+  if (!load) errors.push({ source: 'loadavg', message: `cannot read ${path.join(o.procRoot, 'loadavg')}` });
+  const cpu = { count: safeCpus(o.cpus), load1: load ? load.load1 : null, load5: load ? load.load5 : null, load15: load ? load.load15 : null };
+  return { memory, swap, cpu };
+}
+
+function readOther(o, errors) {
+  errors.push({ source: 'platform', message: `no pressure reading on ${o.platform}: memory from os.totalmem/os.freemem` });
+  const total = os.totalmem();
+  const free = os.freemem();
+  const load = os.loadavg();
+  return {
+    memory: { total_bytes: total, available_bytes: free, available_pct: Math.round((free / total) * 1000) / 10, pressure: null },
+    swap: null,
+    cpu: { count: safeCpus(o.cpus), load1: load[0], load5: load[1], load15: load[2] },
+  };
+}
+
+/** The memory reading a job takes at start: `{memory, swap, cpu, errors, took_ms}`. Never throws. */
+function readMemory(opts = {}) {
+  const o = withDefaults(opts);
+  const t0 = o.now();
+  const errors = [];
+  let result;
+  try {
+    if (o.platform === 'darwin') result = readDarwin(o, errors);
+    else if (o.platform === 'linux') result = readLinux(o, errors);
+    else result = readOther(o, errors);
+  } catch (err) {
+    errors.push({ source: 'memory', message: err.message });
+    result = { memory: nullMemory(), swap: null, cpu: nullCpu(o.cpus) };
+  }
+  return { ...result, errors, took_ms: o.now() - t0 };
+}
+
+/** Bytes of RSS of `rootPid` and all its descendants, from `ps -axo pid=,ppid=,rss=` text (RSS in KiB). */
+function treeRss(psText, rootPid) {
+  const rss = new Map();
+  const children = new Map();
+  for (const line of String(psText || '').split('\n')) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 3) continue;
+    const [pid, ppid, kib] = parts.map(Number);
+    if (!Number.isInteger(pid)) continue;
+    rss.set(pid, Number.isFinite(kib) ? kib : 0);
+    if (!children.has(ppid)) children.set(ppid, []);
+    children.get(ppid).push(pid);
+  }
+  if (!rss.has(rootPid)) return 0;
+  let total = 0;
+  const seen = new Set();
+  const stack = [rootPid];
+  while (stack.length) {
+    const pid = stack.pop();
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    total += rss.get(pid) || 0;
+    for (const c of children.get(pid) || []) stack.push(c);
+  }
+  return total * 1024;
+}
+
+/**
+ * Docker free-disk estimate without asking Docker: `{disk, errors}`.
+ * Docker Desktop: the sparse VM image's maximum minus its allocated blocks, bounded by the host's free space
+ * (a lower bound: deleted but untrimmed space still counts as used). Linux: statfs of the Docker root.
+ */
+function dockerDiskEstimate(opts = {}, config = {}) {
+  const o = withDefaults(opts);
+  const errors = [];
+  if (o.platform === 'darwin') {
+    const image =
+      config.docker_disk_image ||
+      path.join(o.home || '', 'Library', 'Containers', 'com.docker.docker', 'Data', 'vms', '0', 'data', 'Docker.raw');
+    let st;
+    try {
+      st = o.fs.statSync(image);
+    } catch (err) {
+      errors.push({ source: 'docker-disk', message: `cannot stat ${image}: ${err.code || err.message}` });
+      return { disk: null, errors };
+    }
+    const max = Number(st.size);
+    const allocated = Number(st.blocks) * 512;
+    let hostFree = null;
+    if (typeof o.fs.statfsSync !== 'function') {
+      errors.push({ source: 'host-free', message: 'fs.statfsSync is not available (Node 18.15+)' });
+    } else {
+      try {
+        const sf = o.fs.statfsSync(path.dirname(image));
+        hostFree = Number(sf.bavail) * Number(sf.bsize);
+      } catch (err) {
+        errors.push({ source: 'host-free', message: `cannot statfs ${path.dirname(image)}: ${err.code || err.message}` });
+      }
+    }
+    const headroom = Math.max(0, max - allocated);
+    return {
+      disk: {
+        max_bytes: max,
+        allocated_bytes: allocated,
+        host_free_bytes: hostFree,
+        free_estimate_bytes: hostFree === null ? headroom : Math.min(headroom, hostFree),
+        source: 'docker-desktop-image',
+      },
+      errors,
+    };
+  }
+  if (o.platform === 'linux') {
+    const root = config.docker_root || '/var/lib/docker';
+    try {
+      if (typeof o.fs.statfsSync !== 'function') throw new Error('fs.statfsSync is not available (Node 18.15+)');
+      const sf = o.fs.statfsSync(root);
+      const bsize = Number(sf.bsize);
+      return {
+        disk: {
+          max_bytes: Number(sf.blocks) * bsize,
+          allocated_bytes: (Number(sf.blocks) - Number(sf.bfree)) * bsize,
+          host_free_bytes: Number(sf.bavail) * bsize,
+          free_estimate_bytes: Number(sf.bavail) * bsize,
+          source: 'statfs',
+        },
+        errors,
+      };
+    } catch (err) {
+      errors.push({ source: 'docker-disk', message: `cannot statfs ${root}: ${err.code || err.message}` });
+      return { disk: null, errors };
+    }
+  }
+  errors.push({ source: 'docker-disk', message: `no Docker disk estimate on ${o.platform}` });
+  return { disk: null, errors };
+}
+
+function readDockerVmMemory(o) {
+  if (o.platform !== 'darwin' || !o.home) return null;
+  const file = path.join(o.home, 'Library', 'Group Containers', 'group.com.docker', 'settings-store.json');
+  try {
+    const mib = Number(JSON.parse(o.fs.readFileSync(file, 'utf-8')).MemoryMiB);
+    return Number.isFinite(mib) && mib > 0 ? mib * 1048576 : null;
+  } catch {
+    return null;
+  }
+}
+
+function readDocker(o, errors, config) {
+  const docker = { available: false, containers: [], vm_memory_bytes: readDockerVmMemory(o), disk: null, system_df: null };
+  const res = o.exec('docker', DOCKER_PS_ARGV.slice(), { timeout: DOCKER_PS_TIMEOUT_MS });
+  const failure =
+    res && res.error && res.error.code === 'ENOENT' ? 'docker is not installed (ENOENT)' : execFailure('docker ps', res, DOCKER_PS_TIMEOUT_MS);
+  if (failure) {
+    errors.push({ source: 'docker-ps', message: failure });
+  } else {
+    docker.available = true;
+    for (const line of String(res.stdout).split('\n')) {
+      if (!line.trim()) continue;
+      const [id, name, image, status, session] = line.split('\t');
+      docker.containers.push({ id, name, image, status, session: session ? session : null });
+    }
+  }
+  const est = dockerDiskEstimate(o, config);
+  docker.disk = est.disk;
+  errors.push(...est.errors);
+  return docker;
+}
+
+function readSlots(o, errors, p) {
+  const heavy = listHolders(p.heavySlotsDir, { fs: o.fs });
+  const light = listHolders(p.lightSlotsDir, { fs: o.fs });
+  const live = [...heavy, ...light].filter((h) => h.alive && Number.isInteger(h.pid));
+  let psText = null;
+  if (live.length) {
+    const res = o.exec('ps', PS_TREE_ARGV.slice(), { timeout: PS_TIMEOUT_MS });
+    const failure = execFailure('ps', res, PS_TIMEOUT_MS);
+    if (failure) errors.push({ source: 'ps', message: failure });
+    else psText = res.stdout;
+  }
+  let held = 0;
+  for (const h of [...heavy, ...light]) {
+    if (h.alive && Number.isInteger(h.pid)) {
+      h.rss_bytes = psText === null ? null : treeRss(psText, h.pid);
+      held += h.rss_bytes || 0;
+    } else {
+      h.rss_bytes = 0;
+    }
+  }
+  return { heavy, light, held_rss_bytes: held };
+}
+
+function readQueue(o, p) {
+  const count = (kind) => listWaiters(p.queueDir(kind), { fs: o.fs }).filter((w) => w.alive).length;
+  return { heavy: count('heavy'), light: count('light') };
+}
+
+function loadConfig(o, errors) {
+  if (o.config) return o.config;
+  const config = resourceConfig({ home: o.home, fs: o.fs, env: o.env });
+  if (config.warning) errors.push({ source: 'config', message: config.warning });
+  return config;
+}
+
+/** The hourly light reading (schema 1, `kind: 'light'`). Never runs `docker system df`. Never throws. */
+function readLight(opts = {}) {
+  const o = withDefaults(opts);
+  const t0 = o.now();
+  const errors = [];
+  const reading = {
+    schema: 1,
+    at: new Date(t0).toISOString(),
+    kind: 'light',
+    platform: o.platform,
+    took_ms: 0,
+    memory: nullMemory(),
+    swap: null,
+    cpu: nullCpu(o.cpus),
+    docker: { available: false, containers: [], vm_memory_bytes: null, disk: null, system_df: null },
+    slots: { heavy: [], light: [], held_rss_bytes: 0 },
+    queue: { heavy: 0, light: 0 },
+    worktrees: null,
+    errors,
+  };
+  const step = (source, fn) => {
+    try {
+      fn();
+    } catch (err) {
+      errors.push({ source, message: err.message });
+    }
+  };
+  let config = {};
+  let p = null;
+  step('config', () => {
+    config = loadConfig(o, errors);
+    p = resourcePaths({ home: o.home, env: o.env });
+  });
+  step('memory', () => {
+    const m = readMemory(o);
+    reading.memory = m.memory;
+    reading.swap = m.swap;
+    reading.cpu = m.cpu;
+    errors.push(...m.errors);
+  });
+  step('docker', () => {
+    reading.docker = readDocker(o, errors, config);
+  });
+  if (p) {
+    step('slots', () => {
+      reading.slots = readSlots(o, errors, p);
+    });
+    step('queue', () => {
+      reading.queue = readQueue(o, p);
+    });
+  }
+  reading.took_ms = o.now() - t0;
+  return reading;
+}
+
+/** Directories at depth 1 or 2 under `root` that hold a `.git` FILE (a linked worktree), sorted. */
+function findWorktrees(fs, root) {
+  const found = [];
+  const isWorktree = (dir) => {
+    try {
+      return fs.statSync(path.join(dir, '.git')).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const hasGitDir = (dir) => {
+    try {
+      return fs.statSync(path.join(dir, '.git')).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const subdirs = (dir) => {
+    try {
+      return fs
+        .readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => path.join(dir, e.name));
+    } catch {
+      return [];
+    }
+  };
+  for (const d1 of subdirs(root)) {
+    if (isWorktree(d1)) {
+      found.push(d1);
+      continue;
+    }
+    if (hasGitDir(d1)) continue;
+    for (const d2 of subdirs(d1)) if (isWorktree(d2)) found.push(d2);
+  }
+  return found.sort();
+}
+
+function readWorktrees(o, errors, config) {
+  const configured = Array.isArray(config.worktree_roots) ? config.worktree_roots.filter(Boolean) : [];
+  let roots = configured;
+  if (!roots.length && o.home) {
+    const dflt = path.join(o.home, 'Source', '.df-worktrees');
+    if (o.fs.existsSync(dflt)) roots = [dflt];
+  }
+  if (!roots.length) return null;
+  const paths = [];
+  for (const root of roots) paths.push(...findWorktrees(o.fs, root));
+  const sizes = [];
+  for (let i = 0; i < paths.length; i += DU_BATCH) {
+    const batch = paths.slice(i, i + DU_BATCH);
+    const res = o.exec('du', ['-sk', ...batch], { timeout: DU_TIMEOUT_MS });
+    const failure = execFailure('du', res, DU_TIMEOUT_MS);
+    // du exits 1 when one path vanished mid-run but still prints the rest: keep what it printed.
+    if (failure && !(res && res.status === 1 && res.stdout)) {
+      errors.push({ source: 'du', message: failure });
+      continue;
+    }
+    for (const line of String(res.stdout).split('\n')) {
+      const m = /^(\d+)\t(.+)$/.exec(line);
+      if (m) sizes.push({ path: m[2], bytes: Number(m[1]) * 1024 });
+    }
+  }
+  sizes.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+  return { roots, total_bytes: sizes.reduce((s, x) => s + x.bytes, 0), top: sizes.slice(0, TOP_WORKTREES) };
+}
+
+/** The daily full reading: readLight plus `docker system df` and worktree sizes (`kind: 'full'`). Never throws. */
+function readFull(opts = {}) {
+  const o = withDefaults(opts);
+  const t0 = o.now();
+  const reading = readLight(o);
+  reading.kind = 'full';
+  const errors = reading.errors;
+  let config = {};
+  try {
+    config = o.config || resourceConfig({ home: o.home, fs: o.fs, env: o.env });
+  } catch (err) {
+    errors.push({ source: 'config', message: err.message });
+  }
+  if (reading.docker.available) {
+    // The ~10 s Docker size query: daily only (D-RES-3), never in readLight.
+    const dockerDfArgv = ['system', 'df', '--format', '{{json .}}'];
+    try {
+      const res = o.exec('docker', dockerDfArgv, { timeout: DOCKER_DF_TIMEOUT_MS });
+      const failure = execFailure('docker system df', res, DOCKER_DF_TIMEOUT_MS);
+      if (failure) {
+        errors.push({ source: 'docker-system-df', message: failure });
+      } else {
+        reading.docker.system_df = String(res.stdout)
+          .split('\n')
+          .filter((l) => l.trim())
+          .map((l) => JSON.parse(l));
+      }
+    } catch (err) {
+      reading.docker.system_df = null;
+      errors.push({ source: 'docker-system-df', message: err.message });
+    }
+  }
+  try {
+    reading.worktrees = readWorktrees(o, errors, config);
+  } catch (err) {
+    errors.push({ source: 'worktrees', message: err.message });
+  }
+  reading.took_ms = o.now() - t0;
+  return reading;
+}
+
+module.exports = {
+  SYSCTL_ARGV,
+  PS_TREE_ARGV,
+  DOCKER_PS_ARGV,
+  realExec,
+  readMemory,
+  treeRss,
+  dockerDiskEstimate,
+  readLight,
+  readFull,
+};

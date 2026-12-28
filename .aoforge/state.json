@@ -1,10 +1,10 @@
 {
-  "current_objective": "86",
-  "current_job": 6,
-  "total_jobs": 6,
-  "progress_pct": 98,
+  "current_objective": "93",
+  "current_job": 9,
+  "total_jobs": 9,
+  "progress_pct": 97,
   "status": "ready_for_verification",
-  "last_activity": "2026-12-23",
+  "last_activity": "2026-12-28",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -2645,6 +2645,116 @@
       "objective": "85",
       "summary": "no CLI verb and no CLAUDE.md change",
       "rationale": "the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only"
+    },
+    {
+      "objective": "93",
+      "summary": "The schema-1 reading's queue field is live waiter counts {heavy, light}, as 93-02 step 5 reads it",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The docker system df argv lives inside readFull only, so the light reading cannot reach it",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "A worktree is a depth-1/2 directory with a .git FILE; a directory with a .git directory (main checkout) is neither measured nor descended",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "An already-limited runner holds its pipeline group",
+      "rationale": "a heavy command beside it becomes a 'runs alongside' note, which keeps the rewrite idempotent for 'a | b'"
+    },
+    {
+      "objective": "93",
+      "summary": "xargs and find -exec jobs are always heavy (arguments are appended at run time); heavy <cmd> takes its kind from --light, not from the classifier",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "readCapacity applies the unexpired override on top of the stored derived limits, so limits --set takes effect at once and an expired override stops at once",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "A floor over the slot arithmetic adds 1e-9 to defeat float noise (13.999999999 GiB budget is 14); inputs are never rounded",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "waited_ms is 0 when the slot was claimed on the first try; the wait is timed only once the runner has queued",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "An old-script holder's age is read from its local HH:MM; a holder with an empty owner line shows as `slotN starting`",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The gate counts and reserves under one registry lock (agents.admit), so two Agent calls in one message cannot both pass even when their hooks run at the same time",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "Every Agent call is worth exactly one",
+      "rationale": "a reservation until its agent first appears (SubagentStart or async_launched), then the agent until it ends; a resumed agent consumes nothing"
+    },
+    {
+      "objective": "93",
+      "summary": "An internal agent (empty agent_type) is never counted",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "limit-heavy.js returns updatedInput and never a permissionDecision, so the user's permission rules still decide the rewritten command",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "pre-bash.js drops a rewrite when the merged decision is deny, and drops every rewrite (with a stderr note) when two hooks rewrite",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The runner path is ~/.claude/aoforge/bin/aof-slot.cjs when the mirror has it, else the plugin's absolute path",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The refresh child carries AOFORGE_RESOURCES_REFRESH=<runner pid>; resources check removes the lock only when that pid wrote it, or when the lock is over 10 minutes old",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "AOFORGE_RESOURCES_NO_REFRESH=1 turns the lazy refresh off; every test that runs the real runner sets it",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "Bare resources prints the limits summary (status line plus one line per limit) and the slots view; resources --json stays limits --json",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "Check 41's fix removes a slot dir only by the runner's own rule (slots.isReclaimable",
+      "rationale": "dead owner pid, or an owner file empty for over 60 s), re-evaluated at fix time"
+    },
+    {
+      "objective": "93",
+      "summary": "Check 40 and 41 are report-only for the schedule, the old script and permissions; doctor never installs the schedule or edits settings.json or ~/.local/bin/heavy",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns",
+      "rationale": null
     }
   ],
   "blockers": [

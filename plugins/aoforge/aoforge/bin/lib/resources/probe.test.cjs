@@ -1,0 +1,376 @@
+'use strict';
+
+/**
+ * Probe readings (TRD 93-02). Every external answer comes from the 93-01 fakes: no real sysctl, docker, ps or du.
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const fx = require('../__fixtures__/resource-fixtures.cjs');
+const { makeScenario, fakeExec } = require('../__fixtures__/resource-shims.cjs');
+const probe = require('./probe.cjs');
+
+const NOW = Date.parse('2026-12-28T12:00:00.000Z');
+const IMAGE_SIZE = 1099511627776; // 1 TiB sparse maximum
+const IMAGE_BLOCKS = 245931424; // 126 GB allocated
+const BSIZE = 4096;
+
+/** A fake fs: the real fs for everything except the Docker image stat and statfs, which answer literals. */
+function diskFs({ imagePath, bavail = 58458112, missing = false } = {}) {
+  return {
+    ...fs,
+    statSync(p, ...rest) {
+      if (p === imagePath) {
+        if (missing) throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${p}'`), { code: 'ENOENT' });
+        return { size: IMAGE_SIZE, blocks: IMAGE_BLOCKS };
+      }
+      return fs.statSync(p, ...rest);
+    },
+    statfsSync(p) {
+      if (p === path.dirname(imagePath)) return { bavail, bsize: BSIZE, blocks: 0, bfree: 0 };
+      throw new Error(`unexpected statfs ${p}`);
+    },
+  };
+}
+
+function imagePathFor(home) {
+  return path.join(home, 'Library', 'Containers', 'com.docker.docker', 'Data', 'vms', '0', 'data', 'Docker.raw');
+}
+
+function writeDockerSettings(home, memoryMiB = 10240) {
+  const dir = path.join(home, 'Library', 'Group Containers', 'group.com.docker');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'settings-store.json'), JSON.stringify({ MemoryMiB: memoryMiB }));
+}
+
+function lightScenario(extra = {}) {
+  return makeScenario({
+    sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }],
+    docker: [
+      {
+        argv: fx.DOCKER_PS_ARGV,
+        stdout: fx.dockerPsText([{ id: 'c0ffee01', name: 'pg-a', image: 'pgvector/pgvector:pg17', status: 'Up 2 hours', session: fx.SESSION_A.id }]),
+      },
+    ],
+    ...extra,
+  });
+}
+
+function baseOpts(h, exec, more = {}) {
+  return {
+    exec,
+    fs: diskFs({ imagePath: imagePathFor(h.home) }),
+    platform: 'darwin',
+    home: h.home,
+    env: {},
+    now: () => NOW,
+    cpus: () => 10,
+    ...more,
+  };
+}
+
+// ─── Task 2: readMemory, treeRss and the Docker disk estimate ───
+
+test('7. readMemory on darwin parses the 2026-12-28 sysctl text with exactly one exec call', () => {
+  assert.deepEqual(probe.SYSCTL_ARGV, fx.SYSCTL_ARGV);
+  assert.deepEqual(probe.DOCKER_PS_ARGV, fx.DOCKER_PS_ARGV);
+  assert.deepEqual(probe.PS_TREE_ARGV, fx.PS_TREE_ARGV);
+  const exec = fakeExec(makeScenario({ sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }] }));
+  const m = probe.readMemory({ exec, platform: 'darwin', now: () => NOW });
+  assert.equal(exec.calls.length, 1);
+  assert.equal(m.memory.total_bytes, 34359738368);
+  assert.equal(m.memory.available_pct, 40);
+  assert.equal(m.memory.available_bytes, 13743895347);
+  assert.equal(m.memory.pressure, 'warn');
+  assert.equal(m.swap.used_bytes, Math.round(12013.06 * 1048576));
+  assert.equal(m.swap.total_bytes, 13312 * 1048576);
+  assert.equal(m.cpu.count, 10);
+  assert.equal(m.cpu.load1, 5.75);
+  assert.equal(m.cpu.load15, 8.06);
+  assert.deepEqual(m.errors, []);
+  assert.equal(typeof m.took_ms, 'number');
+});
+
+test('8. pressure level 4 is critical, 1 is normal, anything else is null', () => {
+  const read = (pressure) =>
+    probe.readMemory({
+      exec: fakeExec(makeScenario({ sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText({ pressure }) }] })),
+      platform: 'darwin',
+    }).memory.pressure;
+  assert.equal(read(4), 'critical');
+  assert.equal(read(1), 'normal');
+  assert.equal(read(2), 'warn');
+  assert.equal(read(3), null);
+  const gib = probe.readMemory({
+    exec: fakeExec(
+      makeScenario({
+        sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText().replace(/total = .*\n/, 'total = 2.00G  used = 1.50G  free = 0.50G  (encrypted)\n') }],
+      }),
+    ),
+    platform: 'darwin',
+  });
+  assert.equal(gib.swap.total_bytes, 2 * 1073741824);
+  assert.equal(gib.swap.used_bytes, 1.5 * 1073741824);
+});
+
+test('9. readMemory on linux reads MemAvailable and PSI, falling back to available percent', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-res-proc-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fx.writeProcRoot(root, fx.procFiles({ memTotalKiB: 32768000, memAvailableKiB: 16384000, psiSomeAvg60: 15, load: [1.5, 1.25, 1] }));
+  const exec = fakeExec(makeScenario({}));
+  const m = probe.readMemory({ exec, platform: 'linux', procRoot: root, cpus: () => 8 });
+  assert.equal(exec.calls.length, 0, 'no process spawned on linux');
+  assert.equal(m.memory.total_bytes, 32768000 * 1024);
+  assert.equal(m.memory.available_bytes, 16384000 * 1024);
+  assert.equal(m.memory.available_pct, 50);
+  assert.equal(m.memory.pressure, 'warn');
+  assert.equal(m.swap.total_bytes, 13631488 * 1024);
+  assert.equal(m.swap.used_bytes, (13631488 - 1330114) * 1024);
+  assert.deepEqual(m.cpu, { count: 8, load1: 1.5, load5: 1.25, load15: 1 });
+
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-res-proc-'));
+  t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
+  const files = fx.procFiles({ memTotalKiB: 32768000, memAvailableKiB: 2621440 });
+  delete files['pressure/memory'];
+  fx.writeProcRoot(bare, files);
+  const low = probe.readMemory({ exec, platform: 'linux', procRoot: bare, cpus: () => 8 });
+  assert.equal(low.memory.available_pct, 8);
+  assert.equal(low.memory.pressure, 'critical');
+});
+
+test('10. a sysctl that times out yields null memory fields and one error, never a throw', () => {
+  const exec = fakeExec(makeScenario({ sysctl: [{ argv: fx.SYSCTL_ARGV, delay_ms: 5000 }] }));
+  const m = probe.readMemory({ exec, platform: 'darwin', cpus: () => 10 });
+  assert.deepEqual(m.memory, { total_bytes: null, available_bytes: null, available_pct: null, pressure: null });
+  assert.equal(m.swap, null);
+  assert.equal(m.cpu.count, 10);
+  assert.equal(m.cpu.load15, null);
+  assert.equal(m.errors.length, 1);
+  assert.equal(m.errors[0].source, 'sysctl');
+  assert.match(m.errors[0].message, /timed out/);
+});
+
+test('11. treeRss sums a root, its children and grandchildren only', () => {
+  const text = fx.psText([
+    { pid: 100, ppid: 1, rssKiB: 1000 },
+    { pid: 101, ppid: 100, rssKiB: 200 },
+    { pid: 102, ppid: 100, rssKiB: 30 },
+    { pid: 103, ppid: 101, rssKiB: 4 },
+    { pid: 200, ppid: 1, rssKiB: 99999 },
+  ]);
+  assert.equal(probe.treeRss(text, 100), (1000 + 200 + 30 + 4) * 1024);
+  assert.equal(probe.treeRss(text, 101), (200 + 4) * 1024);
+  assert.equal(probe.treeRss(text, 555), 0);
+  assert.equal(probe.treeRss('', 100), 0);
+});
+
+test('12. dockerDiskEstimate takes the smaller of the image headroom and the host free space', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const imagePath = imagePathFor(h.home);
+  const est = probe.dockerDiskEstimate({ fs: diskFs({ imagePath }), platform: 'darwin', home: h.home }, {});
+  assert.deepEqual(est.disk, {
+    max_bytes: IMAGE_SIZE,
+    allocated_bytes: IMAGE_BLOCKS * 512,
+    host_free_bytes: 58458112 * BSIZE,
+    free_estimate_bytes: 58458112 * BSIZE,
+    source: 'docker-desktop-image',
+  });
+  const tight = probe.dockerDiskEstimate({ fs: diskFs({ imagePath, bavail: 2441406 }), platform: 'darwin', home: h.home }, {});
+  assert.equal(tight.disk.free_estimate_bytes, 2441406 * BSIZE);
+  const missing = probe.dockerDiskEstimate({ fs: diskFs({ imagePath, missing: true }), platform: 'darwin', home: h.home }, {});
+  assert.equal(missing.disk, null);
+  assert.equal(missing.errors.length, 1);
+  assert.equal(missing.errors[0].source, 'docker-disk');
+  const custom = '/custom/Docker.raw';
+  const viaConfig = probe.dockerDiskEstimate({ fs: diskFs({ imagePath: custom }), platform: 'darwin', home: h.home }, { docker_disk_image: custom });
+  assert.equal(viaConfig.disk.max_bytes, IMAGE_SIZE);
+
+  const linuxFs = { statfsSync: (p) => (p === '/var/lib/docker' ? { blocks: 1000, bfree: 400, bavail: 300, bsize: 4096 } : null) };
+  const linux = probe.dockerDiskEstimate({ fs: linuxFs, platform: 'linux', home: h.home }, {});
+  assert.deepEqual(linux.disk, {
+    max_bytes: 1000 * 4096,
+    allocated_bytes: 600 * 4096,
+    host_free_bytes: 300 * 4096,
+    free_estimate_bytes: 300 * 4096,
+    source: 'statfs',
+  });
+});
+
+// ─── Task 3: readLight and readFull ───
+
+test('13. readLight returns a complete schema-1 light reading when every source answers', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeDockerSettings(h.home);
+  const exec = fakeExec(lightScenario());
+  const r = probe.readLight(baseOpts(h, exec));
+  assert.equal(r.schema, 1);
+  assert.equal(r.kind, 'light');
+  assert.equal(r.platform, 'darwin');
+  assert.equal(r.at, '2026-12-28T12:00:00.000Z');
+  assert.equal(r.took_ms, 0);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.memory.pressure, 'warn');
+  assert.equal(r.docker.available, true);
+  assert.deepEqual(r.docker.containers, [
+    { id: 'c0ffee01', name: 'pg-a', image: 'pgvector/pgvector:pg17', status: 'Up 2 hours', session: fx.SESSION_A.id },
+  ]);
+  assert.equal(r.docker.vm_memory_bytes, 10240 * 1048576);
+  assert.equal(r.docker.disk.source, 'docker-desktop-image');
+  assert.equal(r.docker.system_df, null);
+  assert.deepEqual(r.slots, { heavy: [], light: [], held_rss_bytes: 0 });
+  assert.deepEqual(r.queue, { heavy: 0, light: 0 });
+  assert.equal(r.worktrees, null);
+  // Same keys as the canonical 93-01 shape.
+  assert.deepEqual(Object.keys(r).sort(), Object.keys(fx.reading()).sort());
+  assert.deepEqual(Object.keys(r.docker).sort(), Object.keys(fx.reading().docker).sort());
+});
+
+test('14. readLight never runs docker system df, du or vm_stat', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const exec = fakeExec(lightScenario());
+  probe.readLight(baseOpts(h, exec));
+  assert.ok(exec.calls.length <= 3, JSON.stringify(exec.calls));
+  for (const c of exec.calls) {
+    assert.notEqual(c.tool, 'du');
+    assert.notEqual(c.tool, 'vm_stat');
+    assert.ok(!(c.tool === 'docker' && c.argv[0] === 'system'), JSON.stringify(c));
+  }
+});
+
+test('15. Docker not installed: available false, no containers, the reading still completes', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const base = fakeExec(lightScenario());
+  const exec = (cmd, args, o) => {
+    if (cmd === 'docker') {
+      return { status: null, stdout: '', stderr: '', timedOut: false, error: Object.assign(new Error('spawnSync docker ENOENT'), { code: 'ENOENT' }) };
+    }
+    return base(cmd, args, o);
+  };
+  const r = probe.readLight(baseOpts(h, exec));
+  assert.equal(r.docker.available, false);
+  assert.deepEqual(r.docker.containers, []);
+  assert.equal(r.errors.filter((e) => e.source === 'docker-ps').length, 1);
+  assert.equal(r.memory.total_bytes, 34359738368, 'memory still read');
+});
+
+test('16. two live holders: held_rss_bytes sums both trees from one ps call; no ps without a live holder', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const a = fx.SESSION_A.claudePid;
+  const b = fx.SESSION_B.claudePid;
+  fx.writeSlotDir(h.heavyDir, 1, { pid: a, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_A.id } });
+  fx.writeSlotDir(h.lightDir, 1, { pid: b, meta: { label: 'go test', kind: 'light', session_id: fx.SESSION_B.id } });
+  const ps = fx.psText([
+    { pid: a, ppid: 1, rssKiB: 1000 },
+    { pid: 90001, ppid: a, rssKiB: 3000000 },
+    { pid: b, ppid: 1, rssKiB: 500 },
+    { pid: 90002, ppid: b, rssKiB: 1000000 },
+    { pid: 90003, ppid: 1, rssKiB: 777 },
+  ]);
+  const exec = fakeExec(lightScenario({ ps: [{ argv: fx.PS_TREE_ARGV, stdout: ps }] }));
+  const r = probe.readLight(baseOpts(h, exec));
+  assert.equal(exec.calls.filter((c) => c.tool === 'ps').length, 1);
+  assert.equal(r.slots.heavy[0].rss_bytes, (1000 + 3000000) * 1024);
+  assert.equal(r.slots.light[0].rss_bytes, (500 + 1000000) * 1024);
+  assert.equal(r.slots.held_rss_bytes, (1000 + 3000000 + 500 + 1000000) * 1024);
+
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  fx.writeSlotDir(h2.heavyDir, 1, { pid: fx.deadPid() });
+  const exec2 = fakeExec(lightScenario());
+  const r2 = probe.readLight(baseOpts(h2, exec2));
+  assert.equal(exec2.calls.filter((c) => c.tool === 'ps').length, 0);
+  assert.equal(r2.slots.heavy[0].alive, false);
+  assert.equal(r2.slots.held_rss_bytes, 0);
+});
+
+test('17. wrong-session: holders of A and B keep their own session ids; waiters are counted per kind', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.writeSlotDir(h.heavyDir, 1, { pid: fx.SESSION_A.claudePid, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_A.id } });
+  fx.writeSlotDir(h.heavyDir, 2, { pid: fx.SESSION_B.claudePid, meta: { label: 'npm test', kind: 'heavy', session_id: fx.SESSION_B.id } });
+  fx.writeQueueEntry(h.stateDir, 'heavy', { pid: fx.SESSION_B.claudePid, session_id: fx.SESSION_B.id });
+  fx.writeQueueEntry(h.stateDir, 'light', { pid: fx.deadPid(), session_id: fx.SESSION_A.id });
+  const ps = fx.psText([
+    { pid: fx.SESSION_A.claudePid, ppid: 1, rssKiB: 10 },
+    { pid: fx.SESSION_B.claudePid, ppid: 1, rssKiB: 20 },
+  ]);
+  const r = probe.readLight(baseOpts(h, fakeExec(lightScenario({ ps: [{ argv: fx.PS_TREE_ARGV, stdout: ps }] }))));
+  assert.deepEqual(
+    r.slots.heavy.map((x) => [x.slot, x.session_id]),
+    [
+      [1, fx.SESSION_A.id],
+      [2, fx.SESSION_B.id],
+    ],
+  );
+  assert.deepEqual(r.queue, { heavy: 1, light: 0 }, 'a dead waiter is not counted');
+});
+
+test('18. readFull adds system df rows and worktree sizes; a main checkout (.git directory) is not measured', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const root = path.join(h.home, 'Source', '.df-worktrees');
+  const wt1 = path.join(root, 'repo-a', 'one');
+  const wt2 = path.join(root, 'two');
+  const main = path.join(root, 'main-checkout');
+  for (const d of [wt1, wt2]) {
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, '.git'), 'gitdir: /elsewhere\n');
+  }
+  fs.mkdirSync(path.join(main, '.git'), { recursive: true });
+  const dfRows = [
+    { Type: 'Images', TotalCount: '12', Active: '3', Size: '9.1GB', Reclaimable: '6GB (65%)' },
+    { Type: 'Containers', TotalCount: '4', Active: '1', Size: '120MB', Reclaimable: '80MB (66%)' },
+  ];
+  const exec = fakeExec(
+    lightScenario({
+      docker: [
+        { argv: fx.DOCKER_PS_ARGV, stdout: '' },
+        { argv: fx.DOCKER_DF_ARGV, stdout: fx.dockerSystemDfText(dfRows) },
+      ],
+      du: [{ argv: ['-sk', wt1, wt2], stdout: fx.duText([{ kib: 2048, path: wt1 }, { kib: 4096, path: wt2 }]) }],
+    }),
+  );
+  const r = probe.readFull(baseOpts(h, exec));
+  assert.equal(r.kind, 'full');
+  assert.deepEqual(r.docker.system_df, dfRows);
+  assert.deepEqual(r.worktrees, {
+    roots: [root],
+    total_bytes: (2048 + 4096) * 1024,
+    top: [
+      { path: wt2, bytes: 4096 * 1024 },
+      { path: wt1, bytes: 2048 * 1024 },
+    ],
+  });
+  assert.deepEqual(r.errors, []);
+  assert.ok(!exec.calls.some((c) => c.tool === 'du' && c.argv.includes(main)));
+});
+
+test('19. readFull with docker system df timing out keeps every light field and records one error', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const exec = fakeExec(
+    lightScenario({
+      docker: [
+        { argv: fx.DOCKER_PS_ARGV, stdout: '' },
+        { argv: fx.DOCKER_DF_ARGV, delay_ms: 70000 },
+      ],
+    }),
+  );
+  const r = probe.readFull(baseOpts(h, exec));
+  assert.equal(r.kind, 'full');
+  assert.equal(r.docker.system_df, null);
+  assert.equal(r.docker.available, true);
+  assert.equal(r.memory.total_bytes, 34359738368);
+  assert.equal(r.worktrees, null, 'no roots on this fake home');
+  assert.equal(r.errors.length, 1);
+  assert.equal(r.errors[0].source, 'docker-system-df');
+});

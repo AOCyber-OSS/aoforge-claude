@@ -1,0 +1,68 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const { makeResourceHome } = require('../__fixtures__/resource-fixtures.cjs');
+const paths = require('./paths.cjs');
+
+test('1. resourcePaths puts state under the runtime home and slots under .cache; the env var moves only state', (t) => {
+  const h = makeResourceHome();
+  t.after(h.cleanup);
+  const p = paths.resourcePaths({ home: h.home });
+  assert.equal(p.stateDir, h.stateDir);
+  assert.equal(p.capacityFile, path.join(h.stateDir, 'capacity.json'));
+  assert.equal(p.overridesFile, path.join(h.stateDir, 'overrides.json'));
+  assert.equal(p.historyDir, path.join(h.stateDir, 'history'));
+  assert.equal(p.queueDir('heavy'), path.join(h.stateDir, 'queue', 'heavy'));
+  assert.equal(p.queueDir('light'), path.join(h.stateDir, 'queue', 'light'));
+  assert.equal(p.agentsDir, path.join(h.stateDir, 'agents'));
+  assert.equal(p.sessionsDir, path.join(h.stateDir, 'sessions'));
+  assert.equal(p.proxyDir, path.join(h.stateDir, 'proxy'));
+  assert.equal(p.checkLock, path.join(h.stateDir, 'check.lock'));
+  assert.equal(p.heavySlotsDir, h.heavyDir);
+  assert.equal(p.lightSlotsDir, h.lightDir);
+  assert.equal(p.slotsDir('heavy'), h.heavyDir);
+  assert.equal(p.slotsDir('light'), h.lightDir);
+  assert.equal(p.globalConfigFile, path.join(h.home, '.claude', 'aoforge', 'global-config.json'));
+  assert.throws(() => p.queueDir('medium'), /kind/);
+  assert.throws(() => p.slotsDir('medium'), /kind/);
+
+  const moved = paths.resourcePaths({ home: h.home, env: { AOFORGE_RESOURCES_DIR: '/tmp/elsewhere' } });
+  assert.equal(moved.stateDir, '/tmp/elsewhere');
+  assert.equal(moved.capacityFile, '/tmp/elsewhere/capacity.json');
+  assert.equal(moved.heavySlotsDir, h.heavyDir, 'slots never move with the state dir');
+});
+
+test('2. resourceConfig: defaults without a file, one key overridden by the file, defaults plus a warning on bad JSON', (t) => {
+  const h = makeResourceHome();
+  t.after(h.cleanup);
+  const none = paths.resourceConfig({ home: h.home });
+  assert.deepEqual(none, { ...paths.RESOURCE_DEFAULTS, default_job_mem_gib: { heavy: 4, light: 1.5 }, worktree_roots: [] });
+  assert.equal(none.warning, undefined);
+  assert.equal(paths.RESOURCE_DEFAULTS.max_heavy_slots, 4);
+  assert.equal(paths.RESOURCE_DEFAULTS.max_agents_per_session, 3);
+  assert.equal(paths.RESOURCE_DEFAULTS.docker_disk_image, null);
+  assert.ok(Object.isFrozen(paths.RESOURCE_DEFAULTS));
+
+  const cfgFile = path.join(h.home, '.claude', 'aoforge', 'global-config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ other: 1, resources: { max_heavy_slots: 3, default_job_mem_gib: { heavy: 6 }, future_key: 'kept' } }));
+  const one = paths.resourceConfig({ home: h.home });
+  assert.equal(one.max_heavy_slots, 3);
+  assert.equal(one.max_agents_per_session, 3);
+  assert.deepEqual(one.default_job_mem_gib, { heavy: 6, light: 1.5 });
+  assert.equal(one.future_key, 'kept');
+  assert.equal(one.other, undefined, 'only the resources object is taken');
+
+  fs.writeFileSync(cfgFile, '{not json');
+  const bad = paths.resourceConfig({ home: h.home });
+  assert.equal(bad.max_heavy_slots, 4);
+  assert.match(bad.warning, /global-config/);
+
+  fs.writeFileSync(cfgFile, JSON.stringify({ resources: 'yes' }));
+  const notObject = paths.resourceConfig({ home: h.home });
+  assert.equal(notObject.max_heavy_slots, 4);
+  assert.match(notObject.warning, /resources/);
+});

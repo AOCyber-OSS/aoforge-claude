@@ -35,6 +35,7 @@ const ALLOW = {
   'aoforge/bin/lib/doc-staleness.cjs': 'manifest alias table across languages',
   'aoforge/bin/lib/init.cjs': 'the brownfield stack list: pubspec.yaml -> dart beside go.mod -> go',
   'aoforge/bin/lib/repo-state.cjs': 'manifest and extension tables across languages',
+  'aoforge/bin/lib/resources/classify-command.cjs': 'data: the machine-wide heavy-job table (TRD 93-03), one row per build tool across stacks (dart/flutter test beside go test, npm test, swift build); it sizes load for the limiter and carries no stack procedure',
   'aoforge/bin/lib/skill-requires.cjs': 'install hints keyed by tool name',
   'aoforge/bin/lib/stack-classify.cjs': 'the CI evidence classification table: one row per tool across every stack',
   'aoforge/bin/lib/stack-detect.cjs': 'area markers per manifest (pubspec.yaml beside go.mod); the Flutter-SDK pubspec test',

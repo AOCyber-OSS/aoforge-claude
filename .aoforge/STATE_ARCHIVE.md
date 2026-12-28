@@ -31529,6 +31529,28 @@ STATE.md stays lean; this file grows over time.
 - [Objective 85]: runBatch treats recordSkip as optional and swallows a throw from it — the ledger is a report, never part of a call's answer, and a gateway without one behaves exactly as in 85-08
 - [Objective 85]: a call skipped at preflight is not recorded a second time by runBatch — preflight already writes one ledger skip per role, and the ask path writes its own
 - [Objective 85]: no CLI verb and no CLAUDE.md change — the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only
+- [Objective 93]: The schema-1 reading's queue field is live waiter counts {heavy, light}, as 93-02 step 5 reads it
+- [Objective 93]: fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs
+- [Objective 93]: The docker system df argv lives inside readFull only, so the light reading cannot reach it
+- [Objective 93]: A worktree is a depth-1/2 directory with a .git FILE; a directory with a .git directory (main checkout) is neither measured nor descended
+- [Objective 93]: An already-limited runner holds its pipeline group — a heavy command beside it becomes a 'runs alongside' note, which keeps the rewrite idempotent for 'a | b'
+- [Objective 93]: xargs and find -exec jobs are always heavy (arguments are appended at run time); heavy <cmd> takes its kind from --light, not from the classifier
+- [Objective 93]: readCapacity applies the unexpired override on top of the stored derived limits, so limits --set takes effect at once and an expired override stops at once
+- [Objective 93]: A floor over the slot arithmetic adds 1e-9 to defeat float noise (13.999999999 GiB budget is 14); inputs are never rounded
+- [Objective 93]: waited_ms is 0 when the slot was claimed on the first try; the wait is timed only once the runner has queued
+- [Objective 93]: An old-script holder's age is read from its local HH:MM; a holder with an empty owner line shows as `slotN starting`
+- [Objective 93]: The gate counts and reserves under one registry lock (agents.admit), so two Agent calls in one message cannot both pass even when their hooks run at the same time
+- [Objective 93]: Every Agent call is worth exactly one — a reservation until its agent first appears (SubagentStart or async_launched), then the agent until it ends; a resumed agent consumes nothing
+- [Objective 93]: An internal agent (empty agent_type) is never counted
+- [Objective 93]: limit-heavy.js returns updatedInput and never a permissionDecision, so the user's permission rules still decide the rewritten command
+- [Objective 93]: pre-bash.js drops a rewrite when the merged decision is deny, and drops every rewrite (with a stderr note) when two hooks rewrite
+- [Objective 93]: The runner path is ~/.claude/aoforge/bin/aof-slot.cjs when the mirror has it, else the plugin's absolute path
+- [Objective 93]: The refresh child carries AOFORGE_RESOURCES_REFRESH=<runner pid>; resources check removes the lock only when that pid wrote it, or when the lock is over 10 minutes old
+- [Objective 93]: AOFORGE_RESOURCES_NO_REFRESH=1 turns the lazy refresh off; every test that runs the real runner sets it
+- [Objective 93]: Bare resources prints the limits summary (status line plus one line per limit) and the slots view; resources --json stays limits --json
+- [Objective 93]: Check 41's fix removes a slot dir only by the runner's own rule (slots.isReclaimable — dead owner pid, or an owner file empty for over 60 s), re-evaluated at fix time
+- [Objective 93]: Check 40 and 41 are report-only for the schedule, the old script and permissions; doctor never installs the schedule or edits settings.json or ~/.local/bin/heavy
+- [Objective 93]: The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns
 
 ## Performance Metrics
 
@@ -31820,3 +31842,12 @@ STATE.md stays lean; this file grows over time.
 | Objective 85 P07 | 10min | 2 tasks | 3 files |
 | Objective 85 P08 | 7min | 2 tasks | 2 files |
 | Objective 85 P09 | 17min | 2 tasks | 6 files |
+| Objective 93 P01 | 12min | 3 tasks | 4 files |
+| Objective 93 P02 | 8min | 3 tasks | 6 files |
+| Objective 93 P03 | 10min | 3 tasks | 4 files |
+| Objective 93 P04 | 10min | 3 tasks | 10 files |
+| Objective 93 P05 | 14min | 3 tasks | 6 files |
+| Objective 93 P06 | 22min | 3 tasks | 11 files |
+| Objective 93 P07 | 24min | 3 tasks | 10 files |
+| Objective 93 P08 | 30min | 3 tasks | 14 files |
+| Objective 93 P09 | 25min | 2 tasks | 12 files |

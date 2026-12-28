@@ -151,6 +151,8 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 - [ ] **Objective 90: Impact and test selection** - pack `impact` hook, `verify` in the web and Flutter packs, affected-tests-first, dynamic matrix, PR tests run inside the Objective 89 sandbox
 - [ ] **Objective 91: Web and mobile UI review** - Playwright and Maestro replay, Android emulator, iOS Simulator, evidence bundles, advisory exploration
 - [ ] **Objective 92: Desktop UI and hardening** - desktop targets, local-agent tool-call suite, loop stop, stuck-check watchdog
+- [x] **Objective 93: Machine capacity, heavy-job limiter and agent limit** - (Mark, aoforge-claude#171, planned 2026-12-28, 9 TRDs) hourly light capacity check plus a daily full one, limits derived from readings and per-job usage, the plugin's own limiter on the `~/.cache/heavy-slots` locks, a PreToolUse(Bash) hook that routes heavy commands through it, and a per-session subagent limit; independent of the PR review objectives. Detail at the end of this file (completed 2026-12-28)
+- [ ] **Objective 94: Session ownership: tags, cleanup, guards and doctor** - (Mark, aoforge-claude#171, planned 2026-12-28, 8 TRDs) session registry, `aoforge.session` labels from the CLI hook and a per-job Docker proxy, `aof-tools resources` per session, `reclaim`, guards against touching another live session's containers and processes, Docker disk headroom, Ryuk-off warning, doctor checks. Depends on 93. Detail at the end of this file
 
 ## Objective Details (v1.7)
 
@@ -337,6 +339,8 @@ TRDs:
 | 90. Impact and test selection | v1.7 | 0/0 | Not started | - |
 | 91. Web and mobile UI review | v1.7 | 0/0 | Not started | - |
 | 92. Desktop UI and hardening | v1.7 | 0/0 | Not started | - |
+| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 9/9 | Complete | 2026-12-28 |
+| 94. Session ownership: tags, cleanup, guards and doctor | v1.7 | 0/8 | Planned | - |
 
 ### Objective 83: Shared work ledger: aoforge-claude integration
 
@@ -367,3 +371,40 @@ TRDs:
 - [ ] 83-10-skill-protocol-routing-docs-TRD.md — (W7) `/aoforge:ledger` skill, CLAUDE.md protocol block (template v5), route-intent, help, docs, full suite
 - [ ] 83-11-lane-claims-and-queue-requests-TRD.md — (W4) orchestration slice 1: `claim lane:<k> --operator` (canonical keys), `--touches`, streamed `heartbeat`, `submit|withdraw|bump|pair`, `queue`, `footprint`; Claimable now, overlaps, CI overdue
 - [ ] 83-12-orchestrate-propose-and-prod-refusal-TRD.md — (W5) orchestration slice 2: `orchestrate --propose|--confirm P-<n>`, `decide` (8 actions), `hold`, proposal warnings, v1.1 refusals, operator-confirmation evidence
+
+### Objective 93: Machine capacity, heavy-job limiter and agent limit
+
+**Goal:** AOForge takes over `~/.local/bin/heavy`'s job and enforces it in every session automatically. An hourly light capacity check (memory, swap, pressure, CPU, load, `docker ps`, a cheap Docker free-disk estimate; well under 1 s) and a daily full one (`docker system df`, worktree sizes) keep a history and set the current limits: heavy and light slots, the memory a job needs to be admitted, and subagents per session (more when idle, one when busy). A PreToolUse(Bash) hook classifies heavy commands and rewrites them with `updatedInput` to run through the plugin's limiter, which shares the `~/.cache/heavy-slots` locks with the old script, takes a ~20 ms memory reading at start, says why it waits, never waits forever, shows who holds and who waits, and records each job's peak RSS and duration. A PreToolUse(Agent) hook refuses a subagent above the session's limit. Mark, aoforge-claude#171, plan approved 2026-12-28.
+**Requirements**: RES-01, RES-02, RES-03, RES-04, RES-05, RES-06, RES-07, RES-08, RES-09
+**Depends on:** nothing (independent of the PR review objectives); objective 94 depends on this one
+**Success Criteria**: in `93-machine-capacity-limiter-and-agent-limit/OBJECTIVE.md`
+**TRDs**: 9 plans (6 waves; every TRD `type: tdd` against PATH shims, with wrong-session isolation cases)
+
+TRDs:
+- [x] 93-01-resource-fixtures-TRD.md — (W1) PATH shims for sysctl, vm_stat, docker, ps, du, launchctl; builders for readings, jobs, hook payloads and a fake home with slot dirs
+- [x] 93-02-probe-readings-TRD.md — (W2) `lib/resources/paths.cjs` + `probe.cjs`: light, full, memory and process-tree readings (darwin, linux)
+- [x] 93-03-heavy-command-classifier-TRD.md — (W2) `classify-command.cjs` on shell-words: heavy/light kinds, insertion offsets, already-limited, no-rewrite reasons
+- [x] 93-04-capacity-limits-and-history-TRD.md — (W3) `capacity.cjs`, `history.cjs`, overrides, `aof-tools resources check|limits`
+- [x] 93-05-slots-and-job-runner-TRD.md — (W4) heavy-compatible `slots.cjs` with a FIFO queue, `runner.cjs`, `bin/aof-slot.cjs`
+- [x] 93-06-agent-limit-TRD.md — (W4) `agents.cjs`, `track-agents.js`, `gate-agents.js` (PreToolUse Agent)
+- [x] 93-07-limiter-hook-TRD.md — (W5) `limit-heavy.js` via `pre-bash.js`, `updatedInput` merge and hook-runner model
+- [x] 93-08-slots-view-and-schedule-TRD.md — (W5) `resources slots`, `resources schedule install|uninstall|status`, lazy refresh
+- [x] 93-09-doctor-and-docs-TRD.md — (W6) doctor checks `40-resource-capacity` and `41-heavy-limiter`, `docs/RESOURCES.md`, CLAUDE.md, references, CHANGELOG, full suite
+
+### Objective 94: Session ownership: tags, cleanup, guards and doctor
+
+**Goal:** Every container, volume, network and background process a session starts is traceable to that session, so cleanup removes only your own leftovers and the orphans of ended sessions. A session registry records each session's Claude Code process and liveness; the Bash hook labels `docker run|create` and `docker volume|network create` with `aoforge.session=<id>`; a per-job Docker API proxy run by the limiter labels what test code creates (dockertest, testcontainers, compose); processes are traced by the `CLAUDE_CODE_SESSION_ID` Claude Code sets. `aof-tools resources` shows per session containers, volumes, processes, worktrees, disk and slots; `resources reclaim` previews, then removes only yours and orphans. A hook refuses `docker rm|stop|kill` and `kill|pkill|killall` aimed at another live session, checks Docker disk headroom before container work and warns when Ryuk is off; doctor checks cover all of it. Mark, aoforge-claude#171, plan steps 4-6.
+**Requirements**: RES-10, RES-11, RES-12, RES-13, RES-14, RES-15, RES-16, RES-17
+**Depends on:** Objective 93
+**Success Criteria**: in `94-session-ownership-tags-cleanup-and-guards/OBJECTIVE.md`
+**TRDs**: 8 plans (6 waves; every TRD `type: tdd` against a fake Docker Engine socket and PATH shims, with wrong-session isolation cases)
+
+TRDs:
+- [ ] 94-01-ownership-fixtures-TRD.md — (W1) fake Docker Engine on a unix socket, `ps -E` and docker CLI shim scenarios, session builders
+- [ ] 94-02-session-registry-TRD.md — (W2) `sessions.cjs` registry and liveness, `register-session.js` (SessionStart + SessionEnd)
+- [ ] 94-03-docker-label-proxy-TRD.md — (W2) `docker-proxy.cjs`: label injection on create, raw pipe after hijack, upstream discovery
+- [ ] 94-04-tagging-wiring-TRD.md — (W3) runner proxies container-creating jobs; hook adds CLI labels and records worktrees
+- [ ] 94-05-session-inventory-view-TRD.md — (W4) `inventory.cjs`, `aof-tools resources show` per session
+- [ ] 94-06-reclaim-TRD.md — (W5) `reclaim.cjs`, `aof-tools resources reclaim [--apply]`
+- [ ] 94-07-ownership-guards-TRD.md — (W5) `guard-ownership.js`: other-live-session refusals, Docker disk headroom, Ryuk-off warning
+- [ ] 94-08-doctor-and-docs-TRD.md — (W6) doctor checks 42-44, `docs/RESOURCES.md` ownership sections, CLAUDE.md, CHANGELOG, full suite

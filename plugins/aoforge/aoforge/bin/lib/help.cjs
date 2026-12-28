@@ -290,6 +290,12 @@ const COMMANDS = {
     mutates: true,
     details: 'Read-only by default. --fix applies only safe, reversible fixes (backups per upgrade conventions) and refuses index-changing fixes when unrelated changes are staged. --global runs only machine-level checks.',
   },
+  'resources': {
+    usage: 'aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json] | schedule install|uninstall|status [--json]]',
+    summary: 'Machine capacity (objective 93): `check` reads memory, swap, load and Docker and derives heavy slots, light slots and agents per session; `limits` shows each limit with its arithmetic, the override, the last 24 h and per-label job statistics; `slots` lists who holds and who waits for each heavy and light slot; `schedule install|uninstall|status` manages the hourly and daily capacity-check LaunchAgents (macOS). Bare `resources` prints the limits summary and the slots view.',
+    mutates: true,
+    details: 'check writes ~/.claude/aoforge/state/resources/capacity.json and one history line (--full adds docker system df and worktree sizes). limits --set heavy_slots=1 --reason <text> writes a machine-wide override that expires after --hours (default 4); --clear removes it. Without a check under 24 h old the limits are heavy 2, light 1, agents 1.',
+  },
   'telemetry': {
     usage: 'aof-tools telemetry [--scan [--limit N] [--since YYYY-MM-DD] [--root <dir>]] [--raw]',
     summary: 'One read-only view of gate overrides, stuck-loop state and documentation staleness, with advisories. `--scan` adds a session audit of blocking events (default root ~/.claude/projects, --limit 150; 0 = all).',

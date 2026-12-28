@@ -72,8 +72,8 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Objectives 85 and 86 complete and verified; next /aoforge:plan-objective 87
-Last activity: 2026-12-28 - Completed quick task 57: the Bash edit gate does not prompt in bypass mode
+**Status:** Objectives 85 and 86 complete and verified; objective 93 executed (9/9 TRDs), PR #176
+Last activity: 2026-12-28 - Merged main into feat/machine-resources (objective 93)
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -177,6 +177,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-23T16:22:19.664Z
+Last session: 2026-12-28T19:52:45.313Z
 Resume file: `None`
-Stopped at: Completed 86-06-report-cli-and-docs-TRD.md
+Stopped at: Completed 93-09-doctor-and-docs-TRD.md

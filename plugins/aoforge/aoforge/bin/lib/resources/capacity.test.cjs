@@ -1,0 +1,285 @@
+'use strict';
+
+/**
+ * Capacity limits (TRD 93-04): deriveLimits (pure), runCheck, readCapacity and overrides. No real machine reads.
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const fx = require('../__fixtures__/resource-fixtures.cjs');
+const { makeScenario, fakeExec } = require('../__fixtures__/resource-shims.cjs');
+const { resourceConfig } = require('./paths.cjs');
+const history = require('./history.cjs');
+const capacity = require('./capacity.cjs');
+
+const GIB = 1073741824;
+const HOUR = 3600000;
+const NOW = Date.parse('2026-12-28T12:00:00.000Z');
+const EMPTY_STATS = { byLabel: {}, byKind: {} };
+
+function config(over = {}) {
+  return { ...resourceConfig({ home: '/nonexistent-home' }), ...over };
+}
+
+function holders(n, rssEach) {
+  return Array.from({ length: n }, (_, i) => fx.holder({ slot: i + 1, rss_bytes: rssEach }));
+}
+
+function busyReading(withHolders) {
+  const list = withHolders ? holders(2, 3 * GIB) : [];
+  return fx.reading({ slots: { heavy: list, light: [], held_rss_bytes: withHolders ? 6 * GIB : 0 } });
+}
+
+function idleReading(over = {}) {
+  return fx.reading(
+    fx.deepMerge(
+      {
+        memory: { available_pct: 70, available_bytes: Math.round(0.7 * 32 * GIB), pressure: 'normal' },
+        cpu: { load1: 2, load5: 2, load15: 2 },
+        swap: { total_bytes: 8 * GIB, used_bytes: 2 * GIB },
+      },
+      over,
+    ),
+  );
+}
+
+function derive(reading, more = {}) {
+  return capacity.deriveLimits({ reading, previous: null, stats: EMPTY_STATS, config: config(), override: null, now: NOW, ...more });
+}
+
+// ─── Task 1: deriveLimits ───
+
+test('5. the 2026-12-28 reading: two holders holding 6 GiB give heavy 2; with no holders heavy 1', () => {
+  const r = derive(busyReading(true));
+  assert.equal(r.limits.heavy_slots, 2);
+  assert.equal(r.limits.light_slots, 1);
+  assert.equal(r.limits.agents_per_session, 1);
+  assert.equal(r.state, 'busy');
+  assert.equal((r.inputs.budget / GIB).toFixed(1), '14.0');
+  assert.equal((r.inputs.baseline / GIB).toFixed(1), '13.2');
+  assert.equal((r.inputs.reserve / GIB).toFixed(1), '4.8');
+  const heavyReason = r.reasons.find((x) => x.startsWith('heavy_slots'));
+  assert.equal(
+    heavyReason,
+    'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn; cap 4',
+  );
+  assert.ok(r.reasons.some((x) => x.startsWith('light_slots 1')));
+  assert.ok(r.reasons.some((x) => x.startsWith('agents_per_session 1') && x.includes('busy')));
+  assert.equal(r.limits.admit_bytes['*heavy'], 5 * GIB);
+  assert.equal(r.limits.admit_bytes['*light'], 2.5 * GIB);
+
+  const empty = derive(busyReading(false));
+  assert.equal((empty.inputs.budget / GIB).toFixed(1), '8.0');
+  assert.equal(empty.limits.heavy_slots, 1);
+});
+
+test('6. an idle machine gives heavy 4 (the cap), light 2, agents 3, state idle', () => {
+  const r = derive(idleReading());
+  assert.equal(r.limits.heavy_slots, 4);
+  assert.equal(r.limits.light_slots, 2);
+  assert.equal(r.limits.agents_per_session, 3);
+  assert.equal(r.state, 'idle');
+  assert.equal(r.inputs.load_ratio, 0.2);
+  // A waiter keeps the machine out of idle.
+  assert.equal(derive(idleReading({ queue: { heavy: 1, light: 0 } })).state, 'normal');
+  // Few CPUs cap heavy at floor(cpus / 2).
+  assert.equal(derive(idleReading({ cpu: { count: 4 } })).limits.heavy_slots, 2);
+});
+
+test('7. critical pressure forces heavy 1; swap growth of 1.5 GiB in the last hour costs one slot; a 5 h old reading is ignored', () => {
+  const critical = derive(idleReading({ memory: { pressure: 'critical' } }));
+  assert.equal(critical.limits.heavy_slots, 1);
+  assert.equal(critical.state, 'busy');
+  assert.ok(critical.reasons[0].includes('critical'));
+
+  const current = idleReading({ at: '2026-12-28T12:00:00.000Z', swap: { used_bytes: 3.5 * GIB } });
+  const hourOld = { at: '2026-12-28T11:00:00.000Z', swap: { total_bytes: 8 * GIB, used_bytes: 2 * GIB } };
+  const grew = derive(current, { previous: hourOld });
+  assert.equal(grew.inputs.swap_growth, 1.5 * GIB);
+  assert.equal(grew.limits.heavy_slots, 3);
+  assert.equal(grew.state, 'busy');
+  assert.equal(grew.limits.agents_per_session, 1);
+  assert.ok(grew.reasons[0].includes('-1 swap grew 1.5 GiB'));
+
+  const stale = derive(current, { previous: { ...hourOld, at: '2026-12-28T07:00:00.000Z' } });
+  assert.equal(stale.inputs.swap_growth, null);
+  assert.equal(stale.limits.heavy_slots, 4);
+  assert.equal(stale.state, 'idle');
+});
+
+test('8. a p90 of 6 GiB for go test lowers heavy slots and admits go test at 7 GiB; held RSS is not baseline', () => {
+  const stats = {
+    byLabel: { 'go test': { kind: 'heavy', n: 10, p50_rss: 4 * GIB, p90_rss: 6 * GIB, p50_ms: 1, p90_ms: 2 } },
+    byKind: { heavy: { n: 10, p50_rss: 4 * GIB, p90_rss: 6 * GIB, p50_ms: 1, p90_ms: 2 } },
+  };
+  const r = derive(idleReading(), { stats });
+  assert.equal(r.inputs.job_mem.heavy, 6 * GIB);
+  assert.equal(r.limits.heavy_slots, 2);
+  assert.equal(r.limits.admit_bytes['go test'], 7 * GIB);
+  assert.equal(r.limits.admit_bytes['*heavy'], 7 * GIB);
+  assert.equal(r.limits.admit_bytes['*light'], 2.5 * GIB);
+
+  const held = derive(busyReading(true));
+  const none = derive(busyReading(false));
+  assert.equal(none.inputs.baseline - held.inputs.baseline, 6 * GIB);
+  assert.equal(held.inputs.held, 6 * GIB);
+});
+
+test('9. an override above max_heavy_slots is clamped with a reason; an expired override is ignored', () => {
+  const live = { heavy_slots: 9, expires_at: '2026-12-28T16:00:00.000Z', set_by: 'mark', reason: 'sim run' };
+  const r = derive(busyReading(true), { override: live });
+  assert.equal(r.limits.heavy_slots, 4);
+  assert.ok(r.reasons.some((x) => /override by mark until \d\d:\d\d: sim run/.test(x)), r.reasons.join('\n'));
+  assert.ok(r.reasons.some((x) => x.includes('clamped to 4')));
+  const one = derive(busyReading(true), { override: { ...live, heavy_slots: 1, agents_per_session: 2 } });
+  assert.equal(one.limits.heavy_slots, 1);
+  assert.equal(one.limits.agents_per_session, 2);
+  const expired = derive(busyReading(true), { override: { ...live, expires_at: '2026-12-28T11:00:00.000Z' } });
+  assert.equal(expired.limits.heavy_slots, 2);
+  assert.ok(!expired.reasons.some((x) => x.startsWith('override')));
+  const nullMemory = derive(fx.reading({ memory: { total_bytes: null, available_bytes: null, available_pct: null, pressure: null } }));
+  assert.equal(nullMemory.limits.heavy_slots, 2);
+  assert.equal(nullMemory.limits.light_slots, 1);
+  assert.equal(nullMemory.limits.agents_per_session, 1);
+  assert.ok(nullMemory.reasons.includes('memory reading unavailable; defaults'));
+});
+
+// ─── Task 2: runCheck, readCapacity and overrides ───
+
+const IMAGE = (home) => path.join(home, 'Library', 'Containers', 'com.docker.docker', 'Data', 'vms', '0', 'data', 'Docker.raw');
+
+function diskFs(home) {
+  return {
+    ...fs,
+    statSync(p, ...rest) {
+      if (p === IMAGE(home)) return { size: 1099511627776, blocks: 245931424 };
+      return fs.statSync(p, ...rest);
+    },
+    statfsSync(p) {
+      if (p === path.dirname(IMAGE(home))) return { bavail: 58458112, bsize: 4096, blocks: 0, bfree: 0 };
+      return fs.statfsSync(p);
+    },
+  };
+}
+
+function scenario() {
+  return makeScenario({
+    sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }],
+    docker: [
+      { argv: fx.DOCKER_PS_ARGV, stdout: fx.dockerPsText([{ id: 'c1', name: 'pg', image: 'pg:17', status: 'Up', session: fx.SESSION_A.id }]) },
+      { argv: fx.DOCKER_DF_ARGV, stdout: fx.dockerSystemDfText([{ Type: 'Images', TotalCount: '1', Active: '1', Size: '1GB', Reclaimable: '0B' }]) },
+    ],
+    du: [{ argv: null, stdout: '' }],
+  });
+}
+
+function checkOpts(h, more = {}) {
+  return { home: h.home, env: {}, exec: fakeExec(scenario()), fs: diskFs(h.home), now: () => NOW, platform: 'darwin', cpus: () => 10, ...more };
+}
+
+test('10. runCheck writes capacity.json and one capacity history line without container or worktree lists', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const rec = capacity.runCheck(checkOpts(h));
+  const written = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'capacity.json'), 'utf-8'));
+  assert.deepEqual(written, rec);
+  assert.equal(written.schema, 1);
+  assert.equal(written.kind, 'light');
+  assert.equal(written.checked_at, '2026-12-28T12:00:00.000Z');
+  assert.equal(written.limits.heavy_slots, 1, 'the 2026-12-28 reading with no running jobs');
+  assert.ok(written.reasons.length >= 3);
+  assert.equal(written.reading.kind, 'light');
+  assert.equal(fs.existsSync(path.join(h.stateDir, 'capacity.json.tmp')), false);
+  const lines = history.readHistory('capacity', { paths: require('./paths.cjs').resourcePaths({ home: h.home }), fs, now: () => NOW, sinceMs: HOUR });
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].docker.containers, 1);
+  assert.equal(typeof lines[0].docker.disk_free_estimate_bytes, 'number');
+  assert.equal(lines[0].worktrees, undefined);
+  assert.equal(lines[0].limits.heavy_slots, 1);
+  assert.equal(lines[0].swap.used_bytes, fx.reading().swap.used_bytes);
+});
+
+test('11. runCheck --full records system df and the worktree total in the history line', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const root = path.join(h.home, 'Source', '.df-worktrees', 'one');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, '.git'), 'gitdir: x\n');
+  const sc = scenario();
+  sc.tools.du = [{ argv: ['-sk', root], prefix: false, code: 0, stdout: fx.duText([{ kib: 1024, path: root }]), stderr: '', delay_ms: 0 }];
+  const rec = capacity.runCheck(checkOpts(h, { kind: 'full', exec: fakeExec(sc) }));
+  assert.equal(rec.kind, 'full');
+  const [line] = history.readHistory('capacity', { paths: require('./paths.cjs').resourcePaths({ home: h.home }), fs, now: () => NOW, sinceMs: HOUR });
+  assert.equal(line.kind, 'full');
+  assert.equal(line.docker.system_df.length, 1);
+  assert.equal(line.worktrees_total_bytes, 1024 * 1024);
+});
+
+test('12. readCapacity: missing, stale, day-old and corrupt files', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const file = path.join(h.stateDir, 'capacity.json');
+  const read = (now) => capacity.readCapacity({ home: h.home, env: {}, fs, now: () => now });
+  const none = read(NOW);
+  assert.equal(none.capacity, null);
+  assert.equal(none.missing, true);
+  assert.equal(none.limits.heavy_slots, 2);
+  assert.equal(none.limits.light_slots, 1);
+  assert.equal(none.limits.agents_per_session, 1);
+  assert.deepEqual(capacity.DEFAULT_LIMITS, { heavy_slots: 2, light_slots: 1, agents_per_session: 1 });
+
+  fs.writeFileSync(file, JSON.stringify(fx.capacityFile({ checked_at: '2026-12-28T10:00:00.000Z', limits: { heavy_slots: 3 } })));
+  const stale = read(NOW);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.missing, false);
+  assert.equal(stale.ageMs, 2 * HOUR);
+  assert.equal(stale.limits.heavy_slots, 3);
+
+  const fresh = read(Date.parse('2026-12-28T10:30:00.000Z'));
+  assert.equal(fresh.stale, false);
+
+  const dayOld = read(Date.parse('2026-12-29T11:00:00.000Z'));
+  assert.equal(dayOld.missing, true);
+  assert.equal(dayOld.limits.heavy_slots, 2);
+
+  fs.writeFileSync(file, '{corrupt');
+  const corrupt = read(NOW);
+  assert.equal(corrupt.missing, true);
+  assert.equal(corrupt.limits.heavy_slots, 2);
+});
+
+test('13. writeOverride validates names and values, expires after 4 h by default; clearOverride removes it', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const c = { home: h.home, env: {}, fs, now: () => NOW };
+  assert.throws(() => capacity.writeOverride(c, { values: { foo: 1 }, set_by: 'x', reason: 'r' }), /foo/);
+  assert.throws(() => capacity.writeOverride(c, { values: { heavy_slots: 0 }, set_by: 'x', reason: 'r' }), /integer/);
+  assert.throws(() => capacity.writeOverride(c, { values: {}, set_by: 'x', reason: 'r' }), /at least one/);
+  const o = capacity.writeOverride(c, { values: { heavy_slots: 1 }, set_by: 'x', reason: 'r' });
+  assert.equal(o.expires_at, '2026-12-28T16:00:00.000Z');
+  assert.deepEqual(capacity.readOverride(c), o);
+  assert.equal(capacity.readOverride({ ...c, now: () => NOW + 5 * HOUR }), null, 'expired');
+  assert.equal(capacity.clearOverride(c), true);
+  assert.equal(capacity.readOverride(c), null);
+  assert.equal(capacity.clearOverride(c), false);
+});
+
+test('14. isolation: an override set by session A applies machine-wide; session B jobs count in the stats like A\'s', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const c = { home: h.home, env: {}, fs, now: () => NOW };
+  capacity.writeOverride(c, { values: { heavy_slots: 1 }, set_by: fx.SESSION_A.id, reason: 'A asked' });
+  const p = require('./paths.cjs').resourcePaths({ home: h.home });
+  for (let i = 0; i < 5; i++) {
+    history.appendHistory('jobs', fx.jobRecord({ at: '2026-12-28T11:00:00.000Z', session_id: fx.SESSION_B.id, peak_rss_bytes: 6 * GIB }), { paths: p, fs, now: () => NOW });
+  }
+  const rec = capacity.runCheck(checkOpts(h, { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } }));
+  assert.equal(rec.limits.heavy_slots, 1);
+  assert.equal(rec.override.set_by, fx.SESSION_A.id);
+  assert.ok(rec.reasons.some((x) => x.includes(`override by ${fx.SESSION_A.id}`)));
+  assert.equal(rec.limits.admit_bytes['go test'], 7 * GIB, 'B\'s jobs set the machine-wide admission');
+  assert.equal(capacity.readCapacity({ home: h.home, env: {}, fs, now: () => NOW }).limits.heavy_slots, 1);
+});
