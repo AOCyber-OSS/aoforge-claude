@@ -27,6 +27,6 @@ completed: 2026-12-28
 # Objective 93 TRD 01: Resource fixtures Summary
 
 ## Progress
-- [x] Task 1: Scenario, fakeExec and PATH shims — (this commit)
-- [ ] Task 2: Text builders, canonical shapes, fake home and sessions — next step: add cases 6-12 to resource-fixtures.test.cjs against an empty __fixtures__/resource-fixtures.cjs and run RED
+- [x] Task 1: Scenario, fakeExec and PATH shims — 2e1c768e
+- [x] Task 2: Text builders, canonical shapes, fake home and sessions — (this commit)
 - [ ] Task 3: Hook payload and transcript builders

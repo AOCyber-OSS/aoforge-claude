@@ -157,7 +157,8 @@ test('7. psText and dockerPsText round-trip through their separators', () => {
     { id: 'c0ffee02', name: 'redis', image: 'redis:7', status: 'Exited (0) 3 days ago', session: '' },
   ];
   const ps = fx.dockerPsText(containers);
-  const back = ps.trim().split('\n').map((l) => {
+  // Split on newlines without trimming: an empty session label is a trailing empty field.
+  const back = ps.split('\n').filter(Boolean).map((l) => {
     const [id, name, image, status, session] = l.split('\t');
     return { id, name, image, status, session };
   });
