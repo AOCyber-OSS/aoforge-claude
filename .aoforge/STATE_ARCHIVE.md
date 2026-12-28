@@ -31542,6 +31542,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 93]: The gate counts and reserves under one registry lock (agents.admit), so two Agent calls in one message cannot both pass even when their hooks run at the same time
 - [Objective 93]: Every Agent call is worth exactly one — a reservation until its agent first appears (SubagentStart or async_launched), then the agent until it ends; a resumed agent consumes nothing
 - [Objective 93]: An internal agent (empty agent_type) is never counted
+- [Objective 93]: limit-heavy.js returns updatedInput and never a permissionDecision, so the user's permission rules still decide the rewritten command
+- [Objective 93]: pre-bash.js drops a rewrite when the merged decision is deny, and drops every rewrite (with a stderr note) when two hooks rewrite
+- [Objective 93]: The runner path is ~/.claude/aoforge/bin/aof-slot.cjs when the mirror has it, else the plugin's absolute path
 
 ## Performance Metrics
 
@@ -31839,3 +31842,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 93 P04 | 10min | 3 tasks | 10 files |
 | Objective 93 P05 | 14min | 3 tasks | 6 files |
 | Objective 93 P06 | 22min | 3 tasks | 11 files |
+| Objective 93 P07 | 24min | 3 tasks | 10 files |

@@ -1,6 +1,6 @@
 {
   "current_objective": "93",
-  "current_job": 6,
+  "current_job": 7,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2709,6 +2709,21 @@
     {
       "objective": "93",
       "summary": "An internal agent (empty agent_type) is never counted",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "limit-heavy.js returns updatedInput and never a permissionDecision, so the user's permission rules still decide the rewritten command",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "pre-bash.js drops a rewrite when the merged decision is deny, and drops every rewrite (with a stderr note) when two hooks rewrite",
+      "rationale": null
+    },
+    {
+      "objective": "93",
+      "summary": "The runner path is ~/.claude/aoforge/bin/aof-slot.cjs when the mirror has it, else the plugin's absolute path",
       "rationale": null
     }
   ],
