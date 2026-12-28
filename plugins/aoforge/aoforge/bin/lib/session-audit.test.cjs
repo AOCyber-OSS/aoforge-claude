@@ -21,7 +21,7 @@ const {
   bashWriteTargets, targetMatches, OVERRIDE_PHRASES,
   analyze, newHistoryTracker,
 } = require('./session-audit.cjs');
-const { bashGateReason } = require('./bash-write-gate.cjs');
+const { bashGateReason, bashGateNotice } = require('./bash-write-gate.cjs');
 const { makeTrackedRepo } = require('./__fixtures__/tracked-repo.cjs');
 const { applyGitTestEnv } = require('./__fixtures__/wiki-remote.cjs');
 const {
@@ -859,6 +859,10 @@ describe('bash_edit_gate replay', () => {
       assert.equal(s.edit_gate_bypass.denials, 0);
       assert.equal(s.edit_gate_bypass.bypasses, 0);
       assert.equal(s.aoforge_owned_events, 1);
+    });
+
+    test('10d: the bypass-mode notice (quick 57) is no denial and no ask: it matches no gate category', () => {
+      assert.equal(classify(bashGateNotice([`${root}/src/a.js`], root)), 'other-tool-error');
     });
   });
 

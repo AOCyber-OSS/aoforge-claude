@@ -25,6 +25,7 @@ const {
   effectiveBashMode,
   recommendDefault,
   bashGateReason,
+  bashGateNotice,
   BASH_GATE_CLASSIFIER,
   BASH_EDIT_GATE_DEFAULT,
   FP_THRESHOLD,
@@ -313,6 +314,38 @@ describe('8. bashGateReason(gatedAbs, projectRoot, mode)', () => {
   test('the classifier does not match the Edit/Write denial', () => {
     const editText = 'AOForge ambient mode active — direct Edit/Write/MultiEdit denied.';
     assert.ok(!BASH_GATE_CLASSIFIER.test(editText));
+  });
+});
+
+describe('8b. bashGateNotice(gatedAbs, projectRoot), the bypass-mode text (quick 57)', () => {
+  const root = '/repo';
+  const five = ['/repo/src/a.js', '/repo/src/b.js', '/repo/src/c.js', '/repo/src/d.js', '/repo/src/e.js'];
+
+  test('paths are relative to the project root, three listed then (+N more)', () => {
+    const text = bashGateNotice(five, root);
+    assert.ok(text.includes('src/a.js, src/b.js, src/c.js (+2 more)'), text);
+    assert.ok(!text.includes('src/d.js'), text);
+    assert.ok(!text.includes('/repo/src'), text);
+    assert.ok(!bashGateNotice(five.slice(0, 3), root).includes('more)'));
+  });
+
+  test('says the command was allowed and names the tracked route', () => {
+    const text = bashGateNotice(five.slice(0, 1), root);
+    assert.match(text, /allowed/);
+    assert.match(text, /\/aoforge:quick/);
+    assert.match(text, /\/aoforge:micro/);
+    assert.match(text, /src\/a\.js/);
+  });
+
+  test('one line, under 300 characters with three long paths and a remainder', () => {
+    const long = ['a', 'b', 'c', 'd'].map((n) => `/repo/plugins/aoforge/aoforge/bin/lib/${n}.cjs`);
+    const text = bashGateNotice(long, root);
+    assert.ok(text.length < 300, `${text.length}: ${text}`);
+    assert.ok(!text.includes('\n'), text);
+  });
+
+  test('is neither the deny nor the ask text: the classifier does not match it', () => {
+    assert.ok(!BASH_GATE_CLASSIFIER.test(bashGateNotice(five, root)));
   });
 });
 
