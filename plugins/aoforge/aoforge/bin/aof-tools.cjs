@@ -986,6 +986,19 @@ async function main() {
       break;
     }
 
+    case 'resources': {
+      // aof-tools resources <check [--full] [--json] | limits [...]> — TRD 93-04. Machine capacity: the derived
+      // heavy/light slots and agents per session, their history and the expiring override. The module parses its
+      // own flags and refuses an unknown one before it reads or writes state.
+      const os = require('os');
+      const { runResourcesCli } = require('./lib/resources/resources-cli.cjs');
+      const r = runResourcesCli({ argv: args.slice(1), home: os.homedir(), env: process.env });
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      process.exitCode = r.code;
+      break;
+    }
+
     case 'context': {
       // aof-tools context [--limit N] [--root <dir>] [--raw] — TRD 29-04 module, wired in TRD 39-01
       const { output: outputAudit } = require('./lib/helpers.cjs');

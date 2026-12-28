@@ -29,6 +29,6 @@ completed: 2026-12-28
 # Objective 93 TRD 04: Capacity limits and history Summary
 
 ## Progress
-- [x] Task 1: history.cjs and deriveLimits — (this commit)
-- [ ] Task 2: runCheck, readCapacity and overrides
+- [x] Task 1: history.cjs and deriveLimits — 209a1abf
+- [x] Task 2: runCheck, readCapacity and overrides — (this commit)
 - [ ] Task 3: `aof-tools resources check|limits` CLI
