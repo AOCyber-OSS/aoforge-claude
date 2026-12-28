@@ -28,5 +28,5 @@ completed: 2026-12-28
 
 ## Progress
 - [x] Task 1: Scenario, fakeExec and PATH shims — 2e1c768e
-- [x] Task 2: Text builders, canonical shapes, fake home and sessions — (this commit)
-- [ ] Task 3: Hook payload and transcript builders
+- [x] Task 2: Text builders, canonical shapes, fake home and sessions — 9139ca81
+- [x] Task 3: Hook payload and transcript builders — (this commit)
