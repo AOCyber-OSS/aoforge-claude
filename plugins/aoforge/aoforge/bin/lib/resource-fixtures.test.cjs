@@ -272,3 +272,78 @@ test('12. isolation fixture: two distinct live sessions and a provably dead pid'
   assert.ok(Number.isInteger(dead) && dead > 0);
   assert.throws(() => process.kill(dead, 0), { code: 'ESRCH' });
 });
+
+// ─── Task 3: hook payload and transcript builders ───────────────────────────
+
+const hfx = require('../../../hooks/__fixtures__/resource-hook-fixtures.js');
+
+test('13. bashPayload omits timeout, background and agent fields unless given', () => {
+  const p = hfx.bashPayload({ command: 'go test ./...' });
+  assert.equal(p.hook_event_name, 'PreToolUse');
+  assert.equal(p.tool_name, 'Bash');
+  assert.equal(p.session_id, fx.SESSION_A.id);
+  assert.equal(p.permission_mode, 'auto');
+  assert.equal(p.cwd, '/tmp/wt');
+  assert.equal(p.tool_use_id, 'toolu_test_1');
+  assert.deepEqual(p.tool_input, { command: 'go test ./...', description: 'test' });
+  assert.equal('timeout' in p.tool_input, false);
+  assert.equal('run_in_background' in p.tool_input, false);
+  assert.equal('agent_id' in p, false);
+  assert.equal('agent_type' in p, false);
+  const q = hfx.bashPayload({ command: 'npm test', timeout: 300000, runInBackground: true, agentId: 'ag1', sessionId: fx.SESSION_B.id });
+  assert.equal(q.tool_input.timeout, 300000);
+  assert.equal(q.tool_input.run_in_background, true);
+  assert.equal(q.agent_id, 'ag1');
+  assert.equal(q.agent_type, 'general-purpose');
+  assert.equal(q.session_id, fx.SESSION_B.id);
+  assert.equal(hfx.bashPayload({ command: 'tail -f x', toolName: 'Monitor' }).tool_name, 'Monitor');
+
+  const a = hfx.agentPayload({ sessionId: fx.SESSION_A.id });
+  assert.equal(a.tool_name, 'Agent');
+  assert.deepEqual(a.tool_input, { prompt: 'p', description: 'd', subagent_type: 'general-purpose' });
+  assert.equal(a.tool_use_id, 'toolu_agent_1');
+  const post = hfx.postAgentPayload({ sessionId: fx.SESSION_A.id });
+  assert.equal(post.hook_event_name, 'PostToolUse');
+  assert.deepEqual(post.tool_response, { status: 'async_launched', agentId: 'a1' });
+  assert.deepEqual(hfx.postAgentPayload({ status: 'completed' }).tool_response, { status: 'completed', agentId: 'a1', content: [] });
+  const start = hfx.subagentStartPayload({ sessionId: fx.SESSION_B.id, agentId: 'b1', agentType: 'aoforge:executor' });
+  assert.equal(start.hook_event_name, 'SubagentStart');
+  assert.equal(start.agent_id, 'b1');
+  assert.equal(start.agent_type, 'aoforge:executor');
+  const stop = hfx.subagentStopPayload({ sessionId: fx.SESSION_A.id, agentId: 'a1' });
+  assert.equal(stop.hook_event_name, 'SubagentStop');
+  assert.equal(stop.last_assistant_message, '');
+  assert.equal(stop.stop_hook_active, false);
+  assert.deepEqual(stop.background_tasks, []);
+  assert.match(stop.agent_transcript_path, /agent-a1\.jsonl$/);
+});
+
+test('14. stopPayload omits background_tasks when the registry is unreachable', () => {
+  const none = hfx.stopPayload({});
+  assert.equal(none.hook_event_name, 'Stop');
+  assert.equal('background_tasks' in none, false);
+  const tasks = [{ id: 't1', type: 'subagent', status: 'running' }];
+  assert.deepEqual(hfx.stopPayload({ backgroundTasks: tasks, sessionId: fx.SESSION_B.id }).background_tasks, tasks);
+  assert.equal(hfx.stopPayload({ sessionId: fx.SESSION_B.id }).session_id, fx.SESSION_B.id);
+});
+
+test('15. writeTranscriptLayout ages agent transcripts and marks finished only where asked', (t) => {
+  const projects = tempDir(t);
+  const transcript = hfx.writeTranscriptLayout(projects, fx.SESSION_A.id, [
+    { id: 'old', mtimeMsAgo: 200 * 60 * 1000, finished: false },
+    { id: 'done', mtimeMsAgo: 0, finished: true },
+  ]);
+  assert.equal(transcript, path.join(projects, `${fx.SESSION_A.id}.jsonl`));
+  assert.ok(fs.existsSync(transcript));
+  const sub = path.join(projects, fx.SESSION_A.id, 'subagents');
+  const ageMin = (Date.now() - fs.statSync(path.join(sub, 'agent-old.jsonl')).mtimeMs) / 60000;
+  assert.ok(ageMin > 199 && ageMin < 201, `age ${ageMin}`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(sub, 'agent-old.meta.json'), 'utf-8')), { agentType: 'general-purpose' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(sub, 'agent-done.meta.json'), 'utf-8')), {
+    agentType: 'general-purpose',
+    finished: true,
+  });
+  // Another session's layout lives beside it and never mixes.
+  hfx.writeTranscriptLayout(projects, fx.SESSION_B.id, [{ id: 'b1', mtimeMsAgo: 0, finished: false }]);
+  assert.deepEqual(fs.readdirSync(sub).sort(), ['agent-done.jsonl', 'agent-done.meta.json', 'agent-old.jsonl', 'agent-old.meta.json']);
+});
