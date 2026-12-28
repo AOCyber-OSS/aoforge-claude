@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **In bypass mode the Bash edit gate tells Claude and no longer prompts you.** Claude Code honours a hook's ask even in
+  `bypassPermissions` mode, so with `gates.bashEditGate: warn` (the shipped default) a Bash write to a tracked file
+  stopped a session that had prompts turned off. The command now runs, and Claude gets a short notice naming the files
+  and the tracked route. `strict` still denies, and every other permission mode still asks.
+
 ## [3.2.2] - 2026-12-26
 
 ### Changed
