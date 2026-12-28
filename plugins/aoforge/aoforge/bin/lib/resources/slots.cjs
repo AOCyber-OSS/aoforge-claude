@@ -1,0 +1,227 @@
+'use strict';
+
+/**
+ * Slot dirs and the waiting queue (TRD 93-05).
+ *
+ * Slots are claimed exactly as `~/.local/bin/heavy` claims them, so the old script and the plugin runner share one
+ * set: `mkdir <dir>/slot<N>` (no recursive: the mkdir is the lock), then the `owner` line
+ * `pid <pid> HH:MM <cwd> :: <command>` with the pid as field 2, plus the plugin's `meta.json` beside it (the old
+ * script's `rm -rf` removes both). A slot is reclaimed only when its owner pid is dead, or its owner file has stayed
+ * empty for over 60 s; it is released only by the pid that owns it. Nothing here touches another live owner's slot or
+ * another live waiter's queue entry.
+ *
+ * Every function takes `{paths, fs, isAlive, now}` (defaults: real) in the same options object.
+ */
+
+const nodeFs = require('fs');
+const path = require('path');
+const slotDirs = require('./slot-dirs.cjs');
+
+const EMPTY_OWNER_GRACE_MS = 60000;
+const COMMAND_MAX = 300;
+
+function seams(o) {
+  return {
+    paths: o.paths,
+    fs: o.fs || nodeFs,
+    isAlive: o.isAlive || slotDirs.isAlive,
+    now: o.now || (() => Date.now()),
+  };
+}
+
+function hhmm(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function oneLine(text) {
+  return String(text == null ? '' : text).replace(/\s*\n\s*/g, ' ');
+}
+
+/** The old script's owner line for this job. */
+function ownerLine({ pid, cwd, command, now }) {
+  return `pid ${pid} ${hhmm(now)} ${oneLine(cwd)} :: ${oneLine(command).slice(0, COMMAND_MAX)}\n`;
+}
+
+function readOwner(fs, dir) {
+  try {
+    return fs.readFileSync(path.join(dir, 'owner'), 'utf-8').split('\n')[0];
+  } catch {
+    return null;
+  }
+}
+
+/** True when the slot in `dir` may be taken over: its owner is dead, or its owner has been empty for over 60 s. */
+function reclaimable(s, dir) {
+  const line = readOwner(s.fs, dir);
+  const owner = slotDirs.parseOwnerLine(line || '');
+  if (owner.pid !== null) return !s.isAlive(owner.pid);
+  let mtime;
+  try {
+    mtime = s.fs.statSync(path.join(dir, line === null ? '' : 'owner')).mtimeMs;
+  } catch {
+    return false;
+  }
+  return s.now() - mtime > EMPTY_OWNER_GRACE_MS;
+}
+
+/**
+ * Claim the first free slot of 1..count. Returns `{slot, dir}` or null.
+ * @param {{kind, count, pid, cwd, command, meta, paths, fs, isAlive, now}} o
+ */
+function claimSlot(o) {
+  const s = seams(o);
+  const parent = s.paths.slotsDir(o.kind);
+  s.fs.mkdirSync(parent, { recursive: true });
+  const nowMs = s.now();
+  const write = (dir, n) => {
+    s.fs.writeFileSync(path.join(dir, 'owner'), ownerLine({ pid: o.pid, cwd: o.cwd, command: o.command, now: nowMs }));
+    const m = o.meta || {};
+    const meta = {
+      schema: 1,
+      pid: o.pid,
+      session_id: m.session_id || null,
+      agent_id: m.agent_id || null,
+      claude_pid: m.claude_pid || null,
+      kind: o.kind,
+      label: m.label || null,
+      started_at: new Date(nowMs).toISOString(),
+      admit_bytes: Number.isFinite(m.admit_bytes) ? m.admit_bytes : null,
+      cwd: o.cwd || null,
+    };
+    s.fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
+    return { slot: n, dir };
+  };
+  const tryMkdir = (dir) => {
+    try {
+      s.fs.mkdirSync(dir);
+      return true;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') return false;
+      throw err;
+    }
+  };
+  for (let n = 1; n <= o.count; n++) {
+    const dir = path.join(parent, `slot${n}`);
+    if (tryMkdir(dir)) return write(dir, n);
+    const before = readOwner(s.fs, dir);
+    if (!reclaimable(s, dir)) continue;
+    // Re-read just before removing, so a slot re-taken a moment ago is left alone.
+    if (readOwner(s.fs, dir) !== before) continue;
+    s.fs.rmSync(dir, { recursive: true, force: true });
+    if (tryMkdir(dir)) return write(dir, n); // losing this race to another claimer is fine
+  }
+  return null;
+}
+
+/** Remove `dir` only when its owner pid is `pid`. */
+function releaseSlot(o) {
+  const s = seams(o);
+  const owner = slotDirs.parseOwnerLine(readOwner(s.fs, o.dir) || '');
+  if (owner.pid === null || owner.pid !== o.pid) return false;
+  s.fs.rmSync(o.dir, { recursive: true, force: true });
+  return true;
+}
+
+/** `{free, held}` among slot1..count: a dead owner's slot is free; an empty owner is held. */
+function freeSlots(o) {
+  const s = seams(o);
+  const held = slotDirs
+    .listHolders(s.paths.slotsDir(o.kind), { fs: s.fs, isAlive: s.isAlive })
+    .filter((h) => h.slot >= 1 && h.slot <= o.count && h.alive);
+  return { free: Math.max(0, o.count - held.length), held };
+}
+
+function queueFile(s, kind, pid) {
+  return path.join(s.paths.queueDir(kind), `${pid}.json`);
+}
+
+function readEntry(s, file) {
+  try {
+    return JSON.parse(s.fs.readFileSync(file, 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeEntry(s, file, entry) {
+  s.fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  s.fs.writeFileSync(tmp, JSON.stringify(entry) + '\n');
+  s.fs.renameSync(tmp, file);
+}
+
+/** Write this waiter's entry with `since` = now. */
+function enqueue(o) {
+  const s = seams(o);
+  const entry = {
+    pid: o.pid,
+    session_id: o.session_id || null,
+    agent_id: o.agent_id || null,
+    label: o.label || null,
+    cwd: o.cwd || null,
+    reason: o.reason || null,
+    since: new Date(s.now()).toISOString(),
+  };
+  writeEntry(s, queueFile(s, o.kind, o.pid), entry);
+  return entry;
+}
+
+/** Update this waiter's reason (and `updated_at`), keeping `since`. */
+function updateQueue(o) {
+  const s = seams(o);
+  const file = queueFile(s, o.kind, o.pid);
+  const entry = readEntry(s, file);
+  if (!entry) return false;
+  entry.reason = o.reason || null;
+  entry.updated_at = new Date(s.now()).toISOString();
+  writeEntry(s, file, entry);
+  return true;
+}
+
+/** Remove a queue entry: always the caller's own (`pid === selfPid`), another pid's only when that pid is dead. */
+function dequeue(o) {
+  const s = seams(o);
+  const selfPid = o.selfPid === undefined ? process.pid : o.selfPid;
+  if (o.pid !== selfPid && s.isAlive(o.pid)) return false;
+  const file = queueFile(s, o.kind, o.pid);
+  if (!s.fs.existsSync(file)) return false;
+  s.fs.rmSync(file, { force: true });
+  return true;
+}
+
+/** Remove the entries of dead waiters; returns their pids. Live entries, of any session, stay. */
+function pruneDeadWaiters(o) {
+  const s = seams(o);
+  const removed = [];
+  for (const w of slotDirs.listWaiters(s.paths.queueDir(o.kind), { fs: s.fs, isAlive: s.isAlive })) {
+    if (w.alive) continue;
+    s.fs.rmSync(w.file, { force: true });
+    removed.push(w.pid);
+  }
+  return removed;
+}
+
+/** Live waiters, oldest first. */
+function liveWaiters(o) {
+  const s = seams(o);
+  return slotDirs.listWaiters(s.paths.queueDir(o.kind), { fs: s.fs, isAlive: s.isAlive }).filter((w) => w.alive);
+}
+
+/** Index of `pid` among live waiters sorted by `since` then pid; -1 when absent. */
+function queuePosition(o) {
+  return liveWaiters(o).findIndex((w) => w.pid === o.pid);
+}
+
+module.exports = {
+  ownerLine,
+  claimSlot,
+  releaseSlot,
+  freeSlots,
+  enqueue,
+  updateQueue,
+  dequeue,
+  pruneDeadWaiters,
+  liveWaiters,
+  queuePosition,
+};
