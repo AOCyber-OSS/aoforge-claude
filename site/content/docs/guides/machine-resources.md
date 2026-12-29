@@ -36,7 +36,7 @@ in the background.
 | Limit | What counts |
 |---|---|
 | heavy slots | full test suites and builds, across every session |
-| light slots | narrow test runs, such as one Go package |
+| light slots | narrow test runs, such as `go test` of one package or `node --test` of one to five named files |
 | agents per session | subagents one session runs at once: 1 on a busy machine, 2 normally, 3 when idle |
 
 A heavy command is rewritten to go through a small runner, which waits for a slot
@@ -56,6 +56,25 @@ again in the background or with a longer timeout:
 
 ```bash
 aof-tools resources slots
+```
+
+## When a job is stuck
+
+A job that holds a slot but has used no CPU and written no output for 15 minutes is
+marked `STUCK` in `aof-tools resources slots` and in the lines of the jobs waiting
+for it. The mark names the job's session, worktree and process id. AOForge never
+stops another session's job: ask its owner to stop it. Change the time with
+`stuck_minutes` under `"resources"` in `~/.claude/aoforge/global-config.json`.
+
+## If you use the old `heavy` script
+
+A `~/.local/bin/heavy` script from before 3.3.0 keeps its own slot count. Replace it
+so that its callers share the same queue and limits:
+
+```bash
+aof-tools resources install-heavy            # dry run
+aof-tools resources install-heavy --apply    # back up the old file, then install
+aof-tools resources install-heavy --restore  # put the backup back
 ```
 
 ## Permissions

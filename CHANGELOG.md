@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-29
+
 ### Added
 
 - **Stuck-holder marks** (objective 95): a job that holds a slot and has used no CPU and written no output for
