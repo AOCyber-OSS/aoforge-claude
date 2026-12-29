@@ -61,7 +61,21 @@ test('15. resources check prints each limit with its reason; --json prints the r
   assert.equal(j.code, 0);
   const rec = JSON.parse(j.stdout);
   assert.equal(rec.limits.heavy_slots, 1);
-  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule']);
+  // RES-23 (TRD 95-05): install-heavy joins the subcommands.
+  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule', 'install-heavy']);
+});
+
+test('95-05 CLI. resources install-heavy with no shimPath uses the plugin\'s own bin/heavy; the usage names it', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.installOldHeavy(h.home);
+  const r = cli.runResourcesCli({ argv: ['install-heavy', '--json'], home: h.home, env: {}, platform: 'linux' });
+  assert.equal(r.code, 0, r.stderr);
+  const plan = JSON.parse(r.stdout);
+  assert.equal(plan.shim_path, fx.REPO_HEAVY_SHIM);
+  assert.deepEqual([plan.state, plan.action, plan.shim_version], ['old-script', 'install', 1]);
+  assert.match(cli.USAGE, /\| install-heavy \[--apply \| --restore\] \[--force\] \[--json\]\]$/);
+  assert.equal(require('fs').readFileSync(fx.installOldHeavy(h.home), 'utf-8'), fx.OLD_HEAVY_SCRIPT, 'the dry run wrote nothing');
 });
 
 test('16. resources limits: the defaults sentence without a check; the 24 h summary and job lines with history', (t) => {

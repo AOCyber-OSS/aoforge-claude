@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 95 TRD 05: resources install-heavy Summary
 
 ## Progress
-- [x] Task 1: The old-script fixture — (this commit)
-- [ ] Task 2: install-heavy: classify, plan, apply, restore, and the CLI
+- [x] Task 1: The old-script fixture — e9c07711
+- [x] Task 2: install-heavy: classify, plan, apply, restore, and the CLI — (this commit)
 - [ ] Task 3: Doctor check 41 knows the shim
