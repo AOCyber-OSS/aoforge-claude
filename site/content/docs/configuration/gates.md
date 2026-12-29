@@ -50,6 +50,8 @@ These are hooks. Full detail on [the hooks page](/docs/architecture/hooks/).
 | Gate | Blocks | Escape |
 |---|---|---|
 | `gate-edits` | `Edit`/`Write`/`MultiEdit` in ambient mode | skill marker, override phrase, `AOFORGE_SKIP_EDIT_GATE=1`, or `gates.editGate` |
+| `gate-bash-writes` | Bash writes to tracked source files in ambient mode | same as `gate-edits`, or `gates.bashEditGate` |
+| `gate-agents` | a subagent over the session's limit | `AOFORGE_SKIP_AGENT_GATE=1`, or [turn resource limits off](/docs/guides/machine-resources/) |
 | `gate-commits` | raw `git commit` | `AOFORGE_ALLOW_RAW_COMMIT=1` |
 | `changelog-on-tag` | `git tag -a vX.Y.Z` without a changelog entry or with mismatched versions | `AOFORGE_SKIP_CHANGELOG_GATE=1` |
 | `gate-interactive` | TTY-requiring commands | `AOFORGE_SKIP_INTERACTIVE_GATE=1` |
@@ -57,11 +59,19 @@ These are hooks. Full detail on [the hooks page](/docs/architecture/hooks/).
 
 ### Per-project severity
 
-Only `gate-edits` has a severity dial:
+The two edit gates have a severity dial:
 
 ```json
-{ "gates": { "editGate": "strict" } }   // strict | warn | off
+{ "gates": { "editGate": "strict", "bashEditGate": "warn" } }   // strict | warn | off
 ```
+
+`editGate` covers `Edit`, `Write` and `MultiEdit`. `bashEditGate` covers Bash
+commands that write the same files, and defaults to `warn`. A Bash write follows the
+milder of the two.
+
+`warn` asks you to approve. The exception is a Bash write in `bypassPermissions`
+mode: the command runs without a prompt and Claude gets a short notice instead.
+`strict` still denies there.
 
 Use `warn` on a repository where you frequently work outside AOForge but still
 want the reminder. Use `off` for a repository that has `.aoforge/` for historical
