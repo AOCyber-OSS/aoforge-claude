@@ -549,6 +549,7 @@ module.exports = {
   PS_TREE_ARGV,
   DOCKER_PS_ARGV,
   realExec,
+  execFailure,
   readMemory,
   treeRss,
   dockerDiskEstimate,

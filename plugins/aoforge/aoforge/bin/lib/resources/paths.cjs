@@ -35,6 +35,7 @@ const RESOURCE_DEFAULTS = deepFreeze({
   large_worktree_gib: 5,
   docker_headroom_gib: 20,
   docker_disk_image: null,
+  stuck_minutes: 15,
 });
 
 function checkKind(kind) {
@@ -58,6 +59,9 @@ function resourcePaths({ home, env = {} } = {}) {
     sessionsDir: path.join(stateDir, 'sessions'),
     proxyDir: path.join(stateDir, 'proxy'),
     checkLock: path.join(stateDir, 'check.lock'),
+    progressFile: path.join(stateDir, 'progress.json'),
+    progressLock: path.join(stateDir, 'progress.lock'),
+    claudeSessionsDir: path.join(home, '.claude', 'sessions'),
     heavySlotsDir,
     lightSlotsDir,
     slotsDir: (kind) => (checkKind(kind) === 'heavy' ? heavySlotsDir : lightSlotsDir),
