@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 95 TRD 04: One count for old and new callers, and a repo-owned heavy Summary
 
 ## Progress
-- [x] Task 1: Fixture builders for shim runs — (this commit)
-- [ ] Task 2: Every live holder counts
+- [x] Task 1: Fixture builders for shim runs — 4794a0b4
+- [x] Task 2: Every live holder counts — (this commit)
 - [ ] Task 3: The heavy shim and aof-slot --status

@@ -63,7 +63,8 @@ function kindView(kind, limit, paths, you, s, verdicts) {
     .map((w, i) => ({ ...w, position: i + 1, you: Boolean(you && w.session_id === you) }));
   return {
     limit,
-    held: holders.filter((h) => h.alive).length,
+    // One count (RES-23): a live holder above the limit takes a place too; its row stays under "Over the limit".
+    held: [...holders, ...overLimit].filter((h) => h.alive).length,
     holders,
     over_limit: overLimit,
     waiters,

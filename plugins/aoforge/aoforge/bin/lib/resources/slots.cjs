@@ -18,6 +18,7 @@ const path = require('path');
 const slotDirs = require('./slot-dirs.cjs');
 
 const EMPTY_OWNER_GRACE_MS = 60000;
+const CLAIM_LOCK_STALE_MS = 5000;
 const COMMAND_MAX = 300;
 
 function seams(o) {
@@ -70,12 +71,71 @@ function isReclaimable(dir, o = {}) {
   return reclaimable(seams(o), dir);
 }
 
+/** `<stateDir>/claim-<kind>.lock`: never in the slot dirs, which the old script and `--status` read. */
+function claimLockPath(s, kind) {
+  return path.join(s.paths.stateDir, `claim-${kind}.lock`);
+}
+
 /**
- * Claim the first free slot of 1..count. Returns `{slot, dir}` or null.
+ * Take the per-kind claim lock (mkdir). A lock older than CLAIM_LOCK_STALE_MS (by the injected clock) was left by a
+ * claimer that died inside a claim: remove it and take it, after re-checking it was not re-taken a moment ago. A fresh
+ * lock is another claimer's: false, and it is never removed.
+ */
+function takeClaimLock(s, lock, pid) {
+  s.fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const tryTake = () => {
+    try {
+      s.fs.mkdirSync(lock);
+    } catch (err) {
+      if (err && err.code === 'EEXIST') return false;
+      throw err;
+    }
+    try {
+      s.fs.writeFileSync(path.join(lock, 'pid'), `${pid}\n`);
+    } catch {
+      // The pid file is for people; the dir is the lock.
+    }
+    return true;
+  };
+  if (tryTake()) return true;
+  let mtime;
+  try {
+    mtime = s.fs.statSync(lock).mtimeMs;
+  } catch {
+    return tryTake(); // released between our mkdir and the stat
+  }
+  if (s.now() - mtime <= CLAIM_LOCK_STALE_MS) return false;
+  try {
+    if (s.fs.statSync(lock).mtimeMs !== mtime) return false;
+  } catch {
+    return tryTake();
+  }
+  s.fs.rmSync(lock, { recursive: true, force: true });
+  return tryTake();
+}
+
+/**
+ * Claim the first free slot of 1..count under the per-kind claim lock (TRD 95-04): plugin claimers are serialized,
+ * so two of them can never both take the last place. Returns `{slot, dir}`, or null when there is no free place or
+ * another claimer holds the lock (the caller tries again on its next poll).
  * @param {{kind, count, pid, cwd, command, meta, paths, fs, isAlive, now}} o
  */
 function claimSlot(o) {
   const s = seams(o);
+  const lock = claimLockPath(s, o.kind);
+  if (!takeClaimLock(s, lock, o.pid)) return null;
+  try {
+    return claimUnderLock(o, s);
+  } finally {
+    try {
+      s.fs.rmSync(lock, { recursive: true, force: true });
+    } catch {
+      // A lock we cannot remove goes stale in CLAIM_LOCK_STALE_MS and the next claimer takes it over.
+    }
+  }
+}
+
+function claimUnderLock(o, s) {
   const parent = s.paths.slotsDir(o.kind);
   s.fs.mkdirSync(parent, { recursive: true });
   const nowMs = s.now();
@@ -106,6 +166,8 @@ function claimSlot(o) {
       throw err;
     }
   };
+  // One count (RES-23): every live holder takes a place, so a job above the limit leaves none to claim.
+  if (freeSlots(o).free === 0) return null;
   for (let n = 1; n <= o.count; n++) {
     const dir = path.join(parent, `slot${n}`);
     if (tryMkdir(dir)) return write(dir, n);
@@ -154,12 +216,17 @@ function updateSlotMeta(o) {
   }
 }
 
-/** `{free, held}` among slot1..count: a dead owner's slot is free; an empty owner is held. */
+/**
+ * `{free, held}` for a kind with `count` places: every live holder counts, whatever its slot number (RES-23: the old
+ * script's own count put a job in slot2 while the plugin's limit was 1). A dead owner's slot is free; an empty owner
+ * is held for EMPTY_OWNER_GRACE_MS and free after that, the same rule `claimSlot` reclaims by.
+ */
 function freeSlots(o) {
   const s = seams(o);
+  const parent = s.paths.slotsDir(o.kind);
   const held = slotDirs
-    .listHolders(s.paths.slotsDir(o.kind), { fs: s.fs, isAlive: s.isAlive })
-    .filter((h) => h.slot >= 1 && h.slot <= o.count && h.alive);
+    .listHolders(parent, { fs: s.fs, isAlive: s.isAlive })
+    .filter((h) => h.slot >= 1 && h.alive && !(h.pid === null && reclaimable(s, path.join(parent, `slot${h.slot}`))));
   return { free: Math.max(0, o.count - held.length), held };
 }
 
