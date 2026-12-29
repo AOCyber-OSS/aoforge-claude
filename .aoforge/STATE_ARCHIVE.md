@@ -31569,6 +31569,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: Backup names use UTC (heavy-YYYYMMDD-HHMMSS), with -1, -2 when a name is taken, so a second backup in the same second never overwrites the first
 - [Objective 95]: Doctor has no info severity — an unknown ~/.local/bin/heavy is shown in the finding text with details.findings severity info, and the check stays ok
 - [Objective 95]: --restore refuses a symlink at the target too, the same rule as --apply
+- [Objective 95]: Without a swap-out counter (93 readings, or a reboot) the rate uses the used-bytes growth and the reason keeps 93's words (swap grew X GiB in Nm (R GiB/h)), so 93's case 7 passes unchanged
+- [Objective 95]: Unknown pressure (null) still makes the machine busy, as in 93; only a warn needs corroboration now
+- [Objective 95]: The rate needs the window reading in deriveLimits too — a previous under 10 min old gives swap_growth but no rate
 
 ## Performance Metrics
 
@@ -31874,3 +31877,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P03 | 15min | 2 tasks | 6 files |
 | Objective 95 P04 | 23min | 3 tasks | 11 files |
 | Objective 95 P05 | 15min | 3 tasks | 10 files |
+| Objective 95 P06 | 19min | 3 tasks | 9 files |

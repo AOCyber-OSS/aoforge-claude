@@ -429,7 +429,7 @@ TRDs:
 - [x] 95-03-waiters-reread-limits-TRD.md — (W3) waiters re-read limits, override and holders every poll
 - [x] 95-04-one-count-and-heavy-shim-TRD.md — (W4) every live holder counts; repo-owned `bin/heavy` shim; `aof-slot --status`
 - [x] 95-05-install-heavy-TRD.md — (W5) `resources install-heavy [--apply|--restore]` with backup; doctor check 41
-- [ ] 95-06-memory-rule-TRD.md — (W6) swap-out counters; pressure plus swap growth over a window
+- [x] 95-06-memory-rule-TRD.md — (W6) swap-out counters; pressure plus swap growth over a window
 - [ ] 95-07-small-jobs-TRD.md — (W7) narrow runs light, `heavy --light` lane named, heredoc routing, labels
 - [ ] 95-08-agents-cap-refusal-TRD.md — (W8) agents-per-session refusal at the cap, end to end
 - [ ] 95-09-docs-TRD.md — (W9) `docs/RESOURCES.md`, CLAUDE.md, references, CHANGELOG, full suite

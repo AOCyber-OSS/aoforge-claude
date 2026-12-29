@@ -1,6 +1,6 @@
 {
   "current_objective": "95",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2845,6 +2845,21 @@
       "objective": "95",
       "summary": "--restore refuses a symlink at the target too, the same rule as --apply",
       "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Without a swap-out counter (93 readings, or a reboot) the rate uses the used-bytes growth and the reason keeps 93's words (swap grew X GiB in Nm (R GiB/h)), so 93's case 7 passes unchanged",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Unknown pressure (null) still makes the machine busy, as in 93; only a warn needs corroboration now",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The rate needs the window reading in deriveLimits too",
+      "rationale": "a previous under 10 min old gives swap_growth but no rate"
     }
   ],
   "blockers": [
