@@ -72,9 +72,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Executing objective 95 — 3/9 TRDs complete
+**Status:** Executing objective 95 — 4/9 TRDs complete
 Last activity: 2026-12-28 - Merged main into feat/machine-resources (objective 93)
-**Progress:** [██████████] 96%
+**Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
 
@@ -177,6 +177,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-29T18:32:36.930Z
+Last session: 2026-12-29T18:55:55.282Z
 Resume file: `None`
-Stopped at: Completed 95-03-waiters-reread-limits-TRD.md
+Stopped at: Completed 95-04-one-count-and-heavy-shim-TRD.md

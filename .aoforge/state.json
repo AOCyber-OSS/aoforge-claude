@@ -1,8 +1,8 @@
 {
   "current_objective": "95",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 9,
-  "progress_pct": 96,
+  "progress_pct": 97,
   "status": "executing",
   "last_activity": "2026-12-29",
   "metrics": {
@@ -2814,6 +2814,21 @@
     {
       "objective": "95",
       "summary": "The count-change line names the override only when the override sets this kind's slots; otherwise the capacity check time, or defaults",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "An empty owner older than the 60 s grace is free in freeSlots too, matching the rule claimSlot reclaims by; otherwise the new free-place check would refuse a slot claimSlot could take over",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The stale claim lock is re-checked (same mtime) just before it is removed, like the slot reclaim",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The shim's fallback keeps HEAVY_SLOTS; with the runner reachable HEAVY_SLOTS changes nothing",
       "rationale": null
     }
   ],

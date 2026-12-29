@@ -31563,6 +31563,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: runJob's own first readCapacity is poll 1's read; readLimits runs at the top of polls 2..n, so readCapacity runs exactly once per poll
 - [Objective 95]: A failed limits read prints once per distinct error and keeps the previous limits until a read succeeds
 - [Objective 95]: The count-change line names the override only when the override sets this kind's slots; otherwise the capacity check time, or defaults
+- [Objective 95]: An empty owner older than the 60 s grace is free in freeSlots too, matching the rule claimSlot reclaims by; otherwise the new free-place check would refuse a slot claimSlot could take over
+- [Objective 95]: The stale claim lock is re-checked (same mtime) just before it is removed, like the slot reclaim
+- [Objective 95]: The shim's fallback keeps HEAVY_SLOTS; with the runner reachable HEAVY_SLOTS changes nothing
 
 ## Performance Metrics
 
@@ -31866,3 +31869,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P01 | 97min | 3 tasks | 10 files |
 | Objective 95 P02 | 30min | 3 tasks | 13 files |
 | Objective 95 P03 | 15min | 2 tasks | 6 files |
+| Objective 95 P04 | 23min | 3 tasks | 11 files |
