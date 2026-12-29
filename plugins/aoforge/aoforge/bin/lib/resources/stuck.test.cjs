@@ -249,3 +249,214 @@ test('16. ps exits 1: no verdicts, the error is carried, nothing throws; a corru
   });
   assert.deepEqual(odd.holders.map((x) => x.stuck), [null, null]);
 });
+
+// ─── Task 3: output idle time and session attribution ───
+
+/** An old-script tree idle 20 min (all processes 20 min old, 0.1 s): stuck at first sight on CPU. */
+const IDLE_20 = [
+  { pid: 4242, ppid: 1, etime: '20:00', time: '0:00.05' },
+  { pid: 4250, ppid: 4242, etime: '20:00', time: '0:00.05' },
+];
+
+/** A regular file in the temp home last written `agoMs` before T0. */
+function outputFile(h, name, agoMs) {
+  const file = path.join(h.home, name);
+  fs.writeFileSync(file, 'build output\n');
+  fs.utimesSync(file, (T0 - agoMs) / 1000, (T0 - agoMs) / 1000);
+  return file;
+}
+
+function lsofAnswer(entries, code = 0) {
+  return { lsof: [{ argv: ['-a', '-b', '-w', '-p'], prefix: true, code, stdout: fx.lsofText(entries) }] };
+}
+
+test('8. old-script holder, CPU idle 20 min: output written 40 min ago is stuck (idle); written 2 min ago is not (active)', (t) => {
+  const h = tempHome(t);
+  const old = outputFile(h, 'old.log', 40 * MIN);
+  const res = observeAt(h, T0, { exec: psExec(IDLE_20, lsofAnswer([{ pid: 4250, fd: 1, name: old }])), holders: [oldScript(4242)] });
+  const v = res.holders[0].stuck;
+  assert.equal(v.cpu_idle_ms, 20 * MIN);
+  assert.equal(v.output, 'idle');
+  assert.equal(v.output_idle_ms, 40 * MIN);
+  assert.equal(v.stuck, true);
+
+  const h2 = tempHome(t);
+  const fresh = outputFile(h2, 'fresh.log', 2 * MIN);
+  const busy = observeAt(h2, T0, { exec: psExec(IDLE_20, lsofAnswer([{ pid: 4250, fd: 2, name: fresh }])), holders: [oldScript(4242)] });
+  assert.equal(busy.holders[0].stuck.output, 'active');
+  assert.equal(busy.holders[0].stuck.output_idle_ms, 2 * MIN);
+  assert.equal(busy.holders[0].stuck.stuck, false);
+});
+
+test('9. lsof answers only a pipe, or exits 1: output not visible, the verdict is CPU alone (stuck after 15 idle minutes)', (t) => {
+  // A pipe has no path; a name that is not a regular file (here a directory in the temp home) is not an output.
+  const hp = tempHome(t);
+  const pipe = observeAt(hp, T0, {
+    exec: psExec(IDLE_20, lsofAnswer([{ pid: 4250, fd: 1, name: 'pipe' }, { pid: 4250, fd: 2, name: hp.stateDir }])),
+    holders: [oldScript(4242)],
+  });
+  assert.equal(pipe.holders[0].stuck.output, 'not visible');
+  assert.equal(pipe.holders[0].stuck.output_idle_ms, null);
+  assert.equal(pipe.holders[0].stuck.stuck, true);
+
+  const failed = observeAt(tempHome(t), T0, { exec: psExec(IDLE_20, lsofAnswer([], 1)), holders: [oldScript(4242)] });
+  assert.equal(failed.holders[0].stuck.output, 'not visible');
+  assert.equal(failed.holders[0].stuck.stuck, true);
+  assert.equal(failed.error, null, 'an lsof failure is not an observe error');
+
+  const young = [{ pid: 4242, ppid: 1, etime: '10:00', time: '0:00.05' }];
+  const notYet = observeAt(tempHome(t), T0, { exec: psExec(young, lsofAnswer([], 1)), holders: [oldScript(4242)] });
+  assert.equal(notYet.holders[0].stuck.stuck, false, '10 idle minutes are under 15');
+});
+
+const SESSION_C = 'cccccccc-0000-4000-8000-00000000000c';
+
+function who(v) {
+  return { session_id: v.session_id, session_name: v.session_name, source: v.source, worktree: v.worktree };
+}
+
+/** A plugin holder: runner `pid` under Claude `claudePid`, job child `childPid`. */
+function pluginHolder(over = {}) {
+  return fx.holder({
+    slot: 1,
+    pid: 5000,
+    plugin: true,
+    session_id: fx.SESSION_B.id,
+    claude_pid: 7002,
+    child_pid: 5001,
+    owner_line: 'pid 5000 14:00 /tmp/wt-b :: go test ./...',
+    cwd: '/tmp/wt-b',
+    ...over,
+  });
+}
+
+test('11. attribution: plugin holder -> meta session and its name; old-script holder -> the Claude ancestor; none -> unknown', (t) => {
+  const h = tempHome(t);
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: fx.SESSION_B.id, name: 'B session', cwd: '/tmp/wt-b' });
+  fx.writeClaudeSession(h.home, { pid: 7001, sessionId: SESSION_C, name: 'C session', cwd: '/tmp/wt-c' });
+  const rows = [
+    { pid: 7002, ppid: 1, etime: '05:00:00', time: '10:00.00' },
+    { pid: 5000, ppid: 7002, etime: '30:00', time: '0:01.00' },
+    { pid: 5001, ppid: 5000, etime: '30:00', time: '0:00.10' },
+    { pid: 7001, ppid: 1, etime: '05:00:00', time: '10:00.00' },
+    { pid: 4100, ppid: 7001, etime: '30:00', time: '0:00.01' },
+    { pid: 4242, ppid: 4100, etime: '30:00', time: '0:00.05' },
+    { pid: 4300, ppid: 1, etime: '30:00', time: '0:00.05' },
+  ];
+  const holders = [
+    pluginHolder(),
+    oldScript(4242, { slot: 2, cwd: '/tmp/wt-c' }),
+    oldScript(4300, { slot: 3, owner_line: 'pid 4300 14:00 /tmp/wt-d :: npm test', cwd: '/tmp/wt-d' }),
+  ];
+  const res = observeAt(h, T0, { exec: psExec(rows), holders });
+  assert.deepEqual(who(res.holders[0].stuck), { session_id: fx.SESSION_B.id, session_name: 'B session', source: 'meta', worktree: '/tmp/wt-b' });
+  assert.deepEqual(who(res.holders[1].stuck), { session_id: SESSION_C, session_name: 'C session', source: 'process-tree', worktree: '/tmp/wt-c' });
+  assert.deepEqual(who(res.holders[2].stuck), { session_id: null, session_name: null, source: null, worktree: '/tmp/wt-d' });
+  // The verdict is stored: a second observer within the minute answers the same attribution without ps.
+  const again = observeAt(h, T0 + 10000, { exec: psExec([]), holders });
+  assert.equal(again.sampled, false);
+  assert.equal(again.holders[1].stuck.session_id, SESSION_C);
+});
+
+test('12. isolation: viewed from A, B\'s holders are B\'s, an unattributed one is unknown, never A; a reused-pid session file is ignored', (t) => {
+  const h = tempHome(t);
+  const env = { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id };
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: fx.SESSION_B.id, name: 'B session' });
+  // pid 7003 was reused: its old file names A but its pid field is the old process's.
+  fx.writeClaudeSession(h.home, { pid: 7003, sessionId: fx.SESSION_A.id, name: 'A session', fields: { pid: 9999 } });
+  // pid 7004 is A's Claude now; B's plugin meta points at it by mistake: the name must not be borrowed.
+  fx.writeClaudeSession(h.home, { pid: 7004, sessionId: fx.SESSION_A.id, name: 'A session' });
+  const rows = [
+    { pid: 7002, ppid: 1, etime: '05:00:00', time: '10:00.00' },
+    { pid: 5000, ppid: 7002, etime: '30:00', time: '0:01.00' },
+    { pid: 5001, ppid: 5000, etime: '30:00', time: '0:00.10' },
+    { pid: 4242, ppid: 7002, etime: '30:00', time: '0:00.05' },
+    { pid: 4300, ppid: 1, etime: '30:00', time: '0:00.05' },
+    { pid: 7003, ppid: 1, etime: '05:00:00', time: '10:00.00' },
+    { pid: 4400, ppid: 7003, etime: '30:00', time: '0:00.05' },
+    { pid: 7004, ppid: 1, etime: '05:00:00', time: '10:00.00' },
+    { pid: 5100, ppid: 1, etime: '30:00', time: '0:00.05' },
+  ];
+  const holders = [
+    pluginHolder(),
+    oldScript(4242, { slot: 2 }),
+    oldScript(4300, { slot: 3, owner_line: 'pid 4300 14:00 /tmp/wt-d :: npm test' }),
+    oldScript(4400, { slot: 4, owner_line: 'pid 4400 14:00 /tmp/wt-e :: npm test' }),
+    pluginHolder({ slot: 5, pid: 5100, child_pid: null, claude_pid: 7004, owner_line: 'pid 5100 14:00 /tmp/wt-b :: npm test' }),
+  ];
+  const res = observeAt(h, T0, { exec: psExec(rows), holders, env });
+  const ids = res.holders.map((x) => x.stuck.session_id);
+  assert.deepEqual(ids, [fx.SESSION_B.id, fx.SESSION_B.id, null, null, fx.SESSION_B.id]);
+  assert.ok(!ids.includes(fx.SESSION_A.id), 'the viewer\'s session is never borrowed');
+  assert.equal(res.holders[1].stuck.source, 'process-tree');
+  assert.equal(res.holders[3].stuck.source, null, 'a session file whose pid field differs from its name is ignored');
+  assert.equal(res.holders[4].stuck.session_name, null, 'a name from a file of another session is not borrowed');
+});
+
+test('10b. cheap: lsof runs only for trees whose CPU did not move, once for all of them together', (t) => {
+  const h = tempHome(t);
+  const quiet = [...IDLE_20, { pid: 4300, ppid: 1, etime: '20:00', time: '0:00.05' }];
+  const holders = [
+    oldScript(600),
+    oldScript(4242, { slot: 2 }),
+    oldScript(4300, { slot: 3, owner_line: 'pid 4300 14:00 /tmp/wt-d :: npm test' }),
+  ];
+  const lsof = { lsof: [{ argv: null, code: 1 }] };
+  const first = psExec([...busyTree(12), ...quiet], lsof);
+  observeAt(h, T0, { exec: first, holders });
+  const lsofArgs = (exec) => exec.calls.filter((c) => c.tool === 'lsof').map((c) => c.argv[4]);
+  assert.deepEqual(lsofArgs(first), ['4242,4250,4300'], 'the busy tree 600/601 is not looked at');
+  const second = psExec([...busyTree(17), ...quiet], lsof);
+  observeAt(h, T0 + 2 * MIN, { exec: second, holders });
+  assert.deepEqual(lsofArgs(second), ['4242,4250,4300']);
+  const noneQuiet = psExec([...busyTree(30)], lsof);
+  observeAt(h, T0 + 4 * MIN, { exec: noneQuiet, holders: [oldScript(600)] });
+  assert.deepEqual(lsofArgs(noneQuiet), [], 'no quiet tree, no lsof');
+});
+
+test('14. observe never signals: the exec recorder sees only ps and lsof, process.kill is never called, stuck.cjs has no kill', (t) => {
+  const h = tempHome(t);
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: fx.SESSION_B.id, name: 'B session' });
+  const rows = [{ pid: 7002, ppid: 1, etime: '05:00:00', time: '10:00.00' }, ...IDLE_20.map((r) => (r.pid === 4242 ? { ...r, ppid: 7002 } : r))];
+  const exec = psExec(rows, lsofAnswer([{ pid: 4250, fd: 1, name: 'pipe' }]));
+  const signals = [];
+  const realKill = process.kill;
+  process.kill = (...args) => {
+    signals.push(args);
+    return true;
+  };
+  let res;
+  try {
+    res = observeAt(h, T0, { exec, holders: [oldScript(4242)] });
+  } finally {
+    process.kill = realKill;
+  }
+  assert.equal(res.holders[0].stuck.stuck, true);
+  assert.deepEqual(signals, []);
+  assert.deepEqual([...new Set(exec.calls.map((c) => c.tool))].sort(), ['lsof', 'ps']);
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, 'stuck.cjs'), 'utf-8'), /kill/);
+});
+
+test('15. Linux: /proc/<pid>/fd/1 and 2 links in a fake proc root give the output files; the Linux time format parses', (t) => {
+  const h = tempHome(t);
+  const procRoot = path.join(h.home, 'proc');
+  const log = outputFile(h, 'build.log', 40 * MIN);
+  const rows = fx.processTree({
+    root: { pid: 4242, elapsedS: 1200, cpuS: 0 },
+    children: [{ pid: 4250, elapsedS: 1200, cpuS: 0.5 }],
+    platform: 'linux',
+  });
+  assert.equal(rows[1].time, '00:00:00', 'Linux time has whole seconds');
+  // 4242's fd 1 points at a directory in the temp home (not a regular file), 4250's fd 2 at a pipe.
+  for (const [pid, fd, target] of [[4242, '1', h.stateDir], [4250, '1', log], [4250, '2', 'pipe:[1234]']]) {
+    fs.mkdirSync(path.join(procRoot, String(pid), 'fd'), { recursive: true });
+    fs.symlinkSync(target, path.join(procRoot, String(pid), 'fd', fd));
+  }
+  const exec = psExec(rows);
+  const res = observeAt(h, T0, { exec, holders: [oldScript(4242)], platform: 'linux', procRoot });
+  const v = res.holders[0].stuck;
+  assert.equal(v.output, 'idle');
+  assert.equal(v.output_idle_ms, 40 * MIN);
+  assert.equal(v.stuck, true);
+  assert.deepEqual(exec.calls.map((c) => c.tool), ['ps'], 'Linux reads /proc, never lsof');
+});
