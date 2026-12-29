@@ -159,6 +159,79 @@ function psText(rows) {
   return rows.map((r) => cols.map((c, i) => String(r[c]).padStart(widths[i])).join(' ') + '\n').join('');
 }
 
+// ─── Process trees with CPU and elapsed times (TRD 95-01) ───
+
+/** `ps -axo pid=,ppid=,etime=,time=` output: right-aligned columns, each as wide as its widest value. */
+function psCpuText(rows) {
+  const cols = ['pid', 'ppid', 'etime', 'time'];
+  const widths = cols.map((c) => Math.max(...rows.map((r) => String(r[c]).length)));
+  return rows.map((r) => cols.map((c, i) => String(r[c]).padStart(widths[i])).join(' ') + '\n').join('');
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/** CPU seconds as `ps time` prints them: macOS `m:ss.cc` (minutes run past 60), Linux `[dd-]hh:mm:ss`. */
+function cpuTime(seconds, platform = 'darwin') {
+  if (platform === 'linux') {
+    const total = Math.floor(seconds);
+    const days = Math.floor(total / 86400);
+    const rest = total % 86400;
+    const hms = `${pad2(Math.floor(rest / 3600))}:${pad2(Math.floor((rest % 3600) / 60))}:${pad2(rest % 60)}`;
+    return days > 0 ? `${days}-${hms}` : hms;
+  }
+  const cs = Math.round(seconds * 100);
+  const minutes = Math.floor(cs / 6000);
+  const secs = Math.floor((cs % 6000) / 100);
+  return `${minutes}:${pad2(secs)}.${pad2(cs % 100)}`;
+}
+
+/** Elapsed seconds as `ps etime` prints them: `[[dd-]hh:]mm:ss`. */
+function elapsed(seconds) {
+  const total = Math.floor(seconds);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const ms = `${pad2(Math.floor((total % 3600) / 60))}:${pad2(total % 60)}`;
+  if (days > 0) return `${days}-${pad2(hours)}:${ms}`;
+  if (hours > 0) return `${pad2(hours)}:${ms}`;
+  return ms;
+}
+
+/**
+ * Rows for psCpuText from a typed tree: `root` (ppid 1 unless given) and `children` (ppid the root's pid unless
+ * given), each `{pid, ppid?, elapsedS, cpuS}`.
+ */
+function processTree({ root, children = [], platform = 'darwin' }) {
+  const row = (p, ppid) => ({ pid: p.pid, ppid, etime: elapsed(p.elapsedS), time: cpuTime(p.cpuS, platform) });
+  return [row(root, root.ppid === undefined ? 1 : root.ppid), ...children.map((c) => row(c, c.ppid === undefined ? root.pid : c.ppid))];
+}
+
+/**
+ * The 2026-12-29 stall as ps printed it: the old script's zsh (61 min, 0.01 s) -> `bash -c 'gen_api.sh && dart pub
+ * run build_runner build'` (61 min, 0.02 s) -> dart (59 min, 0.07 s). 0.10 s of CPU in an hour.
+ */
+const STALLED_BUILD_RUNNER = Object.freeze([
+  Object.freeze({ pid: 4242, ppid: 1, etime: '01:01:00', time: '0:00.01' }),
+  Object.freeze({ pid: 4243, ppid: 4242, etime: '01:01:00', time: '0:00.02' }),
+  Object.freeze({ pid: 4250, ppid: 4243, etime: '59:00', time: '0:00.07' }),
+]);
+
+/**
+ * `lsof -Fpfn` output: a `p<pid>` line, then `f<fd>` and `n<name>` per entry; consecutive entries of one pid share
+ * its `p` line, as lsof prints them.
+ */
+function lsofText(entries) {
+  let out = '';
+  let last = null;
+  for (const e of entries) {
+    if (e.pid !== last) out += `p${e.pid}\n`;
+    last = e.pid;
+    out += `f${e.fd}\nn${e.name}\n`;
+  }
+  return out;
+}
+
 /** `docker ps` output for DOCKER_PS_ARGV: five tab-separated fields per container. */
 function dockerPsText(containers) {
   return containers
@@ -301,9 +374,21 @@ function capacityFile(overrides = {}) {
 
 // ─── Fake home, slot dirs and queue entries ───
 
+/**
+ * The base for temp homes (TRD 95-01): `os.tmpdir()` when it already starts with `/private/tmp`, else `/private/tmp`
+ * on darwin (where `/tmp` is a symlink to it, so a home built from `/tmp` compares unequal to its real path), else
+ * `os.tmpdir()` (Linux CI has no `/private/tmp`).
+ */
+function tmpBase() {
+  const tmp = os.tmpdir();
+  if (tmp.startsWith('/private/tmp')) return tmp;
+  if (process.platform === 'darwin' && fs.existsSync('/private/tmp')) return '/private/tmp';
+  return tmp;
+}
+
 /** A temp home with both slot dirs and the resources state tree. Nothing here touches the real home. */
 function makeResourceHome() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-res-'));
+  const home = fs.mkdtempSync(path.join(tmpBase(), 'aof-res-'));
   const heavyDir = path.join(home, '.cache', 'heavy-slots');
   const lightDir = path.join(home, '.cache', 'heavy-light-slots');
   const stateDir = path.join(home, '.claude', 'aoforge', 'state', 'resources');
@@ -335,6 +420,19 @@ function writeSlotDir(dir, n, { pid, hhmm = '12:30', cwd = '/tmp/wt', command = 
   return slot;
 }
 
+/**
+ * Write Claude Code's `<home>/.claude/sessions/<pid>.json` with the 2.1.348 field names (`pid`, `sessionId`, `cwd`,
+ * `name`, `startedAt`, `status`); `fields` override any of them (a reused pid writes a different `pid`). Returns the path.
+ */
+function writeClaudeSession(home, { pid, sessionId, name = 'test session', cwd = '/tmp/wt', fields = {} } = {}) {
+  const dir = path.join(home, '.claude', 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${pid}.json`);
+  const body = { pid, sessionId, cwd, name, startedAt: 1767009600000, status: 'idle', ...fields };
+  fs.writeFileSync(file, JSON.stringify(body) + '\n');
+  return file;
+}
+
 /** Write a plugin waiter's queue entry; returns its path. */
 function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
@@ -358,6 +456,12 @@ module.exports = {
   procFiles,
   writeProcRoot,
   psText,
+  psCpuText,
+  cpuTime,
+  elapsed,
+  processTree,
+  STALLED_BUILD_RUNNER,
+  lsofText,
   dockerPsText,
   dockerSystemDfText,
   duText,
@@ -366,7 +470,9 @@ module.exports = {
   holder,
   jobRecord,
   capacityFile,
+  tmpBase,
   makeResourceHome,
   writeSlotDir,
   writeQueueEntry,
+  writeClaudeSession,
 };

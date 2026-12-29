@@ -13,7 +13,7 @@
  *
  * Scenario: `makeScenario({<tool>: [{argv, prefix?, code = 0, stdout = '', stderr = '', delay_ms = 0}]})`
  * -> `{tools: {<tool>: [entry]}}`. `argv: null` is the tool's catch-all. Tools: sysctl, vm_stat, docker,
- * ps, du, df, launchctl, fake-job.
+ * ps, du, df, launchctl, lsof, fake-job.
  *
  * Matching (`answer`, shared by both fakes; the shim carries an inline copy): the exact argv first, then the
  * longest `prefix: true` entry whose argv is a prefix of the call, then the catch-all, else no match. No
@@ -28,7 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const TOOLS = ['sysctl', 'vm_stat', 'docker', 'ps', 'du', 'df', 'launchctl', 'fake-job'];
+const TOOLS = ['sysctl', 'vm_stat', 'docker', 'ps', 'du', 'df', 'launchctl', 'lsof', 'fake-job'];
 
 function makeScenario(spec = {}) {
   const tools = {};
