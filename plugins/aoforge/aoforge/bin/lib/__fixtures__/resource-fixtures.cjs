@@ -609,6 +609,44 @@ function freshCapacity(home, limits = {}) {
   return file;
 }
 
+// ─── TRD 95-05: the old ~/.local/bin/heavy ───
+
+/**
+ * The old `~/.local/bin/heavy` zsh script, byte for byte as it was on 2026-12-29 (1251 bytes, sha256
+ * 51241872e3052741d393b7872ab88a987b0290f93793767f15a2f69715e3c0eb). Typed here from the TRD, never read from disk.
+ */
+const OLD_HEAVY_SCRIPT =
+  [
+    '#!/bin/zsh',
+    '# heavy: machine-wide limit on heavy jobs (go test/build, flutter test/analyze, docker builds).',
+    '# Usage: heavy <command...>   Waits for one of $HEAVY_SLOTS slots (default 2, Mark 12-14), runs, frees the slot.',
+    '# Status: heavy --status',
+    'SLOTS=${HEAVY_SLOTS:-2}; DIR=$HOME/.cache/heavy-slots',
+    '# --light: a separate 1-slot lane for short single-file test runs (a few minutes at most),',
+    '# so they never queue behind a full-suite run.',
+    'if [[ "$1" == "--light" ]]; then shift; SLOTS=${HEAVY_LIGHT_SLOTS:-1}; DIR=$HOME/.cache/heavy-light-slots; mkdir -p $DIR; fi',
+    'if [[ "$1" == "--status" ]]; then',
+    '  for d in $HOME/.cache/heavy-slots/slot*(N); do echo "heavy $(basename $d): $(cat $d/owner 2>/dev/null)"; done',
+    '  for d in $HOME/.cache/heavy-light-slots/slot*(N); do echo "light $(basename $d): $(cat $d/owner 2>/dev/null)"; done; exit 0; fi',
+    'claim(){ for i in {1..$SLOTS}; do',
+    '  if mkdir $DIR/slot$i 2>/dev/null; then echo "pid $$ $(date +%H:%M) $PWD :: $*" > $DIR/slot$i/owner; SLOT=$DIR/slot$i; return 0; fi',
+    '  # reclaim a slot whose owner died',
+    '  p=$(awk \'{print $2}\' $DIR/slot$i/owner 2>/dev/null); [[ -n $p ]] && ! kill -0 $p 2>/dev/null && rm -rf $DIR/slot$i',
+    'done; return 1; }',
+    'until claim "$@"; do sleep 15; done',
+    'trap \'rm -rf $SLOT\' EXIT INT TERM',
+    '"$@"',
+  ].join('\n') + '\n';
+
+/** Write `<home>/.local/bin/heavy` (the old script by default) with `mode`, creating the dir. Returns its path. */
+function installOldHeavy(home, { text = OLD_HEAVY_SCRIPT, mode = 0o755 } = {}) {
+  const file = path.join(home, '.local', 'bin', 'heavy');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  fs.chmodSync(file, mode);
+  return file;
+}
+
 /** Write a plugin waiter's queue entry; returns its path. */
 function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
@@ -664,6 +702,8 @@ module.exports = {
   shimTools,
   shimEnv,
   freshCapacity,
+  OLD_HEAVY_SCRIPT,
+  installOldHeavy,
   fakeExec,
   forbidRealExec,
 };
