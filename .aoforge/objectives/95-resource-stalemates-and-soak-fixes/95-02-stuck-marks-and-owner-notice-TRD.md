@@ -25,6 +25,7 @@ must_haves:
     - "`aof-tools resources slots` marks a stuck holder in the text and carries the full verdict in `--json`; `(you)` follows the attributed session, never the viewer's guess"
     - "The runner that owns a stuck job prints one notice into its own output (the owner session's Bash output) and does not count its own notice as job output"
     - "No AOForge code sends a signal to a slot holder; the gave-up message tells the waiter who to ask"
+    - "No test reaches the real `ps` or `lsof`: every helper that reaches `observe` carries a fake exec, and a `forbidRealExec` guard in each such test file proves it"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/resources/runner.cjs
       provides: "heartbeat (child_pid, meta.progress every 60 s), owner notice, stuck marks in formatHolders and the wait loop"
@@ -92,6 +93,10 @@ slots-view `who(h)`: `dead (reclaimable)` | `starting` | `old script` | `<8-char
 - Do not rewrite the `owner` file in a heartbeat; only `meta.json` changes (atomic tmp + rename in the slot dir).
 - Do not mark `(you)` from the viewer's env alone: only when the attributed session equals the viewer's.
 - No test writes the real home or reads the real `ps`; heartbeat tests run on `fakeExec` scenarios and a fake clock.
+- Wiring `observe` into `waitForSlot` and `slotsView` reaches every existing test that passes no exec: runner.test.cjs
+  `waitOpts` (only `readMemory`) and `runJob` options, slots-view.test.cjs `setup().view` (`slotsView({home, env, now,
+  fs})`) and resources-cli.test.cjs `run`. Each of those helpers gets a fake exec in Task 1, before any wiring, and
+  each of those files gets the `forbidRealExec` guard, so a forgotten seam fails a test instead of running `ps`/`lsof`.
 </anti_patterns>
 
 <error_recovery>
@@ -125,10 +130,22 @@ slots-view `who(h)`: `dead (reclaimable)` | `starting` | `old script` | `<8-char
 <tasks>
 
 <task type="auto" tdd="true">
-  <name>Task 1: Fixture builders for plugin meta with a heartbeat and CPU/lsof scenarios</name>
-  <files>plugins/aoforge/aoforge/bin/lib/__fixtures__/resource-fixtures.cjs, plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs</files>
+  <name>Task 1: Fixture builders, CPU/lsof scenarios, and fake exec in every existing helper</name>
+  <files>plugins/aoforge/aoforge/bin/lib/__fixtures__/resource-fixtures.cjs, plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/slots-view.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/stuck.test.cjs</files>
   <action>
-Hand-built builders. Cases F1-F2, RED then GREEN.
+Hand-built builders. Cases F1-F4, RED then GREEN.
+- `forbidRealExec()`: replaces `require('../resources/probe.cjs').realExec` with a recorder that records
+  `{cmd, args}` and throws `real exec called in a test: <cmd>`; returns `{calls, reset, restore}`. It works because
+  stuck.cjs and runner.cjs look up `probe.realExec` at call time (95-01; check it and change any destructured import).
+- `quietCpuScenario()`: `ps PS_CPU_ARGV` and `ps PS_TREE_ARGV` answering an empty table, `lsof` exiting 1: no holder
+  gets a verdict, nothing reaches a real tool.
+- Existing helpers, before Tasks 2-3 wire anything: runner.test.cjs `waitOpts` and every `runJob` options object add
+  `exec: fx.fakeExec(fx.quietCpuScenario())` (a case that needs trees overrides it); slots-view.test.cjs `setup().view`
+  passes `exec` and `platform: 'darwin'`; resources-cli.test.cjs `run` merges `quietCpuScenario()` answers into its
+  scenario. runner.test.cjs, slots-view.test.cjs, resources-cli.test.cjs and stuck.test.cjs call `forbidRealExec()`
+  at the top and end with a case `no test in this file called the real exec` (`calls` empty). CLI tests that spawn
+  `aof-slot`/`aof-tools` run on PATH shims, where an unanswered `ps` or `lsof` fails loudly and nothing real is on
+  PATH; give their scenarios `cpuScenario` or `quietCpuScenario` answers wherever a holder exists.
 - `pluginMeta({pid, session_id, claude_pid, child_pid = null, label = 'go test', kind = 'heavy', started_at, progress = null, cwd})`
   -> the meta.json object `claimSlot` writes, plus `child_pid` and `progress` when given.
 - `cpuScenario({trees: [{root, children}], lsof: [{pid, fd, name}] | null, lsofCode = 0})` -> `makeScenario` entries:
@@ -137,9 +154,9 @@ Hand-built builders. Cases F1-F2, RED then GREEN.
   `lsofText` or exiting `lsofCode`. A second call of `cpuScenario` describes a later sample; tests swap scenarios
   between samples.
   </action>
-  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs` exits 0</verify>
-  <done>F1-F2 pass after an observed RED.</done>
-  <recovery>If `fakeExec` cannot switch answers between samples, give the scenario a per-call array index rather than a global mutable.</recovery>
+  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs plugins/aoforge/aoforge/bin/lib/resources/slots-view.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/resources/stuck.test.cjs` exits 0</verify>
+  <done>F1-F4 pass after an observed RED; the four guarded files pass with their `no test in this file called the real exec` case, before any wiring.</done>
+  <recovery>If `fakeExec` cannot switch answers between samples, give the scenario a per-call array index rather than a global mutable. If the guard catches a call, add the missing `exec` to that case's options; never loosen the guard.</recovery>
 </task>
 
 <task type="auto" tdd="true">
@@ -176,7 +193,8 @@ Cases 6-13, one at a time.
 - runner.cjs: `waitForSlot` calls `stuck.observe` on the live holders each poll (seams `exec`, `platform`,
   `procRoot`, `home`, `env` from `runJob`). `formatHolders` appends, for a stuck holder:
   ` STUCK (no CPU 59m, no output 61m; session bbbbbbbb "B session", worktree .../aodex/flutter, pid 4242)`; with
-  output not visible: `no CPU 59m, output not visible`; unattributed: `session unknown`. The status line prints on the
+  output not visible: `no CPU 59m, output not visible`; unattributed: `session unknown`. An `observe` error leaves
+  the waiter's lines unmarked and adds nothing (only the slots view reports it). The status line prints on the
   first wait, every 60 s, and whenever the set of stuck slots changes. The gave-up message adds:
   `slot1 looks stuck: ask session bbbbbbbb ("B session") to stop pid 4242, or stop it yourself if it is yours;
   AOForge does not stop another session's job.`
@@ -198,6 +216,8 @@ Cases 6-13, one at a time.
 Fixtures (Task 1):
 - F1. `pluginMeta` equals the object `claimSlot` writes for the same inputs, plus `child_pid`/`progress` when given.
 - F2. `cpuScenario` answers `ps PS_CPU_ARGV`, `ps PS_TREE_ARGV` and `lsof -a -b -w -p ...`; with `lsofCode: 1` lsof exits 1.
+- F3. `forbidRealExec()`: `stuck.observe` called with no `exec` reaches the recorder (it records `ps` and the call returns an error result, never throws); `restore()` puts `probe.realExec` back; `reset()` empties `calls`.
+- F4. Each guarded file (runner, slots-view, resources-cli, stuck tests) ends with `no test in this file called the real exec`, and it passes with the helpers' fake exec in place.
 
 Owner side (Task 2):
 1. `runJob` writes `child_pid` into its own slot's meta.json right after spawn; the `owner` line is byte-identical before and after.
@@ -214,7 +234,7 @@ Observers (Task 3):
 10. `resources slots` text: the stuck row shows `old script (bbbbbbbb "B session")` and `STUCK no CPU 59m, no output 61m`; `--json` carries `stuck` with `cpu_idle_ms`, `output_idle_ms`, `output`, `session_id`, `session_name`, `source`, `worktree`.
 11. Isolation: viewed as A, B's stuck holder is marked B and never `(you)`; viewed as B it is `(you)`; a holder with no session is never `(you)`.
 12. Two `resources slots` runs 10 s apart on the fake exec run `ps PS_CPU_ARGV` once.
-13. A dead holder shows `dead (reclaimable)` and no stuck mark; `ps` exiting 1 leaves rows unmarked plus `stuck check unavailable: ps exited 1`.
+13. A dead holder shows `dead (reclaimable)` and no stuck mark; `ps` exiting 1 leaves rows unmarked plus `stuck check unavailable: ps exited 1`; a waiter whose `observe` fails prints its usual line with no mark and no error text.
 
 <validation_gates>
 <test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs plugins/aoforge/aoforge/bin/lib/resources/slots.test.cjs plugins/aoforge/aoforge/bin/lib/resources/stuck.test.cjs plugins/aoforge/aoforge/bin/lib/resources/slots-view.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs</test>

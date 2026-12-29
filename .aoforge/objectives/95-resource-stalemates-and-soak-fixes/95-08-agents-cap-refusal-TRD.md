@@ -114,8 +114,11 @@ Hand-built helpers (literal readings, no generated data), each with a direct use
 - `idleMachineScenario()` -> `makeScenario` answers for an idle Mac: `sysctlText({levelPct: 70, pressure: 1, load:
   [1.0, 1.2, 1.5], swapUsedMiB: 2048})`, `vmStatText()`, `docker` exiting 1 (`Cannot connect to the Docker daemon`),
   `ps` answering an empty table. `busyMachineScenario()` -> `levelPct: 18, pressure: 2` (a counted warn).
-- `capacityFromScenario(home, scenario, {now})` -> `capacity.runCheck({home, env: {}, exec: fakeExec(scenario),
-  platform: 'darwin', cpus: () => 10, now})`, returning the record.
+- `capacityFromScenario(home, scenario)` -> `capacity.runCheck({home, env: {}, exec: fakeExec(scenario),
+  platform: 'darwin', cpus: () => 10, now: () => Date.now()})`, returning the record. The real clock on purpose: the
+  spawned gate-agents.js ages capacity.json with `Date.now()`, and a fixed past time would read as over 24 h old and
+  fall back to the default limit of 1. `runCheck` is called without `kind`, so it takes the light reading: it never
+  runs `du` or `docker system df`, which is why the scenarios answer neither.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/hooks/gate-agents.test.js plugins/aoforge/hooks/track-agents.test.js` exits 0 (the helpers break nothing that imports the fixture)</verify>
   <done>The helpers exist; `capacityFromScenario` on `idleMachineScenario()` gives `agents_per_session` 3 and state idle, on `busyMachineScenario()` 1 and busy (asserted as the first lines of case 1 and case 7).</done>
@@ -131,7 +134,9 @@ Cases 1-9, one at a time, each with the broken-gate RED evidence from the gotcha
 the realistic order: `runHookProcess(gate-agents.js, agentPayload({sessionId, toolUseId}))` (must allow),
 `runHookProcess(track-agents.js, subagentStartPayload({sessionId, agentId}))`; the refusal is the next
 `gate-agents.js` call. Assert the deny's exact shape and that the reason contains `already runs 3 subagent(s)`,
-`the limit is 3` and `state idle`.
+`the limit is 3` and the text gate-agents.js `capacityLine` really prints: `(capacity check at <HH:MM>: idle,
+agents_per_session 3: state idle (` where `<HH:MM>` is the record's `checked_at` in local time, formatted as
+gate-agents.js does. Build the expected substring from the record; never hard-code a time.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/hooks/agents-cap.e2e.test.js` exits 0</verify>
   <done>Cases 1-9 pass; the SUMMARY records, per case, the broken-gate RED run and the green run.</done>
@@ -142,13 +147,13 @@ the realistic order: `runHookProcess(gate-agents.js, agentPayload({sessionId, to
 
 ## Test list
 
-1. Idle machine: `capacityFromScenario` gives agents 3 (state idle); session A's Agent calls 1-3 are allowed and each followed by a SubagentStart; the 4th Agent call is denied: exit 0, stdout `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",...}}`, reason with `already runs 3 subagent(s)`, `the limit is 3` and `capacity check at HH:MM: idle`.
+1. Idle machine: `capacityFromScenario` gives agents 3 (state idle); session A's Agent calls 1-3 are allowed and each followed by a SubagentStart; the 4th Agent call is denied: exit 0, stdout `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",...}}`, reason with `already runs 3 subagent(s)`, `the limit is 3` and `capacity check at <HH:MM>: idle, agents_per_session 3: state idle (`.
 2. After a SubagentStop of one agent (track-agents.js), the next Agent call is allowed.
 3. Two Agent calls in one message at 2 of 3 (two PreToolUse calls before any SubagentStart): the first is allowed (its reservation counts), the second is denied.
 4. Override: `capacity.writeOverride` `agents_per_session=2` by session B's id with 3 running in A -> A's next call is denied with `the limit is 2` and `override by bbbbbbbb-...`; the setter is B, the refused session is A.
 5. Isolation: with A at its cap, session B (no agents) is allowed; B's three running agents never count against A (A at 2 of 3 is still allowed once more).
 6. A subagent's own Agent call (`agent_id` set) at A's cap is allowed and writes nothing to A's registry.
-7. Busy machine (`busyMachineScenario`, a counted warn under 95-06's rule): agents 1; the second Agent call is denied with `state busy`.
+7. Busy machine (`busyMachineScenario`, a counted warn under 95-06's rule): agents 1; the second Agent call is denied with `the limit is 1` and `capacity check at <HH:MM>: busy, agents_per_session 1: state busy (`.
 8. Stop hook: with 3 registry entries but `background_tasks` listing one running subagent, a Stop payload trims the registry, and the next Agent call is allowed.
 9. The escape: with `AOFORGE_SKIP_AGENT_GATE=1` in the hook's env the 4th call is allowed and nothing is written; with `resources.enabled: false` in the temp home's global-config the same.
 

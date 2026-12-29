@@ -21,7 +21,7 @@ requirements: [RES-23, RES-27]
 must_haves:
   truths:
     - "Every live holder of a kind counts against that kind's limit, whatever its slot number: with the limit at 1 and an old-script job in slot2, a plugin job waits"
-    - "Two claimers can never leave more live holders than the limit: a claim that finds the total over the limit after its mkdir releases itself and waits"
+    - "Two plugin claimers can never both take the last place: the count check, the mkdir and the owner write happen under one per-kind claim lock in the state dir, and a claimer that finds the lock held claims nothing this poll"
     - "The repo-owned `bin/heavy` shim runs `heavy <cmd>`, `heavy --light <cmd>` and `heavy --status` through aof-slot, so its callers obey the capacity limit and queue first come, first served"
     - "Without node or the runtime mirror the shim falls back to the old mkdir locks on the same slot dirs, so it never stops working"
   artifacts:
@@ -30,7 +30,7 @@ must_haves:
     - path: plugins/aoforge/aoforge/bin/aof-slot.cjs
       provides: "`--status`: the old script's status lines"
     - path: plugins/aoforge/aoforge/bin/lib/resources/slots.cjs
-      provides: "freeSlots counting every live holder; claimSlot recount after mkdir"
+      provides: "freeSlots counting every live holder; claimSlot under the per-kind claim lock"
   key_links:
     - from: "bin/heavy"
       to: "bin/aof-slot.cjs"
@@ -101,6 +101,12 @@ refresh starts; follow them.
 - No bashisms or zsh-isms in the shim (`[[`, `{1..$N}`, `(N)` glob qualifiers): Linux CI has `/bin/sh` and no zsh.
 - Do not let `HEAVY_SLOTS` raise the limit while the runner is reachable: that is the split this TRD removes.
 - Do not widen `claimSlot`'s mkdir range past `count`.
+- Do not put the claim lock in `~/.cache/heavy-slots`: the old script and `--status` read that dir. It lives in the
+  resources state dir.
+- No test reaches the real `ps`/`lsof` (every poll calls `stuck.observe` since 95-02): runner.test.cjs and
+  slots-view.test.cjs cases go through their helpers' fake exec and keep the `forbidRealExec` guard green;
+  heavy-shim.test.cjs spawns on PATH shims whose scenario answers `ps`/`lsof` with `quietCpuScenario()` (or
+  `cpuScenario` for a case with a holder), so nothing real is on PATH and an unanswered call fails loudly.
 </anti_patterns>
 
 <error_recovery>
@@ -140,7 +146,8 @@ Cases F1-F2, RED then GREEN.
 - `shimRun({home, args, env = {}, shims, withSystemPath = false, timeoutMs = 20000})` -> `spawnSync('/bin/sh',
   [REPO_HEAVY_SHIM, ...args])` with `HOME=home`, `AOFORGE_SLOT_RUNNER=REPO_SLOT_RUNNER` (unless `env` overrides it),
   PATH = the resource shims' bin + the node dir, plus `/bin:/usr/bin` only when `withSystemPath` (the fallback needs
-  `mkdir`, `awk`, `date`, `sleep`, `rm`). Returns `{status, stdout, stderr}`.
+  `mkdir`, `awk`, `date`, `sleep`, `rm`). The shims' scenario includes `quietCpuScenario()` answers for `ps`/`lsof`
+  unless the case passes its own `shims`. Returns `{status, stdout, stderr}`.
 - `freshCapacity(home, limits)` writes a capacity file checked now, so no lazy refresh starts.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs` exits 0</verify>
@@ -154,16 +161,19 @@ Cases F1-F2, RED then GREEN.
   <action>
 Cases 1-7, one at a time.
 - `freeSlots(o)`: `held` = every live holder of the kind (no slot-number filter), `free = max(0, count - held.length)`.
-- `claimSlot(o)`: return null at once when `freeSlots` says 0; else try `slot1..slot<count>` as now; after a
-  successful mkdir and write, recount live holders: when more than `count`, remove its own dir (owner pid check) and
-  return null (the caller keeps waiting; FIFO order decides the next try).
+- `claimSlot(o)` under one rule, no recount: take the per-kind claim lock `<stateDir>/claim-<kind>.lock` (`mkdir`;
+  a lock older than 5 s is stale: remove and take it; EEXIST on a fresh lock -> return null, the caller tries again on
+  its next poll), then `freeSlots` (0 -> release the lock, return null), then try `slot1..slot<count>` as now (mkdir,
+  dead-owner reclaim, owner line, meta), then release the lock in `finally`. Plugin claimers are serialized by the
+  lock, so two of them can never both take the last place. The old script does not take the lock; its callers move to
+  the plugin's rules when 95-05 installs the shim.
 - slots-view: `held` counts every live holder (header `Heavy slots: 2 of 1 held`); `over_limit` rows stay listed.
 - The waiter's reason (`slots: 2/1 held by ...`) follows from `freeSlots`; assert it in runner.test.cjs.
 - Dead holders above the limit neither count nor get removed here (doctor check 41's fix removes them).
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/slots.test.cjs plugins/aoforge/aoforge/bin/lib/resources/slots-view.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs` exits 0</verify>
-  <done>Cases 1-7 pass after an observed RED. Any 93 case whose expectation relied on above-limit holders not counting is changed with a one-line comment citing RES-23, and listed in the SUMMARY.</done>
-  <recovery>If the recount makes two racing claimers both back off forever in a case, check that the second try goes through the queue (`ahead < free`) instead of claiming again at once.</recovery>
+  <done>Cases 1-7 pass after an observed RED. Expected changes, each with a one-line comment citing RES-23 and listed in the SUMMARY: 95-03's case 3 (B in slot1, C in slot2, the limit back to 1) now reads `slots: 2/1 held` instead of `1/1`; any 93 case whose expectation relied on above-limit holders not counting.</done>
+  <recovery>If a waiter case stalls because the claim lock was left behind, the lock was not released in `finally`; never remove another claimer's fresh lock.</recovery>
 </task>
 
 <task type="auto" tdd="true">
@@ -209,7 +219,7 @@ One count (Task 2):
 1. Limit 2, a live old-script holder in slot3 -> `freeSlots` gives free 1, held 1.
 2. Limit 1, a live old-script holder in slot2 -> free 0; `claimSlot` returns null and creates no `slot1`.
 3. Limit 2, old script in slot1 -> the claim takes slot2.
-4. A race: limit 2, old script in slot3, two claimers both saw free 1 -> after both mkdirs, the recount leaves exactly 2 live holders (one claimer released its own dir).
+4. The claim lock: limit 2, old script in slot3, a fresh `claim-heavy.lock` held by another pid -> `claimSlot` returns null and creates no slot dir; with that lock 6 s old -> it is taken over and the claim succeeds; two claims in a row (A, then B) with the lock free -> A takes slot1, B gets null (free 0), so exactly 2 live holders; the lock dir is gone after each call.
 5. Dead holders above the limit neither count nor get removed.
 6. slots view: `Heavy slots: 2 of 1 held`, with slot2 under "Over the limit".
 7. Waiter reason: `slots: 2/1 held by slot1 session aaaaaaaa go test 3m, slot2 old script npm test 9m`.

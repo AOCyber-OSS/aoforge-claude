@@ -73,6 +73,10 @@ options; holders are written with `fx.writeSlotDir(h.heavyDir, n, {pid, meta})`.
 - Do not print a line every poll (2 s): only on change or once a minute.
 - Do not cache limits across polls "for speed": the whole point is a fresh read; three small file reads per 2 s are cheap.
 - No test touches the real `~/.claude/aoforge/state/resources`; overrides are written with `capacity.writeOverride` into the fake home.
+- No test reaches the real `ps`/`lsof`: since 95-02 every poll calls `stuck.observe`. Build every new case's options
+  with `waitOpts` (it carries `exec: fx.fakeExec(fx.quietCpuScenario())`, or a `cpuScenario` when the case needs
+  trees) and pass `exec` to every `runJob` call; runner.test.cjs's `forbidRealExec` guard and its closing
+  `no test in this file called the real exec` case must stay green.
 </anti_patterns>
 
 <error_recovery>
@@ -98,6 +102,7 @@ options; holders are written with `fx.writeSlotDir(h.heavyDir, n, {pid, meta})`.
 Case F1, RED then GREEN. `scriptedClock({start, actions})` -> `{now, sleep, polls}`: `sleep(ms)` increments `polls`,
 runs `actions[polls]` (a function) when present, then advances the clock by `ms`. Hand-written: actions are explicit
 functions in each test (write an override, remove a slot dir, rewrite capacity.json), never generated.
+`scriptedClock` replaces only `now`/`sleep` in `waitOpts`; the helper's fake `exec` stays in place.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs` exits 0</verify>
   <done>F1 passes after an observed RED.</done>

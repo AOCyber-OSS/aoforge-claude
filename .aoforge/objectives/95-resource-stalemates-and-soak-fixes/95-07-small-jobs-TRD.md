@@ -19,7 +19,7 @@ requirements: [RES-25, RES-27]
 must_haves:
   truths:
     - "`go test` of one package with `-run`, `flutter test`/`dart test` of one or two files and `node --test` of one to five explicit files take the light lane, never the heavy one"
-    - "An explicit `heavy --light <cmd>` keeps the light lane, and the hook's note names the lane for every routed job (no 'heavy-job limiter' wording for a light job)"
+    - "An explicit `heavy --light <cmd>` keeps the light lane, and the hook's note names the lane for every routed job (it no longer says 'routed through the heavy-job limiter')"
     - "A heavy or light command after one or more heredocs is routed, with the prefix at the right place in the original text and the heredoc bodies untouched"
     - "A job label skips `env VAR=x`, `nice`, `nohup`, `timeout N` and `stdbuf`, so `env TMPDIR=... npm test` is labelled `npm test`"
   artifacts:
@@ -96,6 +96,9 @@ literal prefix `'<P> '`. Both classify-command.test.cjs and limit-heavy.test.js 
 - Do not change shell-words' existing fields: other gates (bash-write-detect, interactive-commands, gate-commits)
   read them. Add `removals` and `originalOffset` only.
 - The rewrite text never carries a session id: the same command gives the same `updatedInput` in every session.
+- No test reaches the real `ps`/`lsof`: runner.test.cjs cases go through `waitOpts`/`runJob` options with the fake
+  exec added in 95-02 (the `labelOf` cases are pure and need none), and the file's `forbidRealExec` guard and its
+  closing `no test in this file called the real exec` case stay green.
 </anti_patterns>
 
 <error_recovery>
@@ -201,7 +204,7 @@ The table cases 18a-22f and the changed 16a (Task 1) are the outermost layer: ea
 
 1. `stripProgramPrefixes(['env', 'TMPDIR=/private/tmp/aof-83-19-WRUtUo/83-20/tmp', 'npm', 'test'])` -> `['npm', 'test']`; `['timeout', '600', 'nice', '-n', '5', 'go', 'test']` -> `['go', 'test']`.
 2. runner `labelOf(['env', 'TMPDIR=/x', 'npm', 'test'])` is `npm test` (heavy); `labelOf(['env', 'TMPDIR=/x', 'make', 'daemon'])` is `make daemon`.
-3. The hook note for the soak's `make daemon` command says `make daemon -> light lane (explicit heavy --light)` and contains no `heavy-job limiter`; a heavy job's note says `-> heavy lane`.
+3. The hook note for the soak's `make daemon` command says `make daemon -> light lane (explicit heavy --light)` and does not contain `routed through the heavy-job limiter`; a heavy job's note says `-> heavy lane`.
 4. Isolation: the same payload under `CLAUDE_CODE_SESSION_ID` A and B gives byte-identical `updatedInput` and note; `--agent` comes only from the payload's own `agent_id`.
 5. `extractHeredocs` on two heredocs returns two removals whose lengths sum to the removed characters; `originalOffset` of the word after both equals its `indexOf` in the original.
 6. `parseCommand` keeps every existing field byte for byte for 93's heredoc inputs (the new field is additive).
@@ -212,7 +215,8 @@ The table cases 18a-22f and the changed 16a (Task 1) are the outermost layer: ea
 </validation_gates>
 
 <verification>
-- `rg -n "heavy-job limiter" plugins/aoforge/hooks/limit-heavy.js` prints nothing.
+- `rg -n "routed through the heavy-job limiter" plugins/aoforge/hooks/limit-heavy.js` prints nothing (the note text is
+  gone; the module's header comment, `AOForge heavy-job limiter (PreToolUse, Bash)`, names the module and stays).
 - `rg -n "after a heredoc; not routed" plugins/aoforge` prints nothing outside the unterminated-heredoc note.
 - Full-suite failures are only the known base ones (about 10); list them and every changed existing case in the SUMMARY.
 </verification>

@@ -63,7 +63,10 @@ plugins/aoforge/aoforge/bin/lib/
     ├── stuck.cjs                        ← CREATE
     ├── stuck.test.cjs                   ← CREATE
     ├── paths.cjs                        ← MODIFY (stuck_minutes, progressFile, progressLock, claudeSessionsDir)
-    └── paths.test.cjs                   ← MODIFY
+    ├── paths.test.cjs                   ← MODIFY
+    ├── slot-dirs.cjs                    ← MODIFY (listHolders reads claude_pid, child_pid, progress)
+    ├── slot-dirs.test.cjs               ← MODIFY
+    └── probe.cjs                        ← MODIFY (export execFailure)
 </file_tree>
 
 <execution_context>
@@ -195,6 +198,10 @@ parsePsCpu(text) -> Map pid -> {pid, ppid, elapsed_s, cpu_s}   (bad lines skippe
 treeOf(map, rootPid, {excludeRoot}) -> {pids (sorted), cpu_s, min_elapsed_s} | null when rootPid is absent
 observe({home, env, fs, exec, now, platform, procRoot, holders, config}) -> {holders: [annotated], sampled, error}
 ```
+The default exec is looked up when `observe` runs, as `probe.realExec` (`const probe = require('./probe.cjs')`, then
+`o.exec || probe.realExec`), never destructured at require time: 95-02's `forbidRealExec` test guard replaces that
+property, so a test that forgets its exec seam is caught instead of running the real `ps`. Every stuck.test.cjs case
+passes `exec: fakeExec(...)`.
 `observe` approach:
 1. Read `progress.json` (`{schema: 1, sampled_at, holders: {"<kind>/slot<N>": entry}}`); unreadable -> empty.
 2. If `now - sampled_at < SAMPLE_EVERY_MS`, or `progress.lock` is held and younger than 10 s: annotate from the
