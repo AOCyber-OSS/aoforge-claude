@@ -200,7 +200,7 @@ shows the mark where people look. It never acts on the mark.
   session file. When neither is found, the mark names no session, only the pid and worktree.
 - **Isolation:** a mark names the session that owns the job, never the session looking at it, unless that session
   owns the job; then `resources slots` shows `(you)`. AOForge never stops, signals or reclaims a live holder of
-  another session. Ask the owner to stop it, or ask Mark.
+  another session. Ask the owner to stop it.
 
 ## The old script and the shim
 

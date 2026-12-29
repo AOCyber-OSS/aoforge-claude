@@ -25,16 +25,6 @@ aof-tools override --gate edits --reason "..."
 aof-tools override --list
 ```
 
-### A gate fired on text that only *mentions* a command
-
-`gate-commits` strips heredoc bodies and quoted arguments before matching, so
-prose about `git commit` is not gated. `changelog-on-tag` and `gate-interactive`
-do not yet do this, so writing documentation containing a version-tag command or
-an auth command inside a heredoc can trip them.
-
-Escape with `AOFORGE_SKIP_CHANGELOG_GATE=1` or
-`AOFORGE_SKIP_INTERACTIVE_GATE=1` respectively.
-
 ## "Project already initialized"
 
 `/aoforge:new-project` found an existing `.aoforge/PROJECT.md`. That is a safety
