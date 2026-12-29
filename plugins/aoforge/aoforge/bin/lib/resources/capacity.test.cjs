@@ -54,7 +54,8 @@ function derive(reading, more = {}) {
 
 // RES-24 (TRD 95-06 case 14): a warn now costs a slot only with swap growing or memory low, so this 12-28 reading gets
 // the swap growth its scenario implies: a window reading 60 min earlier with 2.0 GiB less swapped out.
-test('5 / 95-06 14. the 2026-12-28 reading: two holders holding 6 GiB give heavy 2; with no holders heavy 1', () => {
+// TRD 96-01 (test list case 1): the heavy reason ends with the CPU bound, `at most 10 cpus`, in place of `cap 4`.
+test('5 / 95-06 14 / 96-01 1. the 2026-12-28 reading: two holders holding 6 GiB give heavy 2; with no holders heavy 1', () => {
   const swapped = fx.deepMerge(busyReading(true), { swap: { swapouts_bytes: 100 * GIB } });
   const hourOld = { at: '2026-12-28T11:00:00.000Z', swap: { ...fx.reading().swap, swapouts_bytes: 98 * GIB } };
   const r = derive(swapped, { previous: hourOld });
@@ -68,7 +69,7 @@ test('5 / 95-06 14. the 2026-12-28 reading: two holders holding 6 GiB give heavy
   const heavyReason = r.reasons.find((x) => x.startsWith('heavy_slots'));
   assert.equal(
     heavyReason,
-    'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn with swap growing 2.0 GiB/h; cap 4',
+    'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn with swap growing 2.0 GiB/h; at most 10 cpus',
   );
   assert.ok(r.reasons.some((x) => x.startsWith('light_slots 1')));
   assert.ok(r.reasons.some((x) => x.startsWith('agents_per_session 1') && x.includes('busy')));
@@ -80,17 +81,20 @@ test('5 / 95-06 14. the 2026-12-28 reading: two holders holding 6 GiB give heavy
   assert.equal(empty.limits.heavy_slots, 1);
 });
 
-test('6. an idle machine gives heavy 4 (the cap), light 2, agents 3, state idle', () => {
+// TRD 96-01: heavy 4 now comes from memory (16.1 GiB / 4.0 per heavy job), not a cap; 4 cpus allow 4, 2 cpus give 2.
+test('6. an idle machine gives heavy 4 (from memory), light 2, agents 3, state idle', () => {
   const r = derive(idleReading());
   assert.equal(r.limits.heavy_slots, 4);
+  assert.ok(r.reasons[0].endsWith('= 4; at most 10 cpus'), r.reasons[0]);
   assert.equal(r.limits.light_slots, 2);
   assert.equal(r.limits.agents_per_session, 3);
   assert.equal(r.state, 'idle');
   assert.equal(r.inputs.load_ratio, 0.2);
   // A waiter keeps the machine out of idle.
   assert.equal(derive(idleReading({ queue: { heavy: 1, light: 0 } })).state, 'normal');
-  // Few CPUs cap heavy at floor(cpus / 2).
-  assert.equal(derive(idleReading({ cpu: { count: 4 } })).limits.heavy_slots, 2);
+  // The CPU count bounds heavy: 4 cpus allow the 4 memory gives, 2 cpus give 2.
+  assert.equal(derive(idleReading({ cpu: { count: 4 } })).limits.heavy_slots, 4);
+  assert.equal(derive(idleReading({ cpu: { count: 2 } })).limits.heavy_slots, 2);
 });
 
 test('7. critical pressure forces heavy 1; swap growth of 1.5 GiB in the last hour costs one slot; a 5 h old reading is ignored', () => {
@@ -132,9 +136,13 @@ test('8. a p90 of 6 GiB for go test lowers heavy slots and admits go test at 7 G
   assert.equal(held.inputs.held, 6 * GIB);
 });
 
-test('9. an override above max_heavy_slots is clamped with a reason; an expired override is ignored', () => {
+// TRD 96-01: with no ceiling configured the override 9 applies as given; it is clamped to 4 only with max_heavy_slots 4.
+test('9. an override above a configured max_heavy_slots is clamped with a reason; an expired override is ignored', () => {
   const live = { heavy_slots: 9, expires_at: '2026-12-28T16:00:00.000Z', set_by: 'mark', reason: 'sim run' };
-  const r = derive(busyReading(true), { override: live });
+  const unclamped = derive(busyReading(true), { override: live });
+  assert.equal(unclamped.limits.heavy_slots, 9);
+  assert.ok(!unclamped.reasons.some((x) => x.includes('clamped')));
+  const r = derive(busyReading(true), { override: live, config: config({ max_heavy_slots: 4 }) });
   assert.equal(r.limits.heavy_slots, 4);
   assert.ok(r.reasons.some((x) => /override by mark until \d\d:\d\d: sim run/.test(x)), r.reasons.join('\n'));
   assert.ok(r.reasons.some((x) => x.includes('clamped to 4')));
@@ -321,7 +329,7 @@ const STICKY_BUDGET = 'heavy_slots 2: budget 9.3 GiB (32.0 total - 17.9 baseline
 test('95-06 5. the 12-29 sticky-swap reading with no window reading gives heavy 2 (93 gave 1); the warn is ignored and says why', () => {
   const d = deriveSticky(sticky());
   assert.equal(d.limits.heavy_slots, 2);
-  assert.equal(heavyOf(d), `${STICKY_BUDGET}; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); cap 4`);
+  assert.equal(heavyOf(d), `${STICKY_BUDGET}; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); at most 10 cpus`);
   assert.equal(d.state, 'normal');
   assert.equal(d.limits.agents_per_session, 2);
   assert.equal(agentsOf(d), 'agents_per_session 2: state normal (2 waiting)');
@@ -341,7 +349,7 @@ test('95-06 7. warn with 2.1 GiB more swapped out than 60 min earlier: heavy 1, 
   const r = sticky();
   const d = deriveSticky(r, { previous: windowOf(r, 60, { swapouts: 2.1 * GIB }) });
   assert.equal(d.limits.heavy_slots, 1);
-  assert.equal(heavyOf(d), `${STICKY_BUDGET.replace('heavy_slots 2', 'heavy_slots 1')}; -1 memory pressure warn with swap growing 2.1 GiB/h; cap 4`);
+  assert.equal(heavyOf(d), `${STICKY_BUDGET.replace('heavy_slots 2', 'heavy_slots 1')}; -1 memory pressure warn with swap growing 2.1 GiB/h; at most 10 cpus`);
   assert.equal(d.state, 'busy');
   assert.equal(d.limits.agents_per_session, 1);
   assert.equal(agentsOf(d), 'agents_per_session 1: state busy (memory pressure warn with swap growing 2.1 GiB/h)');
@@ -449,4 +457,94 @@ test('95-06 16. isolation: B\'s override heavy_slots=1 replaces the derived 2 an
     if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
     else process.env.CLAUDE_CODE_SESSION_ID = saved;
   }
+});
+
+// ─── TRD 96-01: heavy and light slots from the machine (test list cases 2-14; case 1 is case 5 above) ───
+
+const lightOf = (d) => d.reasons.find((x) => x.startsWith('light_slots'));
+const IDLE_BUDGET = 'budget 17.6 GiB (32.0 total - 9.6 baseline - 4.8 reserve) - 1.5 light = 16.1 / 4.0 per heavy job = 4';
+const BIG_BUDGET = 'budget 83.2 GiB (128.0 total - 25.6 baseline - 19.2 reserve) - 1.5 light = 81.7 / 4.0 per heavy job = 20';
+
+test('96-01 2. an idle 32 GiB machine: memory sets heavy 4, bounded by the 10 cpus, no cap', () => {
+  const d = derive(fx.IDLE_32_READING);
+  assert.equal(d.limits.heavy_slots, 4);
+  assert.equal(heavyOf(d), `heavy_slots 4: ${IDLE_BUDGET}; at most 10 cpus`);
+});
+
+test('96-01 3. a 128 GiB 16-cpu box: memory allows 20, the CPU count bounds heavy at 16 (not 4)', () => {
+  const d = derive(fx.BIG_BOX_READING);
+  assert.equal((d.inputs.budget / GIB).toFixed(1), '83.2');
+  assert.equal(d.limits.heavy_slots, 16);
+  assert.equal(heavyOf(d), `heavy_slots 16: ${BIG_BUDGET}; at most 16 cpus`);
+});
+
+test('96-01 4. a configured max_heavy_slots 6 is an opt-in ceiling named in the heavy reason', () => {
+  const d = derive(fx.BIG_BOX_READING, { config: config({ max_heavy_slots: 6 }) });
+  assert.equal(d.limits.heavy_slots, 6);
+  assert.equal(heavyOf(d), `heavy_slots 6: ${BIG_BUDGET}; at most 16 cpus; ceiling 6 (max_heavy_slots)`);
+});
+
+test('96-01 5. a max_heavy_slots of 0, "four" or 2.5 is ignored, and the heavy reason says so with its JSON text', () => {
+  for (const [value, text] of [
+    [0, '0'],
+    ['four', '"four"'],
+    [2.5, '2.5'],
+  ]) {
+    const d = derive(fx.BIG_BOX_READING, { config: config({ max_heavy_slots: value }) });
+    assert.equal(d.limits.heavy_slots, 16, text);
+    assert.equal(heavyOf(d), `heavy_slots 16: ${BIG_BUDGET}; at most 16 cpus; ceiling ignored (max_heavy_slots ${text} is not an integer >= 1)`);
+  }
+});
+
+test('96-01 6. edge: the CPU count alone bounds heavy; 2 cpus give 2, 1 cpu gives 1', () => {
+  const two = derive(fx.deepMerge(fx.IDLE_32_READING, { cpu: { count: 2 } }));
+  assert.equal(two.limits.heavy_slots, 2);
+  assert.ok(heavyOf(two).endsWith('= 4; at most 2 cpus'), heavyOf(two));
+  const one = derive(fx.deepMerge(fx.IDLE_32_READING, { cpu: { count: 1 } }));
+  assert.equal(one.limits.heavy_slots, 1);
+  assert.ok(heavyOf(one).endsWith('= 4; at most 1 cpus'), heavyOf(one));
+});
+
+test('96-01 7. an override heavy_slots=9 applies as given with no ceiling, is clamped only to a configured one; an expired one changes nothing', () => {
+  const live = { heavy_slots: 9, expires_at: '2026-12-28T16:00:00.000Z', set_by: 'mark', reason: 'sim run' };
+  const free = derive(fx.IDLE_32_READING, { override: live });
+  assert.equal(free.derived.heavy_slots, 4);
+  assert.equal(free.limits.heavy_slots, 9);
+  assert.ok(free.reasons.some((x) => /^override by mark until \d\d:\d\d: sim run$/.test(x)), free.reasons.join('\n'));
+  assert.ok(!free.reasons.some((x) => x.includes('clamped')), free.reasons.join('\n'));
+  const capped = derive(fx.IDLE_32_READING, { override: live, config: config({ max_heavy_slots: 4 }) });
+  assert.equal(capped.limits.heavy_slots, 4);
+  assert.ok(capped.reasons.includes('override heavy_slots 9 clamped to 4 (max_heavy_slots)'), capped.reasons.join('\n'));
+  const expired = derive(fx.IDLE_32_READING, { override: { ...live, expires_at: '2026-12-28T11:00:00.000Z' } });
+  assert.deepEqual(expired.limits, expired.derived);
+  assert.ok(!expired.reasons.some((x) => x.startsWith('override')));
+});
+
+test('96-01 14. isolation: the limits are the machine\'s whichever session runs the check; B\'s holder and B\'s override count for A too', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const withPs = (rssKiB) => ({
+    tools: { ...scenario().tools, ...makeScenario({ ps: [{ argv: fx.PS_TREE_ARGV, stdout: fx.psText([{ pid: fx.SESSION_B.claudePid, ppid: 1, rssKiB }]) }] }).tools },
+  });
+  const as = (session, exec) => capacity.runCheck(checkOpts(h, { env: { CLAUDE_CODE_SESSION_ID: session.id }, exec }));
+  const pick = (rec) => ({ limits: rec.limits, reasons: rec.reasons, budget: rec.inputs.budget, held: rec.inputs.held });
+
+  const a = as(fx.SESSION_A, fakeExec(scenario()));
+  const b = as(fx.SESSION_B, fakeExec(scenario()));
+  assert.deepEqual(pick(a), pick(b));
+
+  // B's job holds slot 1 with 6 GiB of the memory in use: it leaves the baseline and the limits move alike for A and B.
+  fx.writeSlotDir(h.heavyDir, 1, { pid: fx.SESSION_B.claudePid, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_B.id } });
+  const aHeld = as(fx.SESSION_A, fakeExec(withPs(6 * 1048576)));
+  const bHeld = as(fx.SESSION_B, fakeExec(withPs(6 * 1048576)));
+  assert.equal(aHeld.inputs.held, 6 * GIB);
+  assert.deepEqual(pick(aHeld), pick(bHeld));
+  assert.equal(aHeld.limits.heavy_slots, 3);
+  assert.ok(aHeld.inputs.budget > a.inputs.budget, 'held memory is taken out of the baseline');
+
+  capacity.writeOverride({ home: h.home, env: {}, fs, now: () => NOW }, { values: { heavy_slots: 12 }, set_by: fx.SESSION_B.id, reason: 'B big build' });
+  const aOver = as(fx.SESSION_A, fakeExec(withPs(6 * 1048576)));
+  assert.equal(aOver.limits.heavy_slots, 12, 'no ceiling configured: the override applies as given');
+  assert.equal(aOver.override.set_by, fx.SESSION_B.id);
+  assert.ok(aOver.reasons.some((x) => x.startsWith(`override by ${fx.SESSION_B.id} until `)), JSON.stringify(aOver.reasons));
 });

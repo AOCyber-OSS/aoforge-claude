@@ -46,7 +46,9 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
   const none = paths.resourceConfig({ home: h.home });
   assert.deepEqual(none, { ...paths.RESOURCE_DEFAULTS, default_job_mem_gib: { heavy: 4, light: 1.5 }, worktree_roots: [] });
   assert.equal(none.warning, undefined);
-  assert.equal(paths.RESOURCE_DEFAULTS.max_heavy_slots, 4);
+  // TRD 96-01 (RES-30): no built-in heavy cap; max_heavy_slots is an opt-in ceiling, unset by default.
+  assert.equal(paths.RESOURCE_DEFAULTS.max_heavy_slots, null);
+  assert.equal(paths.RESOURCE_DEFAULTS.default_agent_mem_gib, 1);
   assert.equal(paths.RESOURCE_DEFAULTS.max_agents_per_session, 3);
   assert.equal(paths.RESOURCE_DEFAULTS.docker_disk_image, null);
   assert.ok(Object.isFrozen(paths.RESOURCE_DEFAULTS));
@@ -62,7 +64,7 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
 
   fs.writeFileSync(cfgFile, '{not json');
   const bad = paths.resourceConfig({ home: h.home });
-  assert.equal(bad.max_heavy_slots, 4);
+  assert.equal(bad.max_heavy_slots, null);
   assert.match(bad.warning, /global-config/);
 
   fs.writeFileSync(cfgFile, JSON.stringify({ resources: { stuck_minutes: 5 } }));
@@ -70,7 +72,7 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
 
   fs.writeFileSync(cfgFile, JSON.stringify({ resources: 'yes' }));
   const notObject = paths.resourceConfig({ home: h.home });
-  assert.equal(notObject.max_heavy_slots, 4);
+  assert.equal(notObject.max_heavy_slots, null);
   assert.match(notObject.warning, /resources/);
 });
 
