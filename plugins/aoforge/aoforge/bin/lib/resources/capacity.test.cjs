@@ -71,7 +71,8 @@ test('5 / 95-06 14 / 96-01 1. the 2026-12-28 reading: two holders holding 6 GiB 
     heavyReason,
     'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn with swap growing 2.0 GiB/h; at most 10 cpus',
   );
-  assert.ok(r.reasons.some((x) => x.startsWith('light_slots 1')));
+  // TRD 96-01: light 1 from the budget left, the line the fixture capacity file carries.
+  assert.equal(r.reasons.find((x) => x.startsWith('light_slots')), fx.capacityFile().reasons[1]);
   assert.ok(r.reasons.some((x) => x.startsWith('agents_per_session 1') && x.includes('busy')));
   assert.equal(r.limits.admit_bytes['*heavy'], 5 * GIB);
   assert.equal(r.limits.admit_bytes['*light'], 2.5 * GIB);
@@ -79,14 +80,16 @@ test('5 / 95-06 14 / 96-01 1. the 2026-12-28 reading: two holders holding 6 GiB 
   const empty = derive(busyReading(false));
   assert.equal((empty.inputs.budget / GIB).toFixed(1), '8.0');
   assert.equal(empty.limits.heavy_slots, 1);
+  assert.equal(empty.limits.light_slots, 2, 'TRD 96-01: 4.0 GiB left after one heavy job holds two light jobs');
 });
 
 // TRD 96-01: heavy 4 now comes from memory (16.1 GiB / 4.0 per heavy job), not a cap; 4 cpus allow 4, 2 cpus give 2.
-test('6. an idle machine gives heavy 4 (from memory), light 2, agents 3, state idle', () => {
+// Light is 1 (was 2): 1.6 GiB is left after four heavy jobs.
+test('6. an idle machine gives heavy 4 (from memory), light 1, agents 3, state idle', () => {
   const r = derive(idleReading());
   assert.equal(r.limits.heavy_slots, 4);
   assert.ok(r.reasons[0].endsWith('= 4; at most 10 cpus'), r.reasons[0]);
-  assert.equal(r.limits.light_slots, 2);
+  assert.equal(r.limits.light_slots, 1);
   assert.equal(r.limits.agents_per_session, 3);
   assert.equal(r.state, 'idle');
   assert.equal(r.inputs.load_ratio, 0.2);
@@ -126,6 +129,7 @@ test('8. a p90 of 6 GiB for go test lowers heavy slots and admits go test at 7 G
   const r = derive(idleReading(), { stats });
   assert.equal(r.inputs.job_mem.heavy, 6 * GIB);
   assert.equal(r.limits.heavy_slots, 2);
+  assert.equal(r.limits.light_slots, 3, 'TRD 96-01 (was 1): 5.6 GiB left after two 6 GiB heavy jobs');
   assert.equal(r.limits.admit_bytes['go test'], 7 * GIB);
   assert.equal(r.limits.admit_bytes['*heavy'], 7 * GIB);
   assert.equal(r.limits.admit_bytes['*light'], 2.5 * GIB);
@@ -520,6 +524,67 @@ test('96-01 7. an override heavy_slots=9 applies as given with no ceiling, is cl
   assert.ok(!expired.reasons.some((x) => x.startsWith('override')));
 });
 
+/** The 12-28 reading with two holders (6.0 held) and swap growing 2.0 GiB/h over a 60 min window (case 5's setup). */
+function swappingBusy() {
+  const swapped = fx.deepMerge(busyReading(true), { swap: { swapouts_bytes: 100 * GIB } });
+  const hourOld = { at: '2026-12-28T11:00:00.000Z', swap: { ...fx.reading().swap, swapouts_bytes: 98 * GIB } };
+  return derive(swapped, { previous: hourOld });
+}
+
+test('96-01 8. light: the 12-28 reading keeps one heavy job\'s memory back for the counted warn, then 2 x 4.0 for heavy: light 1', () => {
+  const d = swappingBusy();
+  assert.equal(d.limits.light_slots, 1);
+  assert.equal(lightOf(d), 'light_slots 1: budget 14.0 GiB - 4.0 held back for memory pressure - 2 x 4.0 per heavy job = 2.0 / 1.5 per light job = 1; at most 8 (10 cpus - 2 heavy)');
+  assert.equal(lightOf(d), fx.capacityFile().reasons[1], 'the fixture capacity file carries the same line');
+});
+
+test('96-01 9. light: the same reading with no holders and no swap window (warn ignored): heavy 1, light 2, nothing held back', () => {
+  const d = derive(busyReading(false));
+  assert.equal(d.limits.heavy_slots, 1);
+  assert.equal(d.limits.light_slots, 2);
+  assert.equal(lightOf(d), 'light_slots 2: budget 8.0 GiB - 1 x 4.0 per heavy job = 4.0 / 1.5 per light job = 2; at most 9 (10 cpus - 1 heavy)');
+});
+
+test('96-01 10. light: idle 32 GiB gives 1; a heavy p90 of 6 GiB gives heavy 2, light 3; the big box with ceiling 6 gives light 10', () => {
+  const idle = derive(fx.IDLE_32_READING);
+  assert.equal(idle.limits.light_slots, 1);
+  assert.ok(lightOf(idle).endsWith('= 1.6 / 1.5 per light job = 1; at most 6 (10 cpus - 4 heavy)'), lightOf(idle));
+  const stats = { byLabel: {}, byKind: { heavy: { n: 10, p90_rss: 6 * GIB } } };
+  const big = derive(fx.IDLE_32_READING, { stats });
+  assert.deepEqual([big.limits.heavy_slots, big.limits.light_slots], [2, 3]);
+  assert.ok(lightOf(big).endsWith('= 5.6 / 1.5 per light job = 3; at most 8 (10 cpus - 2 heavy)'), lightOf(big));
+  const box = derive(fx.BIG_BOX_READING, { config: config({ max_heavy_slots: 6 }) });
+  assert.deepEqual([box.limits.heavy_slots, box.limits.light_slots], [6, 10]);
+  assert.ok(lightOf(box).endsWith('= 59.2 / 1.5 per light job = 39; at most 10 (16 cpus - 6 heavy)'), lightOf(box));
+});
+
+test('96-01 11. light: the 12-29 sticky reading with its measured job sizes: heavy 2, light 2', () => {
+  const d = deriveSticky(sticky());
+  assert.deepEqual([d.limits.heavy_slots, d.limits.light_slots], [2, 2]);
+  assert.equal(lightOf(d), 'light_slots 2: budget 9.3 GiB - 2 x 3.3 per heavy job = 2.8 / 1.1 per light job = 2; at most 8 (10 cpus - 2 heavy)');
+});
+
+test('96-01 12. edge: a small Mac gets heavy 1, light 1; a budget below one heavy job gives heavy 1 and light 1, each "at least 1"', () => {
+  const small = derive(fx.SMALL_MAC_READING);
+  assert.equal((small.inputs.budget / GIB).toFixed(1), '5.6');
+  assert.deepEqual([small.limits.heavy_slots, small.limits.light_slots], [1, 1]);
+  const tiny = derive(fx.machineReading({ totalGib: 10, freePct: 50, cpus: 4 }));
+  assert.equal((tiny.inputs.budget / GIB).toFixed(1), '1.0');
+  assert.deepEqual([tiny.limits.heavy_slots, tiny.limits.light_slots], [1, 1]);
+  assert.ok(heavyOf(tiny).endsWith('= -1; at least 1; at most 4 cpus'), heavyOf(tiny));
+  assert.equal((tiny.inputs.left / GIB).toFixed(1), '-3.0');
+  assert.equal(lightOf(tiny), 'light_slots 1: budget 1.0 GiB - 1 x 4.0 per heavy job = -3.0 / 1.5 per light job = -2; at least 1; at most 3 (4 cpus - 1 heavy)');
+});
+
+test('96-01 13. failure: critical pressure forces heavy 1 and light 1, both reasons say so; inputs carry left and held_back', () => {
+  const d = derive(fx.deepMerge(fx.IDLE_32_READING, { memory: { pressure: 'critical' } }));
+  assert.deepEqual([d.limits.heavy_slots, d.limits.light_slots], [1, 1]);
+  assert.ok(heavyOf(d).includes('critical memory pressure forces 1'), heavyOf(d));
+  assert.equal(lightOf(d), 'light_slots 1: budget 17.6 GiB - 1 x 4.0 per heavy job = 13.6 / 1.5 per light job = 9; critical memory pressure forces 1');
+  assert.equal(d.inputs.held_back, 0);
+  assert.equal((d.inputs.left / GIB).toFixed(1), '13.6');
+});
+
 test('96-01 14. isolation: the limits are the machine\'s whichever session runs the check; B\'s holder and B\'s override count for A too', (t) => {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
@@ -532,6 +597,7 @@ test('96-01 14. isolation: the limits are the machine\'s whichever session runs 
   const a = as(fx.SESSION_A, fakeExec(scenario()));
   const b = as(fx.SESSION_B, fakeExec(scenario()));
   assert.deepEqual(pick(a), pick(b));
+  assert.equal(a.limits.light_slots, 2, 'budget 8.0, heavy 1: 4.0 GiB left holds two light jobs');
 
   // B's job holds slot 1 with 6 GiB of the memory in use: it leaves the baseline and the limits move alike for A and B.
   fx.writeSlotDir(h.heavyDir, 1, { pid: fx.SESSION_B.claudePid, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_B.id } });
@@ -540,6 +606,7 @@ test('96-01 14. isolation: the limits are the machine\'s whichever session runs 
   assert.equal(aHeld.inputs.held, 6 * GIB);
   assert.deepEqual(pick(aHeld), pick(bHeld));
   assert.equal(aHeld.limits.heavy_slots, 3);
+  assert.equal(aHeld.limits.light_slots, 1, 'three heavy jobs leave 2.0 GiB: light drops to 1 for A as for B');
   assert.ok(aHeld.inputs.budget > a.inputs.budget, 'held memory is taken out of the baseline');
 
   capacity.writeOverride({ home: h.home, env: {}, fs, now: () => NOW }, { values: { heavy_slots: 12 }, set_by: fx.SESSION_B.id, reason: 'B big build' });
