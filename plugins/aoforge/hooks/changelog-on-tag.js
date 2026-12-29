@@ -83,6 +83,9 @@ const CORE_PLUGIN = 'aoforge';
 const SKIP_VAR = 'AOFORGE_SKIP_CHANGELOG_GATE';
 const ESCAPE_HINT = `Escape hatch: \`${SKIP_VAR}=1 git tag …\` (the assignment on the tag command itself).`;
 
+// An unquoted `$( )` given to `-m`. The parser splits a command at parentheses, which would cut the tag name off.
+const SUBSTITUTED_MESSAGE = /(\s-m\s+)\$\([^()'"]*\)(?=\s)/g;
+
 // A path operand that names a place by itself, whatever directory the command was in.
 const ABSOLUTE_OPERAND = /^["']?(?:\/|~(?:\/|$))/;
 
@@ -152,7 +155,8 @@ function commitishIn(words) {
  */
 function parseTagCommands(cmd) {
   const found = [];
-  for (const inv of gitInvocations(cmd, { isGit: isGitWord })) {
+  const readable = String(cmd || '').replace(SUBSTITUTED_MESSAGE, '$1_');
+  for (const inv of gitInvocations(readable, { isGit: isGitWord })) {
     if (inv.subcommand !== 'tag') continue;
     const words = ['tag', ...inv.args.map((a) => a.masked)];
     const m = words.join(' ').match(TAG_RE);
