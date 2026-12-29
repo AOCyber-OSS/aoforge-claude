@@ -73,7 +73,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
 **Status:** Objectives 85 and 86 complete and verified; objective 93 executed (9/9 TRDs), PR #176
-Last activity: 2026-12-28 - Merged main into feat/machine-resources (objective 93)
+Last activity: 2026-12-29 - Completed quick task 58: the changelog tag gate judges the repository being tagged
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -168,6 +168,7 @@ None
 | 55 | Checks workflow and its script read from the internal repository, footer links the public one (#145); quick skips the planner for a complete brief, --no-plan (#118) | 2026-12-26 | 70bce6e1 | Done | [55-internal-checks-and-quick-no-plan](./quick/55-internal-checks-and-quick-no-plan/) |
 | 56 | `checkpoint:live-change` (stops for the user in every mode) and `workflow.auto_decisions` (false: a decision checkpoint is never auto-selected) | 2026-12-28 | d1660d82 | Done | [56-add-checkpoint-live-change-and-workflow-](./quick/56-add-checkpoint-live-change-and-workflow-/) |
 | 57 | In bypass mode the Bash edit gate (`warn`) tells Claude and no longer prompts the user; `strict` still denies | 2026-12-28 | 5148710b | Done | [57-bash-gate-warns-in-bypass-mode](./quick/57-bash-gate-warns-in-bypass-mode/) |
+| 58 | The changelog tag gate judges the repository being tagged (`cd`, `git -C`), accepts its inline `AOFORGE_SKIP_CHANGELOG_GATE=1` prefix and leaves pre-release tags alone | 2026-12-29 | 80b777e1 | Done | [58-changelog-gate-judges-the-repository-bei](./quick/58-changelog-gate-judges-the-repository-bei/) |
 
 ## Accumulated Context
 
