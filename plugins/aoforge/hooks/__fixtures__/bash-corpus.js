@@ -200,8 +200,10 @@ const CORPUS = [
     why: 'the most common Bash call: every hook must stay silent' },
   { id: 'benign-rg', category: 'benign', expect: null, command: 'rg -n foo src',
     why: 'a read-only search over tracked source is neither a write nor a commit' },
+  // RES-25 (TRD 95-07): a one-file node --test now takes the light lane, so the limiter rewrites it; no gate decides it.
   { id: 'benign-node-test', category: 'benign', expect: null, command: 'node --test x.test.cjs',
-    why: 'a test run touches no gate' },
+    rewrite: 'node <R> --kind light --wait 100 -- node --test x.test.cjs',
+    why: 'a one-file test run gets no permission decision; the limiter sends it to the light lane' },
   { id: 'benign-quoted-commit', category: 'benign', expect: null, command: 'echo "git commit -m x"',
     why: 'a quoted mention of git commit is data, not an invocation (TRD 27-04)' },
   { id: 'benign-heredoc-commit', category: 'benign', expect: null, command: "cat <<'EOF'\ngit commit -m x\nEOF",
