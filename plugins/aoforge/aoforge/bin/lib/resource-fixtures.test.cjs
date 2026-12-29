@@ -517,3 +517,25 @@ test('95-02 F4. every test file that reaches observe takes the guard and ends wi
     assert.equal(titles[titles.length - 1], 'no test in this file called the real exec', `${rel} ends with the guard case`);
   }
 });
+
+test('95-03 F1. scriptedClock runs actions[1] during the first sleep, before the second poll, and advances by the slept ms', async () => {
+  const seen = [];
+  const c = fx.scriptedClock({
+    start: 1000,
+    actions: {
+      1: () => seen.push(['action 1', c.now(), c.polls]),
+      3: () => seen.push(['action 3', c.now(), c.polls]),
+    },
+  });
+  assert.equal(c.now(), 1000);
+  assert.equal(c.polls, 0);
+  await c.sleep(2000);
+  assert.deepEqual(seen, [['action 1', 1000, 1]], 'the action runs at the sleep, before the clock moves');
+  assert.equal(c.now(), 3000);
+  await c.sleep(2000);
+  assert.equal(c.polls, 2);
+  assert.equal(c.now(), 5000);
+  await c.sleep(500);
+  assert.deepEqual(seen[1], ['action 3', 5000, 3]);
+  assert.equal(c.now(), 5500);
+});
