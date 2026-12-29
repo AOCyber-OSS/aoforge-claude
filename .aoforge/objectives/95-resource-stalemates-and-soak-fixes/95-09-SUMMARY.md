@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 95 TRD 09: Docs for stalemates and soak fixes Summary
 
 ## Progress
-- [x] Task 1: docs/RESOURCES.md — (this commit)
-- [ ] Task 2: CLAUDE.md, the references, the doctor README and CHANGELOG — next step: add `|install-heavy` to the CLAUDE.md Resources bullet and pay for it in the limit-heavy bullet, then run context-budget
+- [x] Task 1: docs/RESOURCES.md — ac354e65
+- [x] Task 2: CLAUDE.md, the references, the doctor README and CHANGELOG — (this commit)
 - [ ] Task 3: The whole objective, once more
