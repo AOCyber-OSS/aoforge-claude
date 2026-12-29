@@ -10,7 +10,9 @@
  *   reading, schema 1
  *     { schema: 1, at, kind: 'light'|'full', platform, took_ms,
  *       memory: { total_bytes, available_bytes, available_pct, pressure: 'normal'|'warn'|'critical'|null },
- *       swap: { total_bytes, used_bytes } | null,
+ *       swap: { total_bytes, used_bytes, swapouts_bytes?, swapins_bytes? } | null,
+ *             (the two counters, TRD 95-06, are optional and cumulative since boot: bytes written to and read from
+ *             swap, from `vm_stat` or /proc/vmstat; null when unreadable; 93's readings have neither)
  *       cpu: { count, load1, load5, load15 },
  *       docker: { available, containers: [{ id, name, image, status, session }], vm_memory_bytes,
  *                 disk: { max_bytes, allocated_bytes, host_free_bytes, free_estimate_bytes, source } | null,
@@ -114,7 +116,24 @@ function sysctlText({
   );
 }
 
-/** Linux /proc files: `{meminfo, loadavg, 'pressure/memory'}`. */
+/**
+ * macOS `vm_stat` output (TRD 95-06), the four lines the 2026-12-29 machine printed after the header: each line is
+ * the name, the value right-aligned to column 52, then `.` (53 characters).
+ */
+function vmStatText({ pageSize = 16384, free = 5108, pageouts = 1517576, swapins = 181003761, swapouts = 190277902 } = {}) {
+  const line = (name, v) => `${name}${String(v).padStart(52 - name.length)}.`;
+  return (
+    [
+      `Mach Virtual Memory Statistics: (page size of ${pageSize} bytes)`,
+      line('Pages free:', free),
+      line('Pageouts:', pageouts),
+      line('Swapins:', swapins),
+      line('Swapouts:', swapouts),
+    ].join('\n') + '\n'
+  );
+}
+
+/** Linux /proc files: `{meminfo, loadavg, 'pressure/memory', vmstat}` (vmstat's pswpin/pswpout: TRD 95-06). */
 function procFiles({
   memTotalKiB = 32768000,
   memAvailableKiB = 13107200,
@@ -122,6 +141,8 @@ function procFiles({
   swapFreeKiB = 1330114,
   load = [0.5, 0.4, 0.3],
   psiSomeAvg60 = 5,
+  pswpin = 1200,
+  pswpout = 3400,
 } = {}) {
   const line = (key, kib) => `${(key + ':').padEnd(16)}${String(kib).padStart(8)} kB`;
   const meminfo =
@@ -139,7 +160,8 @@ function procFiles({
   const pressure =
     `some avg10=0.00 avg60=${avg(psiSomeAvg60)} avg300=0.00 total=0\n` +
     'full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n';
-  return { meminfo, loadavg, 'pressure/memory': pressure };
+  const vmstat = ['nr_free_pages 262144', `pswpin ${pswpin}`, `pswpout ${pswpout}`, 'pgfault 987654'].join('\n') + '\n';
+  return { meminfo, loadavg, 'pressure/memory': pressure, vmstat };
 }
 
 /** Write procFiles() output under a fake /proc root; returns the root. */
@@ -301,6 +323,28 @@ const READING_DEFAULT = Object.freeze({
 function reading(overrides = {}) {
   return deepMerge(clone(READING_DEFAULT), overrides);
 }
+
+/**
+ * The 2026-12-29 14:47:30 UTC reading of this Mac (TRD 95-06): pressure warn at 43 % free, swap 14.5 of 16 GiB and
+ * nothing swapping (Swapouts 190277902 pages of 16384 bytes), load 3.18 3.5 4.52, 390 MiB held, two heavy waiters.
+ * 93's rule gave heavy 1 from it.
+ */
+const STICKY_SWAP_READING = Object.freeze(
+  reading({
+    at: '2026-12-29T14:47:30.000Z',
+    memory: { total_bytes: 34359738368, available_bytes: 14774687498, available_pct: 43, pressure: 'warn' },
+    swap: { total_bytes: 17179869184, used_bytes: 15619850240, swapouts_bytes: 190277902 * 16384, swapins_bytes: 181003761 * 16384 },
+    cpu: { count: 10, load1: 3.18, load5: 3.5, load15: 4.52 },
+    slots: { held_rss_bytes: 409026560 },
+    queue: { heavy: 2, light: 0 },
+  }),
+);
+
+/** The job statistics behind the 14:47 reading's job_mem: heavy p90 3.3 GiB, light p90 1.1 GiB. */
+const STICKY_STATS = Object.freeze({
+  byKind: { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } },
+  byLabel: {},
+});
 
 /** One slot holder as a reading carries it. */
 function holder(overrides = {}) {
@@ -704,6 +748,9 @@ module.exports = {
   freshCapacity,
   OLD_HEAVY_SCRIPT,
   installOldHeavy,
+  vmStatText,
+  STICKY_SWAP_READING,
+  STICKY_STATS,
   fakeExec,
   forbidRealExec,
 };
