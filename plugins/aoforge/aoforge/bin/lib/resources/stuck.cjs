@@ -292,38 +292,48 @@ function samePids(a, b) {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
-/** Update (or start) one holder's entry from a fresh sample. */
-function updateEntry(prev, h, tree, root, nowMs, stuckMs) {
-  const fresh = !prev || prev.pid !== h.pid || prev.owner_line !== h.owner_line;
-  if (fresh) {
-    const firstSight = tree.min_elapsed_s !== null && tree.min_elapsed_s * 1000 >= stuckMs && tree.cpu_s <= FIRST_SIGHT_CPU_S;
+/**
+ * The window step shared by observers and the owner's runner (95-02): `entry` (null for a first sight) advanced by
+ * `sample` = `{cpu_s, pids, min_elapsed_s, output_mtime_ms?, output_visible?}`. A first-seen tree whose processes all
+ * ran `stuckMs` with at most FIRST_SIGHT_CPU_S is back-dated (P-21); later, more than CPU_EPSILON_S, a drop or a
+ * changed pid set restarts the window. Output fields change only when the sample carries them.
+ */
+function advanceEntry(entry, sample, nowMs, stuckMs) {
+  const hasOutput = sample.output_visible !== undefined;
+  if (!entry) {
+    const firstSight = sample.min_elapsed_s !== null && sample.min_elapsed_s * 1000 >= stuckMs && sample.cpu_s <= FIRST_SIGHT_CPU_S;
     return {
-      pid: h.pid,
-      owner_line: h.owner_line,
-      root_pid: root,
       first_seen_at: nowMs,
       sampled_at: nowMs,
-      cpu_s: tree.cpu_s,
-      pids: tree.pids,
-      cpu_mark_s: tree.cpu_s,
-      cpu_mark_at: firstSight ? nowMs - tree.min_elapsed_s * 1000 : nowMs,
-      output_mtime_ms: null,
-      output_visible: false,
+      cpu_s: sample.cpu_s,
+      pids: sample.pids,
+      cpu_mark_s: sample.cpu_s,
+      cpu_mark_at: firstSight ? nowMs - sample.min_elapsed_s * 1000 : nowMs,
+      output_mtime_ms: hasOutput ? sample.output_mtime_ms : null,
+      output_visible: hasOutput ? sample.output_visible : false,
     };
   }
   // A drop is a process leaving (ps counts live processes only): activity, not idleness.
-  const moved = tree.cpu_s - prev.cpu_mark_s > CPU_EPSILON_S || tree.cpu_s < prev.cpu_mark_s || !samePids(prev.pids, tree.pids);
-  return {
-    ...prev,
-    pid: h.pid,
-    owner_line: h.owner_line,
-    root_pid: root,
+  const moved = sample.cpu_s - entry.cpu_mark_s > CPU_EPSILON_S || sample.cpu_s < entry.cpu_mark_s || !samePids(entry.pids, sample.pids);
+  const next = {
+    ...entry,
     sampled_at: nowMs,
-    cpu_s: tree.cpu_s,
-    pids: tree.pids,
-    cpu_mark_s: moved ? tree.cpu_s : prev.cpu_mark_s,
-    cpu_mark_at: moved ? nowMs : prev.cpu_mark_at,
+    cpu_s: sample.cpu_s,
+    pids: sample.pids,
+    cpu_mark_s: moved ? sample.cpu_s : entry.cpu_mark_s,
+    cpu_mark_at: moved ? nowMs : entry.cpu_mark_at,
   };
+  if (hasOutput) {
+    next.output_visible = sample.output_visible;
+    next.output_mtime_ms = sample.output_mtime_ms;
+  }
+  return next;
+}
+
+/** Update (or start) one holder's entry from a fresh sample; a new pid or owner line starts a fresh entry. */
+function updateEntry(prev, h, tree, root, nowMs, stuckMs) {
+  const fresh = !prev || prev.pid !== h.pid || prev.owner_line !== h.owner_line;
+  return { pid: h.pid, owner_line: h.owner_line, root_pid: root, ...advanceEntry(fresh ? null : prev, tree, nowMs, stuckMs) };
 }
 
 /**
@@ -441,6 +451,7 @@ module.exports = {
   treeOf,
   outputFiles,
   attributeSession,
+  advanceEntry,
   verdict,
   observe,
 };

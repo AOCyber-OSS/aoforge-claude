@@ -16,7 +16,7 @@ const nodeFs = require('fs');
 const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
-const { resourcePaths } = require('./paths.cjs');
+const { resourcePaths, resourceConfig } = require('./paths.cjs');
 const slotDirs = require('./slot-dirs.cjs');
 const slots = require('./slots.cjs');
 const probe = require('./probe.cjs');
@@ -24,6 +24,7 @@ const { readCapacity } = require('./capacity.cjs');
 const { appendHistory } = require('./history.cjs');
 const refresh = require('./refresh.cjs');
 const { classifyArgv } = require('./classify-command.cjs');
+const stuck = require('./stuck.cjs');
 
 const GIB = 1073741824;
 const POLL_MS = 2000;
@@ -31,6 +32,10 @@ const STATUS_EVERY_MS = 60000;
 const RECENT_ADMIT_MS = 60000;
 const DEFAULT_ADMIT = Object.freeze({ heavy: 5 * GIB, light: 2.5 * GIB });
 const FORWARDED_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+const HEARTBEAT_EVERY_MS = 60000;
+const NOTICE_OWN_WRITE_MS = 2000;
+const MAX_BEAT_FAILURES = 3;
+const PS_TIMEOUT_MS = 2000;
 const SLOTS_HINT = 'node ~/.claude/aoforge/bin/aof-tools.cjs resources slots';
 
 function gib(bytes) {
@@ -185,7 +190,7 @@ function signalNumber(signal) {
  * Spawn the job and resolve with `{code, signal}`; samples the tree RSS while it runs when `sample` is given.
  * ENOENT -> code 127 with a `command not found` line.
  */
-function spawnJob(o, s, env, sample) {
+function spawnJob(o, s, env, sample, beat) {
   return new Promise((resolve) => {
     let child;
     let settled = false;
@@ -228,22 +233,88 @@ function spawnJob(o, s, env, sample) {
       finish({ code: err && err.code === 'ENOENT' ? 127 : 126, signal: null });
     });
     child.on('exit', (code, signal) => finish({ code: code === null ? 128 + signalNumber(signal) : code, signal: signal || null }));
-    if (sample && child.pid) {
-      const first = Number.isFinite(o.sampleFirstMs) ? o.sampleFirstMs : 1000;
-      const every = Number.isFinite(o.sampleEveryMs) ? o.sampleEveryMs : 5000;
+    const every = (fn, first, interval) => {
       const tick = (delay) => {
         const t = setTimeout(() => {
           if (settled) return;
-          sample(child.pid);
-          tick(every);
+          fn(child.pid);
+          tick(interval);
         }, delay);
         if (t.unref) t.unref();
         timers.push(t);
       };
       tick(first);
+    };
+    if (sample && child.pid) {
+      every(sample, Number.isFinite(o.sampleFirstMs) ? o.sampleFirstMs : 1000, Number.isFinite(o.sampleEveryMs) ? o.sampleEveryMs : 5000);
+    }
+    if (beat && child.pid) {
+      const interval = Number.isFinite(o.heartbeatEveryMs) ? o.heartbeatEveryMs : HEARTBEAT_EVERY_MS;
+      every(beat, interval, interval);
     }
     if (o.onSpawn) o.onSpawn(child);
   });
+}
+
+/**
+ * The owner's heartbeat (TRD 95-02): every beat samples the job's own tree with one `ps`, advances the shared window
+ * rule (stuck.advanceEntry) and writes the entry into our slot's meta as `progress`, so observers read it instead of
+ * sampling us. When the job turns stuck it prints one notice into our own stderr (the owner session's Bash output),
+ * at most once per `stuck_minutes`; it never signals anything (P-20).
+ */
+function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, platform, procRoot }) {
+  let entry = null;
+  let noticeAt = null;
+  let failures = 0;
+  let stopped = false;
+  // The notice lands in the job's output file (our stderr is its fd 2): a write within 2 s after it is ours.
+  const ours = (f) => noticeAt !== null && f.mtime_ms >= noticeAt && f.mtime_ms <= noticeAt + NOTICE_OWN_WRITE_MS;
+  return (childPid) => {
+    if (stopped) return;
+    const nowMs = s.now();
+    let res;
+    try {
+      res = exec('ps', stuck.PS_CPU_ARGV.slice(), { timeout: PS_TIMEOUT_MS });
+    } catch (err) {
+      res = { status: null, stdout: '', stderr: '', error: err, timedOut: false };
+    }
+    const failure = probe.execFailure('ps', res, PS_TIMEOUT_MS);
+    if (failure) {
+      // A failed beat is skipped; three in a row stop the heartbeat, never the job.
+      failures += 1;
+      if (failures >= MAX_BEAT_FAILURES) {
+        stopped = true;
+        s.stderr(`[aoforge] stuck check stopped for ${label} after ${MAX_BEAT_FAILURES} failed samples (${failure}); the job keeps running\n`);
+      }
+      return;
+    }
+    failures = 0;
+    const tree = stuck.treeOf(stuck.parsePsCpu(res.stdout), childPid);
+    if (!tree) return;
+    entry = stuck.advanceEntry(entry, tree, nowMs, stuckMs);
+    if (entry.cpu_mark_at !== nowMs) {
+      // lsof only when the CPU did not move in this beat.
+      const out = stuck.outputFiles({ pids: tree.pids, platform, exec, fs: s.fs, procRoot });
+      const jobFiles = out.files.filter((f) => !ours(f));
+      if (jobFiles.length) entry = { ...entry, output_visible: true, output_mtime_ms: Math.max(...jobFiles.map((f) => f.mtime_ms)) };
+      else if (!out.visible) entry = { ...entry, output_visible: false, output_mtime_ms: null };
+    }
+    const v = stuck.verdict(entry, nowMs, stuckMs);
+    if (v.stuck && (noticeAt === null || nowMs - noticeAt >= stuckMs)) {
+      const waiting = slots.liveWaiters({ paths, fs: s.fs, isAlive: s.isAlive, kind }).length;
+      const output = v.output === 'idle' ? `written no output for ${minutes(v.output_idle_ms)}m` : 'its output is not visible';
+      s.stderr(
+        `[aoforge] ${label} has used no CPU for ${minutes(v.cpu_idle_ms)}m and ${output} while holding ${kind} slot ${slot}; ` +
+          `${waiting} waiting. If it hangs, stop it: AOForge will not.\n`,
+      );
+      noticeAt = nowMs;
+    }
+    slots.updateSlotMeta({ paths, fs: s.fs, dir, pid, patch: { progress: { ...entry, sampled_at: nowMs, notice_at: noticeAt } } });
+  };
+}
+
+function minutes(ms) {
+  return Math.floor(Math.max(0, ms) / 60000);
 }
 
 function labelOf(argv) {
@@ -335,8 +406,33 @@ async function runJob(o) {
       // A failed sample is skipped.
     }
   };
+  const onSpawn = (child) => {
+    // The job's own tree is what observers sample (95-01): record its pid in our slot's meta, never the owner line.
+    if (child && child.pid) slots.updateSlotMeta({ paths, fs: s.fs, dir: claimed.dir, pid, patch: { child_pid: child.pid } });
+    if (o.onSpawn) o.onSpawn(child);
+  };
+  let beat = null;
+  try {
+    const cfg = resourceConfig({ home: o.home, fs: s.fs, env });
+    const stuckMs = (Number(cfg.stuck_minutes) > 0 ? Number(cfg.stuck_minutes) : 15) * 60000;
+    beat = makeHeartbeat({
+      s,
+      exec,
+      paths,
+      dir: claimed.dir,
+      pid,
+      stuckMs,
+      kind,
+      slot: claimed.slot,
+      label,
+      platform: o.platform || process.platform,
+      procRoot: o.procRoot,
+    });
+  } catch {
+    // No heartbeat: the job still runs; observers sample it themselves.
+  }
   const started = s.now();
-  const result = await spawnJob(o, s, { ...env, AOFORGE_SLOT: `${kind}:${claimed.slot}` }, sample);
+  const result = await spawnJob({ ...o, onSpawn }, s, { ...env, AOFORGE_SLOT: `${kind}:${claimed.slot}` }, sample, beat);
   const durationMs = s.now() - started;
   try {
     slots.releaseSlot({ paths, fs: s.fs, dir: claimed.dir, pid });

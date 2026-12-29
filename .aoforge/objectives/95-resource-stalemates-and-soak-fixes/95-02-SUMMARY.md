@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 95 TRD 02: Stuck marks where people look, and a notice for the owner Summary
 
 ## Progress
-- [x] Task 1: Fixture builders, CPU/lsof scenarios, and fake exec in every existing helper — (this commit)
-- [ ] Task 2: Runner heartbeat and the owner's notice
+- [x] Task 1: Fixture builders, CPU/lsof scenarios, and fake exec in every existing helper — 8c41443d
+- [x] Task 2: Runner heartbeat and the owner's notice — (this commit)
 - [ ] Task 3: Stuck marks in the waiter's messages and in resources slots

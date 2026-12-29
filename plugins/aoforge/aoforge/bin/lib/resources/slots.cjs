@@ -128,6 +128,32 @@ function releaseSlot(o) {
   return true;
 }
 
+/**
+ * Merge `patch` into the meta.json of the caller's own slot (TRD 95-02): atomic `meta.json.<pid>.tmp` + rename; the
+ * `owner` line is never rewritten. Returns false, writing nothing, when the owner line names another pid (another
+ * runner's slot) or the dir or its meta is gone.
+ */
+function updateSlotMeta(o) {
+  const s = seams(o);
+  const owner = slotDirs.parseOwnerLine(readOwner(s.fs, o.dir) || '');
+  if (owner.pid === null || owner.pid !== o.pid) return false;
+  const file = path.join(o.dir, 'meta.json');
+  const tmp = `${file}.${o.pid}.tmp`;
+  try {
+    const meta = JSON.parse(s.fs.readFileSync(file, 'utf-8'));
+    s.fs.writeFileSync(tmp, JSON.stringify({ ...meta, ...o.patch }) + '\n');
+    s.fs.renameSync(tmp, file);
+    return true;
+  } catch {
+    try {
+      s.fs.rmSync(tmp, { force: true });
+    } catch {
+      // nothing to clean up
+    }
+    return false;
+  }
+}
+
 /** `{free, held}` among slot1..count: a dead owner's slot is free; an empty owner is held. */
 function freeSlots(o) {
   const s = seams(o);
@@ -223,6 +249,7 @@ module.exports = {
   isReclaimable,
   claimSlot,
   releaseSlot,
+  updateSlotMeta,
   freeSlots,
   enqueue,
   updateQueue,
