@@ -9,32 +9,32 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 
 ### Foundations (FND)
 
-- [ ] **FND-01**: `aof-tools review <plan|run|judge|report>` dispatches and passes `help.cjs` COMMANDS, `flag-spec`/flag-guard PROBES and `dispatch-completeness`; unknown flags are refused.
-- [ ] **FND-02**: A repo test fails if any module under `lib/review/` requires hooks, skills, `compat.runtimeHome` or builds a `~/.claude/aoforge` path; only the CLI framework, `gh-client`, the stack layer, `json-schema-lite`, Node built-ins and an explicit allowlist of pure planning readers are permitted.
-- [ ] **FND-03**: The review path runs with an empty `HOME` and no Claude Code installed: packs load from a checkout via `AOFORGE_STACKS_DIR` plus each pack's `sync-pack.cjs`, proven by a test.
-- [ ] **FND-04**: The pack contract is version 2 (`CONTRACT_VERSIONS=[1,2]`); `stack-pack.schema.json` accepts `impact`, `standup` and `ui.targets|replay|explore`; a contract-1 core refuses a contract-2 pack with a clear message, and contract-1 packs keep loading on the new core (old/new compat tests).
-- [ ] **FND-05**: Result schemas exist for `impact` and `standup`; findings may carry `evidence` and `fingerprint`; `skipped` and `missing` are modelled so they can never rank as pass.
-- [ ] **FND-06**: web-tree-sitter 0.27.1 and official grammar WASMs (plus a self-built Dart WASM) are vendored under `bin/vendor/` with provenance and sha256 in `VENDOR.json`; a repo test recomputes the hashes; no npm dependency is added; filenames pass `stack-neutrality`.
-- [ ] **FND-07**: CLAUDE.md stays under the `context-budget` cap after the `review` family is documented (detail lives in `docs/AOF-TOOLS-REFERENCE.md`).
-- [ ] **FND-08**: `review.*` keys in `.aoforge/config.json` (enabled, required, ignore globs, finding cap, model roles, targets, escalation) are validated; endpoints and keys come only from runner env or Actions secrets.
+- [x] **FND-01**: `aof-tools review <plan|run|judge|report>` dispatches and passes `help.cjs` COMMANDS, `flag-spec`/flag-guard PROBES and `dispatch-completeness`; unknown flags are refused.
+- [x] **FND-02**: A repo test fails if any module under `lib/review/` requires hooks, skills, `compat.runtimeHome` or builds a `~/.claude/aoforge` path; only the CLI framework, `gh-client`, the stack layer, `json-schema-lite`, Node built-ins and an explicit allowlist of pure planning readers are permitted.
+- [x] **FND-03**: The review path runs with an empty `HOME` and no Claude Code installed: packs load from a checkout via `AOFORGE_STACKS_DIR` plus each pack's `sync-pack.cjs`, proven by a test.
+- [x] **FND-04**: The pack contract is version 2 (`CONTRACT_VERSIONS=[1,2]`); `stack-pack.schema.json` accepts `impact`, `standup` and `ui.targets|replay|explore`; a contract-1 core refuses a contract-2 pack with a clear message, and contract-1 packs keep loading on the new core (old/new compat tests).
+- [x] **FND-05**: Result schemas exist for `impact` and `standup`; findings may carry `evidence` and `fingerprint`; `skipped` and `missing` are modelled so they can never rank as pass.
+- [x] **FND-06**: web-tree-sitter 0.27.1 and official grammar WASMs (plus a self-built Dart WASM) are vendored under `bin/vendor/` with provenance and sha256 in `VENDOR.json`; a repo test recomputes the hashes; no npm dependency is added; filenames pass `stack-neutrality`.
+- [x] **FND-07**: CLAUDE.md stays under the `context-budget` cap after the `review` family is documented (detail lives in `docs/AOF-TOOLS-REFERENCE.md`).
+- [x] **FND-08**: `review.*` keys in `.aoforge/config.json` (enabled, required, ignore globs, finding cap, model roles, targets, escalation) are validated; endpoints and keys come only from runner env or Actions secrets.
 
 ### Model gateway (GW)
 
-- [ ] **GW-01**: The gateway is the only module that calls a model; it routes by role (triage, reviewer, refuter, ui-loop, grounding, escalation) to OpenAI-compatible endpoints from env, behind an injectable transport, and `npm test` never touches a network.
-- [ ] **GW-02**: Requests use `response_format` `json_schema` with flat schemas; a lint test rejects nested `anyOf`/objects in any review schema; responses are validated with `json-schema-lite`.
-- [ ] **GW-03**: Malformed tool or JSON output is repaired by a shim or retried once, then reported; repeated identical calls are fingerprinted and stopped.
-- [ ] **GW-04**: A health check (`GET /v1/models`) runs before work; an unreachable host marks its role's work `skipped` with the reason, never pass.
-- [ ] **GW-05**: A per-host lock with a TTL serialises calls to one GPU host, and calls are batched by model so a PR causes at most two model swaps per host.
-- [ ] **GW-06**: Each report states per-role wall time and token counts.
+- [x] **GW-01**: The gateway is the only module that calls a model; it routes by role (triage, reviewer, refuter, ui-loop, grounding, escalation) to OpenAI-compatible endpoints from env, behind an injectable transport, and `npm test` never touches a network.
+- [x] **GW-02**: Requests use `response_format` `json_schema` with flat schemas; a lint test rejects nested `anyOf`/objects in any review schema; responses are validated with `json-schema-lite`.
+- [x] **GW-03**: Malformed tool or JSON output is repaired by a shim or retried once, then reported; repeated identical calls are fingerprinted and stopped.
+- [x] **GW-04**: A health check (`GET /v1/models`) runs before work; an unreachable host marks its role's work `skipped` with the reason, never pass.
+- [x] **GW-05**: A per-host lock with a TTL serialises calls to one GPU host, and calls are batched by model so a PR causes at most two model swaps per host.
+- [x] **GW-06**: Each report states per-role wall time and token counts.
 
 ### GitHub posting (POST)
 
-- [ ] **POST-01**: `report` posts exactly one "AOForge Review" check run per head SHA, with annotations paged in 50s and summary/output sizes capped.
-- [ ] **POST-02**: `report` posts at most one batched review per run with `event: COMMENT`; it never approves or requests changes; findings outside diff hunks go in the review body so one bad line cannot fail the review.
-- [ ] **POST-03**: The check is advisory (neutral/success) by default; `review.required: true` makes high-severity evidenced findings conclude `failure`; skipped or missing targets never conclude `success`.
-- [ ] **POST-04**: Posting works with the workflow `GITHUB_TOKEN` (`checks: write`, `pull-requests: write`); an App token is used when configured; when check runs are unavailable the fallback (commit status plus sticky comment) is visible, never silent.
-- [ ] **POST-05**: A clean PR gets a check run and no review comments.
-- [ ] **POST-06**: Before posting, `report` confirms the pinned head SHA is still the PR head; stale results are discarded with a note.
+- [x] **POST-01**: `report` posts exactly one "AOForge Review" check run per head SHA, with annotations paged in 50s and summary/output sizes capped.
+- [x] **POST-02**: `report` posts at most one batched review per run with `event: COMMENT`; it never approves or requests changes; findings outside diff hunks go in the review body so one bad line cannot fail the review.
+- [x] **POST-03**: The check is advisory (neutral/success) by default; `review.required: true` makes high-severity evidenced findings conclude `failure`; skipped or missing targets never conclude `success`.
+- [x] **POST-04**: Posting works with the workflow `GITHUB_TOKEN` (`checks: write`, `pull-requests: write`); an App token is used when configured; when check runs are unavailable the fallback (commit status plus sticky comment) is visible, never silent.
+- [x] **POST-05**: A clean PR gets a check run and no review comments.
+- [x] **POST-06**: Before posting, `report` confirms the pinned head SHA is still the PR head; stale results are discarded with a note.
 
 ### Pipeline and workflow (PIPE)
 
@@ -50,7 +50,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 ### Review quality (QUAL)
 
 - [ ] **QUAL-01**: A finding is posted only with evidence: a failing test, a failing replayed flow, a deterministic check, or agreement between reviewer and refuter from different model families; otherwise it is dropped or shown in an advisory lane that never changes the conclusion.
-- [ ] **QUAL-02**: Each finding has a stable fingerprint (file, symbol or hunk anchor, rule class, normalised claim — not line number) carried as a hidden marker; a re-push does not duplicate an existing comment.
+- [x] **QUAL-02**: Each finding has a stable fingerprint (file, symbol or hunk anchor, rule class, normalised claim — not line number) carried as a hidden marker; a re-push does not duplicate an existing comment.
 - [ ] **QUAL-03**: Threads whose finding is absent on a later push are resolved (or marked outdated) by the tool.
 - [ ] **QUAL-04**: Re-review covers only commits since the last reviewed SHA; on force-push or an unreachable base it falls back to a full review and says so.
 - [ ] **QUAL-05**: Ignore globs, a per-PR finding cap and a repo steering file read from the base branch are honoured; large diffs are chunked and the review states what was not reviewed.
@@ -123,26 +123,26 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 
 | Requirement | Objective | Status |
 |-------------|-----------|--------|
-| FND-01 | Objective 84 | Pending |
-| FND-02 | Objective 84 | Pending |
-| FND-03 | Objective 84 | Pending |
-| FND-04 | Objective 84 | Pending |
-| FND-05 | Objective 84 | Pending |
-| FND-06 | Objective 84 | Pending |
-| FND-07 | Objective 84 | Pending |
-| FND-08 | Objective 84 | Pending |
-| GW-01 | Objective 85 | Pending |
-| GW-02 | Objective 85 | Pending |
-| GW-03 | Objective 85 | Pending |
-| GW-04 | Objective 85 | Pending |
-| GW-05 | Objective 85 | Pending |
-| GW-06 | Objective 85 | Pending |
-| POST-01 | Objective 86 | Pending |
-| POST-02 | Objective 86 | Pending |
-| POST-03 | Objective 86 | Pending |
-| POST-04 | Objective 86 | Pending |
-| POST-05 | Objective 86 | Pending |
-| POST-06 | Objective 86 | Pending |
+| FND-01 | Objective 84 | Complete |
+| FND-02 | Objective 84 | Complete |
+| FND-03 | Objective 84 | Complete |
+| FND-04 | Objective 84 | Complete |
+| FND-05 | Objective 84 | Complete |
+| FND-06 | Objective 84 | Complete |
+| FND-07 | Objective 84 | Complete |
+| FND-08 | Objective 84 | Complete |
+| GW-01 | Objective 85 | Complete |
+| GW-02 | Objective 85 | Complete |
+| GW-03 | Objective 85 | Complete |
+| GW-04 | Objective 85 | Complete |
+| GW-05 | Objective 85 | Complete |
+| GW-06 | Objective 85 | Complete |
+| POST-01 | Objective 86 | Complete |
+| POST-02 | Objective 86 | Complete |
+| POST-03 | Objective 86 | Complete |
+| POST-04 | Objective 86 | Complete |
+| POST-05 | Objective 86 | Complete |
+| POST-06 | Objective 86 | Complete |
 | PIPE-01 | Objective 87 | Pending |
 | PIPE-02 | Objective 87 | Pending |
 | PIPE-03 | Objective 87 | Pending |
@@ -152,7 +152,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | PIPE-07 | Objective 87 | Pending |
 | PIPE-08 | Objective 87 | Pending |
 | QUAL-01 | Objective 87 | Pending |
-| QUAL-02 | Objective 86 | Pending |
+| QUAL-02 | Objective 86 | Complete |
 | QUAL-03 | Objective 88 | Pending |
 | QUAL-04 | Objective 88 | Pending |
 | QUAL-05 | Objective 87 | Pending |

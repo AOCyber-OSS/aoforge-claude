@@ -204,7 +204,7 @@ Parallel feature development using git worktrees. Independent objectives execute
 <config_schema_workstreams>
 ```json
 "workstreams": {
-  "worktree_prefix": "../{project}-ws-",
+  "worktree_prefix": ".claude/worktrees/ws-",
   "branch_prefix": "df/ws-",
   "merge_strategy": "squash"
 }
@@ -212,7 +212,7 @@ Parallel feature development using git worktrees. Independent objectives execute
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `worktree_prefix` | `"../{project}-ws-"` | Path prefix for worktree directories. `{project}` replaced with current dir name |
+| `worktree_prefix` | `".claude/worktrees/ws-"` | Path prefix for worktree directories, relative to the project root; the path is the prefix plus the workstream slug. `{project}` replaced with current dir name |
 | `branch_prefix` | `"df/ws-"` | Git branch prefix for workstream branches |
 | `merge_strategy` | `"squash"` | How to merge branches: `"squash"` (single commit) or `"merge"` (preserve history) |
 </config_schema_workstreams>

@@ -24,7 +24,7 @@ Configuration:
 ```json
 {
   "workstreams": {
-    "worktree_prefix": "../{project}-ws-",
+    "worktree_prefix": ".claude/worktrees/ws-",
     "branch_prefix": "df/ws-",
     "merge_strategy": "squash"
   }

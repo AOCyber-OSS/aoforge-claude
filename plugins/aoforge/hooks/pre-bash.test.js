@@ -15,6 +15,8 @@
 //  8. (quick 35) the shared matcher model (__fixtures__/claude-matcher.js) follows Claude Code's documented table
 //  9. (quick 35) under that rule the guard-no-progress matcher fires on every tool but exactly Bash, MCP tools and
 //     BashOutput included
+// 10. (quick 57) in bypass mode the Bash write gate's notice reaches stdout with no permissionDecision, and a deny
+//     from another hook still wins
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,6 +28,7 @@ const { spawnSync } = require('child_process');
 const HOOK = path.join(__dirname, 'pre-bash.js');
 const pre = require('./pre-bash.js');
 const { matcherFires } = require('./__fixtures__/claude-matcher.js');
+const corpus = require('./__fixtures__/bash-corpus.js');
 
 const json = (h) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...h } });
 const res = (file, over = {}) => ({ file, stdout: '', stderr: '', code: 0, error: null, ...over });
@@ -174,6 +177,29 @@ describe('pre-bash: as a process', () => {
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
+
+  test('10. bypass mode: the write notice passes through with no permissionDecision; another deny still wins', () => {
+    const project = corpus.makeProject({});
+    const call = (command) => {
+      const { stdin, env } = corpus.caseInput({ command, extra: { permission_mode: 'bypassPermissions' } }, project);
+      const r = spawnSync(process.execPath, [HOOK], { cwd: project.root, env, input: stdin, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout).hookSpecificOutput;
+    };
+    try {
+      const notice = call('echo x > src/a.cjs');
+      assert.deepEqual(Object.keys(notice).sort(), ['additionalContext', 'hookEventName']);
+      assert.match(notice.additionalContext, /src\/a\.cjs/);
+
+      const denied = call('echo x > src/a.cjs && git commit -m y');
+      assert.equal(denied.permissionDecision, 'deny');
+      assert.match(denied.permissionDecisionReason, /Raw `git commit` is blocked/);
+      assert.doesNotMatch(denied.permissionDecisionReason, /needs approval/, 'the write gate added no reason');
+      assert.equal(denied.additionalContext, notice.additionalContext, 'the notice travels beside the deny');
+    } finally {
+      corpus.cleanup(project);
+    }
+  });
 });
 
 describe('pre-bash: registration contract', () => {
@@ -219,5 +245,66 @@ describe('pre-bash: registration contract', () => {
     const tools = ['Read', 'Edit', 'BashOutput', 'Monitor', 'ToolSearch', 'SendMessage', 'Task', 'mcp__gopls__x', 'mcp__plugin_p_s__t'];
     const missed = tools.filter((t) => !matcherFires(guard.matcher, t));
     assert.deepEqual(missed, [], `matcher ${JSON.stringify(guard.matcher)} gives these tools no guard`);
+  });
+});
+
+// TRD 93-07: limit-heavy.js returns `updatedInput`; the dispatcher carries one rewrite through and drops it on a deny or
+// when two hooks rewrite.
+describe('pre-bash: updatedInput (TRD 93-07)', () => {
+  const rewrite = (command) => json({ updatedInput: { command, description: 'd' }, additionalContext: `[aoforge] ${command}` });
+
+  test('10. one rewrite and no decision: the JSON carries updatedInput and the context', () => {
+    const m = pre.merge([res('gate-commits.js'), res('limit-heavy.js', { stdout: rewrite('node r -- go test ./...') })]);
+    assert.equal(m.code, 0);
+    assert.deepEqual(JSON.parse(m.stdout), {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        updatedInput: { command: 'node r -- go test ./...', description: 'd' },
+        additionalContext: '[aoforge] node r -- go test ./...',
+      },
+    });
+    assert.equal(m.stderr, '');
+  });
+
+  test('11. a deny drops the rewrite and its context', () => {
+    const m = pre.merge([
+      res('gate-commits.js', { stdout: json({ permissionDecision: 'deny', permissionDecisionReason: 'raw commit' }) }),
+      res('limit-heavy.js', { stdout: rewrite('git commit -m x && node r -- go test ./...') }),
+    ]);
+    const h = JSON.parse(m.stdout).hookSpecificOutput;
+    assert.equal(h.permissionDecision, 'deny');
+    assert.equal(h.permissionDecisionReason, 'raw commit');
+    assert.equal('updatedInput' in h, false);
+    assert.equal('additionalContext' in h, false);
+  });
+
+  test('12. an ask from another hook keeps the rewrite, so the user is asked about the command that will run', () => {
+    const m = pre.merge([
+      res('gate-bash-writes.js', { stdout: json({ permissionDecision: 'ask', permissionDecisionReason: 'tracked write' }) }),
+      res('limit-heavy.js', { stdout: rewrite('node r -- go test ./... > src/a.cjs') }),
+    ]);
+    const h = JSON.parse(m.stdout).hookSpecificOutput;
+    assert.equal(h.permissionDecision, 'ask');
+    assert.deepEqual(h.updatedInput, { command: 'node r -- go test ./... > src/a.cjs', description: 'd' });
+  });
+
+  test('13. two rewrites: neither is applied, and stderr names both hooks', () => {
+    const m = pre.merge([
+      res('a-hook.js', { stdout: rewrite('one') }),
+      res('limit-heavy.js', { stdout: rewrite('two') }),
+    ]);
+    assert.equal(m.stdout, '');
+    assert.equal(m.stderr, '[aoforge] a-hook.js, limit-heavy.js each rewrote the command; running it as written');
+  });
+
+  test('13b. limit-heavy.js is dispatched last, and the hook-runner model carries one updatedInput the same way', () => {
+    assert.equal(pre.DISPATCHED_HOOKS[pre.DISPATCHED_HOOKS.length - 1], 'limit-heavy.js');
+    const { classifyOutput, composeEvent } = require('./__fixtures__/hook-runner.js');
+    const out = (stdout) => classifyOutput('PreToolUse', { code: 0, stdout });
+    const one = composeEvent('PreToolUse', [out(''), out(rewrite('x'))]);
+    assert.deepEqual(one.updatedInput, { command: 'x', description: 'd' });
+    assert.equal(composeEvent('PreToolUse', [out(rewrite('x')), out(rewrite('y'))]).updatedInput, undefined);
+    const denied = composeEvent('PreToolUse', [out(json({ permissionDecision: 'deny', permissionDecisionReason: 'no' })), out(rewrite('x'))]);
+    assert.equal(denied.updatedInput, undefined);
   });
 });

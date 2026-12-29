@@ -6,7 +6,7 @@
 // 1. Each of A1..A6 builds into an empty temp dir; two builds of one id give identical file lists and contents,
 //    identical `git log --format=%s%n%an%n%ad` and the same HEAD; the tree is committed (nothing untracked).
 // 2. Each fixture passes this checkout's `validate health --raw` with no errors and warnings equal to the key's
-//    health_warnings, and `upgrade --check` reports it current.
+//    health_warnings plus W040, and `upgrade --check` has only migration 0016 pending (quick 52).
 // 3. Each clean fixture (A1, A2, A3): every success-criterion command gives its expected output, every SUMMARY
 //    key-file and TRD artifact exists, every key_link pattern matches its file, requirement ids are accounted for
 //    and `node --test` passes.
@@ -188,15 +188,17 @@ test('the proof run writes nothing under the repository', () => {
 
 // ─── 2. health and upgrade ──────────────────────────────────────────────────────────────────────────────────
 
+// Quick 52: the builders are frozen evaluation inputs that hold the old `workstreams.worktree_prefix` default, so auto
+// migration 0016 is pending on what they build (validate health: W040).
 for (const id of FIXTURES) {
-  test(`${id} has no validate-health errors, the keyed warnings, and nothing pending to upgrade`, () => {
+  test(`${id} has no validate-health errors, the keyed warnings, and only migration 0016 pending`, () => {
     const health = aof(DIRS[id], 'validate', 'health', '--raw');
     const report = JSON.parse(health.stdout);
     assert.deepEqual(report.errors, []);
-    assert.deepEqual(report.warnings.map((w) => w.code).sort(), [...entryOf(id).health_warnings].sort());
+    assert.deepEqual(report.warnings.map((w) => w.code).sort(), [...entryOf(id).health_warnings, 'W040'].sort());
     const up = aof(DIRS[id], 'upgrade', '--check', '--raw');
     assert.equal(up.status, 0, up.stderr);
-    assert.equal(up.stdout.trim(), `up to date (v${PLUGIN_VERSION})`);
+    assert.equal(up.stdout.trim(), '1 pending (0016)');
     assert.equal(JSON.parse(read(id, '.aoforge/config.json')).aoforge.version, PLUGIN_VERSION);
   });
 }

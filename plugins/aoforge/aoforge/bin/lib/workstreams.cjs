@@ -5,6 +5,8 @@ const path = require('path');
 const { output, error, normalizeObjectiveName, findPlanFiles, safeReadFile } = require('./helpers.cjs');
 const { objectiveNumPattern } = require('./text-escape.cjs');
 const { planningRoot, planningRel, planningDirLabel } = require('./compat.cjs');
+const { repoIdentity } = require('./exec-context.cjs');
+const { isUnderWorktreeBase, ignoreOrWarn } = require('./worktree-base.cjs');
 
 function cmdWorkstreamsAnalyze(cwd, raw) {
   const roadmapPath = path.join(planningRoot(cwd), 'ROADMAP.md');
@@ -188,6 +190,13 @@ function cmdWorkstreamsProvision(cwd, wsId, worktreePath, raw) {
   const ws = wsData.workstreams.find(w => w.id === wsId);
   if (!ws) {
     error(`Workstream "${wsId}" not found in workstreams.json`);
+  }
+
+  // Quick 52: a workstream worktree under .claude/worktrees is inside the project, so the main checkout is told to
+  // ignore that base. A warning goes to stderr; stdout stays the JSON result.
+  const repo = repoIdentity(cwd);
+  if (repo && isUnderWorktreeBase(repo.mainRoot, path.resolve(cwd, worktreePath))) {
+    ignoreOrWarn(repo.mainRoot, repo.commonDir);
   }
 
   // the worktree uses the main checkout's planning-directory name, never a second one beside it

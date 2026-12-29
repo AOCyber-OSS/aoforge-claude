@@ -156,6 +156,8 @@ const stripHeredocBodies = cmd => String(cmd).replace(HEREDOC_BODY_RE, '$1$4');
 function extractHeredocs(cmd) {
   const src = String(cmd == null ? '' : cmd);
   const heredocs = [];
+  // TRD 95-07: where each body was taken out, so an offset in `text` can be mapped back to `cmd` (originalOffset).
+  const removals = [];
   let removed = 0;
   const text = src.replace(HEREDOC_BODY_RE, (m, opener, quote, delimiter, rest, offset) => {
     const kept = opener + rest;
@@ -167,10 +169,22 @@ function extractHeredocs(cmd) {
       body: nl === -1 ? '' : tail.slice(0, nl),
       opener: offset - removed,
     });
+    removals.push({ at: offset - removed + kept.length, length: m.length - kept.length });
     removed += m.length - kept.length;
     return kept;
   });
-  return { text, heredocs };
+  return { text, heredocs, removals };
+}
+
+/**
+ * The offset in the original command of `offset` in `parsed.text` (TRD 95-07): plus the length of every heredoc
+ * body removed at or before it. `parseCommand` joins continuations without changing length, so heredoc removal is
+ * the only shift.
+ */
+function originalOffset(parsed, offset) {
+  let out = offset;
+  for (const r of (parsed && parsed.removals) || []) if (r.at <= offset) out += r.length;
+  return out;
 }
 
 /** Write `_` over a quoted run. Returns the closing quote's index, or -1 if unterminated. */
@@ -362,10 +376,10 @@ const WORD_RE = /(?:\\[\s\S]|\S)+/g;
  *          offset in a result indexes into it
  */
 function parseCommand(cmd) {
-  const { text, heredocs } = extractHeredocs(String(cmd == null ? '' : cmd));
+  const { text, heredocs, removals } = extractHeredocs(String(cmd == null ? '' : cmd));
   const joined = text.replace(/\\\n/g, '  ');
   const { ok, masked } = scanShell(joined);
-  if (!ok) return { ok: false, text: joined, segments: [] };
+  if (!ok) return { ok: false, text: joined, segments: [], removals };
 
   const segments = [];
   for (const [start, end] of splitBounds(masked)) {
@@ -384,7 +398,7 @@ function parseCommand(cmd) {
       heredocs: heredocs.filter((h) => h.opener >= start && h.opener < end),
     });
   }
-  return { ok: true, text: joined, segments };
+  return { ok: true, text: joined, segments, removals };
 }
 
 module.exports = {
@@ -398,4 +412,5 @@ module.exports = {
   scanShell,
   maskTests,
   parseCommand,
+  originalOffset,
 };

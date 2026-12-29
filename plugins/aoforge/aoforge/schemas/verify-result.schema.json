@@ -3,7 +3,7 @@
   "$id": "https://aoforge.aocyber.ai/schemas/verify-result/v1",
   "schema_version": 1,
   "title": "Stack pack verify result v1",
-  "description": "What a stack pack's verify command prints on stdout (docs/PROPOSAL-stack-packs.md §5A.4). Exit 0 pass, 1 findings, 2 setup problem. Core merges results across packs: the merged status is the worst one, error > missing > fail > pass, and missing never counts as pass.",
+  "description": "What a stack pack's verify command prints on stdout (docs/PROPOSAL-stack-packs.md §5A.4). Exit 0 pass, 1 findings, 2 setup problem. Core merges results across packs: the merged status is the worst one, error > missing > fail > pass, and missing never counts as pass. The review adds the optional finding keys evidence, fingerprint and confidence; a finding without them is still valid, and the status enum is unchanged (skipped is a step status here, and a review-target status in the impact and standup results).",
   "type": "object",
   "required": ["status"],
   "properties": {
@@ -30,7 +30,21 @@
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 0 },
           "message": { "type": "string" },
-          "fix_available": { "type": "boolean" }
+          "fix_available": { "type": "boolean" },
+          "evidence": {
+            "type": "array",
+            "description": "Added by the review: what backs the finding. A finding with no evidence is a claim, not a result.",
+            "items": {
+              "type": "object", "required": ["kind"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["test", "flow", "check", "agreement"] },
+                "artifact": { "type": "string" },
+                "detail": { "type": "string" }
+              }
+            }
+          },
+          "fingerprint": { "type": "string", "minLength": 1, "description": "Added by the review: a stable id for the finding built from the file, the symbol or hunk anchor, the rule class and the normalised claim, never a line number. Computed by the review code, not by a pack." },
+          "confidence": { "type": "number", "minimum": 0, "description": "Added by the review: 0 to 1 by convention. The upper bound is enforced by the consumer, because the schema subset has no maximum." }
         }
       }
     },

@@ -24,7 +24,7 @@ const GIT_OK = { ok: true, status: 0, stdout: 'abc123\tHEAD\n', stderr: '' };
 const WORKFLOW = '.github/workflows/aoforge.yml';
 const PR_TEMPLATE = '.github/pull_request_template.md';
 const ALL_LABELS = ['aoforge:objective', 'aoforge:trd', 'aoforge:decision', 'aoforge:todo', 'aoforge:debug', 'aoforge:quick'];
-const DEFAULT_CHECKS = `AO-Cyber-Systems/aoforge-claude/.github/workflows/aoforge-checks.yml@v${VERSION}`;
+const DEFAULT_CHECKS = `AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml@v${VERSION}`;
 
 describe('renderTemplates', () => {
   test('substitutes {{checks_workflow}} with the pinned default and {{aoforge_ref}} with the plugin version', () => {

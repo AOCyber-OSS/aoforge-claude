@@ -340,7 +340,9 @@ describe('guard-no-progress decision: through pre-bash.js', () => {
   test('10. mode on, model says progress at the 5th identical call: the merged output has no `ask`', () => {
     const w = world({ decision: decisionOn(), p: 0.1 });
     const r = identical(w, 5, { script: PRE_BASH });
-    assert.deepEqual(r.map((x) => x.stdout), ['', '', '', '', '']);
+    // `go test` is a heavy command, so limit-heavy.js (TRD 93-07) may add its updatedInput to the merged output;
+    // what this case proves is that no call carries a permission decision.
+    for (const x of r) assert.doesNotMatch(x.stdout, /permissionDecision/, x.stdout);
     assert.ok(r[4].stderr.includes(`${stuckText()}${SOFTENED}`), r[4].stderr);
   });
 

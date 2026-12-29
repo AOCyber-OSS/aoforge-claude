@@ -1126,7 +1126,7 @@ describe('readSetupState (test 11)', () => {
 // ─── 55-01: the caller workflow pins one ref (tests 10-13) ───────────────────
 
 describe('renderTemplates, aoforge-ref follows a pinned checks_workflow (55-01)', () => {
-  const REUSABLE = 'AO-Cyber-Systems/aoforge-claude/.github/workflows/aoforge-checks.yml';
+  const REUSABLE = 'AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml';
   const SHA = '0123456789abcdef0123456789abcdef01234567';
   const render = (checks_workflow) => setup.renderTemplates({ checks_workflow }, '2.13.1').workflow;
 
@@ -1195,7 +1195,7 @@ describe('renderTemplates, aoforge-ref follows a pinned checks_workflow (55-01)'
 // ─── 61-06: the plan shows the workflow pins ─────────────────────────────────
 
 describe('renderPlan, the workflow pins (61-06)', () => {
-  const REUSABLE = 'AO-Cyber-Systems/aoforge-claude/.github/workflows/aoforge-checks.yml';
+  const REUSABLE = 'AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml';
   const pinLines = (ref) => [`uses: ${REUSABLE}@${ref}`, `aoforge-ref: ${ref}`];
   const stateWith = (templates, workflow, over = {}) => satisfiedState({
     templates,

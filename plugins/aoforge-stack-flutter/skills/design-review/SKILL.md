@@ -41,7 +41,7 @@ Objective, manifest, or surface: $ARGUMENTS (optional)
 
 The design-critic ENGINE is already shipped
 (`plugins/aoforge-stack-flutter/lib/flutter-ui-design-review.cjs`) with the `ui-evaluator` model
-profile and the aof-tools arm `flutter-ui design-review <manifest> [--live] [--raw]`. It runs ONE
+profile and the aof-tools arm `flutter-ui design-review <manifest> [--live] [--max-tokens <n>] [--raw]`. It runs ONE
 qualitative critique per state (NOT N-voted — design critique is a single pass), aggregates a
 prioritized design-debt list, and writes the report next to the manifest. It emits `advisory:true`
 ALWAYS and never sets a pass/fail gate. This skill consumes that engine; it does not re-implement the
@@ -58,7 +58,8 @@ Execute the design-review workflow from @~/.claude/aoforge/stacks/flutter/workfl
 
 This is the HEAVY first-run sweep:
 1. Capture or reuse screenshots for each declared state.
-2. Run `aof-flutter flutter-ui design-review <manifest> --live --raw` (the live critique pass).
+2. Run `aof-flutter flutter-ui design-review <manifest> --live --raw` (the live critique pass). If the rollup says
+   `incomplete: true`, name the skipped states; for ones cut off at the output limit, offer a rerun with a higher `--max-tokens`.
 3. Present the prioritized design-debt report.
 
 State clearly to the user that the result is ADVISORY — it NEVER gates — and that high-priority design-debt

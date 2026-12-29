@@ -18,8 +18,9 @@ const { _summaryNotComplete } = require('./roadmap-reconcile.cjs');
  * file in `summaryFiles` except those whose frontmatter `status:` is `deferred` or
  * `checkpoint`, and except a progress checkpoint (an unticked `## Progress` task
  * and no `## Self-Check`) — roadmap-reconcile's `_summaryNotComplete`, the one parser.
- * Used where a SUMMARY count decides or reports completion; plain inventories
- * (`summaries`, `incomplete_jobs`) keep every file. An unreadable file counts as
+ * Used where a SUMMARY count decides or reports completion; the plain inventory
+ * (`summaries`) keeps every file, and `incomplete_jobs` is what is still to run
+ * (misc.cjs `isCheckpointOnlySummary`, issue #150). An unreadable file counts as
  * complete, the behaviour before this rule.
  *
  * @param {string} objectiveDir - absolute objective directory
@@ -36,6 +37,15 @@ function completedSummaryFiles(objectiveDir, summaryFiles) {
     }
     return !_summaryNotComplete(content);
   });
+}
+
+/** True when the SUMMARY at `file` was left at a checkpoint. An unreadable file counts as finished. */
+function stoppedAtCheckpoint(file) {
+  try {
+    return require('./misc.cjs').isCheckpointOnlySummary(fs.readFileSync(file, 'utf-8'));
+  } catch {
+    return false;
+  }
 }
 
 function searchObjectiveInDir(baseDir, relBase, normalized) {
@@ -59,7 +69,10 @@ function searchObjectiveInDir(baseDir, relBase, normalized) {
 
     // Pair on the NN-MM key (TRD 53-02): a named TRD is complete under `NN-MM-SUMMARY.md`
     // or `NN-MM-<slug>-SUMMARY.md`.
-    const completedJobKeys = new Set(summaries.map(s => trdKey(s)));
+    // A SUMMARY left at a checkpoint is not done: its TRD is still to run, the rule
+    // objective-job-index uses (issue #150).
+    const completedJobKeys = new Set(
+      summaries.filter(s => !stoppedAtCheckpoint(path.join(objectiveDir, s))).map(s => trdKey(s)));
     const incompleteJobs = plans.filter(p => !completedJobKeys.has(trdKey(p)));
 
     return {

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aoforge.aocyber.ai/schemas/model/refuter-verdict/v1",
+  "title": "Refuter verdict",
+  "description": "The refuter's one keep-or-drop judgment on one finding. Flat by rule: no nested objects, no anyOf.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision", "reason", "confidence"],
+  "properties": {
+    "decision": { "type": "string", "enum": ["keep", "drop"], "description": "keep posts the finding; drop discards it" },
+    "reason": { "type": "string", "minLength": 1, "description": "one or two sentences on why" },
+    "confidence": { "type": "number", "minimum": 0, "description": "from 0 to 1" }
+  }
+}

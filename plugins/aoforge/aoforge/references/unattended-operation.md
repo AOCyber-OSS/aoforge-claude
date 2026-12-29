@@ -8,11 +8,11 @@ prevent runaway execution.
 
 ## What autonomous mode is (vs yolo)
 
-| Mode | Checkpoint:human-verify | Checkpoint:decision | Human stops |
-|------|------------------------|---------------------|-------------|
-| `yolo` | Blind auto-approve (legacy) | Auto-selects first option | Never — all gates skipped |
-| `interactive` (default) | Presented to user | Presented to user | Every gate |
-| `autonomous` | Delegated to verifier agent | Parked in decision queue | Design decisions, auth, destructive actions |
+| Mode | Checkpoint:human-verify | Checkpoint:decision | Checkpoint:live-change | Human stops |
+|------|------------------------|---------------------|------------------------|-------------|
+| `yolo` | Blind auto-approve (legacy) | Auto-selects first option (waits when `workflow.auto_decisions` is `false`) | Stops for the user | Live changes, auth gates |
+| `interactive` (default) | Presented to user | Presented to user | Presented to user | Every gate |
+| `autonomous` | Delegated to verifier agent | Parked in decision queue | Stops for the user | Live changes, design decisions, auth, destructive actions |
 
 **Autonomous mode** machine-verifies `human-verify` checkpoints by spawning the verifier
 agent and accepting the checkpoint only on explicit `status: passed`. Design/architecture
@@ -22,12 +22,25 @@ files so independent TRDs continue without interruption. Auth gates
 be automated.
 
 Humans stop **only for**:
+- Live changes (`checkpoint:live-change`): every deploy, apply or other change to a running system or external service
 - Design or architecture decisions (parked, not blocking independent TRDs)
 - Auth/credential steps (unavoidable)
 - Destructive actions flagged `caution="pause-before-destructive"` in the TRD
 
 Everything else — compilation, tests, file writes, git commits, verification — runs
 machine-driven.
+
+---
+
+## Live changes and decisions
+
+A `checkpoint:live-change` stops in every mode: it is never auto-approved, delegated or parked. The run waits for your own answer, and none of its steps run before it.
+
+`workflow.auto_decisions` (boolean, default `true`) controls whether a `checkpoint:decision` is answered without you. Set it to `false` and the executor returns every decision checkpoint instead of taking the first option. Use it in a project whose decisions steer what goes live:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs config-set workflow.auto_decisions false
+```
 
 ---
 

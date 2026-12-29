@@ -41,8 +41,13 @@ plugins/aoforge/.claude-plugin/plugin.json
 .claude-plugin/marketplace.json        (the plugin entry matching plugin.json .name)
 ```
 
-Either failure denies the tag with an actionable message. Escape hatch:
-`AOFORGE_SKIP_CHANGELOG_GATE=1`.
+Either failure denies the tag with an actionable message. Escape hatch: put
+`AOFORGE_SKIP_CHANGELOG_GATE=1` in front of the command.
+
+Since 3.4.0 the gate judges the repository being tagged, following a literal `cd`
+or `git -C <repo>`, instead of the one your session is in. Pre-release tags such as
+`v1.2.0-rc.1` are not checked. A path held in a variable falls back to the session's
+repository.
 
 The version-sync half exists because three-file drift is silent — the marketplace
 advertises one version, the plugin manifest another, and users get whichever the

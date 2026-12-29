@@ -31476,6 +31476,164 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: The worker starts only when the appended batch leaves it work (plan has actions or a wake time), not after every batch
 - [Objective 83]: A tool call with no open dialog costs one existsSync on the .perm marker, before any JSON parse or require
 - [Objective 83]: Interrupt (present in Claude Code 2.1.358) is registered and pinned in the built-in status events (now 34)
+- [Objective 84]: A registered-but-unbuilt subcommand exits 2 with status not_implemented, never 0, so a workflow step cannot read success from a stub.
+- [Objective 84]: --out is refused when it resolves equal to or inside <cwd>/.aoforge, compared case-insensitively (the default macOS volume is), and review state never goes under .aoforge/.
+- [Objective 84]: SUBCOMMANDS is the single source of the flag table; a parity test fails when FLAG_SPEC.review drifts from it, so the dispatcher guard and the parser cannot disagree.
+- [Objective 84]: review is mutates — true in help.cjs (report will post to GitHub, --out writes files), so the unknown-flag guard runs before any subcommand; legacyLayoutGuard needs no exemption because it only fires for a legacy-only project.
+- [Objective 84]: An unsupported contract returns that one issue before the schema runs — the schema is this core's, and its complaints about keys a newer contract introduced would be noise
+- [Objective 84]: A contract-1 pack declaring a contract-2 key is refused by a rule in validateManifest (CONTRACT_2_KEYS), not by two schemas — the schema accepts the keys for contract 2 and the contract check gates them
+- [Objective 84]: The released contract-1 core is a verbatim function over a byte copy of the 3.1.1 schema, and test 9 compares that copy with the tag, so the old-core side of the matrix measures what 3.1.1 really does
+- [Objective 84]: STATUS_RANK is error 4 > missing 3 > skipped 2 > fail 1 > pass 0 — skipped sits with missing (both mean not checked) and above fail, so a check that could not run outranks a finding
+- [Objective 84]: mergeStatus counts a status with no own STATUS_RANK entry as error (it used to read as pass); the own-property test also refuses inherited names such as toString
+- [Objective 84]: verify-result's top-level status enum is unchanged (contract 1) — skipped is a step status there and a review-target status in the impact and standup schemas
+- [Objective 84]: A dependent's via label is a lowercase token pattern, not a closed enum, because engines differ; name-match is the reserved label for recall-only matches
+- [Objective 84]: Endpoints and keys are refused anywhere under review (a secret-named key, camelCase split, or a URL-shaped string value); the error names AOFORGE_LLM_<HOST>_URL and AOFORGE_LLM_<HOST>_API_KEY and never repeats the value
+- [Objective 84]: config.cjs never reads the process environment; endpointEnv only names the two variables for a host
+- [Objective 84]: A refused value falls back to its default, so a bad section can never switch review on
+- [Objective 84]: review is an OPTIONAL_SECTIONS entry in migration 0001, like decision — existing projects get no upgrade commit and no W040
+- [Objective 84]: Error paths echo only plain-identifier keys; any other key reads as <invalid key>; JSON parse failures are never quoted
+- [Objective 84]: A licence text shared by several packages (tree-sitter-go and tree-sitter-javascript ship the same LICENSE) is one content-addressed file whose source, integrity and from are parallel arrays; verifyVendor checks the arrays line up
+- [Objective 84]: verifyVendor checks a content-addressed name against the LISTED sha256 and the bytes against it separately, so a one-byte change is exactly one problem (sha mismatch), not two; it also requires npm sources to be pinned to x.y.z and to carry integrity and from
+- [Objective 84]: The script loads grammars and compiles tags queries with the web-tree-sitter COPY in <work>/out (a directory it creates and fills), never from inside an extracted tarball, and checks each tarball's sha512 against npm view dist.integrity and its package.json name, version and licence
+- [Objective 84]: The typescript package's own tags query compiles standalone for both typescript and tsx, so both carry tags with a tags_note — upstream pairs it with tree-sitter-javascript's tags query (vendored as the javascript grammar's tags); concatenating them would create a file that is in no tarball
+- [Objective 84]: main() is async (Parser.init is), so the script test awaits it; the CLI entry sets process.exitCode from the resolved code
+- [Objective 84]: home-builder is the one rule for compat's home-dir builders AND its Claude Code agent-identity helpers (isOwnAgentType, isOwnExecutor); helpers' pluginVersion, installedPlugin, marketplaceCheckout stay not-a-reader with a detail saying they read the Claude Code home, because the TRD pins control 9 to not-a-reader
+- [Objective 84]: compat.cjs is allowed seven pure exports (the four the TRD table lists plus PLANNING_DIR_NAMES, isPlanningDirName, planningDirLabel, which the codebase notes mark allowed) — all are pure and the stale-entry test checks they are exported
+- [Objective 84]: createRequire() is a dynamic violation beside require(<non-literal>) and import() — it is the other way to load a module by a path the guard cannot resolve
+- [Objective 84]: A home-builder name is reported once, by the anywhere-scan (a .name member or a destructuring pattern), never twice through the name check
+- [Objective 84]: The guard lexes JavaScript with a 150-line state machine (strings, templates with nested ${ }, regex versus division, comments) instead of stripping comments with a regex, so a URL or a quote inside a regex cannot hide the next violation
+- [Objective 84]: mirrorCheckoutPacks runs each pack's own hooks/sync-pack.cjs (the path the workflow will use), not core's pack-mirror.cjs in place of it.
+- [Objective 84]: A pack is `mirrored` only when its manifest is at <stacksDir>/<name>/ AND the script wrote no 'stack pack mirror skipped' line — pack-mirror fails open (exit 0), so an old copy at the destination must not count as success.
+- [Objective 84]: A plugin dir with a manifest but no hooks/sync-pack.cjs is reported as an error entry, not silently dropped (checkoutPackRoots still lists only dirs with both files).
+- [Objective 84]: The result env carries AOFORGE_CORE_LIB (default — this checkout's bin/lib) because a mirrored pack's lib/core.cjs finds core nowhere else under an empty HOME; a control test proves it.
+- [Objective 84]: Only the WASM carries built — true and the build record; the licence and tags query are verbatim copies from the same commit (source git:<repo>@<commit>, from the path in the repo), so the 84-05 meaning of built (a file built here, scanned for local paths) stays true
+- [Objective 84]: The git-build env is an allowlist (PATH, HOME, npm_config_cache, GIT_TERMINAL_PROMPT=0), not the real environment minus a few keys, so nothing about the build machine can reach the bytes by an unlisted variable
+- [Objective 84]: An extra `git rev-parse HEAD` step after checkout makes the pin an explicit check (the plan has clone, checkout, rev-parse, generate, build)
+- [Objective 84]: The upstream LICENSE text is the MIT licence while its package.json declares ISC — VENDOR.json records license MIT (the text) with a license_note on every entry from that source
+- [Objective 84]: The neutrality path rule exempts nothing wholesale — two ALLOW entries (VENDOR.json and the one WASM whose bytes embed the language name), each a data reason the stale-entry test keeps honest; the tags query and licence do not match and have no entry
+- [Objective 84]: The Review bullet says each subcommand exits 2 until its objective lands, so CLAUDE.md documents the family without describing behaviour objectives 85-92 have not built
+- [Objective 84]: The status-rank text in the Stack packs bullet is extended, not replaced — verify output stays contract 1 (`pass|fail|missing|error`), and `help.cjs` (outside this TRD) keeps the contract-1 wording that stays true for `stack verify`
+- [Objective 84]: The released 3.1.1 core's refusal message and this core's 'update AOForge core' message are documented separately, because the released core cannot say the latter
+- [Objective 84]: The upstream repository of the self-built grammar is named in VENDOR.json only; the docs say 'a pinned upstream commit'
+- [Objective 86]: Trailing punctuation is stripped together with surrounding whitespace in normaliseClaim, so 'at line 10.' and 'at line 44' share a fingerprint (the TRD's literal chain left a trailing space)
+- [Objective 86]: locate() judges a missing or invalid line before the file, so a file-level finding is always 'no-line'
+- [Objective 86]: A blank line inside a hunk is context only while the @@ header still promises lines, so a patch ending in a newline invents no phantom line
+- [Objective 86]: A patch that is an empty string is treated as no-patch, the same as a missing one
+- [Objective 86]: Review comments are checked against the CURRENT head's diff whatever the request's commit_id says, so a push between reading the head and posting is a testable stale-head race
+- [Objective 86]: An unmodelled request field (review start_line, a check-run key outside the allowlist) is a loud non-HTTP failure, never silently dropped
+- [Objective 86]: The fake models LEFT-side comments as well as RIGHT, from its own patch walk, so it stays an independent oracle
+- [Objective 86]: capText measures its budget in UTF-16 units but cuts only on a code point — the TRD's 'first max-note code points' can exceed max when the text is astral, and GitHub counts characters
+- [Objective 86]: A body that cannot hold every outside-the-diff bullet keeps whole bullets from the front and reduces the rest to their 45-character markers behind a pointer to the check run, so a later run still dedupes them
+- [Objective 86]: buildSuperseded accepts both the TRD action's object form and the test list's two positional arguments
+- [Objective 86]: Finding text, evidence and fallback reasons go through md() — a literal comment opener becomes an entity, so a finding cannot forge a finding marker or the sticky marker
+- [Objective 86]: A report's own summary line is clipped to 2,000 characters so it cannot push the verdict out of the capped check summary
+- [Objective 86]: Every paged check-run PATCH repeats output.title, output.summary and output.text (user-approved plan-checker note) — real GitHub may not carry text over the way the fake does, and a test asserts each page carries it
+- [Objective 86]: findCheckRun lists with filter=all&per_page=100 and prefers external_id 'aoforge-review', then the highest id, so a duplicate left by an old race is seen and not created again
+- [Objective 86]: A 403 or 404 before any write is unavailable:true (the fallback signal); after a write it is partial:true, unavailable:false, so a caller never falls back as if nothing had been posted, and a re-run finishes the run by skipping the tags already on it
+- [Objective 86]: The App token is scrubbed out of every error string and held only in a non-enumerable identity.opts, so no result, JSON or inspect output can carry it
+- [Objective 86]: upsertStickyComment returns a failure when the comment list cannot be read, instead of posting a possible second sticky comment (gh-check-cli's reconcile comment does the opposite)
+- [Objective 86]: Plan-checker note (user-approved) — in fallback, a failed commit-status or sticky-comment write still lets the batched review post; the failed write is listed in errors, the record's status is error with exit_code 1, and fallback.status_posted / comment_posted say which one failed
+- [Objective 86]: A run that recorded any error is never reported as posted — settle() turns posted into error, so a review that posted does not hide a failed fallback write
+- [Objective 86]: repo defaults to input.repo; an explicit repo wins; both are checked against owner/name with no . or .. segment before any gh call
+- [Objective 86]: A failed re-read of the head before the review warns and still posts (the review is pinned to commit_id), where an explicit move discards it
+- [Objective 86]: A stale head whose check runs cannot be listed (403/404) is still superseded with exit 0 and a note that nothing could be closed
+- [Objective 86]: The App token comes from AOFORGE_REVIEW_APP_TOKEN (read by gh-review, never printed or recorded); a fallback exits 0 with a visible stderr Warning, and a failed fallback write is an error with exit 1 (user-confirmed, per 86-05)
+- [Objective 86]: review.required is read from the project's .aoforge/config.json only; the input schema rejects unknown top-level keys, so a `required` in the document would be refused as invalid anyway
+- [Objective 86]: stderr also carries Error — and Note: lines (the TRD named only Warning:), so a failing or superseded run explains itself with --raw, where the JSON is not printed
+- [Objective 86]: A JSON parse failure reports the file and the position only — the parser's own message quotes the first characters of the document, which is PR-influenced
+- [Objective 86]: A --out that cannot be written is exit 1 with the record still printed and its status unchanged — what was posted stays posted, and the failure is in errors
+- [Objective 86]: A config problem is the note `review config — <message>`; the TRD's `; using the default` suffix was dropped because the config messages already say what value is used
+- [Objective 85]: The transport scrubs error and text of the URL, its origin and host, and any credential-looking header value, and drops a failure body that echoes one, so no result can carry them into a CI log
+- [Objective 85]: A refusal (bad method, URL, port 8080, credentials in the URL) resolves before the test-context guard, so its reason is the real one
+- [Objective 85]: The guard's shell-http rule matches a string literal that STARTS with curl or wget, a superset of the TRD's exact match, so execSync('curl -s ...') is caught as well
+- [Objective 85]: No combinator anywhere, not even a top-level anyOf on an otherwise flat object — the crash is in the server's grammar builder, not in nesting depth
+- [Objective 85]: The lint also refuses keywords json-schema-lite does not enforce (maximum, maxLength, minItems, uniqueItems...), because a server that ignores response_format leaves local validation as the only check
+- [Objective 85]: Helpers lint a JSON copy and return that copy, so a caller mutating its schema afterwards cannot change a body that was already checked
+- [Objective 85]: schemaPrompt lints too — every schema the gateway sends is flat, whichever way it is sent
+- [Objective 85]: restrictEnum only narrows — a value outside an enum the property already declares is a TypeError
+- [Objective 85]: scanSchemaDir checks the file name against the loader's name rule and the $id against the file name, so a schema that loadModelSchema could not load fails CI
+- [Objective 85]: A reply that is valid JSON but not an object (array, scalar) fails at once as 'not an object'; the shim never lifts an inner object out of an array
+- [Objective 85]: strip-fences takes the first fence whose body starts with { or [, so a fenced code sample before the verdict is skipped
+- [Objective 85]: An orphan </think> keeps what follows it and an unclosed <think> drops what follows it; a reply that is only a think block is a failure, not an empty object
+- [Objective 85]: A bare-content reply needs an arguments or parameters key to count as a tool call; inside <tool_call> tags a name alone is enough
+- [Objective 85]: Loop counts are per fingerprint over the whole session, not consecutive runs, so alternating A/B is stopped at step 7
+- [Objective 85]: A refused lock directory surfaces from acquire() as { ok — false, reason: 'error' }, never as a throw, so a bad AOFORGE_REVIEW_LOCK_DIR skips a role instead of crashing the run
+- [Objective 85]: Takeover deletes the tombstone only when it is the record that was seen and it is still expired; a renewed or replaced lock is linked back
+- [Objective 85]: withHostLock returns fn's result untouched and an acquire failure as-is, so 85-06 must give fn a result shape that cannot be mistaken for { ok — false, reason }
+- [Objective 85]: planBatches and countSwaps validate hosts with the config HOST_RE, which also keeps prototype keys out of the per-host maps
+- [Objective 85]: A call reports usage only when prompt_tokens and completion_tokens are both non-negative integers; total_tokens falls back to prompt + completion. Anything else is not reported, so the role reads partial or none, never 0
+- [Objective 85]: finish accepts only status ok or error and throws a TypeError for anything else (pass included), so no status in a report can be pass
+- [Objective 85]: Host health defaults to up; a skip never creates a host entry, and a later ok call never undoes a hostStatus down
+- [Objective 85]: calls counts finished calls only; a call started and never finished is not in the report
+- [Objective 85]: formatReport escapes locally (backslash, pipe, newline) with the lib/text-escape mdCell rule, because text-escape is outside the review boundary allowlist
+- [Objective 85]: ask holds the host lock across both attempts, so no other caller can swap the model between a malformed reply and its retry
+- [Objective 85]: ask retries only a reply the model wrote (malformed or schema-invalid); a server that sent no choices, a timeout, an HTTP error and a dropped host are never retried
+- [Objective 85]: a timeout does not mark a host down; only a call that got no answer at all (status 0) does, and the next call on that host is skipped with the reason
+- [Objective 85]: a lost lock is an error of kind lock and is also written to the ledger as a skip, because nothing was sent and no swap happened
+- [Objective 85]: a request the flat-schema lint refuses is refused before the health check, so a bad schema costs no request at all
+- [Objective 85]: Only the done tool (tools mode) or the done value (json mode) is a claim, and only a holding post-condition ends the session; plain text with tool_calls null is no_tool_call, never done
+- [Objective 85]: postcondition is required and its answer must be true or { ok — true } to hold: undefined, a string or any other shape is a rejection, and a post-condition that throws is a rejection with its first line
+- [Objective 85]: the loop guard runs before the post-condition — a third identical claim on one screen is answered already applied and not re-checked
+- [Objective 85]: the corrective re-ask budget is one per unusable reply, reset when a usable reply arrives; the done-rejection budget (maxDoneRejections) belongs to the session, not to one next() call
+- [Objective 85]: next() keeps a turn in the history only when it returns an action or a done, so after a skip or a transport error the caller can send the same observation again
+- [Objective 85]: runBatch takes the host lock once per host and keeps it across that host's model groups — releasing it between groups would let another job load a third model in the gap
+- [Objective 85]: the host and model of a call come from gateway.preflight(roles), never from the call — a host or model field on a call is ignored, and only the six ask fields reach gateway.ask
+- [Objective 85]: a call that throws, or a host whose withHostLock throws, is an error of kind internal with a fixed reason and the error's class name — nothing the error said is copied into a result
+- [Objective 85]: every input id gets exactly one result, in input order — a lock that cannot be had skips each of that host's calls with the gateway's reason, and one failed call never stops its group
+- [Objective 85]: gateway.batch hands runBatch a private recordSkip (not a public gateway member), so a lock-busy skip reaches the report and a caller still cannot write a skip the gateway did not see
+- [Objective 85]: runBatch treats recordSkip as optional and swallows a throw from it — the ledger is a report, never part of a call's answer, and a gateway without one behaves exactly as in 85-08
+- [Objective 85]: a call skipped at preflight is not recorded a second time by runBatch — preflight already writes one ledger skip per role, and the ask path writes its own
+- [Objective 85]: no CLI verb and no CLAUDE.md change — the gateway is documented in docs/AOF-TOOLS-REFERENCE.md and the CHANGELOG only
+- [Objective 93]: The schema-1 reading's queue field is live waiter counts {heavy, light}, as 93-02 step 5 reads it
+- [Objective 93]: fake-job ignores unknown flags and logs AOFORGE_SLOT, DOCKER_HOST, CLAUDE_CODE_SESSION_ID plus start/end times, so 93-05 can pass --raw --help through and order two jobs
+- [Objective 93]: The docker system df argv lives inside readFull only, so the light reading cannot reach it
+- [Objective 93]: A worktree is a depth-1/2 directory with a .git FILE; a directory with a .git directory (main checkout) is neither measured nor descended
+- [Objective 93]: An already-limited runner holds its pipeline group — a heavy command beside it becomes a 'runs alongside' note, which keeps the rewrite idempotent for 'a | b'
+- [Objective 93]: xargs and find -exec jobs are always heavy (arguments are appended at run time); heavy <cmd> takes its kind from --light, not from the classifier
+- [Objective 93]: readCapacity applies the unexpired override on top of the stored derived limits, so limits --set takes effect at once and an expired override stops at once
+- [Objective 93]: A floor over the slot arithmetic adds 1e-9 to defeat float noise (13.999999999 GiB budget is 14); inputs are never rounded
+- [Objective 93]: waited_ms is 0 when the slot was claimed on the first try; the wait is timed only once the runner has queued
+- [Objective 93]: An old-script holder's age is read from its local HH:MM; a holder with an empty owner line shows as `slotN starting`
+- [Objective 93]: The gate counts and reserves under one registry lock (agents.admit), so two Agent calls in one message cannot both pass even when their hooks run at the same time
+- [Objective 93]: Every Agent call is worth exactly one — a reservation until its agent first appears (SubagentStart or async_launched), then the agent until it ends; a resumed agent consumes nothing
+- [Objective 93]: An internal agent (empty agent_type) is never counted
+- [Objective 93]: limit-heavy.js returns updatedInput and never a permissionDecision, so the user's permission rules still decide the rewritten command
+- [Objective 93]: pre-bash.js drops a rewrite when the merged decision is deny, and drops every rewrite (with a stderr note) when two hooks rewrite
+- [Objective 93]: The runner path is ~/.claude/aoforge/bin/aof-slot.cjs when the mirror has it, else the plugin's absolute path
+- [Objective 93]: The refresh child carries AOFORGE_RESOURCES_REFRESH=<runner pid>; resources check removes the lock only when that pid wrote it, or when the lock is over 10 minutes old
+- [Objective 93]: AOFORGE_RESOURCES_NO_REFRESH=1 turns the lazy refresh off; every test that runs the real runner sets it
+- [Objective 93]: Bare resources prints the limits summary (status line plus one line per limit) and the slots view; resources --json stays limits --json
+- [Objective 93]: Check 41's fix removes a slot dir only by the runner's own rule (slots.isReclaimable — dead owner pid, or an owner file empty for over 60 s), re-evaluated at fix time
+- [Objective 93]: Check 40 and 41 are report-only for the schedule, the old script and permissions; doctor never installs the schedule or edits settings.json or ~/.local/bin/heavy
+- [Objective 93]: The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns
+- [Objective 95]: observe takes the full holder set (default both slot dirs, each tagged with its kind) and prunes progress entries not in it, so a partial list would drop other entries — callers pass all holders or none
+- [Objective 95]: A failed ps keeps the previous entries and is remembered for 60 s, so a failing ps still runs at most once a minute and a transient failure does not restart every CPU window
+- [Objective 95]: Session attribution is computed at sample time and stored per entry; observers between samples answer from progress.json without ps
+- [Objective 95]: outputFiles accepts lsof's stdout when it exits 1 with output (a pid that left since ps); exit 1 with no output is not visible
+- [Objective 95]: lsof runs for entries whose CPU mark is not this sample (cpu_mark_at !== now), which includes a first-sight back-dated mark
+- [Objective 95]: observe trusts a plugin holder's own heartbeat only while it is under 3 minutes old; older, the holder is sampled from child_pid like any other
+- [Objective 95]: A write to the job's output file within 2 s after the runner's own notice is the notice, not job output
+- [Objective 95]: Three failed heartbeat samples in a row stop the heartbeat with one stderr line; the job keeps running
+- [Objective 95]: (you) in resources slots follows the attributed session (meta, else the process tree), never the viewer's env alone
+- [Objective 95]: runJob's own first readCapacity is poll 1's read; readLimits runs at the top of polls 2..n, so readCapacity runs exactly once per poll
+- [Objective 95]: A failed limits read prints once per distinct error and keeps the previous limits until a read succeeds
+- [Objective 95]: The count-change line names the override only when the override sets this kind's slots; otherwise the capacity check time, or defaults
+- [Objective 95]: An empty owner older than the 60 s grace is free in freeSlots too, matching the rule claimSlot reclaims by; otherwise the new free-place check would refuse a slot claimSlot could take over
+- [Objective 95]: The stale claim lock is re-checked (same mtime) just before it is removed, like the slot reclaim
+- [Objective 95]: The shim's fallback keeps HEAVY_SLOTS; with the runner reachable HEAVY_SLOTS changes nothing
+- [Objective 95]: Backup names use UTC (heavy-YYYYMMDD-HHMMSS), with -1, -2 when a name is taken, so a second backup in the same second never overwrites the first
+- [Objective 95]: Doctor has no info severity — an unknown ~/.local/bin/heavy is shown in the finding text with details.findings severity info, and the check stays ok
+- [Objective 95]: --restore refuses a symlink at the target too, the same rule as --apply
+- [Objective 95]: Without a swap-out counter (93 readings, or a reboot) the rate uses the used-bytes growth and the reason keeps 93's words (swap grew X GiB in Nm (R GiB/h)), so 93's case 7 passes unchanged
+- [Objective 95]: Unknown pressure (null) still makes the machine busy, as in 93; only a warn needs corroboration now
+- [Objective 95]: The rate needs the window reading in deriveLimits too — a previous under 10 min old gives swap_growth but no rate
+- [Objective 95]: An unterminated heredoc is found from the parsed words (a <<WORD opener with no listed heredoc at its offset); every job after it gets the note, since to the shell the rest is its body
+- [Objective 95]: Extra not-routed notes follow the lane sentence after '. ' in the hook note
+- [Objective 95]: The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)
+- [Objective 95]: The broken-gate mutation went into agents.cjs admit (count < limit to count <= limit), where the comparison really lives; gate-agents.js only passes the limit
+- [Objective 95]: A second mutation set (M2) covered the cases M1 cannot reach — the agent_id and escape skips, the override, SubagentStop and the Stop trim
+- [Objective 95]: The settings had no list in RESOURCES.md; one paragraph under Limits now lists every resources key the doc uses, with its default
+- [Objective 95]: The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged
 
 ## Performance Metrics
 
@@ -31756,3 +31914,45 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P20 | 20min | 3 tasks | 5 files |
 | Objective 83 P21 | 75min | 2 tasks | 7 files |
 | Objective 83 P22 | 110min | 2 tasks | 11 files |
+| Objective 84 P01 | 32min | 2 tasks | 6 files |
+| Objective 84 P02 | 22min | 2 tasks | 7 files |
+| Objective 84 P03 | 21min | 2 tasks | 7 files |
+| Objective 84 P04 | 30min | 2 tasks | 7 files |
+| Objective 84 P05 | 24min | 3 tasks | 13 files |
+| Objective 84 P07 | 19min | 2 tasks | 1 files |
+| Objective 84 P08 | 16min | 2 tasks | 3 files |
+| Objective 84 P06 | 22min | 2 tasks | 8 files |
+| Objective 84 P09 | 17min | 2 tasks | 4 files |
+| Objective 86 P01 | 5min | 3 tasks | 5 files |
+| Objective 86 P02 | 9min | 2 tasks | 2 files |
+| Objective 86 P03 | 10min | 2 tasks | 5 files |
+| Objective 86 P04 | 7min | 2 tasks | 3 files |
+| Objective 86 P05 | 20min | 2 tasks | 3 files |
+| Objective 86 P06 | 22min | 2 tasks | 7 files |
+| Objective 85 P01 | 31min | 3 tasks | 6 files |
+| Objective 85 P02 | 32min | 2 tasks | 5 files |
+| Objective 85 P03 | 27min | 2 tasks | 5 files |
+| Objective 85 P04 | 31min | 2 tasks | 5 files |
+| Objective 85 P05 | 23min | 2 tasks | 4 files |
+| Objective 85 P06 | 25min | 3 tasks | 3 files |
+| Objective 85 P07 | 10min | 2 tasks | 3 files |
+| Objective 85 P08 | 7min | 2 tasks | 2 files |
+| Objective 85 P09 | 17min | 2 tasks | 6 files |
+| Objective 93 P01 | 12min | 3 tasks | 4 files |
+| Objective 93 P02 | 8min | 3 tasks | 6 files |
+| Objective 93 P03 | 10min | 3 tasks | 4 files |
+| Objective 93 P04 | 10min | 3 tasks | 10 files |
+| Objective 93 P05 | 14min | 3 tasks | 6 files |
+| Objective 93 P06 | 22min | 3 tasks | 11 files |
+| Objective 93 P07 | 24min | 3 tasks | 10 files |
+| Objective 93 P08 | 30min | 3 tasks | 14 files |
+| Objective 93 P09 | 25min | 2 tasks | 12 files |
+| Objective 95 P01 | 97min | 3 tasks | 10 files |
+| Objective 95 P02 | 30min | 3 tasks | 13 files |
+| Objective 95 P03 | 15min | 2 tasks | 6 files |
+| Objective 95 P04 | 23min | 3 tasks | 11 files |
+| Objective 95 P05 | 15min | 3 tasks | 10 files |
+| Objective 95 P06 | 19min | 3 tasks | 9 files |
+| Objective 95 P07 | 15min | 3 tasks | 10 files |
+| Objective 95 P08 | 13min | 2 tasks | 2 files |
+| Objective 95 P09 | 11min | 3 tasks | 5 files |

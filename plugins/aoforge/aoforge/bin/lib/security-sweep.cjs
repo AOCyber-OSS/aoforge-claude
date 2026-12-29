@@ -38,6 +38,7 @@ const path = require('path');
 const { output, error } = require('./helpers.cjs');
 const { PLANNING_DIR_NAMES, planningRoot } = require('./compat.cjs');
 const { escapeRegExp } = require('./text-escape.cjs');
+const { WORKTREE_BASE } = require('./worktree-base.cjs');
 
 const FOCI = Object.freeze(['secrets-and-code', 'auth-and-access', 'config-and-deps']);
 
@@ -202,7 +203,8 @@ function walk(root) {
       const childRel = rel ? rel + '/' + ent.name : ent.name;
       const childAbs = path.join(abs, ent.name);
       if (ent.isDirectory()) {
-        if (SKIP_DIRS.has(ent.name)) continue;
+        // Worktrees nested in the project are other checkouts of it (quick 52).
+        if (SKIP_DIRS.has(ent.name) || childRel === WORKTREE_BASE) continue;
         dirs.push(childRel);
         visit(childAbs, childRel);
       } else if (ent.isFile()) {

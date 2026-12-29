@@ -152,6 +152,12 @@ Other values are warned and treated as absent. There is no TRD-level confidence 
 
 **Back-compat:** TRDs may still carry a `confidence:` frontmatter field from in-flight planning. Ignore it — do not error, do not branch on it.
 
+## Checkpoint Task Types
+
+`type="checkpoint:human-verify"`, `checkpoint:decision`, `checkpoint:human-action` and `checkpoint:live-change`. A TRD with any of them sets `autonomous: false`. Structures: `<runtime>/references/checkpoints.md`.
+
+A TRD with a step that changes a live system (deploy, apply, DNS, firewall, a release tag that deploys, restart) must use `checkpoint:live-change` for that step, not `checkpoint:decision`, and set `autonomous: false`. A `checkpoint:live-change` task carries `<targets>`, `<steps>` (exact commands, in order), `<expected>`, `<stop-conditions>`, `<rollback>` and `<resume-signal>`, and destructive steps get a checkpoint of their own.
+
 ## decision_gate Frontmatter Field
 
 `decision_gate` is an optional field that links a TRD to a pending decision in the decision queue. When present, the TRD cannot start until the named decision is resolved.

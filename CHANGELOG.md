@@ -6,15 +6,182 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-29
+
+### Added
+
+- **Stuck-holder marks** (objective 95): a job that holds a slot and has used no CPU and written no output for
+  `resources.stuck_minutes` (15) is marked `STUCK` in waiting jobs' lines, in `resources slots` and in the gave-up
+  message. The mark names the session that owns the job, its worktree and pid. The owning job itself gets one notice
+  in its own output. AOForge never stops another session's job: the message says whom to ask.
+- **The `heavy` shim and `resources install-heavy`**: the repo ships a POSIX `sh` replacement for
+  `~/.local/bin/heavy`. It keeps the old command line and sends old-CLI callers through the same queue and limits,
+  falling back to the old script's rules when node is missing. `resources install-heavy` is a dry run.
+  `--apply` installs the shim after a backup under `~/.claude/aoforge/backups/heavy/`, `--restore` puts the newest
+  backup back, and `--force` replaces unknown content. `aof-slot --status` (and `heavy --status`) lists every slot's
+  owner.
+- **Memory rule** (objective 95): a memory pressure `warn` costs a heavy slot, and makes the machine busy, only when
+  swap is being written out at `resources.swap_growth_gib_per_hour` (1 GiB/h) over a 10-minute to 3-hour window, or
+  free memory is under `resources.pressure_free_pct` (25 %). Otherwise the reason says the warn was ignored and why.
+  On 12-29's reading (warn, 43 % free, nothing swapping) that is heavy 2 where the old rule gave 1.
+- **Waiting jobs re-read the limits** on every 2-second poll, so `limits --set`, `--clear` or a new capacity check
+  reaches a job that is already waiting. It prints `heavy slots now N (was M; ...)` with who set the change.
+- **One count for old and new callers**: every live holder of a slot counts against the limit, whatever its slot
+  number or who started it, and claims are taken one at a time under a short lock. Doctor check 41 reports the old
+  script at any count and names `resources install-heavy --apply`.
+- **Light lane for narrow runs**: `go test` of one package with `-run` (even with `-race` or `-count`), and
+  `node --test` of one to five named test files, take a light slot. `-bench`, `./...` or several packages stay
+  heavy.
+
+### Fixed
+
+- **The tag gate judges the repository being tagged** (quick 58). `changelog-on-tag.js` read CHANGELOG.md and the
+  manifests from the session's directory, so `cd <other repo> && git tag -a v0.59.3-rc.1 <sha>` was denied from a
+  session in another project, although the tagged repository keeps no CHANGELOG. It now follows each literal `cd`
+  in the command and the tag's own `-C`; a variable or a missing path falls back to the session's directory. Also
+  fixed: `git -C <repo> tag` was not judged at all, only the first tag of a command was judged, the inline
+  `AOFORGE_SKIP_CHANGELOG_GATE=1` prefix that the deny message recommends was ignored, and a pre-release tag
+  `vX.Y.Z-rc.1` was judged as `vX.Y.Z`. The deny message names the repository it judged, and its
+  `changelog update` command carries `--cwd`.
+- **Commands after a heredoc are routed**: a heavy command after a closed heredoc now goes through the limiter, and
+  the heredoc's body is left as it was. One after an unterminated heredoc is left alone with a note.
+- **The `heavy --light` note**: the hook's note names each job's lane (`go test -> light lane`), and says
+  `(explicit heavy --light)` instead of calling a light job heavy.
+- **Job labels skip `env`, `nice`, `nohup`, `timeout` and `stdbuf` prefixes**, in the hook's note and in
+  `resources slots`.
+- **The agents-per-session cap has an end-to-end test**: the real `gate-agents.js` and `track-agents.js` processes
+  run in Claude Code's order, with the limit from the real capacity rule, and the fourth Agent call is refused.
+
+## [3.3.0] - 2026-12-29
+
+### Added
+
+- **Machine capacity check** (objective 93): `aof-tools resources check [--full]` reads memory, swap, memory
+  pressure, load and Docker and derives heavy slots, light slots and agents per session, each with a reason line.
+  `resources limits` shows the arithmetic, the last 24 hours and per-label job statistics; `limits --set ... --reason`
+  sets an override that expires. Without a check the limits are heavy 2, light 1, agents 1.
+- **Heavy-job limiter**: the Bash hook `limit-heavy.js` routes full test runs and builds through
+  `node ~/.claude/aoforge/bin/aof-slot.cjs`, which waits first come, first served for a slot and enough free memory,
+  and exits 75 without running the job when the wait runs out. It shares `~/.cache/heavy-slots` with the old
+  `~/.local/bin/heavy`. `resources slots` shows who holds and who waits. Escapes: an `AOFORGE_LIMIT=off` prefix,
+  `resources.enabled` false. Permission rules see the rewritten `node` command (`docs/RESOURCES.md`).
+- **Agents per session**: `gate-agents.js` refuses an Agent call above the session's limit; `track-agents.js` keeps
+  the count.
+- **Capacity schedule**: `resources schedule install|uninstall|status` manages an hourly check and a daily full check
+  at 03:45 on macOS. Without it, a starting job refreshes a check over 90 minutes old in the background.
+- **Doctor checks 40 and 41**: `resource-capacity` (a missing or day-old check, the schedule) and `heavy-limiter`
+  (the old script's slot count, slot directories left by exited processes, which `--fix` removes, and a permission
+  setup in which routed commands would ask).
+- **`checkpoint:live-change`**, a checkpoint no mode answers for you. A TRD uses it for any step that changes a
+  running system or an external service (deploy, apply, DNS, firewall, a release tag that deploys, restart). It lists
+  the targets, every step with its exact command, the expected result, stop conditions and rollback. It waits for your
+  reply in interactive, yolo and autonomous runs. It is never auto-approved, auto-selected, delegated to the verifier or
+  parked. An approval covers only the listed steps on the listed targets.
+- **`workflow.auto_decisions`** (default `true`). Set it to `false` and a `checkpoint:decision` waits for you even when
+  `workflow.auto_advance` is on. Existing projects behave as before.
+
+### Changed
+
+- The checkpoint reference no longer shows a deploy or a cloud database being run without an approval.
+- `/aoforge:settings` keeps the `workflow` keys it does not ask about when it rewrites the config.
+- **In bypass mode the Bash edit gate tells Claude and no longer prompts you.** Claude Code honours a hook's ask even in
+  `bypassPermissions` mode, so with `gates.bashEditGate: warn` (the shipped default) a Bash write to a tracked file
+  stopped a session that had prompts turned off. The command now runs, and Claude gets a short notice naming the files
+  and the tracked route. `strict` still denies, and every other permission mode still asks.
+
+## [3.2.2] - 2026-12-26
+
+### Changed
+
+- **`/aoforge:quick` skips the planner when the request is already a complete brief** (#118): it names the files, the
+  change in each and how to verify it. `--no-plan` asks for that explicitly; `--full` always plans.
+- **The "Tracked by AOForge" footer links the public repository**, `AOCyber-OSS/aoforge-claude` (#145). Each tracked
+  issue is rewritten once, at its next sync.
+
+### Fixed
+
+- **`gh setup` points at the shared checks workflow in `AOCyberAI/aoforge-claude`** (#145), its internal home. A caller
+  with an earlier address is still checked for a stale pin.
+- **The shared checks workflow can read its check script** (#145). It is internal, so the managed caller now passes the
+  org's read-only CI App. If `github.checks_workflow` pins 3.2.1 or older, update that ref before `gh setup --apply`:
+  older versions refuse the new inputs.
+
+## [3.2.1] - 2026-12-26
+
+### Fixed
+
+- **`init execute-objective` lists a TRD stopped at a checkpoint as still to run** (#150), as the job index does. Both
+  also read a SUMMARY with frontmatter `status: checkpoint` as unfinished. A deferred TRD is not run again.
+- **`commit --amend "<message>"` changes the message** (#78). It was ignored. `commit --amend` with no message, which
+  the help described, was refused and now works.
+- **`engine_version` names the engine that ran** (#113). An engine run from an extracted copy reported the version of
+  the copy in `~/.claude/aoforge/`; it now reports `0.0.0`, unknown.
+
+## [3.2.0] - 2026-12-26
+
+### Removed
+
+- **`social-media-generator` and `aosentry-mcp` moved to the `AOCyberAI/aiskills` repository.** Neither needs AOForge.
+  `aosentry-mcp` is `aocore-mcp` there. Installed copies stop updating from this marketplace: uninstall
+  `social-media-generator@aocyber` and `aosentry-mcp@aocyber`, then install both from aiskills.
+
 ### Changed
 
 - **`decision setup` and doctor check 34 say what a 24 GB NVIDIA card does with clef** (quick 51). Measured once on an
   RTX 3090: Linux received the GGUF Q4_K_M build, setup reached ready in 276 s, Ollama held 55 of 65 layers on the GPU
   and ran the rest on the CPU, and answers took about 0.4 s once loaded (15.8 s for the first). The advice below
   32 GiB now says that instead of "fits with little to spare"; it is still advice, never a reason.
+- **AOForge's worktrees are created inside the project, under `.claude/worktrees/`** (quick 52), the folder Claude
+  Code's own worktrees use, instead of beside it. `exec-context worktree` defaults to
+  `<main checkout>/.claude/worktrees/<id>` (`--path` still overrides), and the default
+  `workstreams.worktree_prefix` is `.claude/worktrees/ws-`. Migration 0016 moves a config that still holds the old
+  default `../{project}-ws-`; any other value stays. When nothing ignores the folder, AOForge adds it to the clone's
+  `.git/info/exclude`, never to a tracked `.gitignore`. Existing worktrees are not moved or removed, and `tokens` and
+  `calibrate` still recognise transcripts from the old `.df-worktrees` layout.
+- **A worktree nested inside its project counts as another checkout** (quick 52), as a sibling worktree always did.
+  `gate-edits` and `gate-bash-writes` do not apply one project's gate to another's files, `security sweep` and
+  `validate docs` do not scan the nested copies, and a worktree with no `.aoforge/` of its own (untracked planning) no
+  longer picks up the main checkout's: AOForge's hooks stand down there, in Claude Code's own worktrees too.
+- **A check that was skipped, missing or unknown can no longer merge as a pass** (objective 84, FND-05). The status
+  rank that `stack verify` uses to merge pack results is now `error > missing > skipped > fail > pass`: only `pass`
+  ranks 0, `skipped` ranks above `fail` (a check that could not run outranks a finding), and a status the rank does not
+  list merges as `error` where it used to read as `pass`. The exit codes do not change (0 pass, 1 fail, 2 for
+  everything else, so also `skipped`), and a pack's own verify output stays contract 1 (`pass|fail|missing|error`, with
+  steps that may be `skipped`), so no existing pack needs a change.
+- **`CLAUDE.md` stays inside its context budget while it documents the review family** (objective 84, FND-07). The
+  Core Tool list gained one `Review` bullet and `dispatch-completeness.test.cjs` now pins `review` in its FLOOR, so
+  removing the bullet or the dispatcher case fails CI. The room came from the "Where we left off" paragraph, which
+  dropped the objective 82 tier outcome (its record lives in that objective's files) and the stale "no milestone is
+  open"; the detail for review is in `docs/AOF-TOOLS-REFERENCE.md`.
 
 ### Added
 
+- **A model gateway for PR review** (objective 85, GW-01..GW-06). One module, `lib/model-gateway.cjs`, calls local
+  models by role: `triage`, `reviewer`, `refuter`, `ui-loop`, `grounding` and `escalation` resolve to an endpoint from
+  `AOFORGE_LLM_<HOST>_URL` and `_API_KEY`, and a role whose variable is unset, whose host fails its health check or
+  whose escalation is off is skipped with a reason that names the host and the variable. A model asked for a judgment
+  answers a flat schema (no nested objects, no `anyOf`; a lint refuses anything else before a request is made), its
+  malformed output is repaired or retried once and then reported, and a looping model is told "already applied" and then
+  stopped. Calls to one GPU host serialise under a TTL lock file, a PR's calls are grouped so each host swaps models at
+  most twice, and the report states per-role wall time and token counts. A down host, malformed output, a looping model
+  and a busy host each end as an explicit `skipped` or `error`, never a pass. The tests make no network connection:
+  every call goes through an injectable transport, and the default transport refuses to connect under `node --test`.
+  No command ships yet; `review judge` and `review run --local` use it from objective 87 (`docs/AOF-TOOLS-REFERENCE.md`,
+  "Model gateway").
+- **`review report` posts findings to the pull request** (objective 86, POST-01 to POST-06, QUAL-02). `aof-tools review
+  report --input <file> [--out <dir>]` reads one review result document (`schemas/review-report-input.schema.json`) and
+  posts it as one `AOForge Review` check run per head SHA, with annotations on the changed lines, and at most one
+  batched `COMMENT` review: an inline comment on each line the diff can hold, every other finding in the review body, and
+  never an approval or a request for changes. It is advisory by default: the check concludes `success` only with nothing
+  posted and every target passed, `neutral` otherwise, and `failure` only when `review.required` is true in
+  `.aoforge/config.json` and an evidenced error was posted. A finding is identified by a fingerprint of its file, symbol
+  or hunk anchor, rule class and claim, never a line number, so a re-push does not duplicate a comment or an annotation.
+  When GitHub refuses check runs to the token, the result goes out as the `aoforge/review` commit status and one sticky
+  comment, the record says `mode: status-fallback` and a `Warning:` line goes to stderr, so it is never silent. A result
+  for a head the pull request has moved past is discarded (`status: superseded`, exit 0) and an unfinished check run on
+  the old head is closed neutral. `AOFORGE_REVIEW_APP_TOKEN` selects a GitHub App identity; without it the workflow
+  token is used. Exit 0 is posted or superseded and 1 is a usage, input or posting error; `plan`, `run` and `judge`
+  still exit 2. The detail is in `docs/AOF-TOOLS-REFERENCE.md`.
 - **A local decision model with a rule-based fallback** (quick 49). Ten sites that a rule decided alone can now ask a
   local model (`clef`, served by Ollama on `127.0.0.1`) a small yes/no or pick-a-class question: `routing` and
   `override-intent` (route-intent), `auto-continue` (the Stop hook), `no-progress` (guard-no-progress),
@@ -53,6 +220,47 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and one 24 GB RTX 3090 are the only machines measured, so clef on Macs with 32 to 47 GiB, on other NVIDIA GPUs and
   CPU latency are unverified, and the Linux `install.sh` downloads its own tarball without a
   checksum (setup checks only the script itself). See "Set it up" in `docs/USER-GUIDE.md`.
+- **`aof-tools review plan|run|judge|report`, the first piece of PR review** (objective 84, FND-01). The family is
+  registered, its flags are validated (`--pr`, `--job`, `--local`, `--out`; an unknown flag is refused by the
+  dispatcher's guard) and every subcommand exits 2 with `status: "not_implemented"` and writes nothing, so a workflow
+  step cannot read success from a stub. `--out` is refused when it points inside `.aoforge/`. There is nothing to run
+  yet: objectives 85-92 build the subcommands, and they land without touching the dispatcher.
+- **Stack pack contract 2** (objective 84, FND-04). A pack that declares `contract: 2` may use the manifest keys
+  `impact`, `standup` and `ui.targets|replay|explore`, the hooks the review engine will call. The compatibility rule:
+  every contract-1 pack, the shipped Flutter and web packs included, loads unchanged on every core; a contract-1 pack
+  that declares a contract-2 key is refused with the key named; a core that does not support a pack's contract refuses
+  the pack (the released 3.1.1 core says `contract 2 is not supported (core supports 1)`, this core adds "update
+  AOForge core"). The release order follows: core ships contract 2 first, and a pack that moves to contract 2 names the
+  minimum core in its release notes. No shipped pack changes in this release.
+- **Impact and standup result schemas, with evidence and fingerprints on findings** (objective 84, FND-05).
+  `schemas/impact-result.schema.json` and `schemas/standup-result.schema.json` give a pack's review hooks one validated
+  output shape, and a verify finding may carry `evidence`, a stable `fingerprint` (never a line number) and a
+  `confidence`. A finding without them still validates.
+- **`review.*` configuration and health check W070** (objective 84, FND-08). `.aoforge/config.json` gains an optional
+  `review` section (review off, advisory, at most 10 findings, escalation off, model roles named by host). Endpoints
+  and API keys are refused anywhere under it: the gateway reads `AOFORGE_LLM_<HOST>_URL` and
+  `AOFORGE_LLM_<HOST>_API_KEY` from the environment instead. `validate health` reports each error as W070 (a warning,
+  never repaired), and no existing project gets an upgrade commit for the section.
+- **A vendored tree-sitter for the review fallback** (objective 84, FND-06). web-tree-sitter 0.27.1 and the official Go,
+  JavaScript, Python and TypeScript (with TSX) grammars are vendored under `bin/vendor/tree-sitter/`, and a Dart
+  grammar built from source at a pinned commit sits beside them, so review can read those languages from a checkout
+  with no install step and no network. Every file is content-addressed and pinned by sha256 in `VENDOR.json` (about
+  5.5 MB added); `node scripts/vendor-tree-sitter.cjs --work <empty dir>` reproduces the directory byte for byte.
+  There is no new npm dependency, and the stack neutrality guard now scans file names as well as contents.
+- **The review boundary guard and the empty-HOME proof** (objective 84, FND-02, FND-03).
+  `lib/review/boundary.repo.test.cjs` fails CI when a review module requires a hook, a skill, a home-directory builder,
+  a `.claude` path or a core module outside five named classes, which is what lets review run from a CI runner.
+  `ci-pack-loading.repo.test.cjs` proves it: with an empty `HOME` and no Claude Code, `mirrorCheckoutPacks` loads the
+  web and Flutter packs from the checkout (with `AOFORGE_STACKS_DIR` and `AOFORGE_CORE_LIB`), `stack discover` and
+  `review plan` run, and the `HOME` is still empty afterwards.
+
+### Fixed
+
+- **`$` in decisions, blockers and state fields is stored as written** (#147). Text such as `$1` or `$&` was read as a
+  replacement pattern and came out garbled.
+- **The automatic upgrade leaves feature branches alone** (quick 53, #154). On any branch but the default one or
+  `aoforge/*`, the session-start upgrade now applies and commits nothing, so it no longer adds a commit to a product
+  pull request. One notice says so; the project upgrades at the next session start on the default branch.
 
 ## [3.1.1] - 2026-12-11
 

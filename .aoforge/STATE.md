@@ -70,8 +70,11 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 82 — 3.1.0 follow-ups (completed 2026-10-18, 11/11 TRDs)
 **Objective complete:** 79 — Reconcile and release 3.1.0 (completed 2026-10-21, 10/10 TRDs)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
-**Status:** Executing objective 83 — 14/29 TRDs complete
-Last activity: 2026-12-21 - Completed quick task 51: NVIDIA 24 GB advice and docs from the measured RTX 3090 run
+**Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
+**Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
+**Objective complete:** 95 — Resource stalemates and soak fixes (9/9 TRDs, verified; released in v3.4.0 on main, 2026-12-29)
+**Status:** Executing objective 83 — 14/29 TRDs complete; main (v3.4.0) merged into feat/ledger-client-83
+Last activity: 2026-12-29 - Merged main (v3.4.0, objectives 93 and 95) into feat/ledger-client-83 (objective 83)
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -160,6 +163,13 @@ None
 | 49 | Local decision model: clef via loopback Ollama /v1/systemone at 10 AOForge decision sites (off/shadow/on, fail-open to each rule-based check), `aof-tools decision status|probe|shadow-report`, doctor check 34, status-line mark; this repo in shadow | 2026-12-19 | 81a20395 | Verified | [49-local-decision-model-clef-with-rule-fall](./quick/49-local-decision-model-clef-with-rule-fall/) |
 | 50 | Decision-model setup: `aof-tools decision setup [--yes]` checks hardware, disk, Ollama and clef (ready/installable/insufficient) and with --yes installs Ollama (Homebrew first, else verified official download) and pulls the model; doctor check 34 reports the same verdict read-only | 2026-12-20 | 5025b481 | Verified | [50-decision-model-setup](./quick/50-decision-model-setup/) |
 | 51 | NVIDIA 24 GB advice and docs from the measured RTX 3090 run: `memory-tight` names the partial GPU offload (55 of 65 layers, ~0.4 s warm, ~16 s first); USER-GUIDE NVIDIA row measured, Linux pull received GGUF Q4_K_M | 2026-12-21 | 8e1f4c85 | Done | [51-decision-setup-nvidia-24-gb-advice-and-d](./quick/51-decision-setup-nvidia-24-gb-advice-and-d/) |
+| 52 | Worktrees are provisioned inside the project: `exec-context worktree` and the workstream prefix default use `.claude/worktrees/`, kept ignored through `.git/info/exclude`; migration 0016 moves the old default; nested worktrees count as separate checkouts | 2026-12-26 | 2cefa83f | Done | [52-worktrees-inside-the-project](./quick/52-worktrees-inside-the-project/) |
+| 53 | The session-start auto-upgrade applies and commits nothing on a feature branch (#154); the commit child checks the branch again | 2026-12-26 | 653b77ce | Done | [53-auto-upgrade-leaves-feature-branches-alo](./quick/53-auto-upgrade-leaves-feature-branches-alo/) |
+| 54 | Issues 74, 78, 83, 113, 131, 150: checkpoint TRDs stay to run, commit --amend message, engine_version from the running tree, ui-eval missing path and text output, design-review output limit | 2026-12-26 | 2aa701f3 | Done | [54-issue-sweep-74-78-83-113-131-150](./quick/54-issue-sweep-74-78-83-113-131-150/) |
+| 55 | Checks workflow and its script read from the internal repository, footer links the public one (#145); quick skips the planner for a complete brief, --no-plan (#118) | 2026-12-26 | 70bce6e1 | Done | [55-internal-checks-and-quick-no-plan](./quick/55-internal-checks-and-quick-no-plan/) |
+| 56 | `checkpoint:live-change` (stops for the user in every mode) and `workflow.auto_decisions` (false: a decision checkpoint is never auto-selected) | 2026-12-28 | d1660d82 | Done | [56-add-checkpoint-live-change-and-workflow-](./quick/56-add-checkpoint-live-change-and-workflow-/) |
+| 57 | In bypass mode the Bash edit gate (`warn`) tells Claude and no longer prompts the user; `strict` still denies | 2026-12-28 | 5148710b | Done | [57-bash-gate-warns-in-bypass-mode](./quick/57-bash-gate-warns-in-bypass-mode/) |
+| 58 | The changelog tag gate judges the repository being tagged (`cd`, `git -C`), accepts its inline `AOFORGE_SKIP_CHANGELOG_GATE=1` prefix and leaves pre-release tags alone | 2026-12-29 | 80b777e1 | Done | [58-changelog-gate-judges-the-repository-bei](./quick/58-changelog-gate-judges-the-repository-bei/) |
 
 ## Accumulated Context
 

@@ -28,6 +28,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { execSync, spawnSync } = require('child_process');
 
+const { gitTestEnv } = require('./__fixtures__/wiki-remote.cjs');
+
 const TOOLS_PATH = path.join(__dirname, '..', 'aof-tools.cjs');
 
 function run(argv, cwd, env) {
@@ -398,6 +400,131 @@ describe('exec-context — the guard must not certify itself (issue #100)', () =
       `merge_back must fall back to the named repo when cwd is elsewhere: ${json.merge_back}`);
     assert.ok(!json.merge_back.includes(fs.realpathSync(other)),
       `merge_back must never target an unrelated repo: ${json.merge_back}`);
+  });
+});
+
+/**
+ * Quick 52 — a provisioned worktree goes INSIDE the project, under `.claude/worktrees` (the base Claude Code's own
+ * worktrees use), not into a `.df-worktrees` directory beside it. The main checkout must not list it, so
+ * provisioning adds the base to `<git common dir>/info/exclude` when no rule ignores it yet.
+ *
+ * Every git call here is isolated: a developer's global ignore file may already list `.claude/worktrees/`, which
+ * would make the "no ignore rule" cases pass without the code doing anything.
+ */
+describe('exec-context worktree — provisioned inside the project (quick 52)', () => {
+  let env;
+
+  beforeEach(() => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'df-exec-home-'));
+    tmpRoots.push(home);
+    env = gitTestEnv(home);
+  });
+  afterEach(cleanupAll);
+
+  const excludeOf = (repo) => path.join(repo, '.git', 'info', 'exclude');
+  const excludeEntries = (repo) => fs.readFileSync(excludeOf(repo), 'utf-8').split('\n')
+    .filter((l) => l === '.claude/worktrees/');
+  const status = (dir) => execSync('git status --porcelain', {
+    cwd: dir, encoding: 'utf-8', env: { ...process.env, ...env },
+  }).trim();
+
+  function provision(repo, id, { cwd = repo, extra = [] } = {}) {
+    const r = run(['exec-context', 'worktree', '--repo', repo, '--id', id, ...extra], cwd, env);
+    assert.strictEqual(r.status, 0, `provisioning ${id} failed; stderr: ${r.stderr}`);
+    const json = JSON.parse(r.stdout);
+    tmpRoots.push(json.worktree_path);
+    return { ...json, stderr: r.stderr };
+  }
+
+  test('the default path is <main checkout>/.claude/worktrees/<id>', () => {
+    const repo = makeRepo('target');
+    const wt = provision(repo, '52-01');
+    assert.strictEqual(wt.worktree_path, path.join(fs.realpathSync(repo), '.claude', 'worktrees', '52-01'));
+  });
+
+  test('run from a linked worktree, it still lands under the MAIN checkout', () => {
+    const repo = makeRepo('target');
+    const orch = provision(repo, 'orchestrator');
+    const wt = provision(repo, '52-02', { cwd: orch.worktree_path });
+    assert.strictEqual(wt.worktree_path, path.join(fs.realpathSync(repo), '.claude', 'worktrees', '52-02'),
+      'never nested inside the worktree the orchestrator stands in');
+  });
+
+  test('with no ignore rule, the main checkout still has nothing to show', () => {
+    const repo = makeRepo('target');
+    assert.strictEqual(status(repo), '');
+    provision(repo, '52-03');
+    assert.strictEqual(status(repo), '', 'the worktree directory must be ignored');
+    assert.strictEqual(excludeEntries(repo).length, 1);
+    assert.ok(!fs.existsSync(path.join(repo, '.gitignore')), 'no tracked ignore file is written');
+  });
+
+  test('a repository that already ignores the base gets no exclude change', () => {
+    const repo = makeRepo('target');
+    fs.writeFileSync(path.join(repo, '.gitignore'), '.claude/worktrees/\n');
+    git(repo, 'add .gitignore');
+    git(repo, 'commit -q -m "chore: ignore worktrees"');
+    const before = fs.readFileSync(excludeOf(repo));
+    provision(repo, '52-04');
+    assert.deepStrictEqual(fs.readFileSync(excludeOf(repo)), before);
+  });
+
+  test('provisioning twice adds one exclude line', () => {
+    const repo = makeRepo('target');
+    provision(repo, '52-05');
+    provision(repo, '52-06');
+    assert.strictEqual(excludeEntries(repo).length, 1);
+  });
+
+  test('an exclude file with no trailing newline is preserved', () => {
+    const repo = makeRepo('target');
+    fs.writeFileSync(excludeOf(repo), '/build');
+    provision(repo, '52-07');
+    assert.strictEqual(fs.readFileSync(excludeOf(repo), 'utf-8'), '/build\n.claude/worktrees/\n');
+  });
+
+  test('--path outside the base writes no exclude', () => {
+    const repo = makeRepo('target');
+    const before = fs.readFileSync(excludeOf(repo));
+    const outside = path.join(path.dirname(repo), `${path.basename(repo)}-elsewhere`);
+    const wt = provision(repo, '52-08', { extra: ['--path', outside] });
+    assert.strictEqual(wt.worktree_path, fs.realpathSync(outside));
+    assert.deepStrictEqual(fs.readFileSync(excludeOf(repo)), before);
+  });
+
+  test('--path under the base is ignored like the default', () => {
+    const repo = makeRepo('target');
+    provision(repo, '52-09', { extra: ['--path', path.join('.claude', 'worktrees', 'named')] });
+    assert.strictEqual(status(repo), '');
+  });
+
+  test('when the base cannot be ignored it warns on stderr and provisions anyway', () => {
+    const repo = makeRepo('target');
+    fs.writeFileSync(path.join(repo, '.gitignore'), '!.claude/worktrees/\n');
+    git(repo, 'add .gitignore');
+    git(repo, 'commit -q -m "chore: re-include worktrees"');
+    const wt = provision(repo, '52-10');
+    assert.ok(fs.existsSync(wt.worktree_path));
+    assert.match(wt.stderr, /\.claude\/worktrees/);
+  });
+
+  test('the preflight from inside the nested worktree reports it as the checkout, as for a sibling', () => {
+    const repo = makeRepo('target');
+    const nested = provision(repo, '52-11');
+    const sibling = path.join(path.dirname(repo), `${path.basename(repo)}-sib`);
+    tmpRoots.push(sibling);
+    git(repo, `worktree add -q -b side "${sibling}"`);
+    const sub = path.join(nested.worktree_path, 'src');
+    fs.mkdirSync(sub);
+
+    for (const cwd of [nested.worktree_path, sub, sibling]) {
+      const r = run(['exec-context', 'check', '--repo', repo], cwd, env);
+      assert.strictEqual(r.status, 0, `${cwd}: ${r.stderr}`);
+      const json = JSON.parse(r.stdout);
+      assert.strictEqual(json.is_worktree, true, cwd);
+      assert.strictEqual(json.repo_root, fs.realpathSync(repo), cwd);
+      assert.strictEqual(json.checkout, fs.realpathSync(cwd === sibling ? sibling : nested.worktree_path), cwd);
+    }
   });
 });
 

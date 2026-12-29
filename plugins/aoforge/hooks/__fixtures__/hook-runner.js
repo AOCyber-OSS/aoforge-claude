@@ -184,8 +184,10 @@ function composeEvent(event, outcomes) {
     context: [],
     continue: true,
     errors: [],
+    updatedInput: undefined,
   };
   const decisions = [];
+  const rewrites = [];
 
   const applyJson = (json, { decides }) => {
     // "continue: If false, Claude stops processing entirely after the hook runs. Takes precedence over any
@@ -212,6 +214,10 @@ function composeEvent(event, outcomes) {
         decisions.push(decision);
         if (decision === 'deny' && typeof reason === 'string') result.reasons.push(reason);
       }
+      // "updatedInput: Modifies the tool's input parameters before execution. Replaces the entire input object, so
+      //  include unchanged fields alongside modified ones." How several hooks' updatedInput combine is not documented,
+      //  so the model carries a single producer's value and none for two or more (pre-bash.js makes the same choice).
+      if (h && isPlainObject(h.updatedInput)) rewrites.push(h.updatedInput);
       return;
     }
 
@@ -245,6 +251,8 @@ function composeEvent(event, outcomes) {
     result.permissionDecision = PRECEDENCE.find((d) => decisions.includes(d));
     if (result.permissionDecision === 'deny') result.blocked = true;
   }
+  // A denied or blocked call never runs, so no input is carried for it.
+  if (rewrites.length === 1 && !result.blocked) result.updatedInput = rewrites[0];
   return result;
 }
 

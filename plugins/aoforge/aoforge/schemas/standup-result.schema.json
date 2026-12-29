@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aoforge.aocyber.ai/schemas/standup-result/v1",
+  "schema_version": 1,
+  "title": "Stack pack standup result v1",
+  "description": "What a pack's standup hook prints on stdout (stack-pack.schema.json, contract 2; docs/PROPOSAL-pr-review.md §6.4). The hook brings the app up, defines readiness and tears it down. Status values and the worst-first merge are those of verify: error > missing > skipped > fail > pass, and only pass counts as pass. A toolchain that is not installed reports missing, never pass. Ports are allocated by the operating system and reported in endpoints, never fixed in advance.",
+  "type": "object",
+  "required": ["status"],
+  "properties": {
+    "status": { "type": "string", "enum": ["pass", "fail", "missing", "error", "skipped"] },
+    "phase": {
+      "type": "string",
+      "enum": ["toolchain", "install", "setup", "services", "run", "ready", "seed", "test", "teardown"],
+      "description": "Where the standup stopped, or the last phase it reached."
+    },
+    "handle": { "type": "string", "description": "Opaque. Core passes it back to the hook for teardown." },
+    "summary": { "type": "string" },
+    "reason": { "type": "string", "description": "Why the result is skipped, missing, fail or error." },
+    "install_hint": { "type": "string" },
+    "endpoints": {
+      "type": "array",
+      "description": "Where the running app can be reached.",
+      "items": {
+        "type": "object", "required": ["name", "url"],
+        "properties": { "name": { "type": "string" }, "url": { "type": "string" }, "port": { "type": "integer", "minimum": 1 } }
+      }
+    },
+    "readiness": {
+      "type": "array",
+      "description": "The readiness chain, in the order it ran: service health, then TCP, HTTP, log match.",
+      "items": {
+        "type": "object", "required": ["kind", "status"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["service", "tcp", "http", "log"] },
+          "target": { "type": "string" },
+          "status": { "type": "string", "enum": ["pass", "fail", "skipped"] },
+          "duration_ms": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" }, "kind": { "type": "string" } } }
+    },
+    "duration_ms": { "type": "integer", "minimum": 0 }
+  }
+}

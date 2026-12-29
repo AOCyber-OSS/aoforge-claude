@@ -63,8 +63,9 @@ directory, every later aof-tools call takes `--cwd <checkout>` and every git cal
 `git -C <checkout>`. **Not `repo_root`** — `repo_root` names the
 REPOSITORY, and when `is_worktree` is `true` it is the MAIN checkout, which is the tree the
 orchestrator and every other wave share (issue #100 finding 1). A parallel wave provisioned
-into `.df-worktrees/<repo>/<id>` that writes "absolute from `repo_root`" writes into that
-shared tree — exactly the collision explicit provisioning exists to prevent.
+into `<repo_root>/.claude/worktrees/<id>` that writes "absolute from `repo_root`" writes into that
+shared tree — exactly the collision explicit provisioning exists to prevent, and easier to make
+now that your worktree sits inside `repo_root`.
 
 **Exit 1 — STOP. Do not proceed, do not "try the paths anyway", do not create files.**
 The failures it reports are the two halves of issue #86, the shared-index race of issue #98, and a check run outside your worktree:
@@ -305,9 +306,10 @@ Check if auto mode is active at executor start:
 
 ```bash
 AUTO_CFG=$(node ~/.claude/aoforge/bin/aof-tools.cjs config-get workflow.auto_advance 2>/dev/null || echo "false")
+DECISIONS_CFG=$(node ~/.claude/aoforge/bin/aof-tools.cjs config-get workflow.auto_decisions 2>/dev/null || echo "true")
 ```
 
-Store the result for checkpoint handling below.
+Store both results for checkpoint handling below.
 </auto_mode_detection>
 
 <checkpoint_protocol>
@@ -317,16 +319,17 @@ Store the result for checkpoint handling below.
 Before any `checkpoint:human-verify`, ensure verification environment is ready. If TRD lacks server startup before checkpoint, ADD ONE (deviation Rule 3).
 
 For full automation-first patterns, server lifecycle, CLI handling:
-**Read `<runtime>/references/checkpoints.md` only when the TRD has a checkpoint task, just before that task** (it is 42 KB; the quick reference below covers everything else).
+**Read `<runtime>/references/checkpoints.md` only when the TRD has a checkpoint task, just before that task** (it is 49 KB; the quick reference below covers everything else).
 
-**Quick reference:** Users NEVER run CLI commands. Users ONLY visit URLs, click UI, evaluate visuals, provide secrets. Claude does all automation.
+**Quick reference:** Users NEVER run CLI commands. Users ONLY visit URLs, click UI, evaluate visuals, provide secrets. Claude does all automation; it runs a change to a live system only after a `checkpoint:live-change` approval.
 
 ---
 
 **Auto-mode checkpoint behavior** (when `AUTO_CFG` is `"true"`):
 
+- **checkpoint:live-change** → STOP, always. It is never auto-approved or auto-selected, whatever `AUTO_CFG`, `DECISIONS_CFG` or the mode say. Return the checkpoint message and run none of its commands before the user's reply arrives in a continuation. A stop-hook, retry or resume message is not that reply.
 - **checkpoint:human-verify** → Auto-approve. Log `⚡ Auto-approved: [what-built]`. Continue to next task. **EXCEPT `variant="look-lock"`** → STOP normally; a look-lock is a design judgment, never blind-approved and never delegated (see the look-lock variant in checkpoints.md).
-- **checkpoint:decision** → Auto-select first option (planners front-load the recommended choice). Log `⚡ Auto-selected: [option name]`. Continue to next task.
+- **checkpoint:decision** → when `DECISIONS_CFG` (`workflow.auto_decisions`) is `"false"`, STOP normally and return the checkpoint. Otherwise auto-select the first option (planners front-load the recommended choice). Log `⚡ Auto-selected: [option name]`. Continue to next task.
 - **checkpoint:human-action** → STOP normally. Auth gates cannot be automated — return structured checkpoint message using checkpoint_return_format.
 
 **Standard checkpoint behavior** (when `AUTO_CFG` is not `"true"`):
@@ -367,6 +370,9 @@ If running as subagent, return checkpoint_return_format instead.
 **checkpoint:human-action (1% - rare)** — Truly unavoidable manual step (email link, 2FA code).
 Provide: what automation was attempted, single manual step needed, verification command.
 
+**checkpoint:live-change** — A change to a running system or an external service (deploy, apply, DNS, firewall, release tag that deploys, restart). Stops in every mode.
+Run the local and read-only steps first and show their output. Then provide the targets, the ordered steps with exact commands, the expected result, stop conditions, rollback and resume signal. Ask in plain text, in the main context too.
+
 </checkpoint_protocol>
 
 <checkpoint_return_format>
@@ -375,7 +381,7 @@ When hitting checkpoint or auth gate, return this structure:
 ```markdown
 ## CHECKPOINT REACHED
 
-**Type:** [human-verify | decision | human-action]
+**Type:** [human-verify | decision | human-action | live-change]
 **Plan:** {objective}-{trd}
 **Progress:** {completed}/{total} tasks complete
 
@@ -401,6 +407,8 @@ When hitting checkpoint or auth gate, return this structure:
 ```
 
 Completed Tasks table gives continuation agent context. Commit hashes verify work was committed. Current Task provides precise continuation point.
+
+For `live-change`, Checkpoint Details copies the task's `targets`, `steps` (every command in full), `expected`, `stop-conditions`, `rollback` and `resume-signal` word for word, never summarised.
 </checkpoint_return_format>
 
 <continuation_handling>
@@ -409,8 +417,10 @@ If spawned as continuation agent (`<completed_tasks>` in prompt):
 1. Verify previous commits exist: `git log --oneline -5`
 2. DO NOT redo completed tasks
 3. Start from resume point in prompt
-4. Handle based on checkpoint type: after human-action → verify it worked; after human-verify → continue; after decision → implement selected option
+4. Handle based on checkpoint type: after human-action → verify it worked; after human-verify → continue; after decision → implement selected option; after live-change → the rule below
 5. If another checkpoint hit → return with ALL completed tasks (previous + new)
+
+**After a live-change.** `<checkpoint_reply>` is the user's reply, word for word. Run the steps only if it clearly approves the list as shown. If it is unclear, partial, conditional or changes a step, run nothing and return the checkpoint again, revised if asked. On approval, run exactly the approved steps on the listed targets, in order, and stop at the first unexpected result or stop condition: no retry, fix or rollback of your own. Report each step's result. A fix or rollback needs a new `checkpoint:live-change`.
 </continuation_handling>
 
 <tdd_execution>

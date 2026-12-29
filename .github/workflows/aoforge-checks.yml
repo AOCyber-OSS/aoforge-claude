@@ -26,6 +26,9 @@
 #     the App's full grant. Two tokens are minted per job: `app` for the caller repository (used
 #     for status posting and reconcile), and `app-src` for the AOForge repository (used only to
 #     check out the runner script, so a private AOForge repo works).
+#   * Read App (`read-app-client-id`): mints `app-src` instead of the AOForge App. The AOForge repository is internal and
+#     a caller's GITHUB_TOKEN cannot read another repository, so one of the two Apps is needed (issue #145). In the
+#     AOCyber orgs it is the shared read-only CI App, which every repository already has as CI_READ_APP_*.
 #   * Posting uses `steps.app.outputs.token || github.token`.
 #
 # NO `paths`, `paths-ignore` OR `branches` FILTERS, here or in the caller. A required check that
@@ -56,7 +59,17 @@ on:
         type: string
         required: false
         default: ''
+      read-app-client-id:
+        description: >-
+          Client ID of a GitHub App that can read aoforge-repo, used only to check out the runner script. Empty means
+          the AOForge App, or GITHUB_TOKEN when that is not configured either.
+        type: string
+        required: false
+        default: ''
     secrets:
+      read-app-private-key:
+        description: Private key of the read App. Only read when read-app-client-id is set.
+        required: false
       app-private-key:
         description: Private key of the AOForge GitHub App. Only read when app-client-id is set.
         required: false
@@ -88,7 +101,7 @@ jobs:
 
       - name: Resolve the AOForge repository owner and name
         id: src
-        if: inputs.app-client-id != ''
+        if: inputs.read-app-client-id != '' || inputs.app-client-id != ''
         env:
           AOFORGE_REPO: ${{ inputs.aoforge-repo }}
         run: |
@@ -97,11 +110,11 @@ jobs:
 
       - name: Mint a read-only App token for the AOForge repository
         id: app-src
-        if: inputs.app-client-id != ''
+        if: inputs.read-app-client-id != '' || inputs.app-client-id != ''
         uses: actions/create-github-app-token@v3
         with:
-          client-id: ${{ inputs.app-client-id }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ inputs.read-app-client-id || inputs.app-client-id }}
+          private-key: ${{ inputs.read-app-client-id != '' && secrets.read-app-private-key || secrets.app-private-key }}
           owner: ${{ steps.src.outputs.owner }}
           repositories: ${{ steps.src.outputs.name }}
           permission-contents: read
@@ -150,7 +163,7 @@ jobs:
 
       - name: Resolve the AOForge repository owner and name
         id: src
-        if: inputs.app-client-id != ''
+        if: inputs.read-app-client-id != '' || inputs.app-client-id != ''
         env:
           AOFORGE_REPO: ${{ inputs.aoforge-repo }}
         run: |
@@ -159,11 +172,11 @@ jobs:
 
       - name: Mint a read-only App token for the AOForge repository
         id: app-src
-        if: inputs.app-client-id != ''
+        if: inputs.read-app-client-id != '' || inputs.app-client-id != ''
         uses: actions/create-github-app-token@v3
         with:
-          client-id: ${{ inputs.app-client-id }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ inputs.read-app-client-id || inputs.app-client-id }}
+          private-key: ${{ inputs.read-app-client-id != '' && secrets.read-app-private-key || secrets.app-private-key }}
           owner: ${{ steps.src.outputs.owner }}
           repositories: ${{ steps.src.outputs.name }}
           permission-contents: read
@@ -212,7 +225,7 @@ jobs:
 
       - name: Resolve the AOForge repository owner and name
         id: src
-        if: inputs.app-client-id != ''
+        if: inputs.read-app-client-id != '' || inputs.app-client-id != ''
         env:
           AOFORGE_REPO: ${{ inputs.aoforge-repo }}
         run: |
@@ -221,11 +234,11 @@ jobs:
 
       - name: Mint a read-only App token for the AOForge repository
         id: app-src
-        if: inputs.app-client-id != ''
+        if: inputs.read-app-client-id != '' || inputs.app-client-id != ''
         uses: actions/create-github-app-token@v3
         with:
-          client-id: ${{ inputs.app-client-id }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ inputs.read-app-client-id || inputs.app-client-id }}
+          private-key: ${{ inputs.read-app-client-id != '' && secrets.read-app-private-key || secrets.app-private-key }}
           owner: ${{ steps.src.outputs.owner }}
           repositories: ${{ steps.src.outputs.name }}
           permission-contents: read

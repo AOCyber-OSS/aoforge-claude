@@ -13,6 +13,11 @@
 //                  pack's soft_depends platform rule. Detection only PROPOSES a pack.
 //   packProfilePath  the pack tier of profile lookup (user tier, then packs, then bundled)
 //
+// Contracts: core supports 1 and 2 (CONTRACT_VERSIONS). Contract 2 (objective 84, FND-04) adds the review hooks
+// `impact`, `standup` and `ui.targets|replay|explore` (CONTRACT_2_KEYS); every contract-1 key keeps its meaning.
+// A contract-1 pack that declares a contract-2 key is refused, and a core that predates contract 2 refuses a
+// contract-2 pack through the same CONTRACT_VERSIONS check, so a pack moves to 2 only with a core that has it.
+//
 // Core names no stack here. Neutral by construction: everything stack-specific is pack data.
 
 const fs = require('fs');
@@ -21,7 +26,10 @@ const { validate: schemaValidate } = require('./json-schema-lite.cjs');
 const { installedVersion, explicitEnabled, readJsonOrNull } = require('./coexistence.cjs');
 
 const MANIFEST = 'aoforge-stack.json';
-const CONTRACT_VERSIONS = Object.freeze([1]);
+const CONTRACT_VERSIONS = Object.freeze([1, 2]);
+// Keys that arrive with contract 2 (objective 84, FND-04); a contract-1 pack may not declare them.
+// A dotted key names a key of a root object (`ui.targets` is `manifest.ui.targets`).
+const CONTRACT_2_KEYS = Object.freeze(['impact', 'standup', 'ui.targets', 'ui.replay', 'ui.explore']);
 const SCHEMA_PATH = path.join(__dirname, '..', '..', 'schemas', 'stack-pack.schema.json');
 const MARKETPLACE = 'aocyber';
 
@@ -37,10 +45,34 @@ function stacksDir(userHome) {
   return path.join(userHome || require('os').homedir(), '.claude', 'aoforge', 'stacks');
 }
 
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+/** Whether `manifest` declares the contract-2 key `key` ("impact", or "ui.targets" for a key of the ui object). */
+function declaresKey(manifest, key) {
+  const [head, tail] = key.split('.');
+  if (!hasOwn(manifest, head)) return false;
+  if (tail === undefined) return true;
+  const holder = manifest[head];
+  return !!holder && typeof holder === 'object' && !Array.isArray(holder) && hasOwn(holder, tail);
+}
+
+/**
+ * The issues that keep a manifest from loading, or []. A contract this core does not support gets that one issue
+ * only: the schema is this core's, so its complaints about keys a newer contract introduced would help nobody.
+ * Otherwise the schema runs, and a contract-1 pack declaring a contract-2 key gets one issue per key.
+ */
 function validateManifest(manifest) {
-  const issues = schemaValidate(manifest, schema()).map((e) => `${e.path || '(root)'}: ${e.msg}`);
   if (manifest && typeof manifest.contract === 'number' && !CONTRACT_VERSIONS.includes(manifest.contract)) {
-    issues.push(`contract ${manifest.contract} is not supported (core supports ${CONTRACT_VERSIONS.join(', ')})`);
+    return [
+      `contract ${manifest.contract} is not supported (core supports ${CONTRACT_VERSIONS.join(', ')}); ` +
+        'update AOForge core, or use a pack release for a supported contract',
+    ];
+  }
+  const issues = schemaValidate(manifest, schema()).map((e) => `${e.path || '(root)'}: ${e.msg}`);
+  if (manifest && typeof manifest === 'object' && manifest.contract === 1) {
+    for (const key of CONTRACT_2_KEYS) {
+      if (declaresKey(manifest, key)) issues.push(`${key} requires contract 2 (this pack declares contract 1)`);
+    }
   }
   return issues;
 }
@@ -395,6 +427,7 @@ function packCli(pack) {
 module.exports = {
   MANIFEST,
   CONTRACT_VERSIONS,
+  CONTRACT_2_KEYS,
   stacksDir,
   validateManifest,
   pluginEnabled,

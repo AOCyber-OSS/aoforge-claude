@@ -504,6 +504,17 @@ function todoTranscript(world) {
   return file;
 }
 
+/** One running subagent in the coexist session's registry under the world's HOME (TRD 93-06). */
+function seedAgentRegistry(world, agentId = 'coexist-running') {
+  const dir = path.join(world.home, '.claude', 'aoforge', 'state', 'resources', 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const at = new Date().toISOString();
+  fs.writeFileSync(
+    path.join(dir, 'coexist-session.json'),
+    JSON.stringify({ schema: 1, session_id: 'coexist-session', transcript_dir: null, agents: { [agentId]: { type: 'general-purpose', started_at: at, last_event_at: at } }, pending: [] }) + '\n'
+  );
+}
+
 /** The handoff result names when the command completed; each world seeds its own record, so the instant differs per run. */
 const normalizeHandoffTimes = (s) => s.replace(/\*completed \S+\*/g, '*completed <T>*');
 
@@ -737,6 +748,48 @@ const RUNS = {
     world: { handoffDone: true },
     normalize: normalizeHandoffTimes,
     payload: fx.postTool('Bash', { command: 'ls' }),
+  },
+  // TRD 93-06: the agent limit and its tracker. Their registry lives under the world's HOME
+  // (.claude/aoforge/state/resources/agents/), which stateFilesOf scans.
+  'gate-agents.js@PreToolUse': {
+    label: 'Agent call while one subagent already runs (no capacity file: limit 1)',
+    expect: 'deny',
+    writesState: true, // the session's registry, seeded below
+    payload: (ctx) => {
+      seedAgentRegistry(ctx.world);
+      return fx.preTool('Agent', { prompt: 'p', description: 'd', subagent_type: 'general-purpose' }, { tool_use_id: 'toolu_coexist' })(ctx);
+    },
+  },
+  'track-agents.js@SubagentStart': {
+    label: 'a subagent starts',
+    expect: 'silent',
+    writesState: true, // adds the agent to the session's registry
+    payload: (ctx) => fx.envelope('SubagentStart', ctx, { agent_id: 'coexist-agent', agent_type: 'general-purpose' }),
+  },
+  'track-agents.js@SubagentStop': {
+    label: 'an executor subagent stops',
+    // Never a decision: verify-commits and gate-executor-stop decide SubagentStop.
+    expect: 'silent',
+    writesState: true, // removes the seeded agent from the registry
+    payload: (ctx) => {
+      seedAgentRegistry(ctx.world, `coexist-agent-${path.basename(ctx.cwd)}`);
+      return fx.subagentStop()(ctx);
+    },
+  },
+  'track-agents.js@PostToolUse': {
+    label: 'an Agent call launched in the background',
+    expect: 'silent',
+    writesState: true,
+    payload: fx.postTool('Agent', { prompt: 'p', description: 'd' }, { tool_response: { status: 'async_launched', agentId: 'coexist-agent' } }),
+  },
+  'track-agents.js@Stop': {
+    label: 'session stop with no background task left',
+    expect: 'silent',
+    writesState: true, // trims the seeded registry
+    payload: (ctx) => {
+      seedAgentRegistry(ctx.world);
+      return fx.stop()(ctx);
+    },
   },
   'inject-handoff-results.js@Stop': {
     label: 'completed handoff addressed to this session, at the end of the turn',
@@ -1132,7 +1185,7 @@ describe('coexistence matrix', () => {
     });
 
     test('9. registrations are read from hooks.json and every script exists', () => {
-      // 19 since the PreToolUse(Bash) gates run inside hooks/pre-bash.js (one registration for five hooks).
+      // 19 since the PreToolUse(Bash) gates run inside hooks/pre-bash.js (one registration for six hooks).
       assert.ok(REGS.length >= 16, `only ${REGS.length} registrations were read from hooks.json`);
       assert.ok(REGS.every((r) => fs.existsSync(path.join(HOOKS_DIR, r.script))), 'a registered script is missing');
     });

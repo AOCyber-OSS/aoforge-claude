@@ -19,6 +19,8 @@ AOFORGE_ALLOW_RAW_COMMIT=1 git commit -m "..."
 | `AOFORGE_SKIP_CHANGELOG_GATE=1` | Allow `git tag -a` without a changelog entry |
 | `AOFORGE_SKIP_PROGRESS_GUARD=1` | Disable the repeated-call guard |
 | `AOFORGE_SKIP_INTERACTIVE_GATE=1` | Disable interactive-command interception |
+| `AOFORGE_LIMIT=off` | In front of one command: run it without the heavy-job queue |
+| `AOFORGE_SKIP_AGENT_GATE=1` | Disable the per-session subagent limit |
 
 ## Session behaviour
 

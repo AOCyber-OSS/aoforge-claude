@@ -5,15 +5,19 @@
  * pre-bash.js — the PreToolUse(Bash) hooks in one process.
  *
  * Claude Code spawns one `node` per command hook and runs the hooks of an event in parallel, so every
- * Bash tool call used to start six processes (gate-commits, changelog-on-tag, gate-interactive,
- * gate-bash-writes, guard-no-progress, merge-preflight), each ~50 ms of node startup on Linux and two to four times
- * that on macOS and Windows. The hooks themselves run in a few milliseconds. This dispatcher is the
- * one registration for the event: it reads stdin once and runs each hook's `main()` in this process
- * with the same stdin, then merges their outputs the way Claude Code merges parallel hooks:
+ * Bash tool call would start seven processes (gate-commits, changelog-on-tag, gate-interactive,
+ * gate-bash-writes, guard-no-progress, merge-preflight, limit-heavy), each ~50 ms of node startup on
+ * Linux and two to four times that on macOS and Windows. The hooks themselves run in a few
+ * milliseconds. This dispatcher is the one registration for the event: it reads stdin once and runs
+ * each hook's `main()` in this process with the same stdin, then merges their outputs the way Claude
+ * Code merges parallel hooks:
  *
  *   exit 2 from any hook           -> exit 2, that hook's stderr (a block)
  *   permissionDecision deny > ask  -> one hookSpecificOutput carrying the strongest decision and
  *                                     every reason, plus every additionalContext
+ *   updatedInput (limit-heavy)     -> carried when exactly one hook rewrote the input and the merged
+ *                                     decision is not deny; dropped (with that hook's context) on a deny,
+ *                                     and dropped with a stderr note when two hooks rewrote (TRD 93-07)
  *   plain stdout text              -> passed through
  *   stderr (warnings)              -> passed through
  *
@@ -35,6 +39,7 @@ const DISPATCHED_HOOKS = [
   'gate-bash-writes.js',
   'guard-no-progress.js',
   'merge-preflight.js',
+  'limit-heavy.js', // last: its updatedInput is the one rewrite (pre-bash.test.js 13b)
 ];
 
 const DECISION_RANK = { deny: 3, ask: 2, allow: 1 };
@@ -100,7 +105,8 @@ function merge(results) {
   }
   let decision = null;
   const reasons = [];
-  const contexts = [];
+  const contexts = []; // {file, text}
+  const rewrites = []; // {file, updatedInput}
   const plain = [];
   const stderr = [];
   for (const r of results) {
@@ -121,21 +127,39 @@ function merge(results) {
       }
       if (d === decision && h.permissionDecisionReason) reasons.push(String(h.permissionDecisionReason));
     }
-    if (h.additionalContext) contexts.push(String(h.additionalContext));
+    if (h.additionalContext) contexts.push({ file: r.file, text: String(h.additionalContext) });
+    if (h.updatedInput && typeof h.updatedInput === 'object' && !Array.isArray(h.updatedInput)) {
+      rewrites.push({ file: r.file, updatedInput: h.updatedInput });
+    }
     if (json.decision === 'block' && json.reason) {
       // Older top-level block form: treat as a deny.
       if (!decision || DECISION_RANK.deny > DECISION_RANK[decision]) { decision = 'deny'; reasons.length = 0; }
       reasons.push(String(json.reason));
     }
   }
+  // A rewrite stands only alone and only when the call will run: a deny drops it, and two rewrites cannot be
+  // combined (Claude Code does not document how several hooks' updatedInput compose), so neither is applied. A
+  // dropped rewrite takes its hook's context with it: "routed through the limiter" would no longer be true.
+  let updatedInput = null;
+  const dropped = new Set();
+  if (rewrites.length === 1 && decision !== 'deny') {
+    updatedInput = rewrites[0].updatedInput;
+  } else if (rewrites.length) {
+    for (const rw of rewrites) dropped.add(rw.file);
+    if (rewrites.length > 1 && decision !== 'deny') {
+      stderr.push(`[aoforge] ${rewrites.map((rw) => rw.file).join(', ')} each rewrote the command; running it as written`);
+    }
+  }
+  const kept = contexts.filter((c) => !dropped.has(c.file)).map((c) => c.text);
   let stdout = '';
-  if (decision || contexts.length) {
+  if (decision || kept.length || updatedInput) {
     const h = { hookEventName: 'PreToolUse' };
     if (decision) {
       h.permissionDecision = decision;
       if (reasons.length) h.permissionDecisionReason = reasons.join('\n\n');
     }
-    if (contexts.length) h.additionalContext = contexts.join('\n\n');
+    if (updatedInput) h.updatedInput = updatedInput;
+    if (kept.length) h.additionalContext = kept.join('\n\n');
     stdout = JSON.stringify({ hookSpecificOutput: h });
   } else if (plain.length) {
     stdout = plain.join('\n');

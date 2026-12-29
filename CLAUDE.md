@@ -2,9 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-<!-- Budget: this file is resident on every turn of every session. context-budget.repo.test.cjs caps it at
-     200 lines and 20,000 characters; never raise the caps. Detail goes to docs/AOF-TOOLS-REFERENCE.md,
-     docs/HOOKS-REFERENCE.md and references that load on invocation. -->
+<!-- Budget: resident on every turn; context-budget.repo.test.cjs caps it at 200 lines and 20,000 characters (never raise the caps). Detail goes to docs/AOF-TOOLS-REFERENCE.md, docs/HOOKS-REFERENCE.md and on-demand references. -->
 
 ## What This Is
 
@@ -13,14 +11,14 @@ AOForge is a meta-prompting, context engineering and spec-driven development sys
 ## Commands
 
 ```bash
-npm test                # Run tests (Node native test runner, ~6.5 min)
+npm test   # Run tests (Node native test runner, ~6.5 min)
 ```
 
-There is no lint command. Tests are `*.test.cjs` / `*.test.js` files beside their sources under `plugins/aoforge/`, `plugins/aoforge-stack-*/` and `scripts/`.
+There is no lint command. Tests are `*.test.cjs`/`*.test.js` files beside their sources under `plugins/aoforge/`, `plugins/aoforge-stack-*/` and `scripts/`.
 
 ## Publishing
 
-Distribution is the Claude Code plugin marketplace: `.claude-plugin/marketplace.json` and `plugins/aoforge/.claude-plugin/plugin.json` declare the plugin; users add the marketplace by repo slug (`AOCyber-OSS/aoforge-claude`). No npm publish. Tags follow `v*` so the changelog gate works. A `v*` release also pushes `aoforge--vX.Y.Z`, the tag the stack packs resolve core from, and a pack releases from `<pack>--vX.Y.Z` with its own CHANGELOG, never marked Latest (`scripts/release-tag.cjs`). `workflow_dispatch` with `dry_run` pushes and deletes a throwaway `aoforge--v0.0.0-dryrun-<run id>` tag to prove the token can push one, and `node scripts/tag-rules.cjs <tag>` lists the tag rulesets that match (read-only).
+Distribution is the Claude Code plugin marketplace: `.claude-plugin/marketplace.json` and `plugins/aoforge/.claude-plugin/plugin.json` declare the plugin; users add the marketplace by repo slug (`AOCyber-OSS/aoforge-claude`). No npm publish. That repo holds releases only (`oss-mirror.yml`). Tags follow `v*` so the changelog gate works. A `v*` release also pushes `aoforge--vX.Y.Z`, the tag the stack packs resolve core from, and a pack releases from `<pack>--vX.Y.Z` with its own CHANGELOG, never marked Latest (`scripts/release-tag.cjs`). `workflow_dispatch` with `dry_run` pushes and deletes a throwaway `aoforge--v0.0.0-dryrun-<run id>` tag to prove the token can push one, and `node scripts/tag-rules.cjs <tag>` lists matching tag rulesets (read-only).
 
 ## Architecture
 
@@ -28,46 +26,47 @@ Distribution is the Claude Code plugin marketplace: `.claude-plugin/marketplace.
 
 ```
 plugins/aoforge/
-├── .claude-plugin/plugin.json    # plugin manifest (name, version, statusLine)
-├── skills/<name>/SKILL.md        # 32 user-invocable slash commands
-├── agents/<agent>.md             # 12 subagent prompts
+├── .claude-plugin/plugin.json # plugin manifest (name, version, statusLine)
+├── skills/<name>/SKILL.md     # 32 user-invocable slash commands
+├── agents/<agent>.md          # 12 subagent prompts
 ├── hooks/
-│   ├── hooks.json                # event registrations (auto-loaded)
-│   ├── sync-runtime.js           # SessionStart: mirrors aoforge/ → ~/.claude/aoforge/
-│   └── *.js                      # the other hooks (gates, verifiers, statusline)
-└── aoforge/                      # runtime mirrored to ~/.claude/aoforge/ on session start
-    ├── bin/aof-tools.cjs          # central CLI invoked by skills/agents
-    ├── bin/lib/*.cjs             # aof-tools internals
-    ├── workflows/<name>.md       # workflow bodies referenced via @~/.claude/aoforge/workflows/...
-    ├── references/<name>.md      # static reference docs read during execution
-    ├── templates/<name>.md       # files copied into user projects' .aoforge/ dirs
-    └── stack-profiles/<id>.md    # bundled tier-2 profile (go); flutter/dart ship in their pack
+│   ├── hooks.json             # event registrations (auto-loaded)
+│   └── *.js                   # the hooks (sync-runtime, gates, verifiers, statusline)
+└── aoforge/                   # runtime mirrored to ~/.claude/aoforge/
+    ├── bin/aof-tools.cjs      # central CLI invoked by skills/agents
+    ├── bin/lib/*.cjs          # aof-tools internals
+    ├── workflows/<name>.md    # workflow bodies referenced via @~/.claude/aoforge/workflows/...
+    ├── references/<name>.md   # static reference docs read during execution
+    ├── templates/<name>.md    # files copied into user projects' .aoforge/ dirs
+    └── stack-profiles/<id>.md # bundled tier-2 profile (go); flutter/dart ship in their pack
 ```
 
 The `sync-runtime` SessionStart hook mirrors `${CLAUDE_PLUGIN_ROOT}/aoforge/` to `~/.claude/aoforge/` whenever the version or the content digest differs (`.plugin-version`, `.plugin-digest`). Skills and agents reach the runtime at that fixed home path in Bash and in `@` references.
 
-**How Claude Code loads this plugin (verified on 2.1.301):** a skill body expands `@path` for absolute, `~` and `${CLAUDE_PLUGIN_ROOT}` paths and runs `` !`command` `` lines under the skill's Bash grant, and the whole body stays in the conversation. An agent body is the subagent's system prompt verbatim and a Task prompt is plain text: neither expands `@`, so an agent must `Read` a reference itself. Every command hook is its own `node` process; all hooks for one event run in parallel. Skill descriptions and agent descriptions sit in context at all times.
+**How Claude Code loads this plugin (verified on 2.1.301):** a skill body expands `@path` for absolute, `~` and `${CLAUDE_PLUGIN_ROOT}` paths and runs `` !`command` `` lines under the skill's Bash grant, and the whole body stays in the conversation. An agent body is the subagent's system prompt verbatim and a Task prompt is plain text: neither expands `@`, so an agent must `Read` a reference itself. Every command hook is its own `node` process; all hooks for one event run in parallel. Skill and agent descriptions sit in context at all times.
 
 ### Core Tool: `plugins/aoforge/aoforge/bin/aof-tools.cjs`
 
 The CLI every skill and agent calls as `node ~/.claude/aoforge/bin/aof-tools.cjs <command> [args]`. A global `--cwd <dir>` flag precedes the command. Detail for each line below: `docs/AOF-TOOLS-REFERENCE.md`; `aof-tools --help` lists every command. Families:
 
-- **State** — `state load` (config plus the STATE.md digest), `state digest`, `state get`, `state update`, `state patch`, `state advance-job` (rotates decisions past the newest 10 into STATE_ARCHIVE.md), `state rotate-decisions`, `state update-progress`, `state rekey`, `state-snapshot`. STATE.md is a digest, not an archive: W068 reports an oversized decision log.
+- **State** — `state load` (config plus the STATE.md digest), `state digest|get|update|patch`, `state advance-job` (rotates decisions past the newest 10 into STATE_ARCHIVE.md), `state rotate-decisions|update-progress|rekey`, `state-snapshot`. STATE.md is a digest, not an archive: W068 reports an oversized decision log.
 - **Objectives and roadmap** — `objective next-decimal|add|insert|remove|complete|put|set-status`, `milestone complete|put`, `roadmap get-objective|analyze|digest|update-job-progress`. Every writing command refuses an unknown flag (`lib/flag-guard.cjs`, `lib/flag-spec.cjs`).
-- **Init and models** — `init execute-objective|plan-objective|new-project|...`, `resolve-model <agent-type> [--objective N]` from `references/model-profiles.json`: an OBJECTIVE.md/TRD `model_profile` override, then config `model_profile` (quality / balanced / budget; `auto` opts into the (kind, work) defaults table); a stack pack agent takes its tiers from its pack manifest. `--focus`, `verdict_floor` and `--escalate-from` are in the reference. W063 and doctor check 13 flag a superseded pinned id.
+- **Init and models** — `init execute-objective|plan-objective|new-project|...`, `resolve-model <agent-type> [--objective N]` from `references/model-profiles.json`: an OBJECTIVE.md/TRD `model_profile` override, then config `model_profile` (quality|balanced|budget; `auto` opts into the (kind, work) defaults table); a stack pack agent takes its tiers from its pack manifest. W063 and doctor check 13 flag a superseded pinned id.
 - **Mechanical verbs** (TRD 76-04) — `trd finalize <obj>-<trd>`, `verify objective-evidence <obj>`, `validate roadmap-coverage`, `codebase facts [--focus]`, `security sweep [--focus]`.
-- **Validation** — `validate consistency|health [--repair]|requirements|docs`; codes W040 behind, W050-W054 docs, W055-W061 store, W062-W069 pins, markers, layout and the decision log. The old layout (objective 78): W066 (broken when the pre-rename planning directory is the only one), W067 (config key) and W069 (CLAUDE.md block) are never repaired.
-- **Planning verbs** — every planning write is one verb taking `--from <path|->`: `plan put-trd|push`, `summary post|checkpoint [--tick <n|text>]`, `verification post`, `doc put`, `todo add|complete|sync`, `debug put|resolve`, `quick put|summary`, `decision open|answer`; plus `planning mode|draft|import`. D-01: with `github.store` off a verb writes the `.aoforge/` file byte for byte with zero `gh` calls, in the checkout that runs it when that checkout has its own planning directory, else in main; in store mode it writes main's cache, the ledger and the outbox. `planning-writes.repo.test.cjs` fails CI on a direct planning write in prose.
-- **GitHub** — `gh sync|pull|outbox|trd|pr|orphans|setup|status|rebrand` (opt-in `github.enabled`; store mode `github.store`). A repository still carrying a pre-rename label is refused by every label lookup until `gh rebrand --apply` (`lib/gh-legacy-labels.cjs`). Module family `lib/gh*.cjs`; detail in `docs/USER-GUIDE.md`.
+- **Validation** — `validate consistency|health [--repair]|requirements|docs`; codes W040 behind, W050-W054 docs, W055-W061 store, W062-W069 pins, markers, layout and the decision log. The old layout's W066, W067 and W069 are never repaired.
+- **Planning verbs** — every planning write is one verb taking `--from <path|->`: `plan put-trd|push`, `summary post|checkpoint [--tick <n|text>]`, `verification post`, `doc put`, `todo add|complete|sync`, `debug put|resolve`, `quick put|summary`, `decision open|answer`; plus `planning mode|draft|import`. D-01: with `github.store` off a verb writes the `.aoforge/` file byte for byte with zero `gh` calls, in the running checkout when it has its own planning directory, else in main; in store mode it writes main's cache, the ledger and the outbox. `planning-writes.repo.test.cjs` fails CI on a direct planning write in prose.
+- **GitHub** — `gh sync|pull|outbox|trd|pr|orphans|setup|status|rebrand` (opt-in `github.enabled`; store mode `github.store`). A repository with a pre-rename label is refused by every label lookup until `gh rebrand --apply` (`lib/gh-legacy-labels.cjs`). Module family `lib/gh*.cjs`; detail in `docs/USER-GUIDE.md`.
 - **Telemetry and audit** — `context`, `session-audit`, `transcript-export`, `telemetry [--scan]`, `override --gate <g> --reason <why>` (`lib/audit-cli.cjs`).
 - **Config, commit, changelog** — `config-get <key>`, `commit "<msg>" --files <paths>`, `changelog update --version vX.Y.Z [--dry-run]`, `changelog check <version>`.
-- **Upgrade** — `upgrade [--check|--apply] [--only id] [--confirm] [--global] [--prune] [--register]`; detection-based, idempotent migrations (`lib/migrations/NNNN-*.cjs`, `auto` | `confirm`) with backups under `~/.claude/aoforge/backups/`. 0015 rotates the STATE.md decision log. The 3.0.0 rename's 0012-0014 were retired in 3.1.0: their ids stay reserved, `--only` on one exits 1 naming `/aoforge:adopt` and AOForge 3.0.x, and a legacy-only project gets `legacy_layout` with nothing written.
+- **Upgrade** — `upgrade [--check|--apply] [--only id] [--confirm] [--global] [--prune] [--register]`; detection-based, idempotent migrations (`lib/migrations/NNNN-*.cjs`, `auto`|`confirm`) with backups under `~/.claude/aoforge/backups/`. 0015 rotates the STATE.md decision log. The 3.0.0 rename's 0012-0014 are retired; their ids stay reserved.
 - **Adopt and doctor** — `adopt preflight|begin|scaffold|report` (also moves a pre-rename project onto `.aoforge/`, objective 80), `doctor [--fix] [--json] [--global]` (checks in `lib/doctor-checks/NN-<id>.cjs`; `--fix` applies only safe, reversible fixes). Rename checks 15, 16 and 27 are report-only since 3.1.0; 17 (a leftover `~/.aoforge/`) keeps its fix.
-- **Estimation** — `tokens trd|stamp|backfill|coverage`, `calibrate`, `estimate task|trd|objective|milestone|start|wave|finish|backtest`; the rest in the reference.
-- **Local decision model** (quick 49) — `decision status|probe|shadow-report`; a loopback-only clef client (`lib/decision-*.cjs`) behind ten hook and CLI checks, `decision.useCases.<name>` off|shadow|on, rule-based fallback; detail in `docs/AOF-TOOLS-REFERENCE.md`.
+- **Estimation** — `tokens trd|stamp|backfill|coverage`, `calibrate`, `estimate task|trd|objective|milestone|start|wave|finish|backtest`.
+- **Local decision model** (quick 49) — `decision status|probe|shadow-report`; a loopback-only clef client (`lib/decision-*.cjs`) behind ten hook and CLI checks, `decision.useCases.<name>` off|shadow|on, rule-based fallback.
 - **Stack packs** (objective 77) — stack-specific procedure lives in pack plugins, never core: a pack ships `aoforge-stack.json` and is active when its plugin is enabled and the project selects it; `stack discover` only proposes, `stack verify --changed|--all` merges pack results, `stack doctor` checks a pack's tools. `stack-neutrality.repo.test.cjs` guards core.
 - **Stack and merge driver** — `stack resolve|context|validate|init|verify|report|mcp|discover|doctor`; `merge-driver install|resolve`.
-- **Rename leftovers** (objective 78) — 3.1.0 reads only AOForge names. `lib/legacy-names.cjs` alone spells the pre-rename names (NAMES, LEGACY, PRESERVE, SHIM_RELEASE `3.0.x`, SHIM_REMOVAL `3.1.0`); `lib/compat.cjs` is single-name (`.aoforge/` only, `aoforge:` agents only, no env alias, no fallback home); `lib/planning-layout.cjs`, `lib/coexistence.cjs` and `lib/legacy-layout-guard.cjs` detect the old layout and leftovers only to report them (the CLI refuses planning writes and `init` in a legacy-only project). `docs/MIGRATING-TO-AOFORGE.md` is the user guide.
+- **Resources** (objective 93) — `resources check|limits|slots|schedule|install-heavy`; `docs/RESOURCES.md`.
+- **Review** (objectives 84-92, `docs/PROPOSAL-pr-review.md`) — `review plan|run|judge|report`: PR review that runs from a checkout with no Claude Code; each exits 2 (not implemented) until its objective lands; `lib/review/` is boundary-guarded.
+- **Rename leftovers** (objective 78) — 3.1.0 reads only AOForge names. `lib/legacy-names.cjs` alone spells the pre-rename names; `lib/compat.cjs` is single-name (`.aoforge/` only, `aoforge:` agents only, no env alias, no fallback home); `lib/planning-layout.cjs`, `lib/coexistence.cjs` and `lib/legacy-layout-guard.cjs` detect the old layout and leftovers only to report them (the CLI refuses planning writes and `init` in a legacy-only project). `docs/MIGRATING-TO-AOFORGE.md` is the user guide.
 
 ### Skills (`plugins/aoforge/skills/<name>/SKILL.md`)
 
@@ -87,14 +86,14 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 ### Hooks
 
 **Session:**
-- `sync-runtime.js` — SessionStart; mirrors the runtime, then runs the global upgrade (v1 skills and agents to a backup).
+- `sync-runtime.js` — SessionStart; mirrors the runtime, then the global upgrade (v1 skills and agents to a backup; a pre-rename `~/.claude/CLAUDE.md` block: one notice, no move); no runtime-state migration since 3.1.0.
 - `upgrade-project.js` — SessionStart; backup prune (24h), background transcript export (24h), in-place project upgrade with a background commit, one notice for a legacy-only project. Fast path when the stamp matches. Escapes `AOFORGE_SKIP_UPGRADE|PRUNE|TRANSCRIPT_EXPORT=1`.
-- `awareness-cache-populate.js` — SessionStart; warms the cross-repo awareness cache, out of tree.
+- `awareness-cache-populate.js` — SessionStart; warms the cross-repo awareness cache under `~/.claude/aoforge/state/awareness/`.
 - `classify-session.js` — SessionStart; routing directive for an AOForge project.
-- `coexistence-guard.js` — SessionStart; one notice listing every rename leftover 3.1 no longer reads; reports only. Escape `AOFORGE_SKIP_COEXISTENCE=1`.
+- `coexistence-guard.js` — SessionStart; one notice listing every rename leftover 3.1 no longer reads (old plugin enabled, old env variables, unmigrated runtime home, `~/.aoforge/` files); reports only. Escape `AOFORGE_SKIP_COEXISTENCE=1`.
 - `route-intent.js` — UserPromptSubmit; routing reminder when a prompt matches a skill.
-- `route-results.js` — UserPromptSubmit; queued notices, and the catch-all for handoff results no other hook took (each delivered once).
-- `inject-handoff-results.js` — PostToolUse + Stop; delivers handoff results to the session and agent that queued them; holds the stop while one runs.
+- `route-results.js` — UserPromptSubmit; queued notices, and the catch-all for handoff results no other hook took, each delivered once.
+- `inject-handoff-results.js` — PostToolUse + Stop; delivers handoff results to the session and agent that queued them; holds the stop while one runs (objective 73).
 
 **Observability (warn-only):**
 - `statusline.js` — StatusLine (plugin.json); model, task, context use, estimated time remaining.
@@ -102,22 +101,25 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `verify-commits.js` — SubagentStop; warns on no recent commits, blocks an `aoforge:executor` stop once in autonomous mode.
 - `gh-flush.js` — PostToolUse(Bash) + Stop; store mode only, flushes the outbox. Escape `AOFORGE_SKIP_GH_FLUSH_HOOK=1`.
 - `todo-sync.js` — Stop; merges session todos into the archive. Escape `AOFORGE_SKIP_TODO_SYNC=1`.
-- `work-ledger-hook.js` — PostToolUse(Bash) + Stop + SessionStart; merges and tag pushes update items, Stop renews leases, SessionStart names the session (≤ 8 lines); never blocks. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`.
-- `work-ledger-attention.js` — AskUserQuestion, permission dialogs, Notification, Stop, prompts, Interrupt, SessionEnd; journals waits on its person for a detached worker; never blocks. Same escape.
-- Hook markers live in `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI on a hook's dotfile in `.aoforge/` outside its allowlist.
+- `track-agents.js` — SubagentStart/Stop, PostToolUse(Agent), Stop; counts each session's running subagents for gate-agents.
+- `work-ledger-hook.js` — SessionStart, Stop, PostToolUse(Bash): merges and tag pushes, lease renewal, session name. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`.
+- `work-ledger-attention.js` — ten events; journals waits on the person. Same escape; neither blocks, silent with no ledger.
+- Retry and resume markers: `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI on a hook dotfile in `.aoforge/` beyond `.skill-active`, `.edit-override`, `.aoforge-notices.json`.
 
 **Enforcement (active gates):**
-- `pre-bash.js` — PreToolUse(Bash); runs the six Bash hooks below in one process, deny over ask. Each carries `DISPATCHED-BY: pre-bash.js`; `hooks/pre-bash-equivalence.test.js` proves it equals six processes.
+- `pre-bash.js` — PreToolUse(Bash), its one registration. Runs the seven Bash hooks below in one process and merges their output (deny over ask, every reason kept, one `updatedInput`). Each carries `DISPATCHED-BY: pre-bash.js`; `hooks/pre-bash-equivalence.test.js` proves it equals seven processes (TRD 79-03).
 - `gate-commits.js` — Bash via pre-bash; blocks raw commits (invocation-aware; merge/rebase completion and the inline `AOFORGE_ALLOW_RAW_COMMIT=1` prefix pass).
-- `gate-edits.js` — PreToolUse(Edit/Write/MultiEdit); strict deny in ambient mode unless a live `.aoforge/.skill-active` marker (local or main checkout), an `aoforge:` agent, an override phrase or `AOFORGE_SKIP_EDIT_GATE=1`. Severity `gates.editGate`: strict | warn | off. Store mode denies cache paths for everyone.
+- `gate-edits.js` — PreToolUse(Edit/Write/MultiEdit); strict deny in ambient mode unless a live `.aoforge/.skill-active` marker (local or main checkout), an `aoforge:` agent, an override phrase or `AOFORGE_SKIP_EDIT_GATE=1`. Severity `gates.editGate`: strict|warn|off. Store mode denies cache paths for everyone.
 - `gate-bash-writes.js` — Bash via pre-bash; the same gate for Bash writes to tracked source files; default `warn` (`gates.bashEditGate`).
 - `gate-skill-requires.js` — UserPromptExpansion + PreToolUse(Skill); refuses a skill whose `requires:` tool is missing. Escape `AOFORGE_SKIP_SKILL_REQUIRES=1`.
-- `gate-interactive.js` — Bash via pre-bash; invocation-aware, queues a TTY-requiring command to `aoforge-watch`.
-- `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash); warns at 3 identical calls, asks at 5. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
+- `gate-interactive.js` — Bash via pre-bash; invocation-aware, queues a TTY-requiring command to `aoforge-watch` (matcher `lib/interactive-commands.cjs`, shared with the daemon).
+- `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash, the rest registered directly); warns at 3 identical calls, asks at 5. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
 - `changelog-on-tag.js` — Bash via pre-bash; blocks `git tag -a vX.Y.Z` without a `## [X.Y.Z]` entry. Escape `AOFORGE_SKIP_CHANGELOG_GATE=1`.
-- `merge-preflight.js` — Bash via pre-bash; before `gh pr merge`, Stage A denies (stale base, BEHIND/DIRTY/BLOCKED), Stage B shows the ledger, then asks. Escapes `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
+- `merge-preflight.js` — Bash via pre-bash; `gh pr merge`: Stage A denies a stale base or BEHIND/DIRTY/BLOCKED, else asks. Escapes `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
+- `limit-heavy.js` — PreToolUse(Bash) via pre-bash; routes heavy jobs to `bin/aof-slot.cjs`. Off: an `AOFORGE_LIMIT=off` prefix, `resources.enabled` false.
 - `gate-executor-stop.js` — SubagentStop; blocks an executor's natural stop once without a SUMMARY or token stamp. Escape `AOFORGE_SKIP_EXECUTOR_STOP_GATE=1`.
 - `auto-continue.js` — Stop; blocks once when a skill is live and the last sentence announced the model's own next step. Escape `AOFORGE_SKIP_AUTOCONTINUE=1`.
+- `gate-agents.js` — PreToolUse(Agent); denies a subagent over the session's limit. Off: `resources.enabled` false.
 
 **Draft (not registered in hooks.json):**
 - `inject-org-context.js` — would inject org/initiative context at planning time.
@@ -144,8 +146,8 @@ Full guidance: `plugins/aoforge/aoforge/references/context-discipline.md`. Polic
 
 ## Intent Model: `kind` and `work`
 
-A project declares `kind` (`api | app | library | ui-lib | cli | plugin`) on PROJECT.md; an objective declares `work` (`feature | port | refactor | foundation | bugfix | prototype | spike`) on OBJECTIVE.md or inherits `default_work`. The planner applies `references/defaults-table.md` for TDD posture, depth, model profile and rigor. Resolution, highest wins: TRD frontmatter → OBJECTIVE.md `overrides` → CLAUDE.md playbook sections (`## ... TDD|Test|Quality|Scope`) → defaults table → built-in fallback. Inspect with `aof-tools intent resolve --objective <id>`. Migration: `/aoforge:status check --migrate` runs `aof-tools upgrade`; setting `kind` is `aof-tools upgrade --apply --only 0006 --kind <kind>`. Design rationale: `docs/PROPOSAL-kind-and-work.md`.
+A project declares `kind` (`api|app|library|ui-lib|cli|plugin`) on PROJECT.md; an objective declares `work` (`feature|port|refactor|foundation|bugfix|prototype|spike`) on OBJECTIVE.md or inherits `default_work`. The planner applies `references/defaults-table.md` for TDD posture, depth, model profile and rigor. Resolution, highest wins: TRD frontmatter → OBJECTIVE.md `overrides` → CLAUDE.md playbook sections (`## ... TDD|Test|Quality|Scope`) → defaults table → built-in fallback. Inspect with `aof-tools intent resolve --objective <id>`. Migration: `/aoforge:status check --migrate` runs `aof-tools upgrade`; setting `kind` is `aof-tools upgrade --apply --only 0006 --kind <kind>`. Design rationale: `docs/PROPOSAL-kind-and-work.md`.
 
 ## Where we left off
 
-Position, blockers and the newest decisions: `aof-tools state digest --raw` (`STATE_ARCHIVE.md` is the log). 3.1.0 is released (`v3.1.0` on `main`, 2026-10-21) and milestone v1.6 is complete; no milestone is open. Objective 82 cut build-cell planner and executor tokens below 3.0.0's, gave every spawn an absolute runtime path, kept tier proposals P2, P3, P5 and reverted P1 (UI judge at Haiku) and P4 by their pre-registered live checks (`82-TIER-CHECKS.md`); MEF-06 stays Partial (debugger start tier: a todo). Open items: `docs/USER-GUIDE.md` → GitHub integration, Known issues. Standing decisions (objective 74): `main` changes only through a PR with `test (npm test, gated)` green (ruleset in `.github/rulesets/main.json`, compared by `scripts/ruleset-check.cjs`); the visual judge runs locally only, with no Anthropic credential in GitHub. Pending todos: the EST-11 follow-up (`est-11-follow-up-objective-75`), the vanity mapping once git.aocyber.ai is configured. Still deferred: removing `gh rebrand`, `lib/legacy-rewrite.cjs` and the legacy detectors once no repository needs them; Node/Rust/Python tier-2 stack profiles; `mcp__context7__*` cleanup in agents; the other UTC date sites (42-01 SUMMARY); `dflang mcp` in place of these MCP servers (`docs/PROPOSAL-stack-packs.md` §6.12). `stack mcp --write` is the only writer of `.mcp.json`.
+Position, blockers, newest decisions: `aof-tools state digest --raw` (`STATE_ARCHIVE.md` is the log). 3.4.0 is released (`v3.4.0`, 2026-12-29); milestone v1.7 (PR review, objectives 83-92) is open. Open items: `docs/USER-GUIDE.md` → GitHub integration, Known issues. Standing decisions (objective 74): `main` changes only through a PR with `test (npm test, gated)` green (ruleset in `.github/rulesets/main.json`, compared by `scripts/ruleset-check.cjs`); the visual judge runs locally only, with no Anthropic credential in GitHub. Pending todos: the EST-11 follow-up (`est-11-follow-up-objective-75`), the vanity mapping once git.aocyber.ai is configured. Still deferred: removing `gh rebrand`, `lib/legacy-rewrite.cjs` and the legacy detectors once no repository needs them; Node/Rust/Python tier-2 stack profiles; `mcp__context7__*` cleanup in agents; the other UTC date sites (42-01 SUMMARY); `dflang mcp` in place of these MCP servers (`docs/PROPOSAL-stack-packs.md` §6.12). `stack mcp --write` is the only writer of `.mcp.json`.

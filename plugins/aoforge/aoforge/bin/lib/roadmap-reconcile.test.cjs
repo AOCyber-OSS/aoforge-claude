@@ -1253,6 +1253,7 @@ test('EX1: module.exports surface is locked (deepStrictEqual on Object.keys)', (
     '_rollupObjectiveStatus',
     '_setRunFs',
     '_summaryNotComplete',
+    '_summaryStatus',
     '_walkTrdLines',
     '_writeReconciledRoadmap',
     'reconcile',

@@ -2,7 +2,7 @@
 
 /**
  * A hand-built corpus of Bash commands and an isolated fixture project, for proving that the one-process
- * PreToolUse(Bash) dispatcher (hooks/pre-bash.js) decides exactly what the five dispatched hooks decide when each
+ * PreToolUse(Bash) dispatcher (hooks/pre-bash.js) decides exactly what the seven dispatched hooks decide when each
  * runs as its own process (TRD 79-03). Used by hooks/pre-bash-equivalence.test.js.
  *
  * Not a test file: no `*.test.js` glob picks it up. Plain CommonJS, synchronous fs, no dependencies.
@@ -24,8 +24,9 @@
  *   - `.git/MERGE_HEAD`: the HEAD sha. gate-commits treats MERGE_HEAD, rebase-merge/, rebase-apply/ or
  *     CHERRY_PICK_HEAD in the target repo's git dir as an operation in progress.
  *
- * Where the gates read their directory: gate-commits, changelog-on-tag, gate-interactive and guard-no-progress use
- * process.cwd(); gate-bash-writes uses the payload's absolute `cwd`. Both sides of the comparison spawn with
+ * Where the gates read their directory: gate-commits, changelog-on-tag, gate-interactive and guard-no-progress start
+ * from process.cwd() (changelog-on-tag then follows the command's `cd` and `-C` to the repository being tagged, quick
+ * 58); gate-bash-writes uses the payload's absolute `cwd`. Both sides of the comparison spawn with
  * cwd = payload cwd = the project root.
  *
  * gate-interactive, as objective 73 rewrote it, does not gate `ssh host` or `vim a.txt`: neither is in
@@ -131,6 +132,14 @@ function makeProject({ merging = false, marker = false, bashEditGate, aoforge = 
   return { base, root, home, guardDir, env };
 }
 
+/** The runner limit-heavy.js names when the scratch HOME has no runtime mirror: the plugin's own copy. */
+const RUNNER = path.resolve(__dirname, '..', '..', 'aoforge', 'bin', 'aof-slot.cjs');
+
+/** Replace the `<R>` placeholder with the runner path. */
+function fillRunner(text) {
+  return String(text).split('<R>').join(RUNNER);
+}
+
 /** Replace the `<P>` and `<H>` placeholders with this project's paths. */
 function fill(text, project) {
   return String(text).split('<P>').join(project.root).split('<H>').join(project.home);
@@ -190,10 +199,12 @@ const MERGE_ENV = {
 const MERGE_1429 = 'gh pr merge 1429 --squash --repo AOCyberAI/eden-biz';
 
 /**
- * The corpus. Each entry: { id, category, why, command, expect, reasons?, project?, setup?, env?, extra?, stdin? }.
+ * The corpus. Each entry: { id, category, why, command, expect, reasons?, rewrite?, project?, setup?, env?, extra?, stdin? }.
  *   expect   the merged permissionDecision the code gives ('deny' | 'ask'), or null for a silent pass
  *   reasons  when given, how many reasons the merged decision carries (combined cases: every deny kept, an ask
  *            dropped under a deny)
+ *   rewrite  (TRD 93-07) the command the merged updatedInput carries (`<R>` is the runner path), or null for none;
+ *            absent means the entry expects no updatedInput
  *   project  makeProject options; setup(project) runs on both sides' projects after it
  *   env      added to the child env (values may use `<P>` / `<H>`); extra is merged into the payload;
  *            stdin, when a string, replaces the payload entirely
@@ -205,8 +216,10 @@ const CORPUS = [
     why: 'the most common Bash call: every hook must stay silent' },
   { id: 'benign-rg', category: 'benign', expect: null, command: 'rg -n foo src',
     why: 'a read-only search over tracked source is neither a write nor a commit' },
+  // RES-25 (TRD 95-07): a one-file node --test now takes the light lane, so the limiter rewrites it; no gate decides it.
   { id: 'benign-node-test', category: 'benign', expect: null, command: 'node --test x.test.cjs',
-    why: 'a test run touches no gate' },
+    rewrite: 'node <R> --kind light --wait 100 -- node --test x.test.cjs',
+    why: 'a one-file test run gets no permission decision; the limiter sends it to the light lane' },
   { id: 'benign-quoted-commit', category: 'benign', expect: null, command: 'echo "git commit -m x"',
     why: 'a quoted mention of git commit is data, not an invocation (TRD 27-04)' },
   { id: 'benign-heredoc-commit', category: 'benign', expect: null, command: "cat <<'EOF'\ngit commit -m x\nEOF",
@@ -290,6 +303,12 @@ const CORPUS = [
     why: 'an aoforge:* agent is exempt from the Bash write gate' },
   { id: 'write-override-marker', category: 'writes', expect: null, command: 'echo x > src/a.cjs', setup: overrideMarker,
     why: 'a fresh override marker exempts the write and is consumed by it' },
+  { id: 'write-bypass-warn', category: 'writes', expect: null, command: 'echo x > src/a.cjs',
+    extra: { permission_mode: 'bypassPermissions' },
+    why: 'bypass mode under warn: no decision, only a notice (quick 57)' },
+  { id: 'write-bypass-strict', category: 'writes', expect: 'deny', command: 'echo x > src/a.cjs',
+    project: { bashEditGate: 'strict' }, extra: { permission_mode: 'bypassPermissions' },
+    why: 'bypass mode does not soften strict (quick 57)' },
 
   // ── escapes (env, set where Claude Code was launched) ──
   { id: 'esc-interactive', category: 'escapes', expect: null, command: 'gh auth login',
@@ -323,6 +342,9 @@ const CORPUS = [
   { id: 'combo-write-interactive', category: 'combined', expect: 'deny', reasons: 1,
     command: 'echo x > src/a.cjs && gh auth login',
     why: 'ask (write) and deny (interactive): the deny wins and the ask reason is dropped' },
+  { id: 'combo-bypass-write-interactive', category: 'combined', expect: 'deny', reasons: 1,
+    command: 'echo x > src/a.cjs && gh auth login', extra: { permission_mode: 'bypassPermissions' },
+    why: 'notice (write) and deny (interactive): the deny wins and the notice travels as context (quick 57)' },
   { id: 'combo-tag-commit', category: 'combined', expect: 'deny', reasons: 2,
     command: 'git tag -a v9.9.9 -m x && git commit -m y',
     why: 'two denials from changelog-on-tag and gate-commits' },
@@ -339,6 +361,22 @@ const CORPUS = [
     why: 'a non-Bash payload: the Bash gates pass and guard-no-progress counts it once' },
   { id: 'edge-no-command', category: 'input', expect: null, command: '', extra: { tool_input: {} },
     why: 'a Bash payload with no command' },
+
+  // ── heavy jobs (TRD 93-07: limit-heavy.js rewrites through updatedInput; `<R>` is the runner path) ──
+  { id: 'heavy-go-test', category: 'heavy', expect: null, command: 'go test ./...',
+    rewrite: 'node <R> --kind heavy --wait 100 -- go test ./...',
+    why: 'a heavy test run is rewritten to go through the limiter, with no permission decision' },
+  { id: 'heavy-cd-build-tail', category: 'heavy', expect: null, command: 'cd x && go build ./... | tail',
+    rewrite: 'cd x && node <R> --kind heavy --wait 100 -- go build ./... | tail',
+    why: 'only the heavy simple command gets the prefix; cd and the pipe stay with the shell' },
+  { id: 'heavy-old-script', category: 'heavy', expect: null, command: 'heavy go test ./...',
+    rewrite: 'node <R> --kind heavy --wait 100 -- go test ./...',
+    why: 'a call through the old ~/.local/bin/heavy script is replaced by the runner, not wrapped twice' },
+  { id: 'heavy-quoted', category: 'heavy', expect: null, command: 'echo "go test"', rewrite: null,
+    why: 'a quoted mention of a heavy command is data' },
+  { id: 'heavy-commit-deny', category: 'heavy', expect: 'deny', reasons: 1, command: 'git commit -m x && go test ./...',
+    rewrite: null,
+    why: 'gate-commits denies the raw commit, so the rewrite is dropped with it' },
 ];
 
 /**
@@ -383,6 +421,7 @@ module.exports = {
   normalize,
   cleanup,
   cleanEnv,
+  fillRunner,
   liveWatcher,
   overrideMarker,
 };

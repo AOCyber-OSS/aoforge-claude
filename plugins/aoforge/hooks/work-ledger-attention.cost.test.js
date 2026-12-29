@@ -158,7 +158,7 @@ function entriesOf(hooks) {
   return out;
 }
 
-/** hooks.json as it was before this TRD, in order (hand-copied). */
+/** hooks.json as it was before this TRD, in order (hand-copied), with objective 93's track-agents.js and gate-agents.js from main. */
 const BEFORE = [
   ['SessionStart', null, 'sync-runtime.js', null],
   ['SessionStart', null, 'upgrade-project.js', null],
@@ -171,19 +171,24 @@ const BEFORE = [
   ['Stop', null, 'gh-flush.js', null],
   ['Stop', null, 'work-ledger-hook.js', 30],
   ['Stop', null, 'todo-sync.js', null],
+  ['Stop', null, 'track-agents.js', null],
   ['Stop', null, 'inject-handoff-results.js', 150],
+  ['SubagentStart', null, 'track-agents.js', null],
   ['SubagentStop', null, 'verify-commits.js', null],
   ['SubagentStop', null, 'gate-executor-stop.js', null],
+  ['SubagentStop', null, 'track-agents.js', null],
   ['UserPromptSubmit', null, 'route-intent.js', null],
   ['UserPromptSubmit', null, 'route-results.js', null],
   ['UserPromptExpansion', null, 'gate-skill-requires.js', null],
   ['PreToolUse', 'Bash', 'pre-bash.js', null],
   ['PreToolUse', 'Edit|Write|MultiEdit', 'gate-edits.js', null],
   ['PreToolUse', 'Skill', 'gate-skill-requires.js', null],
+  ['PreToolUse', '^(Agent|Task)$', 'gate-agents.js', null],
   ['PreToolUse', '^(?!Bash$).*', 'guard-no-progress.js', null],
   ['PostToolUse', 'Bash', 'gh-flush.js', null],
   ['PostToolUse', 'Bash', 'work-ledger-hook.js', 45],
   ['PostToolUse', '*', 'inject-handoff-results.js', null],
+  ['PostToolUse', '^(Agent|Task)$', 'track-agents.js', null],
 ];
 
 /** The ten entries this TRD adds: [event, matcher or null]. */

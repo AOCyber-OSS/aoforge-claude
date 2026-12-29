@@ -533,17 +533,46 @@ describe('49-07 Refs trailer', () => {
     assert.equal(msg, 'feat(49-02): from the worktree\n\nRefs #102');
   });
 
-  test('6. store mode: --amend leaves the message alone and reports no refs', (t) => {
+  test('6. store mode: --amend without a message keeps it and reports no refs; with one it is a normal message', (t) => {
     if (!HAS_GIT) return t.skip('git not installed');
     const p = storeRepo();
     git(p, 'commit', '--allow-empty', '-q', '-m', 'feat(49-02): raw');
     write(p.root, SRC, 'module.exports = 8;\n');
 
-    const r = dfRun(p, 'feat(49-02): ignored by --amend --no-edit', '--amend', '--files', SRC);
-    assert.equal(r.status, 0, `${r.out} ${r.err}`);
-    assert.equal(r.json.committed, true, r.out);
-    assert.ok(!('refs' in r.json), 'amend never runs the trailer logic');
+    const kept = dfRun(p, '--amend', '--files', SRC);
+    assert.equal(kept.status, 0, `${kept.out} ${kept.err}`);
+    assert.equal(kept.json.committed, true, kept.out);
+    assert.ok(!('refs' in kept.json), 'a kept message never runs the trailer logic');
     assert.equal(headMessage(p), 'feat(49-02): raw');
+
+    const changed = dfRun(p, 'feat(49-02): better', '--amend', '--files', SRC);
+    assert.equal(changed.status, 0, `${changed.out} ${changed.err}`);
+    assert.equal(headMessage(p), 'feat(49-02): better\n\nRefs #102');
+  });
+
+  test('6b. --amend uses the message wherever it stands, and never drops one silently (#78)', (t) => {
+    if (!HAS_GIT) return t.skip('git not installed');
+    const p = storeRepo({ store: false });
+    write(p.root, SRC, 'module.exports = 8;\n');
+    dfCommit(p, 'feat: first', [SRC]);
+    const count = () => git(p, 'rev-list', '--count', 'HEAD');
+    const before = String(count());
+
+    for (const [args, want] of [
+      [['fix: before', '--amend'], 'fix: before'],
+      [['--amend', 'fix: after'], 'fix: after'],
+      [['--files', SRC, '--amend', 'fix: last'], 'fix: last'],
+      [['--amend'], 'fix: last'],
+    ]) {
+      const r = dfRun(p, ...args);
+      assert.equal(r.status, 0, `${args.join(' ')}: ${r.out} ${r.err}`);
+      assert.equal(headMessage(p), want, args.join(' '));
+    }
+    assert.equal(String(count()), before, 'amended, not added');
+
+    const two = dfRun(p, 'fix: one', '--amend', 'fix: two');
+    assert.notEqual(two.status, 0, 'two messages are refused');
+    assert.equal(headMessage(p), 'fix: last');
   });
 
   test('7. local mode (github.store false): message bytes and result keys are exactly today\'s', (t) => {

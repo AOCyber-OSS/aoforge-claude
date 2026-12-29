@@ -1,0 +1,452 @@
+'use strict';
+
+/**
+ * Capacity limits (TRD 93-04): deriveLimits (pure), runCheck, readCapacity and overrides. No real machine reads.
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const fx = require('../__fixtures__/resource-fixtures.cjs');
+const { makeScenario, fakeExec } = require('../__fixtures__/resource-shims.cjs');
+const { resourceConfig } = require('./paths.cjs');
+const history = require('./history.cjs');
+const capacity = require('./capacity.cjs');
+
+const GIB = 1073741824;
+const HOUR = 3600000;
+const NOW = Date.parse('2026-12-28T12:00:00.000Z');
+const EMPTY_STATS = { byLabel: {}, byKind: {} };
+
+function config(over = {}) {
+  return { ...resourceConfig({ home: '/nonexistent-home' }), ...over };
+}
+
+function holders(n, rssEach) {
+  return Array.from({ length: n }, (_, i) => fx.holder({ slot: i + 1, rss_bytes: rssEach }));
+}
+
+function busyReading(withHolders) {
+  const list = withHolders ? holders(2, 3 * GIB) : [];
+  return fx.reading({ slots: { heavy: list, light: [], held_rss_bytes: withHolders ? 6 * GIB : 0 } });
+}
+
+function idleReading(over = {}) {
+  return fx.reading(
+    fx.deepMerge(
+      {
+        memory: { available_pct: 70, available_bytes: Math.round(0.7 * 32 * GIB), pressure: 'normal' },
+        cpu: { load1: 2, load5: 2, load15: 2 },
+        swap: { total_bytes: 8 * GIB, used_bytes: 2 * GIB },
+      },
+      over,
+    ),
+  );
+}
+
+function derive(reading, more = {}) {
+  return capacity.deriveLimits({ reading, previous: null, stats: EMPTY_STATS, config: config(), override: null, now: NOW, ...more });
+}
+
+// ─── Task 1: deriveLimits ───
+
+// RES-24 (TRD 95-06 case 14): a warn now costs a slot only with swap growing or memory low, so this 12-28 reading gets
+// the swap growth its scenario implies: a window reading 60 min earlier with 2.0 GiB less swapped out.
+test('5 / 95-06 14. the 2026-12-28 reading: two holders holding 6 GiB give heavy 2; with no holders heavy 1', () => {
+  const swapped = fx.deepMerge(busyReading(true), { swap: { swapouts_bytes: 100 * GIB } });
+  const hourOld = { at: '2026-12-28T11:00:00.000Z', swap: { ...fx.reading().swap, swapouts_bytes: 98 * GIB } };
+  const r = derive(swapped, { previous: hourOld });
+  assert.equal(r.limits.heavy_slots, 2);
+  assert.equal(r.limits.light_slots, 1);
+  assert.equal(r.limits.agents_per_session, 1);
+  assert.equal(r.state, 'busy');
+  assert.equal((r.inputs.budget / GIB).toFixed(1), '14.0');
+  assert.equal((r.inputs.baseline / GIB).toFixed(1), '13.2');
+  assert.equal((r.inputs.reserve / GIB).toFixed(1), '4.8');
+  const heavyReason = r.reasons.find((x) => x.startsWith('heavy_slots'));
+  assert.equal(
+    heavyReason,
+    'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn with swap growing 2.0 GiB/h; cap 4',
+  );
+  assert.ok(r.reasons.some((x) => x.startsWith('light_slots 1')));
+  assert.ok(r.reasons.some((x) => x.startsWith('agents_per_session 1') && x.includes('busy')));
+  assert.equal(r.limits.admit_bytes['*heavy'], 5 * GIB);
+  assert.equal(r.limits.admit_bytes['*light'], 2.5 * GIB);
+
+  const empty = derive(busyReading(false));
+  assert.equal((empty.inputs.budget / GIB).toFixed(1), '8.0');
+  assert.equal(empty.limits.heavy_slots, 1);
+});
+
+test('6. an idle machine gives heavy 4 (the cap), light 2, agents 3, state idle', () => {
+  const r = derive(idleReading());
+  assert.equal(r.limits.heavy_slots, 4);
+  assert.equal(r.limits.light_slots, 2);
+  assert.equal(r.limits.agents_per_session, 3);
+  assert.equal(r.state, 'idle');
+  assert.equal(r.inputs.load_ratio, 0.2);
+  // A waiter keeps the machine out of idle.
+  assert.equal(derive(idleReading({ queue: { heavy: 1, light: 0 } })).state, 'normal');
+  // Few CPUs cap heavy at floor(cpus / 2).
+  assert.equal(derive(idleReading({ cpu: { count: 4 } })).limits.heavy_slots, 2);
+});
+
+test('7. critical pressure forces heavy 1; swap growth of 1.5 GiB in the last hour costs one slot; a 5 h old reading is ignored', () => {
+  const critical = derive(idleReading({ memory: { pressure: 'critical' } }));
+  assert.equal(critical.limits.heavy_slots, 1);
+  assert.equal(critical.state, 'busy');
+  assert.ok(critical.reasons[0].includes('critical'));
+
+  const current = idleReading({ at: '2026-12-28T12:00:00.000Z', swap: { used_bytes: 3.5 * GIB } });
+  const hourOld = { at: '2026-12-28T11:00:00.000Z', swap: { total_bytes: 8 * GIB, used_bytes: 2 * GIB } };
+  const grew = derive(current, { previous: hourOld });
+  assert.equal(grew.inputs.swap_growth, 1.5 * GIB);
+  assert.equal(grew.limits.heavy_slots, 3);
+  assert.equal(grew.state, 'busy');
+  assert.equal(grew.limits.agents_per_session, 1);
+  assert.ok(grew.reasons[0].includes('-1 swap grew 1.5 GiB'));
+
+  const stale = derive(current, { previous: { ...hourOld, at: '2026-12-28T07:00:00.000Z' } });
+  assert.equal(stale.inputs.swap_growth, null);
+  assert.equal(stale.limits.heavy_slots, 4);
+  assert.equal(stale.state, 'idle');
+});
+
+test('8. a p90 of 6 GiB for go test lowers heavy slots and admits go test at 7 GiB; held RSS is not baseline', () => {
+  const stats = {
+    byLabel: { 'go test': { kind: 'heavy', n: 10, p50_rss: 4 * GIB, p90_rss: 6 * GIB, p50_ms: 1, p90_ms: 2 } },
+    byKind: { heavy: { n: 10, p50_rss: 4 * GIB, p90_rss: 6 * GIB, p50_ms: 1, p90_ms: 2 } },
+  };
+  const r = derive(idleReading(), { stats });
+  assert.equal(r.inputs.job_mem.heavy, 6 * GIB);
+  assert.equal(r.limits.heavy_slots, 2);
+  assert.equal(r.limits.admit_bytes['go test'], 7 * GIB);
+  assert.equal(r.limits.admit_bytes['*heavy'], 7 * GIB);
+  assert.equal(r.limits.admit_bytes['*light'], 2.5 * GIB);
+
+  const held = derive(busyReading(true));
+  const none = derive(busyReading(false));
+  assert.equal(none.inputs.baseline - held.inputs.baseline, 6 * GIB);
+  assert.equal(held.inputs.held, 6 * GIB);
+});
+
+test('9. an override above max_heavy_slots is clamped with a reason; an expired override is ignored', () => {
+  const live = { heavy_slots: 9, expires_at: '2026-12-28T16:00:00.000Z', set_by: 'mark', reason: 'sim run' };
+  const r = derive(busyReading(true), { override: live });
+  assert.equal(r.limits.heavy_slots, 4);
+  assert.ok(r.reasons.some((x) => /override by mark until \d\d:\d\d: sim run/.test(x)), r.reasons.join('\n'));
+  assert.ok(r.reasons.some((x) => x.includes('clamped to 4')));
+  const one = derive(busyReading(true), { override: { ...live, heavy_slots: 1, agents_per_session: 2 } });
+  assert.equal(one.limits.heavy_slots, 1);
+  assert.equal(one.limits.agents_per_session, 2);
+  // RES-24 (TRD 95-06 recovery): this expectation relied on the warn always costing a slot; like case 5, the 12-28
+  // reading gets the swap growth its scenario implies (2.0 GiB swapped out over the 60 min window).
+  const expired = derive(fx.deepMerge(busyReading(true), { swap: { swapouts_bytes: 100 * GIB } }), {
+    previous: { at: '2026-12-28T11:00:00.000Z', swap: { ...fx.reading().swap, swapouts_bytes: 98 * GIB } },
+    override: { ...live, expires_at: '2026-12-28T11:00:00.000Z' },
+  });
+  assert.equal(expired.limits.heavy_slots, 2);
+  assert.ok(!expired.reasons.some((x) => x.startsWith('override')));
+  const nullMemory = derive(fx.reading({ memory: { total_bytes: null, available_bytes: null, available_pct: null, pressure: null } }));
+  assert.equal(nullMemory.limits.heavy_slots, 2);
+  assert.equal(nullMemory.limits.light_slots, 1);
+  assert.equal(nullMemory.limits.agents_per_session, 1);
+  assert.ok(nullMemory.reasons.includes('memory reading unavailable; defaults'));
+});
+
+// ─── Task 2: runCheck, readCapacity and overrides ───
+
+const IMAGE = (home) => path.join(home, 'Library', 'Containers', 'com.docker.docker', 'Data', 'vms', '0', 'data', 'Docker.raw');
+
+function diskFs(home) {
+  return {
+    ...fs,
+    statSync(p, ...rest) {
+      if (p === IMAGE(home)) return { size: 1099511627776, blocks: 245931424 };
+      return fs.statSync(p, ...rest);
+    },
+    statfsSync(p) {
+      if (p === path.dirname(IMAGE(home))) return { bavail: 58458112, bsize: 4096, blocks: 0, bfree: 0 };
+      return fs.statfsSync(p);
+    },
+  };
+}
+
+function scenario() {
+  return makeScenario({
+    sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }],
+    docker: [
+      { argv: fx.DOCKER_PS_ARGV, stdout: fx.dockerPsText([{ id: 'c1', name: 'pg', image: 'pg:17', status: 'Up', session: fx.SESSION_A.id }]) },
+      { argv: fx.DOCKER_DF_ARGV, stdout: fx.dockerSystemDfText([{ Type: 'Images', TotalCount: '1', Active: '1', Size: '1GB', Reclaimable: '0B' }]) },
+    ],
+    du: [{ argv: null, stdout: '' }],
+  });
+}
+
+function checkOpts(h, more = {}) {
+  return { home: h.home, env: {}, exec: fakeExec(scenario()), fs: diskFs(h.home), now: () => NOW, platform: 'darwin', cpus: () => 10, ...more };
+}
+
+test('10. runCheck writes capacity.json and one capacity history line without container or worktree lists', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const rec = capacity.runCheck(checkOpts(h));
+  const written = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'capacity.json'), 'utf-8'));
+  assert.deepEqual(written, rec);
+  assert.equal(written.schema, 1);
+  assert.equal(written.kind, 'light');
+  assert.equal(written.checked_at, '2026-12-28T12:00:00.000Z');
+  assert.equal(written.limits.heavy_slots, 1, 'the 2026-12-28 reading with no running jobs');
+  assert.ok(written.reasons.length >= 3);
+  assert.equal(written.reading.kind, 'light');
+  assert.equal(fs.existsSync(path.join(h.stateDir, 'capacity.json.tmp')), false);
+  const lines = history.readHistory('capacity', { paths: require('./paths.cjs').resourcePaths({ home: h.home }), fs, now: () => NOW, sinceMs: HOUR });
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].docker.containers, 1);
+  assert.equal(typeof lines[0].docker.disk_free_estimate_bytes, 'number');
+  assert.equal(lines[0].worktrees, undefined);
+  assert.equal(lines[0].limits.heavy_slots, 1);
+  assert.equal(lines[0].swap.used_bytes, fx.reading().swap.used_bytes);
+});
+
+test('11. runCheck --full records system df and the worktree total in the history line', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const root = path.join(h.home, 'Source', '.df-worktrees', 'one');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, '.git'), 'gitdir: x\n');
+  const sc = scenario();
+  sc.tools.du = [{ argv: ['-sk', root], prefix: false, code: 0, stdout: fx.duText([{ kib: 1024, path: root }]), stderr: '', delay_ms: 0 }];
+  const rec = capacity.runCheck(checkOpts(h, { kind: 'full', exec: fakeExec(sc) }));
+  assert.equal(rec.kind, 'full');
+  const [line] = history.readHistory('capacity', { paths: require('./paths.cjs').resourcePaths({ home: h.home }), fs, now: () => NOW, sinceMs: HOUR });
+  assert.equal(line.kind, 'full');
+  assert.equal(line.docker.system_df.length, 1);
+  assert.equal(line.worktrees_total_bytes, 1024 * 1024);
+});
+
+test('12. readCapacity: missing, stale, day-old and corrupt files', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const file = path.join(h.stateDir, 'capacity.json');
+  const read = (now) => capacity.readCapacity({ home: h.home, env: {}, fs, now: () => now });
+  const none = read(NOW);
+  assert.equal(none.capacity, null);
+  assert.equal(none.missing, true);
+  assert.equal(none.limits.heavy_slots, 2);
+  assert.equal(none.limits.light_slots, 1);
+  assert.equal(none.limits.agents_per_session, 1);
+  assert.deepEqual(capacity.DEFAULT_LIMITS, { heavy_slots: 2, light_slots: 1, agents_per_session: 1 });
+
+  fs.writeFileSync(file, JSON.stringify(fx.capacityFile({ checked_at: '2026-12-28T10:00:00.000Z', limits: { heavy_slots: 3 } })));
+  const stale = read(NOW);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.missing, false);
+  assert.equal(stale.ageMs, 2 * HOUR);
+  assert.equal(stale.limits.heavy_slots, 3);
+
+  const fresh = read(Date.parse('2026-12-28T10:30:00.000Z'));
+  assert.equal(fresh.stale, false);
+
+  const dayOld = read(Date.parse('2026-12-29T11:00:00.000Z'));
+  assert.equal(dayOld.missing, true);
+  assert.equal(dayOld.limits.heavy_slots, 2);
+
+  fs.writeFileSync(file, '{corrupt');
+  const corrupt = read(NOW);
+  assert.equal(corrupt.missing, true);
+  assert.equal(corrupt.limits.heavy_slots, 2);
+});
+
+test('13. writeOverride validates names and values, expires after 4 h by default; clearOverride removes it', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const c = { home: h.home, env: {}, fs, now: () => NOW };
+  assert.throws(() => capacity.writeOverride(c, { values: { foo: 1 }, set_by: 'x', reason: 'r' }), /foo/);
+  assert.throws(() => capacity.writeOverride(c, { values: { heavy_slots: 0 }, set_by: 'x', reason: 'r' }), /integer/);
+  assert.throws(() => capacity.writeOverride(c, { values: {}, set_by: 'x', reason: 'r' }), /at least one/);
+  const o = capacity.writeOverride(c, { values: { heavy_slots: 1 }, set_by: 'x', reason: 'r' });
+  assert.equal(o.expires_at, '2026-12-28T16:00:00.000Z');
+  assert.deepEqual(capacity.readOverride(c), o);
+  assert.equal(capacity.readOverride({ ...c, now: () => NOW + 5 * HOUR }), null, 'expired');
+  assert.equal(capacity.clearOverride(c), true);
+  assert.equal(capacity.readOverride(c), null);
+  assert.equal(capacity.clearOverride(c), false);
+});
+
+test('14. isolation: an override set by session A applies machine-wide; session B jobs count in the stats like A\'s', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const c = { home: h.home, env: {}, fs, now: () => NOW };
+  capacity.writeOverride(c, { values: { heavy_slots: 1 }, set_by: fx.SESSION_A.id, reason: 'A asked' });
+  const p = require('./paths.cjs').resourcePaths({ home: h.home });
+  for (let i = 0; i < 5; i++) {
+    history.appendHistory('jobs', fx.jobRecord({ at: '2026-12-28T11:00:00.000Z', session_id: fx.SESSION_B.id, peak_rss_bytes: 6 * GIB }), { paths: p, fs, now: () => NOW });
+  }
+  const rec = capacity.runCheck(checkOpts(h, { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } }));
+  assert.equal(rec.limits.heavy_slots, 1);
+  assert.equal(rec.override.set_by, fx.SESSION_A.id);
+  assert.ok(rec.reasons.some((x) => x.includes(`override by ${fx.SESSION_A.id}`)));
+  assert.equal(rec.limits.admit_bytes['go test'], 7 * GIB, 'B\'s jobs set the machine-wide admission');
+  assert.equal(capacity.readCapacity({ home: h.home, env: {}, fs, now: () => NOW }).limits.heavy_slots, 1);
+});
+
+// ─── TRD 95-06: pressure plus swap growth over a window (cases 5-13, 16; 14 is case 5 above) ───
+
+const MIN = 60000;
+
+/** A fresh copy of the 2026-12-29 14:47 reading with `over` merged in. */
+function sticky(over = {}) {
+  return fx.deepMerge(JSON.parse(JSON.stringify(fx.STICKY_SWAP_READING)), over);
+}
+
+/** A history-style reading `minutes` before `reading`, with `swapouts` and `used` that many bytes lower. */
+function windowOf(reading, minutes, { swapouts = 0, used = 0 } = {}) {
+  return {
+    at: new Date(Date.parse(reading.at) - minutes * MIN).toISOString(),
+    swap: { total_bytes: reading.swap.total_bytes, used_bytes: reading.swap.used_bytes - used, swapouts_bytes: reading.swap.swapouts_bytes - swapouts },
+  };
+}
+
+function deriveSticky(reading, more = {}) {
+  return capacity.deriveLimits({ reading, previous: null, stats: fx.STICKY_STATS, config: config(), override: null, now: Date.parse(reading.at), ...more });
+}
+
+const heavyOf = (d) => d.reasons.find((x) => x.startsWith('heavy_slots'));
+const agentsOf = (d) => d.reasons.find((x) => x.startsWith('agents_per_session'));
+const STICKY_BUDGET = 'heavy_slots 2: budget 9.3 GiB (32.0 total - 17.9 baseline - 4.8 reserve) - 1.1 light = 8.3 / 3.3 per heavy job = 2';
+
+test('95-06 5. the 12-29 sticky-swap reading with no window reading gives heavy 2 (93 gave 1); the warn is ignored and says why', () => {
+  const d = deriveSticky(sticky());
+  assert.equal(d.limits.heavy_slots, 2);
+  assert.equal(heavyOf(d), `${STICKY_BUDGET}; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); cap 4`);
+  assert.equal(d.state, 'normal');
+  assert.equal(d.limits.agents_per_session, 2);
+  assert.equal(agentsOf(d), 'agents_per_session 2: state normal (2 waiting)');
+  assert.deepEqual([d.inputs.swap_rate, d.inputs.window_minutes, d.inputs.warn_counted], [null, null, false]);
+});
+
+test('95-06 6. the same with a window reading 62 min earlier and the same swap-outs: heavy 2, swap not growing', () => {
+  const r = sticky();
+  const d = deriveSticky(r, { previous: windowOf(r, 62) });
+  assert.equal(d.limits.heavy_slots, 2);
+  assert.ok(heavyOf(d).includes('memory pressure warn ignored (swap not growing: 0.0 GiB/h over 62m; 43% free)'), heavyOf(d));
+  assert.deepEqual([d.inputs.swap_rate, d.inputs.window_minutes, d.inputs.warn_counted], [0, 62, false]);
+  assert.equal(d.inputs.swap_growth, 0, 'swap_growth stays the used-bytes delta');
+});
+
+test('95-06 7. warn with 2.1 GiB more swapped out than 60 min earlier: heavy 1, the warn counts with the rate, busy, agents 1', () => {
+  const r = sticky();
+  const d = deriveSticky(r, { previous: windowOf(r, 60, { swapouts: 2.1 * GIB }) });
+  assert.equal(d.limits.heavy_slots, 1);
+  assert.equal(heavyOf(d), `${STICKY_BUDGET.replace('heavy_slots 2', 'heavy_slots 1')}; -1 memory pressure warn with swap growing 2.1 GiB/h; cap 4`);
+  assert.equal(d.state, 'busy');
+  assert.equal(d.limits.agents_per_session, 1);
+  assert.equal(agentsOf(d), 'agents_per_session 1: state busy (memory pressure warn with swap growing 2.1 GiB/h)');
+  assert.equal(d.inputs.warn_counted, true);
+});
+
+test('95-06 8. warn at 18% free with swap flat: -1 memory pressure warn with 18% free, busy', () => {
+  const r = sticky({ memory: { available_pct: 18 } });
+  const d = deriveSticky(r, { previous: windowOf(r, 60) });
+  assert.ok(heavyOf(d).includes('; -1 memory pressure warn with 18% free;'), heavyOf(d));
+  assert.equal(d.state, 'busy');
+  assert.equal(d.inputs.warn_counted, true);
+});
+
+test('95-06 9. pressure normal with swap growing 1.5 GiB/h: -1 swap growing 1.5 GiB/h, busy', () => {
+  const r = sticky({ memory: { pressure: 'normal' } });
+  const d = deriveSticky(r, { previous: windowOf(r, 60, { swapouts: 1.5 * GIB }) });
+  assert.equal(d.limits.heavy_slots, 1);
+  assert.ok(heavyOf(d).includes('; -1 swap growing 1.5 GiB/h;'), heavyOf(d));
+  assert.equal(d.state, 'busy');
+  assert.equal(agentsOf(d), 'agents_per_session 1: state busy (swap growing 1.5 GiB/h)');
+});
+
+test('95-06 10. critical pressure forces heavy 1 whatever the swap', () => {
+  const r = sticky({ memory: { pressure: 'critical' } });
+  for (const previous of [null, windowOf(r, 60), windowOf(r, 60, { swapouts: 3 * GIB })]) {
+    const d = deriveSticky(r, { previous });
+    assert.equal(d.limits.heavy_slots, 1);
+    assert.equal(d.state, 'busy');
+    assert.ok(heavyOf(d).includes('critical memory pressure forces 1'));
+  }
+});
+
+test('95-06 11. runCheck takes the newest history reading 10 min to 3 h old; a 4 h old one is no window; a reboot falls back to used bytes', (t) => {
+  const withVmStat = () => ({ tools: { ...scenario().tools, ...makeScenario({ vm_stat: [{ argv: [], stdout: fx.vmStatText() }] }).tools } });
+  const line = (h, minutes, swap) => {
+    const at = NOW - minutes * MIN;
+    history.appendHistory('capacity', { schema: 1, at: new Date(at).toISOString(), kind: 'light', swap }, { paths: require('./paths.cjs').resourcePaths({ home: h.home }), fs, now: () => at });
+  };
+  const nowSwap = { total_bytes: fx.reading().swap.total_bytes, used_bytes: fx.reading().swap.used_bytes, swapouts_bytes: 190277902 * 16384 };
+
+  const a = fx.makeResourceHome();
+  t.after(a.cleanup);
+  line(a, 40, nowSwap);
+  line(a, 2, nowSwap);
+  const ra = capacity.runCheck(checkOpts(a, { exec: fakeExec(withVmStat()) }));
+  assert.equal(ra.inputs.window_minutes, 40);
+  assert.equal(ra.inputs.swap_rate, 0);
+
+  const b = fx.makeResourceHome();
+  t.after(b.cleanup);
+  line(b, 240, nowSwap);
+  const rb = capacity.runCheck(checkOpts(b, { exec: fakeExec(withVmStat()) }));
+  assert.equal(rb.inputs.window_minutes, null);
+  assert.ok(rb.reasons.some((x) => x.includes('no reading 10 min to 3 h old')), JSON.stringify(rb.reasons));
+
+  const c = fx.makeResourceHome();
+  t.after(c.cleanup);
+  line(c, 40, { ...nowSwap, used_bytes: nowSwap.used_bytes - GIB, swapouts_bytes: nowSwap.swapouts_bytes + 5 * GIB });
+  const rc = capacity.runCheck(checkOpts(c, { exec: fakeExec(withVmStat()) }));
+  assert.equal(rc.inputs.window_minutes, 40);
+  assert.equal((rc.inputs.swap_rate / GIB).toFixed(1), '1.5', 'the used-bytes growth: 1 GiB in 40 min');
+  assert.ok(rc.reasons[0].includes('-1 memory pressure warn with swap grew 1.0 GiB in 40m (1.5 GiB/h)'), rc.reasons[0]);
+});
+
+test('95-06 12. readings without counters (93 style) use the used-bytes growth over the window', () => {
+  const current = idleReading({ at: '2026-12-28T12:00:00.000Z', swap: { used_bytes: 3.5 * GIB } });
+  const hourOld = { at: '2026-12-28T11:00:00.000Z', swap: { total_bytes: 8 * GIB, used_bytes: 2 * GIB } };
+  const d = derive(current, { previous: hourOld });
+  assert.equal(d.inputs.swap_rate, 1.5 * GIB);
+  assert.equal(d.inputs.window_minutes, 60);
+  assert.ok(d.reasons[0].includes('-1 swap grew 1.5 GiB in 60m (1.5 GiB/h)'), d.reasons[0]);
+  const shrank = derive(idleReading({ swap: { used_bytes: 1 * GIB } }), { previous: hourOld });
+  assert.equal(shrank.inputs.swap_rate, 0, 'swap released is not growth');
+  assert.equal(shrank.state, 'idle');
+});
+
+test('95-06 13. pressure_free_pct 50 makes the sticky warn count; swap_growth_gib_per_hour 3 makes 2.1 GiB/h not count', () => {
+  const d = deriveSticky(sticky(), { config: config({ pressure_free_pct: 50 }) });
+  assert.equal(d.limits.heavy_slots, 1);
+  assert.ok(heavyOf(d).includes('-1 memory pressure warn with 43% free'), heavyOf(d));
+  const r = sticky();
+  const slow = deriveSticky(r, { previous: windowOf(r, 60, { swapouts: 2.1 * GIB }), config: config({ swap_growth_gib_per_hour: 3 }) });
+  assert.equal(slow.limits.heavy_slots, 2);
+  assert.ok(heavyOf(slow).includes('memory pressure warn ignored (swap growing 2.1 GiB/h over 60m, under 3 GiB/h; 43% free)'), heavyOf(slow));
+  assert.equal(slow.state, 'normal');
+});
+
+test('95-06 16. isolation: B\'s override heavy_slots=1 replaces the derived 2 and names B; deriveLimits reads no session from the environment', () => {
+  const r = sticky();
+  const override = { heavy_slots: 1, set_by: fx.SESSION_B.id, reason: 'B big build', expires_at: new Date(Date.parse(r.at) + HOUR).toISOString() };
+  const d = deriveSticky(r, { override });
+  assert.equal(d.derived.heavy_slots, 2);
+  assert.equal(d.limits.heavy_slots, 1);
+  assert.ok(d.reasons.some((x) => x.startsWith(`override by ${fx.SESSION_B.id} until `)), JSON.stringify(d.reasons));
+  const saved = process.env.CLAUDE_CODE_SESSION_ID;
+  try {
+    process.env.CLAUDE_CODE_SESSION_ID = fx.SESSION_A.id;
+    const asA = deriveSticky(r, { override });
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+    const unset = deriveSticky(r, { override });
+    assert.deepEqual(asA, unset);
+    assert.deepEqual(asA, d);
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+    else process.env.CLAUDE_CODE_SESSION_ID = saved;
+  }
+});

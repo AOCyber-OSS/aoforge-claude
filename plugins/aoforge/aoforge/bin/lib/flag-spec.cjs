@@ -252,6 +252,10 @@ const FLAG_SPEC = deepFreeze({
     ownParser: true,
     reason: 'doctor-cli.cjs parseArgs rejects unknown flags (usage: aof-tools doctor [--fix] [--json] [--path <dir>] [--global])',
   },
+  resources: {
+    ownParser: true,
+    reason: 'resources-cli.cjs rejects an unknown flag or subcommand before it reads or writes state',
+  },
 
   // Estimation data and telemetry. Their parsers check flags per subcommand and reject before reading or writing.
   tokens: {
@@ -352,6 +356,17 @@ const FLAG_SPEC = deepFreeze({
         ownParser: true,
         reason: 'stack-mcp.cjs throws McpUsageError on an unknown argument (it takes --write) before it reads or writes .mcp.json',
       },
+    },
+  },
+
+  // PR review family (objective 84, FND-01). Must equal lib/review/cli.cjs SUBCOMMANDS (cli.test.cjs holds the two
+  // together). No `default`, so `review --x` is refused where the subcommand would go.
+  review: {
+    subcommands: {
+      plan: { values: ['--pr', '--out'] },
+      run: { values: ['--job', '--out'], bools: ['--local'] },
+      judge: { values: ['--out'] },
+      report: { values: ['--input', '--out'] },
     },
   },
 

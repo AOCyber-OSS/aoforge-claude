@@ -14,6 +14,8 @@ A detailed reference for workflows, troubleshooting, and configuration. For quic
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
 - [Recovery Quick Reference](#recovery-quick-reference)
+- [Developer secrets with 1Password](SECRETS-1PASSWORD.md) (separate guide)
+- [Machine resources](RESOURCES.md) (separate guide)
 
 ---
 
@@ -393,7 +395,7 @@ global `aof-tools --cwd <dir>` flag so the CLI can target `[path]` from anywhere
 
 ### Upgrading a Project in Place (`aof-tools upgrade`)
 
-When AOForge updates, projects upgrade themselves. The `upgrade-project.js` SessionStart hook checks whether the project is behind the running version, applies the safe (`auto`) migrations, and commits **exactly the files they changed** in a detached background process, so session start never waits on commit signing. It does not commit during a rebase, merge, cherry-pick or bisect, on a detached HEAD, when a changed file already had uncommitted edits, or when signing fails. In those cases the change stays applied but uncommitted, and a one-line notice appears on your next prompt. Signing is never bypassed. Set `AOFORGE_SKIP_UPGRADE=1` to turn it off.
+When AOForge updates, projects upgrade themselves. The `upgrade-project.js` SessionStart hook checks whether the project is behind the running version, applies the safe (`auto`) migrations, and commits **exactly the files they changed** in a detached background process, so session start never waits on commit signing. It does not commit during a rebase, merge, cherry-pick or bisect, on a detached HEAD, when a changed file already had uncommitted edits, or when signing fails. In those cases the change stays applied but uncommitted, and a one-line notice appears on your next prompt. Signing is never bypassed. On a feature branch (anything but the default branch or `aoforge/*`) it changes nothing at all, so an upgrade never rides along in a product pull request: the project upgrades at the next session start on the default branch, or when you run the command below. Set `AOFORGE_SKIP_UPGRADE=1` to turn it off.
 
 You can also run it by hand:
 
@@ -890,7 +892,8 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
     "research": true,
     "job_check": true,
     "verifier": true,
-    "auto_advance": true
+    "auto_advance": true,
+    "auto_decisions": true
   },
   "planning": {
     "commit_docs": true,
@@ -921,7 +924,7 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
     "always_confirm_external_services": true
   },
   "workstreams": {
-    "worktree_prefix": "../{project}-ws-",
+    "worktree_prefix": ".claude/worktrees/ws-",
     "branch_prefix": "df/ws-",
     "merge_strategy": "squash"
   },
@@ -962,8 +965,33 @@ AOForge stores project settings in `.aoforge/config.json`. Configure during `/ao
 | `workflow.research` | `true`, `false` | `true` | Domain investigation before planning |
 | `workflow.job_check` | `true`, `false` | `true` | Plan verification loop (up to 3 iterations) |
 | `workflow.verifier` | `true`, `false` | `true` | Post-execution verification against objective goals |
+| `workflow.auto_decisions` | `true`, `false` | `true` | Whether an auto-advancing run takes the first option of a `checkpoint:decision`; `false` makes it wait for you |
 
-Disable these to speed up objectives in familiar domains or when conserving tokens.
+Disable the first three to speed up objectives in familiar domains or when conserving tokens.
+
+### Live changes and decisions
+
+`checkpoint:live-change` is the checkpoint a TRD uses for any step that changes a running system or an external service: a deploy, an apply, a DNS or firewall change, a release tag that deploys, a restart. It lists the targets, every step with its exact command, the expected result, the stop conditions and the rollback. It waits for you in interactive, yolo and autonomous runs, and no setting turns that off. Your approval covers only those steps on those targets. A changed step or an unexpected result asks again, and an unclear reply is not read as approval.
+
+A `checkpoint:decision` is different: an auto-advancing run takes its first option. A project whose decisions steer what goes live can keep them with a person:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs config-set workflow.auto_decisions false
+```
+
+TRDs planned before 3.3.0 may still put a live step behind `checkpoint:decision` or `checkpoint:human-verify`. Re-plan them before running them unattended.
+
+### Machine resources
+
+Since 3.3.0 AOForge limits how many full test runs and builds happen at once across all sessions on a machine, and how many subagents each session runs. It is on by default. After installing or updating, run one check so the limits fit your machine:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs resources check
+```
+
+Without a check from the last 24 hours the limits are 2 heavy jobs, 1 light job and 1 subagent per session, so parallel waves run slower. On macOS, `resources schedule install` keeps the check fresh. A command that exits 75 did not run because the wait for a slot ran out.
+
+To turn the limits off, set `"resources": {"enabled": false}` in `~/.claude/aoforge/global-config.json`. Limits, permissions and troubleshooting are in [Machine resources](RESOURCES.md).
 
 ### Parallelization
 
@@ -1006,7 +1034,7 @@ Parallel git worktrees for working on multiple objectives simultaneously. See `/
 
 | Setting | Default | What it Controls |
 |---|---|---|
-| `workstreams.worktree_prefix` | `"../{project}-ws-"` | Path template for provisioned worktrees |
+| `workstreams.worktree_prefix` | `".claude/worktrees/ws-"` | Path prefix for workstream worktrees, relative to the project root (prefix plus slug) |
 | `workstreams.branch_prefix` | `"df/ws-"` | Branch name prefix for worktream branches |
 | `workstreams.merge_strategy` | `"squash"` | `squash`, `merge`, or `rebase` on reconcile |
 
@@ -1029,7 +1057,7 @@ Opt-in. With `github.store: true` GitHub is the system of record; with it off, A
 | `github.pr.merge_method` | `"squash"` | How `gh pr merge` merges the objective PR: `squash`, `merge` or `rebase`. A merge queue ignores it |
 | `github.app_login` | `""` | Login of the AOForge GitHub App; a scope comment it wrote counts as accepted (store mode) |
 | `github.app_id` | `""` | Numeric id of the AOForge GitHub App. When set, `gh setup` pins the two required checks to that App (`integration_id`); leave empty to accept the checks from any source. See **Enforcement and setup** |
-| `github.checks_workflow` | `""` | `owner/repo/.github/workflows/aoforge-checks.yml@ref` that the managed caller workflow runs. Empty means `AOCyber-OSS/aoforge-claude/.github/workflows/aoforge-checks.yml@v<installed version>`. The caller's `aoforge-ref:` input follows the same `@ref` |
+| `github.checks_workflow` | `""` | `owner/repo/.github/workflows/aoforge-checks.yml@ref` that the managed caller workflow runs. Empty means `AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml@v<installed version>`, which is internal: a repository outside the AOCyberAI org needs its own copy named here. The caller's `aoforge-ref:` input follows the same `@ref` |
 
 ### Git Branching
 
@@ -1306,13 +1334,16 @@ AOForge installs hooks into Claude Code's `settings.json`. Hooks run in a separa
 |---|---|---|---|
 | `route-intent.js` | UserPromptSubmit | Detects AOForge projects (`.aoforge/`) and matches user intent against 13 categories (build, plan, verify, debug, gh-sync, ...). Injects a system reminder telling Claude to use the appropriate skill rather than editing code directly. | None — silent for non-AOForge repos and explicit `/aoforge:` invocations |
 | `route-results.js` | UserPromptSubmit | On your next prompt, adds queued notices (from `upgrade-project.js`, `coexistence-guard.js` and others) and every finished handoff result that no other hook delivered yet, whichever session or agent queued it: the catch-all behind `inject-handoff-results.js`. Each result is delivered once, through the same claim as the other hook. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_HANDOFF_RESULTS=1` (handoff results only), `AOFORGE_SKIP_NOTICES=1` (notices only) |
-| `pre-bash.js` | PreToolUse (Bash) | The one registration for the event: runs `gate-commits`, `changelog-on-tag`, `gate-interactive`, `gate-bash-writes`, `guard-no-progress` and `merge-preflight` in one process with the same stdin and merges their decisions (deny over ask, every reason kept; a hook that throws is skipped). Six `node` processes per Bash call became one. The rows below describe the hooks it runs. | each hook's own |
+| `pre-bash.js` | PreToolUse (Bash) | The one registration for the event: runs `gate-commits`, `changelog-on-tag`, `gate-interactive`, `gate-bash-writes`, `guard-no-progress`, `merge-preflight` and `limit-heavy` in one process with the same stdin and merges their decisions (deny over ask, every reason kept; a hook that throws is skipped), so a Bash call starts one `node` process. The rows below describe the hooks it runs. | each hook's own |
 | `gate-commits.js` | PreToolUse (Bash) | Blocks raw `git commit` in AOForge projects; demands `aof-tools commit` so atomic per-task commits and STATE.md stay consistent. Merge, rebase and cherry-pick completions are allowed automatically. | Inline `AOFORGE_ALLOW_RAW_COMMIT=1 git commit …`, or `AOFORGE_ALLOW_RAW_COMMIT=1` exported before launching Claude Code (see below) |
 | `gate-edits.js` | PreToolUse (Edit/Write/MultiEdit) | **Strict DENY by default** in ambient mode. Allows edits when `.aoforge/.skill-active` marker exists (executor writes this), the editing agent is an AOForge agent (`agent_type` `aoforge:<name>`; since 3.1.0 the pre-rename namespace is not trusted), user prompt contains an override phrase (`skip aoforge`, `just edit`, `bypass aoforge`, `force edit`), or env var is set. Always permits `.aoforge/**` and `*.md` paths. (Prior `AOFORGE_STRICT_EDITS=1` behavior is now the default.) | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from disables the gate entirely (see [Bash writes and the edit gate](#bash-writes-and-the-edit-gate)) |
-| `gate-bash-writes.js` | PreToolUse (Bash) | Applies the Edit gate to Bash. In ambient mode, denies (`strict`) or asks (`warn`, the shipped default) when a command writes a tracked source file: a redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv` or inline python/node. Mentions, `.aoforge/`, `*.md`, untracked files and paths outside the project are never gated. Same escapes as `gate-edits.js`. Needs an installed plugin carrying objective 60. See [Bash writes and the edit gate](#bash-writes-and-the-edit-gate). | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from (not as an inline prefix), `gates.bashEditGate: off` |
+| `gate-bash-writes.js` | PreToolUse (Bash) | Applies the Edit gate to Bash. In ambient mode, denies (`strict`) or asks (`warn`, the shipped default) when a command writes a tracked source file: a redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv` or inline python/node. In bypass mode `warn` does not ask: the command runs and Claude is told. Mentions, `.aoforge/`, `*.md`, untracked files and paths outside the project are never gated. Same escapes as `gate-edits.js`. Needs an installed plugin carrying objective 60. See [Bash writes and the edit gate](#bash-writes-and-the-edit-gate). | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from (not as an inline prefix), `gates.bashEditGate: off` |
+| `limit-heavy.js` | PreToolUse (Bash) | Sends full test runs and builds through a runner that waits for a free slot and enough memory. Never denies or asks. See [Machine resources](#machine-resources). | `AOFORGE_LIMIT=off` in front of the command, `resources.enabled: false` in the global config |
+| `gate-agents.js` | PreToolUse (Agent) | Refuses a subagent when the session already runs its limit. | `AOFORGE_SKIP_AGENT_GATE=1` in the environment Claude Code was launched from, `resources.enabled: false` in the global config |
+| `track-agents.js` | SubagentStart, SubagentStop, PostToolUse (Agent), Stop | Keeps the count of running subagents that `gate-agents.js` reads. Never blocks. | n/a |
 | `gate-interactive.js` | PreToolUse (Bash) | Denies a command that needs a terminal or your shell's environment (auth logins, `passwd`, `ssh-keygen` without `-N` (or with `-y` but no `-P`), `nvm use`, `direnv allow`, ...) and queues it as `.aoforge-handoff/pending/<id>.json`, recording the session and agent that asked. Each call of a compound command is matched on its own words, so a quoted mention or heredoc data is never gated. With `aoforge-watch` running, Claude tells you in one line that the command waits in your aoforge-watch terminal, and the result comes back by itself; without it, Claude asks you to run `! cmd`. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_INTERACTIVE_GATE=1` |
 | `inject-handoff-results.js` | PostToolUse (`*`), Stop | Delivers a finished handoff result to the session and agent that queued it, once: after Claude's next tool call (PostToolUse, as added context), or when Claude ends its turn (Stop, as a block that tells Claude to continue). At Stop it waits up to 120 s for a command you are still answering in the aoforge-watch terminal; its Stop registration has a 150 s timeout. Silent when nothing is ready. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_HANDOFF_INJECT=1` (this hook), `AOFORGE_SKIP_HANDOFF_RESULTS=1` (all handoff delivery), `AOFORGE_HANDOFF_STOP_WAIT_MS=0` (no Stop wait) |
-| `changelog-on-tag.js` | PreToolUse (Bash) | Blocks `git tag -a vX.Y.Z` if `CHANGELOG.md` has no `## [X.Y.Z]` heading. Tells you to run `aof-tools changelog update --version vX.Y.Z` first. | `AOFORGE_SKIP_CHANGELOG_GATE=1` |
+| `changelog-on-tag.js` | PreToolUse (Bash) | Blocks `git tag -a vX.Y.Z` if the tagged repository's `CHANGELOG.md` has no `## [X.Y.Z]` heading or its release manifests disagree. The tagged repository is the one the command reaches through a literal `cd` or `git -C`, else the session's. Pre-release tags (`vX.Y.Z-rc.1`) pass. Tells you to run `aof-tools changelog update --version vX.Y.Z` first. | `AOFORGE_SKIP_CHANGELOG_GATE=1`, set before Claude Code starts or as a prefix on the tag command itself |
 | `merge-preflight.js` | PreToolUse (Bash) | Before `gh pr merge` or a `gh api` merge, walks the merge runbook (it replaces the user-level `merge-preflight.sh`). Every merge in the command is checked, read as the shell joins it (`g"h"`, `GH`, `=gh`); one it cannot read (`sudo`, `xargs`, `bash -c`, `eval`, a variable or glob as the command, a gh alias or extension, a GraphQL query from a variable or file, a fork checkout with two GitHub remotes, `GIT_DIR` without `-R`) asks. Stage A denies when the PR was built on an old base, or GitHub reports it BEHIND, DIRTY or BLOCKED, and names the remedy: merge the base in, re-run the gates locally, push, let CI re-run. Pending or failing checks, a draft, facts it cannot read (no `gh`, no PR number, no GitHub remote) and a check that cannot finish within its 30 s deadline ask. Every ask adds Stage B (the PR's subsystems and the work ledger's items on main and not yet in prod) and the Stage C reminder. It never approves a merge and never writes. | `MERGE_PREFLIGHT_ACK` as a bare word or an assignment such as `MERGE_PREFLIGHT_ACK=1 gh pr merge ...` (after walking the runbook by hand; inside quotes, a comment or a heredoc, such as a pasted PR body, it does not count), `AOFORGE_SKIP_MERGE_PREFLIGHT=1` |
 | `verify-completion.js` | Stop | Checks the most-recent SUMMARY.md has Task Evidence and no `Self-Check: FAILED` markers. Warns only — does not block. | n/a (warning only) |
 | `verify-commits.js` | SubagentStop | Warns when a subagent finishes without producing any commits in the last 10 min — silent-failure detector for the executor. In autonomous mode it also blocks an `aoforge:executor` stop once per agent, so the executor commits its work before it ends; other agent types are never blocked. | n/a (one block per agent) |
@@ -1322,7 +1353,7 @@ AOForge installs hooks into Claude Code's `settings.json`. Hooks run in a separa
 | `todo-sync.js` | Stop | Merges the session's `/aoforge:todo` items (TaskCreate/TaskUpdate or TodoWrite calls in the transcript) into the todo archive with the library behind `aof-tools todo sync`: `.aoforge/todos/` in local mode, a queued `aoforge:todo` issue in store mode. Idempotent: a second Stop over the same transcript changes nothing and prints nothing. Says what it did in one message, never commits, never blocks, keeps no state and fails open. Needs an installed plugin carrying objective 63. See [Todos and the session task list](#todos-and-the-session-task-list). | `AOFORGE_SKIP_TODO_SYNC=1` |
 | `work-ledger-hook.js` | PostToolUse (Bash), Stop, SessionStart | With the work ledger configured: after a `gh pr merge` that finished (not interrupted, not in the background), moves this session's ledger items linked to that PR to merged; after a release-tag push (`work_ledger.release_tag_patterns` in `config.json`, default `v*` and `ios-v*`), links the tag to this session's on-main items whose merge commit the tag contains, and tells you the `aof-tools ledger update` that records where it runs. `--auto` and a merge whose outcome the command does not show are not recorded. At Stop, renews this session's leases with one `heartbeat`, at most every 15 minutes, and tells you when a claim is no longer yours or could not be renewed. At session start, tells Claude in at most 8 lines what this session holds (stale marked), or why the ledger is unavailable. Writes run as this session; a refusal names the owner. Never claims, never moves an item past merged, never blocks; stops within 35 s (Stop 21 s, session start 9 s). | `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1` |
 | `check-update.js` | SessionStart | Background npm registry check for newer AOForge versions. | n/a |
-| `upgrade-project.js` | SessionStart | Upgrades a behind AOForge project in place: applies the `auto` migrations with the bundled aof-tools, then commits exactly the changed files in a detached background process. It does not commit during a rebase, merge, cherry-pick or bisect, on a detached HEAD, over uncommitted edits (the runtime-state files migration 0008 untracks don't count), or if signing fails. Also runs the throttled backup prune (once per 24h; see [Upgrading a Project in Place](#upgrading-a-project-in-place-aof-tools-upgrade)) as the first step, AOForge project or not, then starts a detached background transcript export at most once per 24h (see [Automatic transcript export](#automatic-transcript-export)). Notices are emitted once, on the next prompt, by `route-results.js`. | `AOFORGE_SKIP_UPGRADE=1` (upgrade only), `AOFORGE_SKIP_PRUNE=1` (prune only), `AOFORGE_SKIP_TRANSCRIPT_EXPORT=1` (export only) |
+| `upgrade-project.js` | SessionStart | Upgrades a behind AOForge project in place: applies the `auto` migrations with the bundled aof-tools, then commits exactly the changed files in a detached background process. On a feature branch (not the default branch or `aoforge/*`) it applies nothing. It does not commit during a rebase, merge, cherry-pick or bisect, on a detached HEAD, over uncommitted edits (the runtime-state files migration 0008 untracks don't count), or if signing fails. Also runs the throttled backup prune (once per 24h; see [Upgrading a Project in Place](#upgrading-a-project-in-place-aof-tools-upgrade)) as the first step, AOForge project or not, then starts a detached background transcript export at most once per 24h (see [Automatic transcript export](#automatic-transcript-export)). Notices are emitted once, on the next prompt, by `route-results.js`. | `AOFORGE_SKIP_UPGRADE=1` (upgrade only), `AOFORGE_SKIP_PRUNE=1` (prune only), `AOFORGE_SKIP_TRANSCRIPT_EXPORT=1` (export only) |
 | `coexistence-guard.js` | SessionStart | Queues one notice per session for everything the rename left in your home that 3.1 no longer reads: the pre-rename plugin still enabled beside AOForge (naming its version and the exact `claude plugin disable` command, so the same gate does not run twice; a pointer release gets a softer line), pre-rename environment variables (each with its `AOFORGE_*` form), the pre-rename runtime home never migrated by 3.0.x, and files 3.0.0 left in `~/.aoforge/`; `route-results.js` shows it on the next prompt. Reports only: never edits settings, never moves a file, never blocks, fails open. See [Renamed to AOForge](#renamed-to-aoforge-300). | `AOFORGE_SKIP_COEXISTENCE=1` |
 | `statusline.js` | StatusLine | Renders model, current task, context usage, update indicator and, while an objective builds, estimated time remaining (`⏱ 58 W7/7 ~20m left`) from the estimate run state. | n/a |
 
@@ -1374,7 +1405,7 @@ claude
 
 A hook runs in Claude Code's own process, so it never sees a variable set inside the Bash command. `AOFORGE_SKIP_EDIT_GATE=1 sed -i ...` typed as a prefix does not bypass the gate, and neither does an `export` run by the agent. (`gate-commits.js` differs: it reads an inline `AOFORGE_ALLOW_RAW_COMMIT=1` prefix out of the command text. The edit gates do not.)
 
-**Severity.** The effective rule is the least severe of `gates.editGate` and `gates.bashEditGate` (`off` < `warn` < `strict`). `strict` denies, `warn` asks you to approve, `off` allows. `gates.editGate` defaults to `strict` and an unknown value counts as `strict`. An unset or invalid `gates.bashEditGate` takes the default below.
+**Severity.** The effective rule is the least severe of `gates.editGate` and `gates.bashEditGate` (`off` < `warn` < `strict`). `strict` denies, `warn` asks you to approve (except in bypass mode, below), `off` allows. `gates.editGate` defaults to `strict` and an unknown value counts as `strict`. An unset or invalid `gates.bashEditGate` takes the default below.
 
 | `gates.editGate` | `gates.bashEditGate` | Bash write to a tracked file |
 |---|---|---|
@@ -1386,6 +1417,8 @@ A hook runs in Claude Code's own process, so it never sees a variable set inside
 | `warn` | `warn` | ask |
 | `warn` | `off` | allowed |
 | `off` | any | allowed |
+
+**Bypass mode.** Claude Code honours a hook's ask even in `bypassPermissions` mode, so an asking gate would prompt you after you turned prompts off. In that mode every `ask` row above does not ask: the command runs with no prompt, and Claude gets a short notice naming up to three of the files and the tracked route (`/aoforge:quick` or `/aoforge:micro`). The one-shot override is not spent. `deny` rows still deny, and every other permission mode still asks. This covers Bash writes only: with `gates.editGate: warn`, Edit and Write still ask in bypass mode.
 
 To opt in to denying, set `"gates": { "bashEditGate": "strict" }` in `.aoforge/config.json`.
 
@@ -1872,9 +1905,11 @@ In store mode `aof-tools commit` refuses an unlinked branch, so the commit line 
 **Stale checks-workflow pins (W062).** `validate health` (Check 17) and `/aoforge:doctor` (check 26, `checks-workflow-pin`) warn when the managed `.github/workflows/aoforge.yml` is pinned to an AOForge release older than the installed plugin, so a fix to the reusable workflow does not wait on someone remembering to re-run setup. Both are local file reads with no `gh` or git call. What they compare, as `major.minor.patch` integers against the installed plugin version (the running one when no plugin is registered):
 
 - the `aoforge-ref:` input, always;
-- the `uses:` ref, only when its path is AOForge's own reusable workflow (`AOCyber-OSS/aoforge-claude/.github/workflows/aoforge-checks.yml`).
+- the `uses:` ref, only when its path is AOForge's own reusable workflow (`AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml`, or its earlier `AO-Cyber-Systems` and `AOCyber-OSS` addresses).
 
 What they never warn about: a branch, a tag that is not a release, a commit SHA, a fork's own ref, a workflow without the `# aoforge:managed` header (it is yours), and an absent file. A pin newer than the plugin is reported as ahead, not stale. The W062 message names the oldest stale ref and the field that pins it, and its fix is `node ~/.claude/aoforge/bin/aof-tools.cjs gh setup --apply`, then committing the written file and merging the workflow pull request as above. If `github.checks_workflow` in `.aoforge/config.json` names an `@ref`, update that first: setup re-renders the configured ref, and so would write the stale pin again. Doctor check 22 defers W062 to check 26, so the problem shows once. W062 is never repaired automatically. This needs an installed plugin carrying objective 61.
+
+**Reading the check script.** The workflow checks out AOForge from its internal repository, which a caller's own token cannot read. The managed caller passes the organization variable `CI_READ_APP_CLIENT_ID` and secret `CI_READ_APP_KEY`, a read-only App used for nothing else; both AOCyber orgs already share them with every repository. Without them the AOForge App below is used.
 
 **The App (optional).** The checks run on the workflow's own token by default. To run them as a GitHub App, create the App and install it on the repository, then set the repository or organization variable `AOFORGE_APP_CLIENT_ID` and the secret `AOFORGE_APP_PRIVATE_KEY`. The workflow mints a token scoped to the one repository (and a read-only one to check out AOForge). Set `github.app_id` to the App's numeric id and rerun `gh setup --apply` only once those are set: the ruleset then accepts the two checks only from that App, and a status posted by the workflow token would not satisfy it.
 

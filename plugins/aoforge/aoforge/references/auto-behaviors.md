@@ -27,10 +27,19 @@ When `mode` is "yolo" (default):
 |---|---|
 | Plan verification | Auto-approve |
 | Checkpoint: human-verify | Auto-approve |
-| Checkpoint: decision | Auto-select first option |
+| Checkpoint: decision | Auto-select first option; STOP when `workflow.auto_decisions` is `false` |
 | Checkpoint: human-action | STOP (auth gates cannot be automated) |
+| Checkpoint: live-change | STOP (never auto-approved, in any mode) |
 | Objective transition | Auto-continue |
 | Roadmap approval | Auto-approve |
+
+`workflow.auto_decisions` (boolean, default `true`) controls the auto-selection of `checkpoint:decision`. Set it to `false` and every decision checkpoint waits for the user, whatever `workflow.auto_advance` says:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs config-set workflow.auto_decisions false
+```
+
+No setting changes what happens at a `checkpoint:live-change`: it is never auto-approved. It covers every change to a running system or an external service.
 
 ## Auto Gap-Closure
 
@@ -68,11 +77,12 @@ Every task completion requires evidence (command + output + exit code) — alway
 
 **Never auto-trigger:**
 - Destructive operations (file deletion, database drops, force pushes)
-- External service modifications (deployments, DNS changes)
+- External service modifications (deployments, DNS changes): these run only after a `checkpoint:live-change` approval
 - Financial operations (payment processing, subscription changes)
 
 **Always confirm:**
 - Checkpoint: human-action (auth gates, manual verification)
+- Checkpoint: live-change (any change to a running system or an external service)
 - Skipping incomplete objectives
 - Milestone completion
 

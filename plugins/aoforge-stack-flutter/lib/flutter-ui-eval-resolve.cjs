@@ -24,7 +24,8 @@
  *     every location checked, in order, so the operator knows where to put one.
  *   - invalid        — a manifest-shaped file exists but is unparseable, structurally wrong
  *     (no `states` array), or is a `.yaml`/`.yml` file with no `.json` sibling (this repo
- *     has no YAML parser and adds none here — see anti_patterns).
+ *     has no YAML parser and adds none here — see anti_patterns). Also a path argument that
+ *     names no file: `missing_path: true`, the one unscored result the CLI exits 1 on.
  *   - resolved       — a manifest was found, loaded, and validated. `manifest` carries the
  *     PARSED object on every resolved result, including the explicit-path branch — this is
  *     the contract 33-02's handler depends on (`const manifest = target.manifest`).
@@ -354,6 +355,10 @@ function resolveUIEvalTarget(cwd, arg) {
       const absArg = path.isAbsolute(arg) ? arg : path.join(cwd, arg);
       if (isExistingFile(absArg)) {
         return loadCandidate(absArg, { source: 'explicit-path' });
+      }
+      // The caller named a file that is not there (issue #74). An objective id never looks like a path.
+      if (/[\\/]|\.(json|ya?ml)$/i.test(arg)) {
+        return { resolution: 'invalid', reason: `no manifest file at ${absArg}`, missing_path: true };
       }
     }
 

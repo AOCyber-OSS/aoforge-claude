@@ -184,7 +184,7 @@ describe('buildObjectiveSections', () => {
     const storeFooter = ghBody.buildObjectiveSections({ ...makeState(), store: true }).footer;
     assert.strictEqual(
       storeFooter,
-      '_Tracked by [AOForge](https://github.com/AO-Cyber-Systems/aoforge-claude). ' +
+      '_Tracked by [AOForge](https://github.com/AOCyber-OSS/aoforge-claude). ' +
         'This issue is the source of truth (store mode); `.aoforge/` in a checkout is a local cache rebuilt from it._'
     );
     assert.ok(!storeFooter.includes('in this repo'));
@@ -194,7 +194,7 @@ describe('buildObjectiveSections', () => {
     const mirror = ghBody.buildObjectiveSections(makeState()).footer;
     assert.strictEqual(
       mirror,
-      '_Tracked by [AOForge](https://github.com/AO-Cyber-Systems/aoforge-claude). ' +
+      '_Tracked by [AOForge](https://github.com/AOCyber-OSS/aoforge-claude). ' +
         'Source of truth: `.aoforge/objectives/46-github-sync-foundations/` in this repo._'
     );
     assert.strictEqual(ghBody.buildObjectiveSections({ ...makeState(), store: false }).footer, mirror);
@@ -544,7 +544,7 @@ describe('mergeManaged', () => {
       '**Objective 46: GitHub sync foundations**\n\n' +
       '**Goal:** old goal\n\n' +
       '**Status:** 1/5 TRDs done, current wave 1, last commit none\n\n' +
-      '_Tracked by [AOForge](https://github.com/AO-Cyber-Systems/aoforge-claude)._';
+      '_Tracked by [AOForge](https://github.com/AOCyber-OSS/aoforge-claude)._';
     const r = mergeManaged(LEGACY, SECTIONS, '46');
     assert.strictEqual(r.ok, true);
     assert.strictEqual(r.changed, true);

@@ -328,6 +328,9 @@ See `<runtime>/references/tdd.md` for TDD job structure.
 | `checkpoint:human-verify` | Visual/functional verification | Pauses, returns to orchestrator |
 | `checkpoint:decision` | Implementation choices | Pauses, returns to orchestrator |
 | `checkpoint:human-action` | Truly unavoidable manual steps (rare) | Pauses, returns to orchestrator |
+| `checkpoint:live-change` | A change to a running system or external service | Pauses in every mode, returns to orchestrator |
+
+A TRD with a step that changes a live system (deploy, apply, DNS, firewall, a release tag that deploys, restart) must use `checkpoint:live-change` for that step, not `checkpoint:decision`, and set `autonomous: false`. Fields and example: `<runtime>/references/checkpoints.md`.
 
 **Checkpoint behavior in parallel execution:**
 - Plan runs until checkpoint

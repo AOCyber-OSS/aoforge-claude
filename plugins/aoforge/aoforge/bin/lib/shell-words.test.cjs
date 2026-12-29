@@ -356,3 +356,45 @@ describe('10. parseCommand on unbalanced input', () => {
     assert.equal(parseCommand(undefined).ok, true);
   });
 });
+
+// ─── TRD 95-07: removals and originalOffset (RES-25) ───
+
+test('95-07 5. extractHeredocs on two heredocs returns two removals; originalOffset maps the word after both to its original offset', () => {
+  const cmd = "cat <<'A' > a\ngo build ./x\nA\ncat <<B > b\n2\nB\ngo test ./...";
+  const ex = shellWords.extractHeredocs(cmd);
+  assert.equal(ex.removals.length, 2);
+  assert.equal(ex.removals.reduce((n, r) => n + r.length, 0), cmd.length - ex.text.length);
+  assert.deepEqual(ex.removals.map((r) => ex.text.slice(0, r.at).split('\n').pop()), ["cat <<'A' > a", 'cat <<B > b'], 'each removal starts at the end of its opener line');
+  const parsed = shellWords.parseCommand(cmd);
+  assert.deepEqual(parsed.removals, ex.removals);
+  const goWord = parsed.segments[2].words[0];
+  assert.equal(goWord.raw, 'go');
+  assert.equal(shellWords.originalOffset(parsed, goWord.start), cmd.indexOf('go test'));
+  assert.equal(shellWords.originalOffset(parsed, 0), 0, 'before every removal nothing shifts');
+  assert.equal(shellWords.originalOffset(shellWords.parseCommand('go test ./...'), 3), 3, 'no heredoc, no shift');
+});
+
+test('95-07 6. parseCommand keeps every existing field byte for byte for heredoc inputs (removals is additive)', () => {
+  // Captured from parseCommand before TRD 95-07 changed shell-words.
+  const golden = [
+    [
+      "cat <<'EOF' > f\nbody\nEOF\ngo test ./...",
+      '{"ok":true,"text":"cat <<\'EOF\' > f\\ngo test ./...","segments":[{"index":0,"start":0,"end":15,"words":[{"masked":"cat","raw":"cat","start":0},{"masked":"<<\'___\'","raw":"<<\'EOF\'","start":4},{"masked":">","raw":">","start":12},{"masked":"f","raw":"f","start":14}],"heredocs":[{"delimiter":"EOF","quoted":true,"body":"body","opener":4}]},{"index":1,"start":16,"end":29,"words":[{"masked":"go","raw":"go","start":16},{"masked":"test","raw":"test","start":19},{"masked":"./...","raw":"./...","start":24}],"heredocs":[]}]}',
+    ],
+    [
+      "go test ./... && cat <<'EOF' > f\nx\nEOF",
+      '{"ok":true,"text":"go test ./... && cat <<\'EOF\' > f","segments":[{"index":0,"start":0,"end":14,"words":[{"masked":"go","raw":"go","start":0},{"masked":"test","raw":"test","start":3},{"masked":"./...","raw":"./...","start":8}],"heredocs":[]},{"index":1,"start":16,"end":32,"words":[{"masked":"cat","raw":"cat","start":17},{"masked":"<<\'___\'","raw":"<<\'EOF\'","start":21},{"masked":">","raw":">","start":29},{"masked":"f","raw":"f","start":31}],"heredocs":[{"delimiter":"EOF","quoted":true,"body":"x","opener":21}]}]}',
+    ],
+    [
+      'python3 - <<"PY"\nprint(1)\nPY\necho done',
+      '{"ok":true,"text":"python3 - <<\\"PY\\"\\necho done","segments":[{"index":0,"start":0,"end":16,"words":[{"masked":"python3","raw":"python3","start":0},{"masked":"-","raw":"-","start":8},{"masked":"<<\\"__\\"","raw":"<<\\"PY\\"","start":10}],"heredocs":[{"delimiter":"PY","quoted":true,"body":"print(1)","opener":10}]},{"index":1,"start":17,"end":26,"words":[{"masked":"echo","raw":"echo","start":17},{"masked":"done","raw":"done","start":22}],"heredocs":[]}]}',
+    ],
+  ];
+  for (const [cmd, json] of golden) {
+    const { removals, ...rest } = shellWords.parseCommand(cmd);
+    assert.ok(Array.isArray(removals), 'removals is present');
+    assert.equal(JSON.stringify(rest), json, cmd);
+    const ex = shellWords.extractHeredocs(cmd);
+    assert.deepEqual(Object.keys(ex), ['text', 'heredocs', 'removals']);
+  }
+});

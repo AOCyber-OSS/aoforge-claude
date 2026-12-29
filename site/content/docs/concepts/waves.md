@@ -69,6 +69,10 @@ gain.
 system — more concurrent agents means more simultaneous model calls, and past
 three the wall-clock gain flattens while cost keeps climbing.
 
+A busy machine can lower it further: each session also has a subagent limit of 1 to
+3, taken from a capacity check, and 1 until you run that check. See
+[machine resources](/docs/guides/machine-resources/).
+
 ## Checkpoints
 
 A checkpoint is a formalised stop in an execution plan. The governing principle is
@@ -84,7 +88,7 @@ The golden rules the executor works to:
    right.
 4. Secrets come from you; the automation that uses them comes from Claude.
 
-### The three types
+### The four types
 
 **`checkpoint:human-verify`** — about 90% of checkpoints. Claude built and deployed
 something; you confirm it works. Visual UI checks, click-through flows, animation
@@ -97,9 +101,15 @@ library, which schema shape, which trade-off.
 credential, a dashboard toggle. **This always stops, in every mode** — auth gates
 cannot be automated away.
 
+**`checkpoint:live-change`** — a step that changes a running system or an external
+service: a deploy, an apply, a DNS or firewall change, a restart. It lists the
+targets, each exact command, the expected result, when to stop and how to roll
+back. **This always stops, in every mode**, and your approval covers only the listed
+steps on the listed targets.
+
 ### Mode changes what a checkpoint does
 
-| Mode | `human-verify` | `decision` | `human-action` |
+| Mode | `human-verify` | `decision` | `human-action`, `live-change` |
 |---|---|---|---|
 | **interactive** (default) | presents to you | presents to you | stops |
 | **yolo** (`auto_advance: true`) | auto-approves | auto-picks the first option | stops |
@@ -110,6 +120,9 @@ it approves without evidence. Autonomous is stricter than interactive in one
 respect: a human-verify checkpoint passes only when the verifier reports
 `status: passed`, which is a higher bar than a human glancing at a screen and
 saying "looks fine".
+
+To keep decisions with you in a yolo run, set `workflow.auto_decisions` to `false`:
+a `decision` checkpoint then waits instead of taking the first option.
 
 ### The decision queue
 

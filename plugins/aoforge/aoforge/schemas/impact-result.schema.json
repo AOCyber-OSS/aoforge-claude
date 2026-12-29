@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aoforge.aocyber.ai/schemas/impact-result/v1",
+  "schema_version": 1,
+  "title": "Stack pack impact result v1",
+  "description": "What a pack's impact hook prints on stdout (stack-pack.schema.json, contract 2; docs/PROPOSAL-pr-review.md §6.4). Given the base and head commits and the changed files, it names the changed symbols, the code that depends on them, the tests that cover them and the screens or routes they reach. Status values and the worst-first merge are those of verify: error > missing > skipped > fail > pass, and only pass counts as pass. An engine that is not installed reports missing, never pass; core then uses its fallback and says so. Dependents labelled name-match are recall candidates found by name only, never proof of a dependency.",
+  "type": "object",
+  "required": ["status"],
+  "properties": {
+    "status": { "type": "string", "enum": ["pass", "fail", "missing", "error", "skipped"] },
+    "engine": { "type": "string", "description": "The engine that produced the result. core-fallback names the core tree-sitter fallback." },
+    "summary": { "type": "string" },
+    "reason": { "type": "string", "description": "Why the result is skipped, missing or error." },
+    "install_hint": { "type": "string" },
+    "truncated": { "type": "boolean", "description": "True when the lists below were cut to fit a size limit." },
+    "widen": {
+      "type": "array",
+      "description": "Reasons test selection is unsafe. Non-empty means run the full suite: a lockfile, a dependency manifest, a generated file or an asset changed.",
+      "items": {
+        "type": "object", "required": ["reason"],
+        "properties": { "reason": { "type": "string" }, "path": { "type": "string" } }
+      }
+    },
+    "symbols": {
+      "type": "array",
+      "description": "Symbols changed by the diff.",
+      "items": {
+        "type": "object", "required": ["file", "name"],
+        "properties": {
+          "file": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "type": "string" },
+          "start_line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "dependents": {
+      "type": "array",
+      "description": "Code that depends on a changed symbol. via says how it was found; it is a lowercase token because engines differ, and name-match is the reserved label for a match by name alone.",
+      "items": {
+        "type": "object", "required": ["file", "of", "via"],
+        "properties": {
+          "file": { "type": "string" },
+          "symbol": { "type": "string" },
+          "of": { "type": "string", "description": "The changed symbol this depends on." },
+          "via": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+        }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "description": "Affected tests, by id.",
+      "items": {
+        "type": "object", "required": ["id"],
+        "properties": { "id": { "type": "string" }, "file": { "type": "string" }, "reason": { "type": "string" } }
+      }
+    },
+    "surfaces": {
+      "type": "array",
+      "description": "Affected routes or screens. target is a pack ui target id.",
+      "items": {
+        "type": "object", "required": ["id", "kind"],
+        "properties": { "id": { "type": "string" }, "kind": { "type": "string" }, "target": { "type": "string" }, "file": { "type": "string" } }
+      }
+    }
+  }
+}

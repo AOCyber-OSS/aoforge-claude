@@ -367,10 +367,10 @@ describe('merge-preflight: spawned before gh pr merge', () => {
 });
 
 describe('merge-preflight: dispatched through pre-bash', () => {
-  it('11. pre-bash runs it last, it carries the header, and row 2 through pre-bash is the same deny', () => {
+  it('11. pre-bash runs it (last but limit-heavy.js, whose rewrite goes last since 93-07), it carries the header, and row 2 through pre-bash is the same deny', () => {
     const pre = require('./pre-bash.js');
-    assert.equal(pre.DISPATCHED_HOOKS.at(-1), 'merge-preflight.js');
-    assert.equal(pre.DISPATCHED_HOOKS.length, 6);
+    assert.deepEqual(pre.DISPATCHED_HOOKS.slice(-2), ['merge-preflight.js', 'limit-heavy.js']);
+    assert.equal(pre.DISPATCHED_HOOKS.length, 7);
     const head = fs.readFileSync(HOOK, 'utf8').split('\n').slice(0, 5);
     assert.ok(head.some((l) => /^\/\/ DISPATCHED-BY: pre-bash\.js/.test(l)), 'the DISPATCHED-BY header');
 

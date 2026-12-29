@@ -7,7 +7,7 @@
 //
 //   jobs:
 //     aoforge:
-//       uses: AO-Cyber-Systems/aoforge-claude/.github/workflows/aoforge-checks.yml@v2.13.1
+//       uses: AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml@v2.13.1
 //       with:
 //         aoforge-ref: v2.13.1
 //
@@ -16,7 +16,7 @@
 // about whether they are stale. Decision rules (pinStatus):
 //
 //   managed   = one of the first 5 lines matches MANAGED_HEADER (gh-setup planWorkflow's update-vs-conflict rule)
-//   compared  = [aoforge-ref]  +  [uses @ref, ONLY when the path before '@' === DEFAULT_CHECKS_WORKFLOW]
+//   compared  = [aoforge-ref]  +  [uses @ref, ONLY when the path before '@' is AOForge's own: the default or an earlier home]
 //   release   = /^v?(\d+)\.(\d+)\.(\d+)$/   (anything else is a branch or SHA, never compared)
 //   installed = parseReleaseRef(installedVersion)   (null -> 'not-comparable', no finding)
 //   stale     = compared refs that are release-shaped and older than installed (three integers, never string order)
@@ -56,7 +56,10 @@ const WORKFLOW_PATH = '.github/workflows/aoforge.yml';
 /** The header line that marks the workflow as gh setup's to overwrite. */
 const MANAGED_HEADER = /^#\s*aoforge:managed\b/;
 /** AOForge's reusable checks workflow, without its @ref. */
-const DEFAULT_CHECKS_WORKFLOW = 'AO-Cyber-Systems/aoforge-claude/.github/workflows/aoforge-checks.yml';
+const DEFAULT_CHECKS_WORKFLOW = 'AOCyberAI/aoforge-claude/.github/workflows/aoforge-checks.yml';
+/** Where earlier releases and docs pointed (issue #145). Read only, so an existing caller is still compared. */
+const FORMER_CHECKS_WORKFLOWS = ['AO-Cyber-Systems', 'AOCyber-OSS']
+  .map((owner) => `${owner}/aoforge-claude/.github/workflows/aoforge-checks.yml`);
 
 // The pre-rename caller: its file, header, reusable workflow and ref input. Read only, never written.
 const LEGACY_WORKFLOW_PATH = `.github/workflows/${LEGACY.checksCaller}`;
@@ -185,7 +188,7 @@ function pinStatus(pins, installedVersion) {
   if (!want) return answer('not-comparable');
 
   const candidates = [{ field: 'aoforge-ref', ref: p.aoforge_ref }];
-  if (p.uses_path === DEFAULT_CHECKS_WORKFLOW || p.uses_path === LEGACY_CHECKS_WORKFLOW) {
+  if ([DEFAULT_CHECKS_WORKFLOW, LEGACY_CHECKS_WORKFLOW, ...FORMER_CHECKS_WORKFLOWS].includes(p.uses_path)) {
     candidates.push({ field: 'uses', ref: p.uses_ref });
   }
   const compared = candidates.filter((c) => parseReleaseRef(c.ref) !== null);

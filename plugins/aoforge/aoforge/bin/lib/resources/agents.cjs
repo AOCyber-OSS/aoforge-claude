@@ -1,0 +1,346 @@
+'use strict';
+
+/**
+ * Each session's running subagents (TRD 93-06, 93-CONTEXT P-11).
+ *
+ * One registry file per session, `<state>/resources/agents/<session_id>.json`:
+ *   {schema: 1, session_id, transcript_dir, agents: {<id>: {type, started_at, last_event_at}}, pending: [{tool_use_id, at}]}
+ *
+ * Fed by hooks/track-agents.js (SubagentStart adds, SubagentStop and a `completed` PostToolUse(Agent) remove, Stop
+ * trims to the running `subagent` background tasks) and read by hooks/gate-agents.js, which reserves a `pending`
+ * entry when it lets an Agent call through so two calls in one message cannot both pass. Every Agent call is worth
+ * exactly one: a reservation until its agent first appears, then the agent until it ends.
+ *
+ * Liveness: the subagent transcript's mtime is the primary signal (`stale_agent_minutes`); `finished: true` in its
+ * meta file is only a fast prune, since some ended agents never get it (93-RESEARCH section 1). Anything started
+ * over 24 h ago and any reservation over 120 s old is dropped.
+ *
+ * A function only ever reads and writes the file of the session it is given; another session's file is never
+ * opened. Writes are lock-guarded (`agents/<session_id>.lock`, a mkdir) and atomic (tmp + rename). A lock that is
+ * held for 500 ms makes the call throw `registry is locked`, which the hooks treat as fail open.
+ *
+ * All functions take `{paths, fs, now, sleepSync}` (defaults: real) plus a `sessionId`.
+ */
+
+const nodeFs = require('fs');
+const path = require('path');
+
+const PENDING_MAX_MS = 120000;
+const AGENT_MAX_MS = 24 * 3600000;
+const LOCK_STALE_MS = 5000;
+const LOCK_RETRY_MS = 25;
+const LOCK_GIVE_UP_MS = 500;
+const TERMINAL = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled', 'canceled', 'done', 'error']);
+const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+function realSleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function seams(o) {
+  return {
+    paths: o.paths,
+    fs: o.fs || nodeFs,
+    now: o.now || (() => Date.now()),
+    sleepSync: o.sleepSync || realSleepSync,
+  };
+}
+
+function checkSession(sessionId) {
+  if (typeof sessionId !== 'string' || !SESSION_RE.test(sessionId)) {
+    throw new Error(`bad session id ${JSON.stringify(sessionId)}`);
+  }
+  return sessionId;
+}
+
+function registryFile(s, sessionId) {
+  return path.join(s.paths.agentsDir, `${checkSession(sessionId)}.json`);
+}
+
+function emptyRegistry(sessionId) {
+  return { schema: 1, session_id: sessionId, transcript_dir: null, agents: {}, pending: [] };
+}
+
+/** The session's registry, or an empty one when it has no file. A corrupt file throws. */
+function readRegistry(s, sessionId) {
+  const file = registryFile(s, sessionId);
+  let text;
+  try {
+    text = s.fs.readFileSync(file, 'utf-8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { reg: emptyRegistry(sessionId), exists: false };
+    throw err;
+  }
+  const reg = JSON.parse(text);
+  if (!reg || typeof reg !== 'object' || typeof reg.agents !== 'object' || reg.agents === null || !Array.isArray(reg.pending)) {
+    throw new Error(`agent registry ${file} is not valid`);
+  }
+  return { reg, exists: true };
+}
+
+function writeRegistry(s, sessionId, reg) {
+  const file = registryFile(s, sessionId);
+  s.fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  s.fs.writeFileSync(tmp, JSON.stringify(reg) + '\n');
+  s.fs.renameSync(tmp, file);
+}
+
+/** Run `fn` holding the session's lock; throws `registry is locked` after 500 ms of waiting. */
+function withLock(s, sessionId, fn) {
+  s.fs.mkdirSync(s.paths.agentsDir, { recursive: true });
+  const lock = path.join(s.paths.agentsDir, `${checkSession(sessionId)}.lock`);
+  let waited = 0;
+  for (;;) {
+    try {
+      s.fs.mkdirSync(lock);
+      break;
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+    }
+    let mtime = null;
+    try {
+      mtime = s.fs.statSync(lock).mtimeMs;
+    } catch {
+      continue; // released between the mkdir and the stat
+    }
+    if (s.now() - mtime > LOCK_STALE_MS) {
+      try {
+        s.fs.rmdirSync(lock);
+      } catch {
+        // Another waiter removed it first.
+      }
+      continue;
+    }
+    if (waited >= LOCK_GIVE_UP_MS) throw new Error(`agent registry is locked (${lock})`);
+    s.sleepSync(LOCK_RETRY_MS);
+    waited += LOCK_RETRY_MS;
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      s.fs.rmdirSync(lock);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/** Read, change and save the session's registry under its lock. `change` returns false to skip the write. */
+function update(o, change) {
+  const s = seams(o);
+  return withLock(s, o.sessionId, () => {
+    const { reg, exists } = readRegistry(s, o.sessionId);
+    const result = change(reg, s, exists);
+    if (result === false) return false;
+    writeRegistry(s, o.sessionId, reg);
+    return result === undefined ? true : result;
+  });
+}
+
+function noteTranscript(reg, transcriptPath) {
+  if (typeof transcriptPath === 'string' && transcriptPath) reg.transcript_dir = path.dirname(transcriptPath);
+}
+
+function dropOldestPending(reg) {
+  if (!reg.pending.length) return;
+  reg.pending.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  reg.pending.shift();
+}
+
+function addAgent(reg, s, agentId, agentType) {
+  const at = new Date(s.now()).toISOString();
+  if (reg.agents[agentId]) {
+    reg.agents[agentId].last_event_at = at;
+    return false;
+  }
+  reg.agents[agentId] = { type: agentType || null, started_at: at, last_event_at: at };
+  dropOldestPending(reg);
+  return true;
+}
+
+/** Reserve one place for an Agent call the gate lets through. */
+function reserve(o) {
+  return update(o, (reg, s) => {
+    noteTranscript(reg, o.transcriptPath);
+    reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(s.now()).toISOString() });
+  });
+}
+
+/** SubagentStart: add (or refresh) the agent; a new one takes the place of the oldest reservation. */
+function onStart(o) {
+  if (!o.agentId || o.agentType === '') return false; // internal agents (empty type) are not counted
+  return update(o, (reg, s) => {
+    noteTranscript(reg, o.transcriptPath);
+    addAgent(reg, s, o.agentId, o.agentType);
+  });
+}
+
+/** SubagentStop: remove the agent; an unknown id changes nothing. */
+function onStop(o) {
+  if (!o.agentId) return false;
+  const s = seams(o);
+  const { reg, exists } = readRegistry(s, o.sessionId);
+  if (!exists || !reg.agents[o.agentId]) return false;
+  return update(o, (r) => {
+    if (!r.agents[o.agentId]) return false;
+    delete r.agents[o.agentId];
+  });
+}
+
+/** PostToolUse(Agent): `completed` removes the agent (or its reservation); `async_launched` adds it when absent. */
+function onPostAgent(o) {
+  if (o.status === 'completed') {
+    return update(o, (reg) => {
+      if (o.agentId && reg.agents[o.agentId]) {
+        delete reg.agents[o.agentId];
+        return undefined;
+      }
+      if (!reg.pending.length) return false;
+      dropOldestPending(reg); // a foreground agent that ended before its SubagentStart was seen
+      return undefined;
+    });
+  }
+  if (o.status === 'async_launched' && o.agentId) {
+    return update(o, (reg, s) => {
+      if (reg.agents[o.agentId]) return false;
+      addAgent(reg, s, o.agentId, o.agentType);
+      return undefined;
+    });
+  }
+  return false;
+}
+
+function transcriptOf(reg, id) {
+  if (!reg.transcript_dir) return null;
+  return path.join(reg.transcript_dir, reg.session_id, 'subagents', `agent-${id}.jsonl`);
+}
+
+function mtimeOf(s, file) {
+  if (!file) return null;
+  try {
+    return s.fs.statSync(file).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+function finished(s, reg, id) {
+  const t = transcriptOf(reg, id);
+  if (!t) return false;
+  try {
+    const meta = JSON.parse(s.fs.readFileSync(t.replace(/\.jsonl$/, '.meta.json'), 'utf-8'));
+    return meta && meta.finished === true;
+  } catch {
+    return false;
+  }
+}
+
+function lastActivity(s, reg, id) {
+  const m = mtimeOf(s, transcriptOf(reg, id));
+  if (m !== null) return m;
+  const a = reg.agents[id] || {};
+  const t = Date.parse(a.last_event_at || a.started_at);
+  return Number.isFinite(t) ? t : 0;
+}
+
+/**
+ * Stop: when `backgroundTasks` is an array, drop the least recently active agents until the registry holds as many
+ * as there are running `subagent` tasks, and clear the reservations. Absent: nothing changes.
+ */
+function reconcile(o) {
+  if (!Array.isArray(o.backgroundTasks)) return false;
+  const running = o.backgroundTasks.filter(
+    (t) => t && t.type === 'subagent' && !TERMINAL.has(String(t.status || '').toLowerCase()),
+  ).length;
+  const s = seams(o);
+  const { reg, exists } = readRegistry(s, o.sessionId);
+  if (!exists || (Object.keys(reg.agents).length <= running && !reg.pending.length)) return false;
+  return update(o, (r, ss) => {
+    const ids = Object.keys(r.agents).sort((a, b) => lastActivity(ss, r, a) - lastActivity(ss, r, b));
+    let changed = r.pending.length > 0;
+    r.pending = [];
+    while (ids.length > running) {
+      delete r.agents[ids.shift()];
+      changed = true;
+    }
+    return changed ? undefined : false;
+  });
+}
+
+/**
+ * Prune and count: agents whose transcript is idle over `staleMinutes`, whose meta says finished, or that started
+ * over 24 h ago, and reservations over 120 s old, are dropped (and the drop saved).
+ * @returns {{count: number, agents: Array<{id, type, started_at}>, pending: number}}
+ */
+function liveCount(o) {
+  const s = seams(o);
+  const staleMs = (Number.isFinite(o.staleMinutes) ? o.staleMinutes : 180) * 60000;
+  const { exists } = readRegistry(s, o.sessionId);
+  const result = { count: 0, agents: [], pending: 0 };
+  if (!exists) return result;
+  update(o, (reg) => {
+    const nowMs = s.now();
+    let changed = false;
+    for (const [id, a] of Object.entries(reg.agents)) {
+      const mtime = mtimeOf(s, transcriptOf(reg, id));
+      const started = Date.parse(a.started_at);
+      const stale = mtime !== null && nowMs - mtime > staleMs;
+      const tooOld = Number.isFinite(started) && nowMs - started > AGENT_MAX_MS;
+      if (stale || tooOld || finished(s, reg, id)) {
+        delete reg.agents[id];
+        changed = true;
+      }
+    }
+    const keep = reg.pending.filter((p) => nowMs - Date.parse(p.at) <= PENDING_MAX_MS);
+    if (keep.length !== reg.pending.length) changed = true;
+    reg.pending = keep;
+    result.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
+    result.pending = reg.pending.length;
+    result.count = result.agents.length + result.pending;
+    return changed ? undefined : false;
+  });
+  return result;
+}
+
+/**
+ * The gate's check and reservation under one lock: prune, count, and reserve when the count is below `limit`.
+ * @returns {{allowed: boolean, count: number, agents, pending}}
+ */
+function admit(o) {
+  const s = seams(o);
+  const staleMs = (Number.isFinite(o.staleMinutes) ? o.staleMinutes : 180) * 60000;
+  const out = { allowed: false, count: 0, agents: [], pending: 0 };
+  update(o, (reg) => {
+    const nowMs = s.now();
+    for (const [id, a] of Object.entries(reg.agents)) {
+      const mtime = mtimeOf(s, transcriptOf(reg, id));
+      const started = Date.parse(a.started_at);
+      if ((mtime !== null && nowMs - mtime > staleMs) || (Number.isFinite(started) && nowMs - started > AGENT_MAX_MS) || finished(s, reg, id)) {
+        delete reg.agents[id];
+      }
+    }
+    reg.pending = reg.pending.filter((p) => nowMs - Date.parse(p.at) <= PENDING_MAX_MS);
+    out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
+    out.pending = reg.pending.length;
+    out.count = out.agents.length + out.pending;
+    if (out.count < o.limit) {
+      out.allowed = true;
+      noteTranscript(reg, o.transcriptPath);
+      reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(nowMs).toISOString() });
+    }
+  });
+  return out;
+}
+
+module.exports = {
+  reserve,
+  onStart,
+  onStop,
+  onPostAgent,
+  reconcile,
+  liveCount,
+  admit,
+  registryFile: (o, sessionId) => registryFile(seams(o), sessionId),
+};

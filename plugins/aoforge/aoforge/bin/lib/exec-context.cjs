@@ -48,6 +48,10 @@
  *     parallel and need separate indexes. Its result carries `preflight`: the
  *     exact `--cwd` check command for the new worktree (59-03).
  *
+ *     The default path is <main checkout>/.claude/worktrees/<id> (quick 52),
+ *     inside the project; the main checkout is told to ignore that base
+ *     (worktree-base.cjs). `--path` overrides it.
+ *
  * Repository identity is the git COMMON directory, not the checkout, so a
  * legitimate worktree of the target repo is recognised as the target repo while
  * a genuinely different repository is not.
@@ -59,6 +63,7 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const { output, error } = require('./helpers.cjs');
+const { worktreeBase, isUnderWorktreeBase, ignoreOrWarn } = require('./worktree-base.cjs');
 
 // ── git plumbing ─────────────────────────────────────────────────────────────
 
@@ -470,9 +475,9 @@ function cmdExecContextWorktree(cwd, args, raw) {
   if (pathArg === undefined) error('--path was given without a value.');
   const worktreePath = pathArg
     ? path.resolve(cwd, pathArg)
-    // Outside the repository on purpose: a worktree nested inside the checkout
-    // shows up as an untracked directory in every `git status` that follows.
-    : path.join(path.dirname(repo.mainRoot), '.df-worktrees', path.basename(repo.mainRoot), id);
+    // Inside the project, under the base Claude Code's own worktrees use
+    // (quick 52), so nothing is created beside the repository.
+    : path.join(worktreeBase(repo.mainRoot), id);
   const branch = `df/exec-${id}`;
 
   if (fs.existsSync(worktreePath)) {
@@ -481,6 +486,10 @@ function cmdExecContextWorktree(cwd, args, raw) {
   if (git(repo.mainRoot, ['rev-parse', '--verify', `refs/heads/${branch}`]).exitCode === 0) {
     error(`Branch already exists: ${branch}\nA previous spawn for --id ${id} left it behind. Remove it, or pass a different --id.`);
   }
+
+  // A tree inside the checkout would show up as untracked in every `git status`
+  // of the main checkout, so the base is ignored before anything is created there.
+  if (isUnderWorktreeBase(repo.mainRoot, worktreePath)) ignoreOrWarn(repo.mainRoot, repo.commonDir);
 
   fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
   const add = git(repo.mainRoot, ['worktree', 'add', '-b', branch, worktreePath, baseSha]);

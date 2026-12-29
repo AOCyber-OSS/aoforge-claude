@@ -6,8 +6,8 @@
  *
  * The Edit gate (gate-edits.js) stops a direct Edit/Write of tracked source in ambient mode, and
  * a Bash `echo x > src/a.js` did the same job unchecked. This hook closes that gap: in an AOForge
- * project in ambient mode, a Bash command that writes a tracked project file is denied (or asked,
- * see Severity) exactly like the Edit it replaces.
+ * project in ambient mode, a Bash command that writes a tracked project file is denied or asked
+ * like the Edit it replaces, or, in bypass mode, only reported to Claude (see Severity).
  *
  * Decision order, cheapest first, so the common Bash call costs one regex (first match exits):
  *
@@ -20,8 +20,9 @@
  *    7. a live skill marker, local or main checkout        -> allow
  *    8. evaluateBashWrites (git asked once, and only if an in-project candidate exists)
  *       nothing gated                                      -> allow
- *    9. a fresh override marker (consumed HERE, see below) -> allow
- *   10. emit deny (strict) or ask (warn) naming the files
+ *    9. warn AND permission_mode 'bypassPermissions'       -> allow, with a notice to Claude
+ *   10. a fresh override marker (consumed HERE, see below) -> allow
+ *   11. emit deny (strict) or ask (warn) naming the files
  *
  * Why a separate hook and not a Bash branch inside gate-edits.js:
  *   - gate-edits.js's Edit/Write path stays byte-identical. It is the most-fired gate and its test
@@ -55,6 +56,12 @@
  * unset or invalid bashEditGate is BASH_EDIT_GATE_DEFAULT. strict emits permissionDecision
  * 'deny', warn emits 'ask'. gates.editGate warn therefore softens a strict Bash rule to 'ask', and
  * off disables it.
+ *
+ * Bypass mode (quick 57): Claude Code honours a hook's 'ask' under permission_mode
+ * bypassPermissions, so asking would prompt a user who turned prompts off. There warn emits no
+ * permissionDecision, only additionalContext (bashGateNotice) telling Claude what the command
+ * writes and which route is tracked. The write is not stopped, so the override marker is not
+ * spent. strict still denies in bypass mode; every other permission_mode, or none, still asks.
  *
  * Fail open: this hook exits 0 on every path and writes nothing to stderr. If the aoforge libs are
  * not next to hooks/ (a partial install), or anything throws, it allows. A gate that cannot decide
@@ -96,6 +103,7 @@ function loadLibs() {
       effectiveBashMode: gate.effectiveBashMode,
       readBashEditGate: gate.readBashEditGate,
       bashGateReason: gate.bashGateReason,
+      bashGateNotice: gate.bashGateNotice,
     };
   } catch {
     libs = null;
@@ -119,7 +127,8 @@ function isDirectory(abs) {
  *   cwd   the process cwd, used only when the payload carries no absolute cwd
  *   env   the environment to read AOFORGE_SKIP_EDIT_GATE from
  *   deps  overrides for any helper named in loadLibs (tests inject findPlanningDir, gitTrackedSet)
- * @returns {{hookSpecificOutput: object}|null} the output to write, or null to allow
+ * @returns {{hookSpecificOutput: object}|null} the output to write (a decision, or in bypass mode a
+ *   notice with no decision), or null to allow silently
  */
 function run(input, { cwd: processCwd = process.cwd(), env = process.env, deps = {} } = {}) {
   if (env.AOFORGE_SKIP_EDIT_GATE === '1') return null;
@@ -154,6 +163,17 @@ function run(input, { cwd: processCwd = process.cwd(), env = process.env, deps =
     isTracked: (abs) => d.gitTrackedSet(projectRoot, abs),
   });
   if (result.gated.length === 0) return null;
+
+  // Bypass mode: Claude Code honours a hook's ask there, so warn tells Claude and decides nothing.
+  // Before the override marker, because a write that is not stopped must not spend it.
+  if (mode === 'warn' && input.permission_mode === 'bypassPermissions') {
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext: d.bashGateNotice(result.gated, projectRoot),
+      },
+    };
+  }
 
   // Only now, with a write that would be stopped, is the one-shot override spent.
   if (d.consumeEditOverrideMarker(planningDir)) return null;

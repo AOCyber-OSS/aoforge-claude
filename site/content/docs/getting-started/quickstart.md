@@ -101,7 +101,7 @@ right one is the single biggest lever on cost.
 | Change | Command | Cost |
 |---|---|---|
 | Typo, rename, import, dependency bump — sub-30 LOC, one file | `/aoforge:micro` | ~2k tokens |
-| Small feature or isolated fix — under 5 files, under 200 LOC, no new abstractions | `/aoforge:quick` | one executor, no planner or verifier |
+| Small feature or isolated fix — under 5 files, under 200 LOC, no new abstractions | `/aoforge:quick` | a planner and one executor, no verifier; a complete brief skips the planner |
 | Multi-file feature touching more than one subsystem | `/aoforge:build` | full plan → execute → verify |
 | Something is broken and you don't know why | `/aoforge:debug` | structured investigation that survives context resets |
 

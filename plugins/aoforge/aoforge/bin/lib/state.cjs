@@ -105,11 +105,13 @@ function stateExtractField(content, fieldName) {
   return match ? match[1].trim() : null;
 }
 
+// Every writer below that splices caller text uses a FUNCTION replacer: a string replacement would read `$1`, `$&`,
+// `$$` ... in that text as substitution patterns (quick: decisions quoting SQL `$1` were rewritten).
 function stateReplaceField(content, fieldName, newValue) {
   const escaped = escapeRegExp(fieldName);
   const pattern = new RegExp(`(\\*\\*${escaped}:\\*\\*\\s*)(.*)`, 'i');
   if (pattern.test(content)) {
-    return content.replace(pattern, `$1${newValue}`);
+    return content.replace(pattern, (_m, label) => label + newValue);
   }
   return null;
 }
@@ -345,7 +347,7 @@ function cmdStatePatch(cwd, patches, raw) {
       const pattern = new RegExp(`(\\*\\*${fieldEscaped}:\\*\\*\\s*)(.*)`, 'i');
 
       if (pattern.test(content)) {
-        content = content.replace(pattern, `$1${value}`);
+        content = content.replace(pattern, (_m, label) => label + value);
         results.updated.push(field);
       } else {
         results.failed.push(field);
@@ -379,7 +381,7 @@ function cmdStateUpdate(cwd, field, value) {
     const fieldEscaped = escapeRegExp(field);
     const pattern = new RegExp(`(\\*\\*${fieldEscaped}:\\*\\*\\s*)(.*)`, 'i');
     if (pattern.test(content)) {
-      content = content.replace(pattern, `$1${value}`);
+      content = content.replace(pattern, (_m, label) => label + value);
       fs.writeFileSync(statePath, content, 'utf-8');
       output({ updated: true });
     } else {
@@ -425,7 +427,7 @@ function advanceFromDisk(cwd, objective, raw) {
   // A TRD counts once it has a SUMMARY that is completion evidence: one whose frontmatter
   // status is deferred or checkpoint is not, nor is a progress checkpoint (unticked Progress
   // task, no Self-Check) (objective 74, TRD 75-03). Same NN-MM pairing as
-  // incomplete_jobs, which stays the dispatch inventory and keeps every SUMMARY.
+  // incomplete_jobs, which lists what is still to run: a deferred TRD is in neither.
   const completedKeys = new Set(
     completedSummaryFiles(path.join(cwd, info.directory), info.summaries).map(trdKey));
   const done = info.jobs.filter(p => completedKeys.has(trdKey(p))).length;
@@ -709,7 +711,7 @@ function cmdStateAddDecision(cwd, options, raw) {
     // Remove placeholders
     sectionBody = sectionBody.replace(/None yet\.?\s*\n?/gi, '').replace(/No decisions yet\.?\s*\n?/gi, '').replace(/\*\(none yet\)\*\s*\n?/gi, '');
     sectionBody = sectionBody.trimEnd() + '\n' + entry + '\n';
-    content = content.replace(sectionPattern, `${match[1]}${sectionBody}`);
+    content = content.replace(sectionPattern, () => match[1] + sectionBody);
     fs.writeFileSync(archivePath, content, 'utf-8');
     // Mirror to JSON sidecar
     const sj = readStateJson(cwd) || Object.assign({}, STATE_JSON_DEFAULTS);
@@ -754,7 +756,7 @@ function cmdStateAddBlocker(cwd, text, raw) {
     let sectionBody = match[2];
     sectionBody = sectionBody.replace(/None\.?\s*\n?/gi, '').replace(/None yet\.?\s*\n?/gi, '');
     sectionBody = sectionBody.trimEnd() + '\n' + entry + '\n';
-    content = content.replace(sectionPattern, `${match[1]}${sectionBody}`);
+    content = content.replace(sectionPattern, () => match[1] + sectionBody);
     fs.writeFileSync(statePath, content, 'utf-8');
     // Mirror to JSON sidecar
     const sj = readStateJson(cwd) || Object.assign({}, STATE_JSON_DEFAULTS);
@@ -798,7 +800,7 @@ function cmdStateResolveBlocker(cwd, text, raw) {
       newBody = 'None\n';
     }
 
-    content = content.replace(sectionPattern, `${match[1]}${newBody}`);
+    content = content.replace(sectionPattern, () => match[1] + newBody);
     fs.writeFileSync(statePath, content, 'utf-8');
     // Mirror removal to JSON sidecar
     const sj = readStateJson(cwd);

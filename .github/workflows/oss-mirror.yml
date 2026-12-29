@@ -1,34 +1,39 @@
-# .github/workflows/oss-mirror.yml — OSS-01: keep the public copy of this repository in step with it.
+# .github/workflows/oss-mirror.yml — OSS-01: publish releases of this repository to its public copy.
 #
-# Rendered by scripts/cutover/install-mirror-workflows.sh (runbook step 19) and scripts/stage/oss/mirror-canary.sh
-# from data/cutover/mirror/oss-mirror.yml.tmpl; do not edit the installed copy, change the template.
+# This repository (in AOCyberAI) is the source of truth and the public copy holds RELEASES ONLY (decided 2026-12-26):
+# release.yml calls this workflow once a release exists, and scripts/oss-publish.cjs pushes that tag, moves the public
+# `main` to the tagged commit and copies the GitHub release. A push to `main` here publishes nothing.
 #
-# This repository (in AOCyberAI) is the source of truth. The public copy is the legacy repository of the same name,
-# which keeps its history through the org rename, so each run pushes only the new commits and tags.
+# This file began as data/cutover/mirror/oss-mirror.yml.tmpl in github-enterprise-migration, which still serves the other
+# mirrors and pushes `main` on every commit. Do not reinstall it here (install-mirror-workflows.sh --force-update).
 #   - The App token comes from the aocyber-oss-mirror GitHub App (client id in the variable, private key in the
 #     secret; both are shared from the AOCyberAI org to this repository only).
-#   - vars.OSS_MIRROR_OWNER names the org that holds the public copy: the legacy org's name until the rename, the
-#     renamed org after it. The same file therefore serves the canary and the real run.
-#   - It pushes the default branch to the same branch name and the tags, by explicit refspec, so a pull-request ref
-#     or a branch that exists only at the public copy is never pushed or deleted, and that push forces nothing.
-#   - First it fetches this repository's tags again with the run's own read-only token: checkout writes the tag that
+#   - vars.OSS_MIRROR_OWNER names the org that holds the public copy.
+#   - workflow_dispatch with `tag` publishes a release again, or one that was missed.
+#   - It fetches this repository's tags again with the run's own read-only token: checkout writes the tag that
 #     triggered the run as a lightweight tag, and once the public copy holds that, every later run fails on it.
 #   - repair_tags (a manual run) is the only forced push: each named tag must be at the public copy already and name
 #     the same commit at both ends, so it can swap a lightweight tag for the annotated one but never change the commit
 #     a tag names. One name that fails the checks fails the run, naming both commits, before anything is pushed.
-#   - The guard below keeps the job from running inside the public copy: this file is mirrored with everything else.
+#   - The guard below keeps the job from running inside the public copy: this file is published with everything else.
 # The tokens stay in the step environment: the credential helper reads TOKEN when git calls it (never argv, never the
-# URL), and the fetch sets it to the run's own token for that one command. The input reaches the script through env.
-# fetch-depth 0 is the safe value: a shallow checkout holds no other tags or remote-tracking branches, so it is only
-# valid for a repository the canary-style test has shown to work with it.
+# URL), and the fetch sets it to the run's own token for that one command. The inputs reach the script through env.
 name: oss-mirror
 
 on:
-  push:
-    branches: [main]
-    tags: ['*']
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag to publish
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
+      tag:
+        description: 'Release tag to publish (vX.Y.Z or <pack>--vX.Y.Z); empty only repairs tags'
+        required: false
+        type: string
+        default: ''
       repair_tags:
         description: 'Tags to re-push forced (space or comma separated); each must name the same commit at both ends'
         required: false
@@ -38,7 +43,7 @@ on:
 permissions:
   contents: read
 
-# One push at a time: a branch push and a tag push that land together would otherwise race on the same refs.
+# One release at a time: two releases that land together would otherwise race on the public main.
 concurrency:
   group: oss-mirror
   cancel-in-progress: false
@@ -55,16 +60,17 @@ jobs:
           private-key: ${{ secrets.OSS_MIRROR_WRITE_APP_PRIVATE_KEY }}
           owner: ${{ vars.OSS_MIRROR_OWNER }}
           repositories: aoforge-claude
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: push the default branch and the tags
+      - name: publish the release
         env:
           TOKEN: ${{ steps.app.outputs.token }}
           SRC_TOKEN: ${{ github.token }}
           OWNER: ${{ vars.OSS_MIRROR_OWNER }}
           REPAIR_TAGS: ${{ inputs.repair_tags }}
+          TAG: ${{ inputs.tag }}
           # a literal, not expanded here: git runs it as a shell function and its shell expands $1 and $TOKEN
           HELPER: '!f() { test "$1" = get || exit 0; while IFS= read -r l && test -n "$l"; do :; done; echo username=x-access-token; echo "password=$TOKEN"; }; f'
         run: |
@@ -131,6 +137,7 @@ jobs:
               git push "$mirror" "$@"
             fi
           fi
-          # the default branch comes from its remote-tracking ref: a tag-triggered run checks out the tag, not the branch
-          git push "${{ github.server_url }}/$OWNER/aoforge-claude.git" \
-            "refs/remotes/origin/main:refs/heads/main" 'refs/tags/*:refs/tags/*'
+          if [ -n "$TAG" ]; then
+            node scripts/oss-publish.cjs "$TAG" --mirror "${{ github.server_url }}/$OWNER/aoforge-claude.git" \
+              --source-repo "$GITHUB_REPOSITORY" --mirror-repo "$OWNER/aoforge-claude"
+          fi

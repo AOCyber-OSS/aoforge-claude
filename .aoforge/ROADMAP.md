@@ -142,15 +142,17 @@ Detail: `.aoforge/milestones/v1.6-ROADMAP.md`.
 Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64 IDs). Research: `.aoforge/research/SUMMARY.md`. Live steps (runner registration, App creation, secrets, enabling the workflow on real repos) run only after explicit per-action approval; AOForge never enters a secret value. Model servers use port 8091.
 
 - [ ] **Objective 83: Shared work ledger: aoforge-claude integration** - (Mark, planned 2026-12-10, 12 TRDs) `aof-tools ledger` as a client of the core work ledger: claims, waits, approvals, merge/tag hooks, read views, release orchestration; independent of the PR review objectives below. Detail at the end of this file
-- [ ] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour)
-- [ ] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested)
-- [ ] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested)
+- [x] **Objective 84: Review foundations** - guards, the `lib/review/` boundary, CI pack loading, pack contract 2, result schemas, vendored tree-sitter, `review.*` config (no behaviour) (completed 2026-12-22)
+- [x] **Objective 85: Model gateway** - the only module that calls a model: role routing, flat-schema output, repair, health, per-host lock, cost accounting (fake-tested) (completed 2026-12-23)
+- [x] **Objective 86: GitHub review posting** - one check run and one batched `COMMENT` review per head SHA, fallback, fingerprint de-dup (fake-tested) (completed 2026-12-23)
 - [ ] **Objective 87: Diff-only review pipeline and workflow** - `plan`/`judge`/`report`/`run --local`, the reusable workflow, shadow mode, evidence gating, live smoke and precision measurement
 - [ ] **Objective 88: Plan-aware review, incremental re-review and escalation** - TRD `must_haves` check, stale-thread resolve, since-last-SHA review, opt-in Claude escalation
 - [ ] **Objective 89: Standup and sandbox** - nested-virt/gVisor spike, offline sandboxed builds, pack `standup`, ephemeral runners, provisioning scripts
 - [ ] **Objective 90: Impact and test selection** - pack `impact` hook, `verify` in the web and Flutter packs, affected-tests-first, dynamic matrix, PR tests run inside the Objective 89 sandbox
 - [ ] **Objective 91: Web and mobile UI review** - Playwright and Maestro replay, Android emulator, iOS Simulator, evidence bundles, advisory exploration
 - [ ] **Objective 92: Desktop UI and hardening** - desktop targets, local-agent tool-call suite, loop stop, stuck-check watchdog
+- [x] **Objective 93: Machine capacity, heavy-job limiter and agent limit** - (Mark, aoforge-claude#171, planned 2026-12-28, 9 TRDs) hourly light capacity check plus a daily full one, limits derived from readings and per-job usage, the plugin's own limiter on the `~/.cache/heavy-slots` locks, a PreToolUse(Bash) hook that routes heavy commands through it, and a per-session subagent limit; independent of the PR review objectives. Detail at the end of this file (completed 2026-12-28)
+- [ ] **Objective 94: Session ownership: tags, cleanup, guards and doctor** - (Mark, aoforge-claude#171, planned 2026-12-28, 8 TRDs) session registry, `aoforge.session` labels from the CLI hook and a per-job Docker proxy, `aof-tools resources` per session, `reclaim`, guards against touching another live session's containers and processes, Docker disk headroom, Ryuk-off warning, doctor checks. Depends on 93. Detail at the end of this file
 
 ## Objective Details (v1.7)
 
@@ -164,7 +166,18 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
   3. With an empty `HOME` and no Claude Code installed, a test loads the web and Flutter packs from a checkout via `AOFORGE_STACKS_DIR` plus `sync-pack.cjs` and resolves a stack.
   4. A contract-2 pack declaring `impact`, `standup` or `ui.*` validates; a contract-1 core refuses it with a clear message; contract-1 packs still load on the new core.
   5. web-tree-sitter 0.27.1 and the grammar WASMs (including the self-built Dart one) load from `bin/vendor/`, a test recomputes the `VENDOR.json` sha256s, no npm dependency was added, and CLAUDE.md is still under the `context-budget` cap.
-**Plans**: TBD
+**TRDs:** 9 plans (3 waves)
+
+TRDs:
+- [x] 84-01-review-cli-skeleton-TRD.md — `review plan|run|judge|report` router, help, flag-spec and PROBES (FND-01)
+- [x] 84-02-pack-contract-2-TRD.md — pack contract 2 (`impact`, `standup`, `ui.targets|replay|explore`) with old/new core compatibility tests (FND-04)
+- [x] 84-03-result-schemas-and-status-rank-TRD.md — impact and standup result schemas, finding evidence/fingerprint, skipped and missing never rank as pass (FND-05)
+- [x] 84-04-review-config-TRD.md — validated `review.*` config, endpoints and keys refused, W070 (FND-08)
+- [x] 84-05-vendored-tree-sitter-TRD.md — web-tree-sitter 0.27.1 and official grammar WASMs vendored with VENDOR.json, loader (FND-06)
+- [x] 84-06-self-built-grammar-and-neutral-paths-TRD.md — self-built Dart grammar WASM; stack-neutrality checks core file paths (FND-06)
+- [x] 84-07-review-boundary-guard-TRD.md — `lib/review/` boundary repo test with the pure planning-reader allowlist (FND-02)
+- [x] 84-08-ci-pack-loading-TRD.md — checkout packs mirrored through each `sync-pack.cjs`, empty-HOME proof (FND-03)
+- [x] 84-09-docs-and-claude-md-budget-TRD.md — CLAUDE.md within its budget, reference docs, FLOOR, CHANGELOG, full suite (FND-07)
 **Research flags**: none (mechanical; code already read). Stack-neutrality: grammar filenames and template examples must not name pack-owned stacks in core.
 
 ### Objective 85: Model gateway
@@ -177,7 +190,17 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
   3. Malformed JSON or tool output is repaired by the shim or retried once and then reported; a scripted looping model is stopped by call fingerprinting.
   4. An unreachable host fails its health check and marks that role's work `skipped` with the reason, never pass.
   5. Two concurrent calls to one GPU host serialise under a TTL lock, a multi-model PR does at most two model swaps per host, and the report states per-role wall time and token counts.
-**Plans**: TBD
+**TRDs:** 9 plans (4 waves)
+TRDs:
+- [x] 85-01-roles-and-transport-TRD.md — (W1) shared fixtures, role routing from env, the fetch transport (no network under node --test), network guard (GW-01)
+- [x] 85-02-flat-schemas-TRD.md — (W1) flat-schema lint, response_format/tool helpers, `schemas/model/` refuter verdict, repo lint (GW-02)
+- [x] 85-03-repair-shim-and-loop-guard-TRD.md — (W1) JSON and tool-call repair shim, loop fingerprinting with "already applied" (GW-03)
+- [x] 85-04-host-lock-and-batching-TRD.md — (W1) per-host TTL lock file outside `.aoforge/`, batch planner bounding model swaps (GW-05)
+- [x] 85-05-usage-ledger-TRD.md — (W1) per-role wall time and token ledger, per-host swaps and lock wait, report table (GW-06)
+- [x] 85-06-gateway-core-TRD.md — (W2) `lib/model-gateway.cjs`: health before work, skipped roles, calls under the lock, schema-valid ask with one retry (GW-01..GW-06)
+- [x] 85-07-tool-loop-session-TRD.md — (W3) tool-loop session: fingerprint stop, plain text never done, post-conditions (GW-03)
+- [x] 85-08-batched-runs-and-swap-proof-TRD.md — (W3) `runBatch` per host and model under one lock hold; two-swap, contention and report proof (GW-05, GW-06)
+- [x] 85-09-facade-scenarios-and-docs-TRD.md — (W4) `session`/`batch` on the facade, one scenario per success criterion, reference and CHANGELOG, full suite
 **Research flags**: none (documented API shapes; fake-tested). The real-host behaviour is measured in Objective 87.
 
 ### Objective 86: GitHub review posting
@@ -190,7 +213,15 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
   3. The check concludes neutral/success by default; `review.required: true` makes high-severity evidenced findings conclude `failure`; skipped or missing targets never conclude `success`.
   4. Posting works with the workflow `GITHUB_TOKEN` and with an App token; when check runs are unavailable the commit status plus sticky comment fallback is visible in the output.
   5. In a three-push fake-GitHub scenario, a re-push does not duplicate an existing finding comment (fingerprint marker, not line number), and a result whose pinned head SHA is no longer the PR head is discarded with a note.
-**Plans**: TBD
+**TRDs:** 6 plans (4 waves)
+
+TRDs:
+- [x] 86-01-fingerprint-and-diff-hunks-TRD.md — stable finding fingerprint, hidden markers and the diff-hunk mapper, plus report fixture builders (QUAL-02, POST-02)
+- [x] 86-02-review-github-fake-TRD.md — stateful fake GitHub for check runs, reviews, statuses and comments with GitHub's limits and identity knobs (POST-01, POST-04, POST-06)
+- [x] 86-03-report-compose-TRD.md — report input schema, conclusion rule, capped check-run, review, fallback and superseded payloads (POST-01, POST-02, POST-03, POST-05, QUAL-02)
+- [x] 86-04-gh-review-posting-TRD.md — `lib/gh-review.cjs`: one check run per SHA with 50-annotation paging, COMMENT-only review with 422 fold, App/workflow identity, status and sticky comment (POST-01, POST-02, POST-04, QUAL-02)
+- [x] 86-05-report-run-and-scenario-TRD.md — `runReport` with stale-head guard, visible fallback and dedupe; three-push scenario SC1-SC5 (POST-01 to POST-06, QUAL-02)
+- [x] 86-06-report-cli-and-docs-TRD.md — `review report --input` wired, help, reference and CHANGELOG (POST-01 to POST-06, QUAL-02)
 **Research flags**: none (fake-tested over `gh-client`'s `_setRunGh` seam). GITHUB_TOKEN check runs on EMU are confirmed in Objective 87's smoke.
 
 ### Objective 87: Diff-only review pipeline and workflow
@@ -299,15 +330,17 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
 | 83. Shared work ledger: aoforge-claude integration | v1.7 | 14/29 | In Progress | - |
-| 84. Review foundations | v1.7 | 0/0 | Not started | - |
-| 85. Model gateway | v1.7 | 0/0 | Not started | - |
-| 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
+| 84. Review foundations | v1.7 | 9/9 | Complete | 2026-12-22 |
+| 85. Model gateway | v1.7 | 9/9 | Complete | 2026-12-23 |
+| 86. GitHub review posting | v1.7 | 6/6 | Complete | 2026-12-23 |
 | 87. Diff-only review pipeline and workflow | v1.7 | 0/0 | Not started | - |
 | 88. Plan-aware review, incremental re-review and escalation | v1.7 | 0/0 | Not started | - |
 | 89. Standup and sandbox | v1.7 | 0/0 | Not started | - |
 | 90. Impact and test selection | v1.7 | 0/0 | Not started | - |
 | 91. Web and mobile UI review | v1.7 | 0/0 | Not started | - |
 | 92. Desktop UI and hardening | v1.7 | 0/0 | Not started | - |
+| 93. Machine capacity, heavy-job limiter and agent limit | v1.7 | 9/9 | Complete | 2026-12-28 |
+| 94. Session ownership: tags, cleanup, guards and doctor | v1.7 | 0/8 | Planned | - |
 
 ### Objective 83: Shared work ledger: aoforge-claude integration
 
@@ -358,3 +391,65 @@ TRDs:
 - [ ] 83-28-answer-wait-dialogs-TRD.md — (W13) spike on Claude Code 2.1.358, then `answer-wait.sh` (PermissionRequest): answers reach an open permission dialog or AskUserQuestion
 - [ ] 83-29-answer-rewake-idle-TRD.md — (W14) `answer-rewake.sh` (Stop, asyncRewake), the next-prompt pickup, `ledger answers`
 - [ ] 83-30-wave-surface-TRD.md — (W13) Wave: badges on waiting blocks, block titles, `waiting --view`, `--watch`, `jump`, the `aoforge-waiting` widget
+
+### Objective 93: Machine capacity, heavy-job limiter and agent limit
+
+**Goal:** AOForge takes over `~/.local/bin/heavy`'s job and enforces it in every session automatically. An hourly light capacity check (memory, swap, pressure, CPU, load, `docker ps`, a cheap Docker free-disk estimate; well under 1 s) and a daily full one (`docker system df`, worktree sizes) keep a history and set the current limits: heavy and light slots, the memory a job needs to be admitted, and subagents per session (more when idle, one when busy). A PreToolUse(Bash) hook classifies heavy commands and rewrites them with `updatedInput` to run through the plugin's limiter, which shares the `~/.cache/heavy-slots` locks with the old script, takes a ~20 ms memory reading at start, says why it waits, never waits forever, shows who holds and who waits, and records each job's peak RSS and duration. A PreToolUse(Agent) hook refuses a subagent above the session's limit. Mark, aoforge-claude#171, plan approved 2026-12-28.
+**Requirements**: RES-01, RES-02, RES-03, RES-04, RES-05, RES-06, RES-07, RES-08, RES-09
+**Depends on:** nothing (independent of the PR review objectives); objective 94 depends on this one
+**Success Criteria**: in `93-machine-capacity-limiter-and-agent-limit/OBJECTIVE.md`
+**TRDs**: 9 plans (6 waves; every TRD `type: tdd` against PATH shims, with wrong-session isolation cases)
+
+TRDs:
+- [x] 93-01-resource-fixtures-TRD.md — (W1) PATH shims for sysctl, vm_stat, docker, ps, du, launchctl; builders for readings, jobs, hook payloads and a fake home with slot dirs
+- [x] 93-02-probe-readings-TRD.md — (W2) `lib/resources/paths.cjs` + `probe.cjs`: light, full, memory and process-tree readings (darwin, linux)
+- [x] 93-03-heavy-command-classifier-TRD.md — (W2) `classify-command.cjs` on shell-words: heavy/light kinds, insertion offsets, already-limited, no-rewrite reasons
+- [x] 93-04-capacity-limits-and-history-TRD.md — (W3) `capacity.cjs`, `history.cjs`, overrides, `aof-tools resources check|limits`
+- [x] 93-05-slots-and-job-runner-TRD.md — (W4) heavy-compatible `slots.cjs` with a FIFO queue, `runner.cjs`, `bin/aof-slot.cjs`
+- [x] 93-06-agent-limit-TRD.md — (W4) `agents.cjs`, `track-agents.js`, `gate-agents.js` (PreToolUse Agent)
+- [x] 93-07-limiter-hook-TRD.md — (W5) `limit-heavy.js` via `pre-bash.js`, `updatedInput` merge and hook-runner model
+- [x] 93-08-slots-view-and-schedule-TRD.md — (W5) `resources slots`, `resources schedule install|uninstall|status`, lazy refresh
+- [x] 93-09-doctor-and-docs-TRD.md — (W6) doctor checks `40-resource-capacity` and `41-heavy-limiter`, `docs/RESOURCES.md`, CLAUDE.md, references, CHANGELOG, full suite
+
+### Objective 94: Session ownership: tags, cleanup, guards and doctor
+
+**Goal:** Every container, volume, network and background process a session starts is traceable to that session, so cleanup removes only your own leftovers and the orphans of ended sessions. A session registry records each session's Claude Code process and liveness; the Bash hook labels `docker run|create` and `docker volume|network create` with `aoforge.session=<id>`; a per-job Docker API proxy run by the limiter labels what test code creates (dockertest, testcontainers, compose); processes are traced by the `CLAUDE_CODE_SESSION_ID` Claude Code sets. `aof-tools resources` shows per session containers, volumes, processes, worktrees, disk and slots; `resources reclaim` previews, then removes only yours and orphans. A hook refuses `docker rm|stop|kill` and `kill|pkill|killall` aimed at another live session, checks Docker disk headroom before container work and warns when Ryuk is off; doctor checks cover all of it. Mark, aoforge-claude#171, plan steps 4-6.
+**Requirements**: RES-10, RES-11, RES-12, RES-13, RES-14, RES-15, RES-16, RES-17
+**Depends on:** Objective 93
+**Success Criteria**: in `94-session-ownership-tags-cleanup-and-guards/OBJECTIVE.md`
+**TRDs**: 8 plans (6 waves; every TRD `type: tdd` against a fake Docker Engine socket and PATH shims, with wrong-session isolation cases)
+
+TRDs:
+- [ ] 94-01-ownership-fixtures-TRD.md — (W1) fake Docker Engine on a unix socket, `ps -E` and docker CLI shim scenarios, session builders
+- [ ] 94-02-session-registry-TRD.md — (W2) `sessions.cjs` registry and liveness, `register-session.js` (SessionStart + SessionEnd)
+- [ ] 94-03-docker-label-proxy-TRD.md — (W2) `docker-proxy.cjs`: label injection on create, raw pipe after hijack, upstream discovery
+- [ ] 94-04-tagging-wiring-TRD.md — (W3) runner proxies container-creating jobs; hook adds CLI labels and records worktrees
+- [ ] 94-05-session-inventory-view-TRD.md — (W4) `inventory.cjs`, `aof-tools resources show` per session
+- [ ] 94-06-reclaim-TRD.md — (W5) `reclaim.cjs`, `aof-tools resources reclaim [--apply]`
+- [ ] 94-07-ownership-guards-TRD.md — (W5) `guard-ownership.js`: other-live-session refusals, Docker disk headroom, Ryuk-off warning
+- [ ] 94-08-doctor-and-docs-TRD.md — (W6) doctor checks 42-44, `docs/RESOURCES.md` ownership sections, CLAUDE.md, CHANGELOG, full suite
+
+### Objective 95: Resource stalemates and soak fixes
+
+**Goal:** A heavy-job stalemate on a shared machine is visible and resolved in minutes, not hours: a stuck slot holder is detected and named with its session, waiters see limit changes and freed slots at once, old-script and new-limiter callers share one limit, the memory rule stops pinning the machine to one slot on sticky swap, and small jobs no longer wait in the heavy queue (issue aoforge-claude#177, Mark 2026-12-29).
+**Requirements**: RES-20, RES-21, RES-22, RES-23, RES-24, RES-25, RES-26, RES-27
+**Depends on:** Objective 93
+**Success criteria:**
+1. A holder whose process tree gains no CPU and writes no output for 15 min (configurable) shows as stuck in `resources slots` and in every waiter message, with its session and worktree; AOForge never kills another session's process.
+2. A waiting caller re-reads the limit and the holders on every poll: a `limits --set` or a freed slot takes effect on the next poll.
+3. `~/.local/bin/heavy` callers and `aof-slot` callers obey one limit (repo-owned script and install step; the live file is not edited by the build).
+4. The heavy-slot memory rule uses pressure level and swap growth, not swap fullness.
+5. Single-file and `-run`-scoped test commands are not heavy; `heavy --light` is honored; a command after a heredoc is routed.
+6. The agents-per-session limit has a refusal test.
+**TRDs**: 9 plans (9 waves, linear: one executor at a time; every feature TRD `type: tdd` on fake ps/vm_stat/lsof, process trees and slot files, with wrong-session isolation cases)
+
+TRDs:
+- [x] 95-01-stuck-holder-model-TRD.md — (W1) `stuck.cjs`: tree CPU, output idle, session attribution, progress store; fixtures
+- [x] 95-02-stuck-marks-and-owner-notice-TRD.md — (W2) runner heartbeat and owner notice; STUCK marks in waiter lines and `resources slots`
+- [x] 95-03-waiters-reread-limits-TRD.md — (W3) waiters re-read limits, override and holders every poll
+- [x] 95-04-one-count-and-heavy-shim-TRD.md — (W4) every live holder counts; repo-owned `bin/heavy` shim; `aof-slot --status`
+- [x] 95-05-install-heavy-TRD.md — (W5) `resources install-heavy [--apply|--restore]` with backup; doctor check 41
+- [x] 95-06-memory-rule-TRD.md — (W6) swap-out counters; pressure plus swap growth over a window
+- [x] 95-07-small-jobs-TRD.md — (W7) narrow runs light, `heavy --light` lane named, heredoc routing, labels
+- [x] 95-08-agents-cap-refusal-TRD.md — (W8) agents-per-session refusal at the cap, end to end
+- [x] 95-09-docs-TRD.md — (W9) `docs/RESOURCES.md`, CLAUDE.md, references, CHANGELOG, full suite

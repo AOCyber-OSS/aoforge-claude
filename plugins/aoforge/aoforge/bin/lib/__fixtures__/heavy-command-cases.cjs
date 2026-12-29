@@ -1,0 +1,411 @@
+'use strict';
+
+/**
+ * The shared heavy-command case table (TRD 93-03), hand-written. 93-03's classifier tests and 93-07's hook tests
+ * both iterate it.
+ *
+ * Entry: { name, command, toolName?, jobs: [{label, kind, at, creates_containers, replace?}], notes: [substring],
+ *          escaped?, rewritten? }
+ *   at        the substring the runner prefix goes before: the expected offset is `command.indexOf(at)`
+ *   replace   for `heavy <cmd>`: the exact substring the prefix replaces (from `heavy` through the space after it
+ *             or after `--light`)
+ *   notes     substrings that must each appear in one note's text; `[]` means no notes at all
+ *   rewritten applyRewrites' output with the literal prefix `'<P> '`, for the cases that rewrite
+ */
+
+const CASES = Object.freeze([
+  // ── 1-6: the heavy table on one simple command ──
+  {
+    name: '1 go test ./... is heavy at offset 0',
+    command: 'go test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> go test ./...',
+  },
+  {
+    name: '2a one Go package with -run is light',
+    command: 'go test -run TestX ./internal/foo',
+    jobs: [{ label: 'go test', kind: 'light', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> go test -run TestX ./internal/foo',
+  },
+  {
+    name: '2b -race makes one package heavy',
+    command: 'go test -race ./internal/foo',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+  },
+  {
+    name: '2c -count above 3 is heavy',
+    command: 'go test -count=50 ./pkg',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+  },
+  {
+    name: '2d two packages are heavy',
+    command: 'go test ./a ./b',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+  },
+  {
+    name: '3a one explicit dart test file is light',
+    command: 'flutter test test/a_test.dart',
+    jobs: [{ label: 'flutter test', kind: 'light', at: 'flutter', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> flutter test test/a_test.dart',
+  },
+  {
+    name: '3b flutter test with no files is heavy',
+    command: 'flutter test',
+    jobs: [{ label: 'flutter test', kind: 'heavy', at: 'flutter', creates_containers: false }],
+    notes: [],
+  },
+  {
+    name: '3c flutter analyze is heavy',
+    command: 'flutter analyze',
+    jobs: [{ label: 'flutter analyze', kind: 'heavy', at: 'flutter', creates_containers: false }],
+    notes: [],
+  },
+  { name: '3d flutter run is long-running: no job', command: 'flutter run', jobs: [], notes: [] },
+  {
+    name: '4a detached compose up is heavy and creates containers',
+    command: 'docker compose -f x.yml up -d',
+    jobs: [{ label: 'docker compose up', kind: 'heavy', at: 'docker', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> docker compose -f x.yml up -d',
+  },
+  { name: '4b foreground compose up is long-running: no job', command: 'docker compose up', jobs: [], notes: [] },
+  {
+    name: '4c docker buildx build is heavy',
+    command: 'docker buildx build .',
+    jobs: [{ label: 'docker buildx build', kind: 'heavy', at: 'docker', creates_containers: false }],
+    notes: [],
+  },
+  {
+    name: '5a npm test',
+    command: 'npm test',
+    jobs: [{ label: 'npm test', kind: 'heavy', at: 'npm', creates_containers: true }],
+    notes: [],
+  },
+  {
+    name: '5b npm run test',
+    command: 'npm run test',
+    jobs: [{ label: 'npm test', kind: 'heavy', at: 'npm', creates_containers: true }],
+    notes: [],
+  },
+  {
+    name: '5c pnpm test',
+    command: 'pnpm test',
+    jobs: [{ label: 'pnpm test', kind: 'heavy', at: 'pnpm', creates_containers: true }],
+    notes: [],
+  },
+  {
+    name: '5d swift build',
+    command: 'swift build',
+    jobs: [{ label: 'swift build', kind: 'heavy', at: 'swift', creates_containers: false }],
+    notes: [],
+  },
+  {
+    name: '5e go -C <dir> vet skips the leading go flag',
+    command: 'go -C ../wt vet ./...',
+    jobs: [{ label: 'go vet', kind: 'heavy', at: 'go -C', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> go -C ../wt vet ./...',
+  },
+  { name: '5f go run is long-running: no job', command: 'go run .', jobs: [], notes: [] },
+  { name: '5g npm start is long-running: no job', command: 'npm start', jobs: [], notes: [] },
+  { name: '6a echo of a heavy command is data', command: 'echo "go test ./..."', jobs: [], notes: [] },
+  { name: '6b a search pattern is data', command: "rg 'go test' f", jobs: [], notes: [] },
+  { name: '6c a commit message is data', command: 'git commit -m "run go test"', jobs: [], notes: [] },
+  { name: '6d a heredoc body is data', command: "cat > f <<'EOF'\ngo test ./...\nEOF", jobs: [], notes: [] },
+
+  // ── 7-17: segments, prefixes, offsets and notes ──
+  {
+    name: '7 the go word of the second segment; cd untouched',
+    command: 'cd /tmp/wt && go test ./... 2>&1 | tail -40',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: 'cd /tmp/wt && <P> go test ./... 2>&1 | tail -40',
+  },
+  {
+    name: '8a an assignment stays before the prefix',
+    command: 'GOFLAGS=-p=1 go build ./...',
+    jobs: [{ label: 'go build', kind: 'heavy', at: 'go build', creates_containers: false }],
+    notes: [],
+    rewritten: 'GOFLAGS=-p=1 <P> go build ./...',
+  },
+  { name: '8b AOFORGE_LIMIT=off escapes the command', command: 'AOFORGE_LIMIT=off go test ./...', jobs: [], notes: [], escaped: true },
+  {
+    name: '9a timeout is a program: the prefix goes before it',
+    command: 'timeout 600 go test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'timeout', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> timeout 600 go test ./...',
+  },
+  {
+    name: '9b nice -n 10',
+    command: 'nice -n 10 go test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'nice', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> nice -n 10 go test ./...',
+  },
+  {
+    name: '9c env -i NAME=value',
+    command: 'env -i PATH=/bin go test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'env', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> env -i PATH=/bin go test ./...',
+  },
+  {
+    name: '10a exec is a shell word: the prefix goes after it',
+    command: 'exec go test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: 'exec <P> go test ./...',
+  },
+  {
+    name: '10b time is a shell word',
+    command: 'time go test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: 'time <P> go test ./...',
+  },
+  { name: '10c command -v runs nothing', command: 'command -v go', jobs: [], notes: [] },
+  {
+    name: '11a inside an if condition',
+    command: 'if go test ./...; then echo ok; fi',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: 'if <P> go test ./...; then echo ok; fi',
+  },
+  {
+    name: '11b inside a for loop body; the header is no job',
+    command: 'for p in a b; do go test ./$p; done',
+    jobs: [{ label: 'go test', kind: 'light', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: 'for p in a b; do <P> go test ./$p; done',
+  },
+  {
+    name: '12a heavy <cmd> replaces the old prefix',
+    command: 'heavy go test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'heavy', creates_containers: true, replace: 'heavy ' }],
+    notes: [],
+    rewritten: '<P> go test ./...',
+  },
+  {
+    name: '12b the old script by path with --light',
+    command: '~/.local/bin/heavy --light flutter test test/a_test.dart',
+    jobs: [
+      { label: 'flutter test', kind: 'light', at: '~/.local/bin/heavy', creates_containers: false, replace: '~/.local/bin/heavy --light ' },
+    ],
+    notes: [],
+    rewritten: '<P> flutter test test/a_test.dart',
+  },
+  { name: '12c heavy --status runs nothing', command: 'heavy --status', jobs: [], notes: [] },
+  {
+    name: '13 already limited by the plugin runner',
+    command: 'node ~/.claude/aoforge/bin/aof-slot.cjs --kind heavy --wait 100 -- go test ./...',
+    jobs: [],
+    notes: [],
+  },
+  {
+    name: '14a bash -c wraps the outer shell',
+    command: "bash -c 'go test ./...'",
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'bash', creates_containers: true }],
+    notes: [],
+    rewritten: "<P> bash -c 'go test ./...'",
+  },
+  {
+    name: '14b xargs wraps the outer command',
+    command: 'xargs -n1 go test < pkgs',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'xargs', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> xargs -n1 go test < pkgs',
+  },
+  { name: '14c sudo is not routed', command: 'sudo go build ./...', jobs: [], notes: ['go build under sudo; not routed'] },
+  {
+    name: '15a two sequential heavy commands both rewrite',
+    command: 'go build ./... && go test ./...',
+    jobs: [
+      { label: 'go build', kind: 'heavy', at: 'go build', creates_containers: false },
+      { label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true },
+    ],
+    notes: [],
+    rewritten: '<P> go build ./... && <P> go test ./...',
+  },
+  {
+    name: '15b two heavy commands in one pipeline: only the first',
+    command: 'go test ./a | go test ./b',
+    jobs: [{ label: 'go test', kind: 'light', at: 'go test ./a', creates_containers: true }],
+    notes: ['go test runs alongside another heavy command; not routed'],
+    rewritten: '<P> go test ./a | go test ./b',
+  },
+  {
+    // RES-25 (TRD 95-07): a command after a heredoc is routed; this case encoded the gap Mark reported.
+    name: '16a a heavy command after a heredoc is routed',
+    command: "cat <<'EOF' > f\nbody\nEOF\ngo test ./...",
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: "cat <<'EOF' > f\nbody\nEOF\n<P> go test ./...",
+  },
+  {
+    name: '16b a heavy command before a heredoc rewrites',
+    command: "go test ./... && cat <<'EOF' > f\nx\nEOF",
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: "<P> go test ./... && cat <<'EOF' > f\nx\nEOF",
+  },
+  { name: '17a a non-literal command word is no job', command: '$GO test ./...', jobs: [], notes: [] },
+  { name: '17b an unterminated quote is not routed', command: "echo 'unterminated", jobs: [], notes: ['unterminated quote; not routed'] },
+  { name: '17c a Monitor command is not a Bash call', command: 'go test ./...', toolName: 'Monitor', jobs: [], notes: ['not a Bash call'] },
+
+  // ── 18-22: TRD 95-07 (RES-25), the soak's commands and the narrow-run rules ──
+  {
+    name: '18a one Go package with -run is light even with -race and -count=5',
+    command: 'go test -run TestX -race -count=5 ./internal/job',
+    jobs: [{ label: 'go test', kind: 'light', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> go test -run TestX -race -count=5 ./internal/job',
+  },
+  {
+    name: '18b -run over a recursive pattern stays heavy',
+    command: 'go test -run TestX ./internal/...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> go test -run TestX ./internal/...',
+  },
+  {
+    name: '18c -run over two packages stays heavy',
+    command: 'go test -run TestX ./a ./b',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> go test -run TestX ./a ./b',
+  },
+  {
+    name: '18d -bench stays heavy even with -run',
+    command: 'go test -bench . -run X ./a',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: '<P> go test -bench . -run X ./a',
+  },
+  {
+    name: '19a flutter test of one file with --plain-name is light',
+    command: 'flutter test --plain-name foo test/widgets/a_test.dart',
+    jobs: [{ label: 'flutter test', kind: 'light', at: 'flutter test', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> flutter test --plain-name foo test/widgets/a_test.dart',
+  },
+  {
+    name: '19b flutter test of a directory is heavy',
+    command: 'flutter test test/widgets/',
+    jobs: [{ label: 'flutter test', kind: 'heavy', at: 'flutter test', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> flutter test test/widgets/',
+  },
+  {
+    name: '20a node --test of one file is light at node',
+    command: 'node --test plugins/aoforge/aoforge/bin/lib/resources/stuck.test.cjs',
+    jobs: [{ label: 'node --test', kind: 'light', at: 'node', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> node --test plugins/aoforge/aoforge/bin/lib/resources/stuck.test.cjs',
+  },
+  {
+    name: '20b node --test of five explicit files is light',
+    command: 'node --test a.test.cjs b.test.cjs c.test.js d.test.mjs e.test.ts',
+    jobs: [{ label: 'node --test', kind: 'light', at: 'node', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> node --test a.test.cjs b.test.cjs c.test.js d.test.mjs e.test.ts',
+  },
+  {
+    name: '20c node --test of six files is heavy',
+    command: 'node --test a.test.cjs b.test.cjs c.test.cjs d.test.cjs e.test.cjs f.test.cjs',
+    jobs: [{ label: 'node --test', kind: 'heavy', at: 'node', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> node --test a.test.cjs b.test.cjs c.test.cjs d.test.cjs e.test.cjs f.test.cjs',
+  },
+  {
+    name: '20d node --test of a quoted glob is heavy',
+    command: "node --test 'plugins/**/*.test.cjs'",
+    jobs: [{ label: 'node --test', kind: 'heavy', at: 'node', creates_containers: false }],
+    notes: [],
+    rewritten: "<P> node --test 'plugins/**/*.test.cjs'",
+  },
+  {
+    name: '20e node --test with no files (the whole default set) is heavy',
+    command: 'node --test',
+    jobs: [{ label: 'node --test', kind: 'heavy', at: 'node', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> node --test',
+  },
+  {
+    name: '20f node options with values before --test; one file is light',
+    command: 'node --test-reporter spec --test a.test.cjs',
+    jobs: [{ label: 'node --test', kind: 'light', at: 'node', creates_containers: false }],
+    notes: [],
+    rewritten: '<P> node --test-reporter spec --test a.test.cjs',
+  },
+  { name: '20g node running a script is no job', command: 'node script.cjs', jobs: [], notes: [] },
+  {
+    name: '21a the soak make daemon command keeps heavy --light',
+    command: 'cd /tmp/node && ~/.local/bin/heavy --light make daemon 2>&1 | tail -3 && ls -la bin/aocore-node',
+    jobs: [
+      { label: 'make daemon', kind: 'light', at: '~/.local/bin/heavy', creates_containers: false, replace: '~/.local/bin/heavy --light ' },
+    ],
+    notes: [],
+    rewritten: 'cd /tmp/node && <P> make daemon 2>&1 | tail -3 && ls -la bin/aocore-node',
+  },
+  {
+    name: '21b an assignment and timeout before heavy --light',
+    command: 'HEAVY_LIGHT_SLOTS=1 timeout 600 heavy --light go test ./...',
+    jobs: [{ label: 'go test', kind: 'light', at: 'heavy', creates_containers: true, replace: 'heavy --light ' }],
+    notes: [],
+    rewritten: 'HEAVY_LIGHT_SLOTS=1 timeout 600 <P> go test ./...',
+  },
+  { name: '21c heavy by an expanding path is no job (the shim runs it)', command: '"$HOME/.local/bin/heavy" --light go test ./...', jobs: [], notes: [] },
+  {
+    name: '22a flutter test after a heredoc is routed with the prefix before flutter',
+    command: "cat > /tmp/x <<'EOF'\nhello\nEOF\nflutter test test/a_test.dart",
+    jobs: [{ label: 'flutter test', kind: 'light', at: 'flutter test', creates_containers: false }],
+    notes: [],
+    rewritten: "cat > /tmp/x <<'EOF'\nhello\nEOF\n<P> flutter test test/a_test.dart",
+  },
+  {
+    name: '22b two heredocs then go test; a go command inside a body is data',
+    command: "cat <<'A' > a\ngo build ./x\nA\ncat <<B > b\n2\nB\ngo test ./...",
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: "cat <<'A' > a\ngo build ./x\nA\ncat <<B > b\n2\nB\n<P> go test ./...",
+  },
+  {
+    name: '22c <<- with a tab-indented terminator, then a job',
+    command: 'cat <<-EOF > f\n\tbody\n\tEOF\ngo test ./...',
+    jobs: [{ label: 'go test', kind: 'heavy', at: 'go test', creates_containers: true }],
+    notes: [],
+    rewritten: 'cat <<-EOF > f\n\tbody\n\tEOF\n<P> go test ./...',
+  },
+  {
+    name: '22d a job on the opener line and one after the body',
+    command: "go vet ./a && cat <<'EOF' > f\nbody\nEOF\ngo build ./...",
+    jobs: [
+      { label: 'go vet', kind: 'heavy', at: 'go vet', creates_containers: false },
+      { label: 'go build', kind: 'heavy', at: 'go build', creates_containers: false },
+    ],
+    notes: [],
+    rewritten: "<P> go vet ./a && cat <<'EOF' > f\nbody\nEOF\n<P> go build ./...",
+  },
+  {
+    name: '22e heavy --light after a heredoc: the replace range is mapped',
+    command: "cat <<'EOF' > f\nx\nEOF\nheavy --light flutter test test/a_test.dart",
+    jobs: [{ label: 'flutter test', kind: 'light', at: 'heavy', creates_containers: false, replace: 'heavy --light ' }],
+    notes: [],
+    rewritten: "cat <<'EOF' > f\nx\nEOF\n<P> flutter test test/a_test.dart",
+  },
+  {
+    name: '22f an unterminated heredoc: nothing after it is routed',
+    command: 'cat <<EOF > f\nhello\ngo test ./...',
+    jobs: [],
+    notes: ['go test after an unterminated heredoc; not routed'],
+  },
+]);
+
+module.exports = { CASES };

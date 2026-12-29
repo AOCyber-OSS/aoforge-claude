@@ -26,6 +26,7 @@ const FLAT_TO_NESTED = Object.freeze({
   commit_docs: Object.freeze(['planning', 'commit_docs']),
   search_gitignored: Object.freeze(['planning', 'search_gitignored']),
   auto_advance: Object.freeze(['workflow', 'auto_advance']),
+  auto_decisions: Object.freeze(['workflow', 'auto_decisions']),
   research: Object.freeze(['workflow', 'research']),
   job_checker: Object.freeze(['workflow', 'job_check']),
   verifier: Object.freeze(['workflow', 'verifier']),
@@ -44,9 +45,9 @@ const NEVER_FILL = new Set(['workflow.verifier_checkpoints', 'workflow.decision_
 // Template sections an existing project does not need: an opt-in feature that is off by default, so adding it alone is
 // not worth an upgrade commit (quick 49). `missingSections` ignores them and `buildConfig(existing)` does not fill
 // them in, and a section the user wrote is left exactly as written. `buildConfig(null)` still returns the whole
-// template, so a new project carries them. `work_ledger` (TRD 83-08) is optional too: the hook applies the same
-// release tag patterns when the section is absent.
-const OPTIONAL_SECTIONS = new Set(['decision', 'work_ledger']);
+// template, so a new project carries them. `review` (objective 84, PR review) is the second such section.
+// `work_ledger` (TRD 83-08) is optional too: the hook applies the same release tag patterns when the section is absent.
+const OPTIONAL_SECTIONS = new Set(['decision', 'review', 'work_ledger']);
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);

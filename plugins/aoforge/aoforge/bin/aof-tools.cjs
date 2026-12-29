@@ -96,6 +96,13 @@
  *                                      starts it and pulls the model; never restarts or removes anything. Exit 0 ready,
  *                                      1 not ready or a step failed, 2 a step is yours to run
  *
+ * PR review (objective 84 skeleton; `report` built in objective 86):
+ *   review plan [--pr <n>] [--out <dir>]            plan, run and judge validate their flags, report not_implemented and
+ *   review run (--job <id> | --local) [--out <dir>] exit 2 until their pipelines are built (1 is a usage error);
+ *   review judge [--out <dir>]                      --out never resolves inside .aoforge/
+ *   review report --input <file> [--out <dir>]      posts the check run and review; exit 0 posted or superseded,
+ *                                                   1 usage, input or posting error
+ *
  * Scaffolding:
  *   scaffold context --objective <N>       Create CONTEXT.md template
  *   scaffold uat --objective <N>           Create UAT.md template
@@ -306,6 +313,7 @@ const { cmdCheckTodosRoute } = lazy('./lib/check-todos-cli.cjs', ['cmdCheckTodos
 const { cmdSyncRoadmapRoute } = lazy('./lib/roadmap-reconcile-cli.cjs', ['cmdSyncRoadmapRoute']);
 const { cmdTuiRoute } = lazy('./lib/tui-cli.cjs', ['cmdTuiRoute']);
 const { cmdLedgerRoute } = lazy('./lib/work-ledger-cli.cjs', ['cmdLedgerRoute']);
+const { cmdReviewRoute } = lazy('./lib/review/cli.cjs', ['cmdReviewRoute']);
 const { cmdSurveyDecimalObjectives } = lazy('./lib/decimal-survey.cjs', ['cmdSurveyDecimalObjectives']);
 const { cmdGenerateSlug, cmdCurrentTimestamp, cmdListTodos, cmdVerifyPathExists, cmdHistoryDigest, cmdObjectiveJobIndex, cmdSummaryExtract, cmdWebsearch, cmdCommit, cmdCommitMerge, cmdTodoComplete, cmdScaffold, cmdRequirementsMarkComplete } = lazy('./lib/misc.cjs', ['cmdGenerateSlug', 'cmdCurrentTimestamp', 'cmdListTodos', 'cmdVerifyPathExists', 'cmdHistoryDigest', 'cmdObjectiveJobIndex', 'cmdSummaryExtract', 'cmdWebsearch', 'cmdCommit', 'cmdCommitMerge', 'cmdTodoComplete', 'cmdScaffold', 'cmdRequirementsMarkComplete']);
 const { cmdHandoffCreate, cmdHandoffComplete, cmdHandoffList, cmdHandoffGet } = lazy('./lib/handoff.cjs', ['cmdHandoffCreate', 'cmdHandoffComplete', 'cmdHandoffList', 'cmdHandoffGet']);
@@ -507,7 +515,22 @@ async function main() {
         cmdCommitMerge(cwd, positional[0], raw);
         break;
       }
-      const message = args[1];
+      let message = args[1];
+      let amendFiles = null;
+      if (amend) {
+        // The message is optional here and may stand anywhere (issue #78): every word outside `--files <paths>`.
+        const words = [];
+        let inFiles = false;
+        for (const a of args.slice(1)) {
+          if (a === '--files') { inFiles = true; amendFiles = amendFiles || []; }
+          else if (a === '--amend') inFiles = false;
+          else (inFiles ? amendFiles : words).push(a);
+        }
+        if (words.length > 1 && !words.some((w) => w.startsWith('--'))) {
+          error('--amend takes at most one message argument (quote a multi-word message).');
+        }
+        message = words.find((w) => w.startsWith('--')) || words[0];
+      }
       // A message starting with `--` is a mistyped flag far more often than an
       // intended subject line (issue #87). Refuse rather than commit under it.
       if (typeof message === 'string' && message.startsWith('--') && message !== '--') {
@@ -515,7 +538,7 @@ async function main() {
       }
       // Parse --files flag (collect args after --files, stopping at other flags)
       const filesIndex = args.indexOf('--files');
-      const files = filesIndex !== -1 ? args.slice(filesIndex + 1).filter(a => !a.startsWith('--')) : [];
+      const files = amendFiles || (filesIndex !== -1 ? args.slice(filesIndex + 1).filter(a => !a.startsWith('--')) : []);
       cmdCommit(cwd, message, files, raw, amend);
       break;
     }
@@ -964,6 +987,19 @@ async function main() {
       break;
     }
 
+    case 'resources': {
+      // aof-tools resources [check | limits | slots | schedule ...] — TRD 93-04, 93-08. Machine capacity: the derived
+      // heavy/light slots and agents per session, their history and the expiring override. The module parses its
+      // own flags and refuses an unknown one before it reads or writes state.
+      const os = require('os');
+      const { runResourcesCli } = require('./lib/resources/resources-cli.cjs');
+      const r = runResourcesCli({ argv: args.slice(1), home: os.homedir(), env: process.env });
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      process.exitCode = r.code;
+      break;
+    }
+
     case 'context': {
       // aof-tools context [--limit N] [--root <dir>] [--raw] — TRD 29-04 module, wired in TRD 39-01
       const { output: outputAudit } = require('./lib/helpers.cjs');
@@ -1226,6 +1262,14 @@ async function main() {
     case 'stack': {
       const { cmdStack } = require('./lib/stack-profile.cjs');
       cmdStack(cwd, args.slice(1), raw);
+      break;
+    }
+
+    case 'review': {
+      // plan|run|judge|report: the PR review family (objective 84). plan, run and judge are a registered skeleton: each
+      // validates its flags, reports not_implemented and exits 2. report (objective 86) posts the review result
+      // named by --input to GitHub and exits 0 (posted or superseded) or 1 (lib/review/cli.cjs).
+      cmdReviewRoute(cwd, args.slice(1), raw);
       break;
     }
 

@@ -19,6 +19,7 @@ lede: "The full workflow configuration schema, field by field, with the defaults
     "job_check": true,
     "verifier": true,
     "auto_advance": true,
+    "auto_decisions": true,
     "verifier_checkpoints": false,
     "decision_queue": false
   },
@@ -50,7 +51,7 @@ lede: "The full workflow configuration schema, field by field, with the defaults
     "always_confirm_external_services": true
   },
   "workstreams": {
-    "worktree_prefix": "../{project}-ws-",
+    "worktree_prefix": ".claude/worktrees/ws-",
     "branch_prefix": "df/ws-",
     "merge_strategy": "squash"
   },
@@ -102,7 +103,8 @@ The single most consequential setting.
 | `yolo` | auto-approve | auto-pick the first option |
 | `autonomous` | delegated to the verifier, approved **only** on `status: passed` | parked in the decision queue |
 
-`human-action` checkpoints stop in every mode — auth gates cannot be automated.
+`human-action` and `live-change` checkpoints stop in every mode — auth gates cannot
+be automated, and changes to running systems need your approval.
 
 `autonomous` is stricter than `interactive` on verification: it demands green
 machine evidence, where interactive accepts a human saying "looks fine". `yolo` is
@@ -116,6 +118,7 @@ legacy convenience and approves without evidence at all.
 | `job_check` | `true` | Run `job-checker` on plans before execution. |
 | `verifier` | `true` | Run `verifier` after execution. Keep this on. |
 | `auto_advance` | `true` | Move to the next job without asking. |
+| `auto_decisions` | `true` | Let an auto-advancing run take the first option of a `decision` checkpoint. `false` makes it wait for you. |
 | `verifier_checkpoints` | `false` | Insert checkpoints inside verification. |
 | `decision_queue` | `false` | Park `decision` checkpoints instead of blocking. |
 

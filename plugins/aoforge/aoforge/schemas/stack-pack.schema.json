@@ -3,7 +3,7 @@
   "$id": "https://aoforge.aocyber.ai/schemas/stack-pack/v1",
   "schema_version": 1,
   "title": "Stack Pack manifest v1",
-  "description": "aoforge-stack.json at a stack pack plugin's root, mirrored to ~/.claude/aoforge/stacks/<name>/ by the pack's SessionStart hook. See docs/PROPOSAL-stack-packs.md \u00a75A. Paths are relative to the pack root. Detection files, generated-file globs and runtime defaults belong in the pack's profiles, not here (PROPOSAL-stack-profile.md \u00a78); the manifest keeps the executable concerns.",
+  "description": "aoforge-stack.json at a stack pack plugin's root, mirrored to ~/.claude/aoforge/stacks/<name>/ by the pack's SessionStart hook. See docs/PROPOSAL-stack-packs.md \u00a75A. Paths are relative to the pack root. Detection files, generated-file globs and runtime defaults belong in the pack's profiles, not here (PROPOSAL-stack-profile.md \u00a78); the manifest keeps the executable concerns. Contract 2 (objective 84) adds the review hooks `impact` and `standup` and the `ui` keys `targets`, `replay` and `explore`; a pack that declares any of them must declare contract 2, and a core that only knows contract 1 refuses such a pack.",
   "type": "object",
   "required": [
     "schema",
@@ -23,6 +23,26 @@
       "items": {
         "type": "string",
         "minLength": 1
+      }
+    },
+    "hook": {
+      "description": "A contract-2 review hook: an argv core runs, the version of the result document it prints, and an optional time limit in seconds.",
+      "type": "object",
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/argv"
+        },
+        "result_schema": {
+          "const": 1
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "agentKey": {
@@ -63,8 +83,11 @@
       "type": "string"
     },
     "contract": {
-      "description": "Contract version the pack implements. Core refuses one it does not support.",
-      "const": 1
+      "description": "Contract version the pack implements: 1 or 2. Core refuses one it does not support. `impact`, `standup` and `ui.targets|replay|explore` need contract 2; every contract-1 key keeps its meaning under contract 2.",
+      "enum": [
+        1,
+        2
+      ]
     },
     "description": {
       "type": "string"
@@ -202,6 +225,14 @@
         }
       }
     },
+    "impact": {
+      "description": "Contract 2. Impact analysis for `review`: core runs `command` (`${PACK_ROOT}` is replaced by the pack's mirror directory, so write `${PACK_ROOT}/bin/...`, never a bare relative path) in the project root and reads one impact-result document (schemas/impact-result.schema.json) from stdout. Inputs arrive in the environment: AOFORGE_REVIEW_BASE and AOFORGE_REVIEW_HEAD (commit SHAs) and AOFORGE_REVIEW_CHANGED (the path of a file listing the changed paths, one per line). A pack ignores variables it does not know. An engine that is not installed reports `missing`, never `pass`.",
+      "$ref": "#/$defs/hook"
+    },
+    "standup": {
+      "description": "Contract 2. A throwaway environment for runtime review checks: core runs `command` (`${PACK_ROOT}` substituted as for `impact`) with AOFORGE_REVIEW_ACTION=up and reads a standup-result document from stdout, whose `handle` identifies what was started. Later core runs the same command with AOFORGE_REVIEW_ACTION=down and AOFORGE_REVIEW_HANDLE set to that handle, to tear it down. Ports come from the operating system, never fixed.",
+      "$ref": "#/$defs/hook"
+    },
     "requires_tool": {
       "description": "External binaries the pack drives, name -> version range (informational; presence is checked).",
       "type": "object",
@@ -234,6 +265,56 @@
           "items": {
             "type": "string"
           }
+        },
+        "targets": {
+          "description": "Contract 2. The UI targets the pack can drive for review, each matched to one CI runner. `id` names the target (for example `ui-web`); `runner` is the runner label (or list of labels) the review workflow's matrix job runs it on, copied verbatim by the `plan` job so the caller workflow never names a stack or an operating system; `driver` names the pack's driver for the target; `platform` is an optional free-form platform label.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "runner",
+              "driver"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "runner": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                ]
+              },
+              "driver": {
+                "type": "string",
+                "minLength": 1
+              },
+              "platform": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "replay": {
+          "description": "Contract 2. An argv core runs once per target, with AOFORGE_REVIEW_TARGET=<target id>, to replay the recorded flows; `${PACK_ROOT}` is substituted as for `impact`. It prints one verify-result document (findings and artifacts) on stdout.",
+          "$ref": "#/$defs/argv"
+        },
+        "explore": {
+          "description": "Contract 2. An argv core runs once per target, with AOFORGE_REVIEW_TARGET=<target id>, to explore the running surface beyond the recorded flows; `${PACK_ROOT}` is substituted as for `impact`. It prints one verify-result document on stdout. Its output is advisory: a finding from `explore` never fails a review by itself.",
+          "$ref": "#/$defs/argv"
         }
       }
     },

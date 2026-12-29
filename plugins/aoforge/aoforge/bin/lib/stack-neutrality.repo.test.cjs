@@ -6,12 +6,15 @@
 // (.claude-plugin, agents, skills, hooks and all of aoforge/: bin, workflows, templates,
 // references, schemas, stack-profiles; tests and fixtures aside) names one of them outside ALLOW
 // below. `browser_` is matched too: a browser tool call is web procedure whichever MCP server
-// serves it.
+// serves it. File PATHS are scanned by the same pattern (TRD 84-06): vendored grammar data lives under
+// content-addressed names (bin/vendor/tree-sitter/grammars/<sha256 prefix>.wasm) indexed by VENDOR.json, so
+// no core file name names a stack, and a path that does must have an ALLOW entry like any other match.
 //
 // ALLOW has two classes, and each entry says which it is and why:
 // - language-neutral DATA, not procedure: multi-language detection and evidence tables where
 //   Dart is one row beside Go, Node, Python and Rust; project-MCP tool grants a pack cannot add
-//   to a core agent; schema descriptions and attributions;
+//   to a core agent; schema descriptions and attributions; the vendored tree-sitter grammar index
+//   (VENDOR.json) and the one compiled grammar binary that embeds its language name;
 // - design-set references other plugins read from the core mirror (the eden-ui design skills).
 //   An entry that should move but cannot yet is marked "known debt:" in its reason.
 // A new entry needs the same kind of reason.
@@ -32,6 +35,7 @@ const ALLOW = {
   'aoforge/bin/lib/doc-staleness.cjs': 'manifest alias table across languages',
   'aoforge/bin/lib/init.cjs': 'the brownfield stack list: pubspec.yaml -> dart beside go.mod -> go',
   'aoforge/bin/lib/repo-state.cjs': 'manifest and extension tables across languages',
+  'aoforge/bin/lib/resources/classify-command.cjs': 'data: the machine-wide heavy-job table (TRD 93-03), one row per build tool across stacks (dart/flutter test beside go test, npm test, swift build); it sizes load for the limiter and carries no stack procedure',
   'aoforge/bin/lib/skill-requires.cjs': 'install hints keyed by tool name',
   'aoforge/bin/lib/stack-classify.cjs': 'the CI evidence classification table: one row per tool across every stack',
   'aoforge/bin/lib/stack-detect.cjs': 'area markers per manifest (pubspec.yaml beside go.mod); the Flutter-SDK pubspec test',
@@ -39,6 +43,8 @@ const ALLOW = {
   'aoforge/bin/lib/stack-mcp.cjs': 'the project .mcp.json writer knows the gopls and dart servers a profile names',
   'aoforge/bin/lib/stack-pack-hints.cjs': 'install hints keyed by profile id: the pack that ships each pack-owned profile',
   'aoforge/bin/lib/stack-report.cjs': 'recommendation rows per language (DART-*, FLUT-* beside GO-*)',
+  'aoforge/bin/vendor/tree-sitter/VENDOR.json': 'data: provenance and extension index of the vendored grammars, one language per row beside Go, JavaScript, Python and TypeScript',
+  'aoforge/bin/vendor/tree-sitter/grammars/8b032514cf8faf5c.wasm': 'data: a compiled grammar binary (its embedded language name); bytes pinned by VENDOR.json sha256',
   'aoforge/references/deployment-verification.md': 'data: a worked `impact` example where eden-ui-flutter is a library name beside eden-platform-go',
   'aoforge/references/design-craft.md': 'design set the eden-ui-web and eden-ui-flutter skills read from the core mirror; it names each surface',
   'aoforge/references/design-preflight.md': 'design set read from the core mirror: per-surface checklists side by side (Hugo + Tailwind beside Flutter + eden-ui)',
@@ -97,6 +103,11 @@ function walk(rel) {
 
 const files = ROOTS.flatMap(walk);
 
+/** The core-relative paths in `rels` that match PATTERN and have no ALLOW entry. */
+function pathOffenders(rels) {
+  return rels.filter((rel) => PATTERN.test(rel) && !ALLOW[rel]);
+}
+
 test('no core file names a pack-owned stack outside ALLOW', () => {
   const offenders = [];
   for (const rel of files) {
@@ -110,6 +121,16 @@ test('no core file names a pack-owned stack outside ALLOW', () => {
     });
   }
   assert.deepEqual(offenders, [], 'move stack-specific content to a stack pack (plugins/aoforge-stack-*), or add a data-only ALLOW entry with a reason');
+});
+
+test('no core file path names a pack-owned stack outside ALLOW', () => {
+  assert.deepEqual(pathOffenders(files), [], 'rename the file (vendored data is content-addressed), or add a data-only ALLOW entry with a reason');
+});
+
+test('the path rule flags a path that names a stack and passes a content-addressed one', () => {
+  assert.deepEqual(pathOffenders(['aoforge/bin/vendor/tree-sitter/grammars/dart.wasm']), ['aoforge/bin/vendor/tree-sitter/grammars/dart.wasm']);
+  assert.deepEqual(pathOffenders(['aoforge/bin/vendor/tree-sitter/grammars/0123456789abcdef.wasm']), []);
+  assert.deepEqual(pathOffenders(['aoforge/references/design-stack-flutter.md']), [], 'an ALLOW entry is not an offender');
 });
 
 test('PATTERN matches a browser tool call from any MCP server, and not prose or project-MCP grants', () => {

@@ -16,6 +16,8 @@ function loadConfig(cwd) {
     mode: 'yolo',
     autonomous: false,
     auto_advance: true,
+    // false: a checkpoint:decision is never auto-selected (quick 56). checkpoint:live-change has no setting.
+    auto_decisions: true,
     model_profile: 'balanced',
     commit_docs: true,
     search_gitignored: false,
@@ -61,6 +63,7 @@ function loadConfig(cwd) {
       mode,
       autonomous,
       auto_advance: get('auto_advance', { section: 'workflow', field: 'auto_advance' }) ?? defaults.auto_advance,
+      auto_decisions: get('auto_decisions', { section: 'workflow', field: 'auto_decisions' }) ?? defaults.auto_decisions,
       model_profile: get('model_profile') ?? defaults.model_profile,
       commit_docs: get('commit_docs', { section: 'planning', field: 'commit_docs' }) ?? defaults.commit_docs,
       search_gitignored: get('search_gitignored', { section: 'planning', field: 'search_gitignored' }) ?? defaults.search_gitignored,
@@ -242,6 +245,7 @@ const ALIAS_DEFAULTS = {
 const LEGACY_FORMS = {
   'mode': ['workflow.mode'],
   'workflow.auto_advance': ['auto_advance'],
+  'workflow.auto_decisions': ['auto_decisions'],
   'workflow.research': ['research'],
   'workflow.job_check': ['job_checker'],
   'workflow.verifier': ['verifier'],

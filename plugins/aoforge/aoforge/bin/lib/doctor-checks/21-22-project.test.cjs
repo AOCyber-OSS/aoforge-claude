@@ -60,7 +60,7 @@ function backupsDir(home) {
 }
 
 function pluginVersionFor(home) {
-  return helpers.pluginVersion({ homeDir: home });
+  return helpers.pluginVersion();
 }
 
 function commitAll(root, home, message) {

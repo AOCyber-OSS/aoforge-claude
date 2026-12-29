@@ -203,10 +203,14 @@ function cmdHistoryDigest(cwd, raw) {
 // A SUMMARY carrying a `## Progress` checkpoint but no `## Self-Check` heading was written
 // mid-run: the executor contract (44-01) says "A SUMMARY without `## Self-Check` means
 // checkpoint, not complete". Requiring `## Progress` as well keeps every old-style SUMMARY
-// (neither heading) complete, so historical objectives never re-run. Scope (TRD 44-08): only
-// objective-job-index reads this — roadmap analyze, progress bars and verify-completion.js
-// still count any SUMMARY file.
+// (neither heading) complete, so historical objectives never re-run. A frontmatter `status:
+// checkpoint` says the same thing outright (issue #150). `status: deferred` does not: that TRD was
+// parked on purpose and must not be run again. This is the "still to run" rule, read by
+// objective-job-index, findObjectiveInternal (`incomplete_jobs`), the evidence verbs and estimates;
+// "counts as completed" is roadmap-reconcile's `_summaryNotComplete`.
 function _isCheckpointOnlySummary(text) {
+  const { _summaryStatus } = require('./roadmap-reconcile.cjs');
+  if (_summaryStatus(text) === 'checkpoint') return true;
   return /^##\s+Progress\b/m.test(text) && !/^##\s+Self-Check\b/m.test(text);
 }
 
@@ -715,7 +719,7 @@ function cmdCommit(cwd, message, files, raw, amend) {
   // command is named for planning docs, so the default now commits exactly
   // `.aoforge/` and nothing else. Passing --files stays the recommended form.
   //
-  // Do NOT add pathspecs to the amend branch — --amend --no-edit -- <paths> changes amend semantics.
+  // Do NOT add pathspecs to the amend branch — --amend -- <paths> changes amend semantics.
   //
   // TRD 44-06: with a staged removal still on disk, the commit uses the WHOLE index and no
   // pathspec — git's `--only` pathspec mode re-stages listed paths from the working tree, which
@@ -725,15 +729,15 @@ function cmdCommit(cwd, message, files, raw, amend) {
   // TRD 49-07 (GPR-02): in store mode a scoped commit names the issue it serves — `feat(49-02): x` gets a final
   // `Refs #<TRD issue>` paragraph, `docs(49): x` the objective's. The issue comes from the mapping in the MAIN checkout
   // (a worktree executor's own `.aoforge/` holds none). It never blocks: no scope, an unknown id or no mapping leaves
-  // the message untouched and the result carries `refs: null` with a reason. `--amend` keeps its message, so it is
-  // never touched. Local mode takes neither branch — the message bytes and result keys are exactly as before, and the
+  // the message untouched and the result carries `refs: null` with a reason. `--amend` with no
+  // message keeps the old one, so it is never touched. Local mode takes neither branch — the message bytes and result keys are exactly as before, and the
   // trailer module (and so the mapping) is never even loaded.
   //
   // TRD 50-06: on a linked branch a message with no usable scope (`wip: notes`) references the linked objective's issue
   // (the gate's `objective`), so every commit there carries a `Refs #`. A scoped message keeps the resolution above.
   let commitMessage = message;
   let refsField = {};
-  if (!amend && storeMode) {
+  if (message && storeMode) {
     const { refsFor, applyRefs } = require('./commit-trailer.cjs');
     const refs = refsFor(planningMode.resolveMainRoot(cwd) || cwd, message, { objective: gateObjective });
     commitMessage = applyRefs(message, refs.issue);
@@ -742,7 +746,7 @@ function cmdCommit(cwd, message, files, raw, amend) {
 
   let commitArgs;
   if (amend) {
-    commitArgs = ['commit', '--amend', '--no-edit'];
+    commitArgs = ['commit', '--amend', ...(message ? ['-m', commitMessage] : ['--no-edit'])];
   } else if (removal) {
     commitArgs = ['commit', '-m', commitMessage];
   } else {

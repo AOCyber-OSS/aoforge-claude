@@ -170,24 +170,27 @@ const H2_HEADING_RE = /^##[ \t]/m;
 const UNTICKED_TASK_RE = /^[ \t]*- \[ \]/m;
 
 /**
- * True if the frontmatter `status:` is a value in INCOMPLETE_SUMMARY_STATUSES.
- * Reads the frontmatter with frontmatter.cjs extractFrontmatter; a `status:` line
- * in the body is ignored.
+ * The frontmatter `status:`, unquoted and lower case, or null. Read with
+ * frontmatter.cjs extractFrontmatter; a `status:` line in the body is ignored.
  *
- * @param {string} summaryContent - full text of a SUMMARY.md file (non-empty string)
- * @returns {boolean}
+ * @param {string} summaryContent - full text of a SUMMARY.md file
+ * @returns {string|null}
  */
-function _statusSaysNotComplete(summaryContent) {
+function _summaryStatus(summaryContent) {
   let fm;
   try {
     fm = extractFrontmatter(summaryContent);
   } catch {
-    return false;
+    return null;
   }
   const raw = fm && fm.status;
-  if (typeof raw !== 'string') return false;
-  const status = raw.trim().replace(/^(['"])(.*)\1$/, '$2').trim().toLowerCase();
-  return INCOMPLETE_SUMMARY_STATUSES.includes(status);
+  if (typeof raw !== 'string') return null;
+  return raw.trim().replace(/^(['"])(.*)\1$/, '$2').trim().toLowerCase();
+}
+
+/** True if the frontmatter `status:` is a value in INCOMPLETE_SUMMARY_STATUSES. */
+function _statusSaysNotComplete(summaryContent) {
+  return INCOMPLETE_SUMMARY_STATUSES.includes(_summaryStatus(summaryContent));
 }
 
 /**
@@ -673,4 +676,5 @@ module.exports = {
   _rollupObjectiveStatus,
   INCOMPLETE_SUMMARY_STATUSES,
   _summaryNotComplete,
+  _summaryStatus,
 };

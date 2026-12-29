@@ -556,33 +556,49 @@ test.describe('Case X1-X4 — a failing run exits non-zero (32-04)', () => {
     });
   });
 
-  test('Case X4 — a not-found manifest path exits 0 (verifier.md Step 8c: SKIPPED, never a hard fail)', () => {
-    // Objective 33-02, disclosed deviation: this case ORIGINALLY asserted the legacy
-    // collapsed-error payload (`parsed.error === 'manifest/captureResults not found'`) as
-    // correct behaviour. That payload IS the defect objective 33 exists to close — Step 8c
-    // silently reads any `{ error }` shape as SKIPPED, which is how the visual gate went
-    // unreachable for months (aodex#485 defect 5). The behaviour this case actually cares
-    // about — a not-found target must never become a hard CI failure — is unchanged and
-    // still asserted below via `result.status === 0`; only the SHAPE of the non-scoring
-    // payload changed, from an unnamed `{ error, ok:false }` to a named
-    // `{ resolution:'not_applicable', ok:true }` (33-01's resolveUIEvalTarget). Nothing
-    // about "never a hard fail" was weakened — the payload that used to prove it was itself
-    // the bug.
-    const result = spawnSync(
-      'node',
-      [DF_TOOLS, 'verify', 'flutter-ui-eval', '/nonexistent/32-04-manifest.json', '--raw'],
-      { encoding: 'utf-8' },
-    );
-    const parsed = JSON.parse(result.stdout);
-    assert.strictEqual(parsed.resolution, 'not_applicable', 'sanity: the non-scoring path was reached');
-    assert.strictEqual(parsed.ok, true, 'a non-scoring resolution is ok:true, not the legacy ok:false { error }');
-    assert.strictEqual(result.status, 0,
-      'a missing manifest must never become a hard CI failure — verifier.md Step 8c routes this to SKIPPED, not a crash');
-    // W0-1 fix round 1: the verifier routes on THIS skip output too (not just the
-    // scored-rollup branch in Case D2) — it must carry engine_version/schema_version
-    // just like scored evidence does.
-    assert.match(parsed.engine_version, /^\d+\.\d+\.\d+$/, 'skip-branch output has engine_version');
-    assert.strictEqual(parsed.schema_version, 1, 'skip-branch output has schema_version 1');
+  test('Case X4 — a manifest path that does not exist fails: ok:false, exit 1 (#74)', () => {
+    // The verifier passes an objective id, never a path, so its "never a hard fail" contract is Case X4b's. A caller
+    // that names a file which is not there must not read a pass from the exit code.
+    for (const target of ['/nonexistent/32-04-manifest.json', 'does/not/exist.json', 'typo.manifest.json']) {
+      const result = spawnSync('node', [DF_TOOLS, 'verify', 'flutter-ui-eval', target, '--raw'], { encoding: 'utf-8' });
+      const parsed = JSON.parse(result.stdout);
+      assert.strictEqual(parsed.resolution, 'invalid', target);
+      assert.strictEqual(parsed.ok, false, target);
+      assert.match(parsed.reason, /no manifest file at/, target);
+      assert.strictEqual(result.status, 1, target);
+      assert.match(parsed.engine_version, /^\d+\.\d+\.\d+$/);
+      assert.strictEqual(parsed.schema_version, 1);
+    }
+  });
+
+  test('Case X4c — without --raw every unscored result prints text, not JSON (#83)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-ui-eval-x4c-'));
+    try {
+      const mk = (id, fm) => {
+        const dir = path.join(tmpDir, '.aoforge', 'objectives', id);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${id.slice(0, 2)}-01-TRD.md`), `---\ntrd: "01"\n${fm}---\n`);
+        return dir;
+      };
+      mk('97-api', '');
+      mk('98-absent', 'type: ui\nstack: flutter\n');
+      const broken = path.join(mk('99-broken', 'type: ui\nstack: flutter\n'), 'evidence', 'ui_eval');
+      fs.mkdirSync(broken, { recursive: true });
+      fs.writeFileSync(path.join(broken, 'manifest.json'), '{ not json');
+      for (const [target, pattern, status] of [
+        ['97-api', /^not applicable: no type:ui/, 0],
+        ['98-absent', /^no manifest found[\s\S]*searched: .*manifest\.json[\s\S]*98-absent\/evidence\/ui_eval\/manifest\.json/, 0],
+        ['99-broken', /^manifest cannot be used: .*manifest\.json/, 0],
+        ['gone/x.json', /^manifest cannot be used: no manifest file at/, 1],
+      ]) {
+        const r = spawnSync('node', [DF_TOOLS, 'verify', 'flutter-ui-eval', target], { encoding: 'utf-8', cwd: tmpDir });
+        assert.match(r.stdout, pattern, target);
+        assert.throws(() => JSON.parse(r.stdout), undefined, target);
+        assert.strictEqual(r.status, status, target);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   test('Case X4b — an objective id with no manifest anywhere also stamps engine_version/schema_version on the --raw skip JSON', () => {

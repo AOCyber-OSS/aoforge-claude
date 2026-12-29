@@ -581,6 +581,23 @@ const RUNS = {
       expect: 'block',
     },
   ],
+  // gate-agents.js and track-agents.js (TRD 93-06): the per-session subagent registry lives under the runtime home
+  // (`~/.claude/aoforge/state/resources/agents/`), never in the project; these runs pin that.
+  'gate-agents.js': [
+    {
+      label: 'first Agent call of the session (reserves a place)',
+      payload: preTool('Agent', { prompt: 'p', description: 'd', subagent_type: 'general-purpose' }, { tool_use_id: 'toolu_audit' }),
+    },
+  ],
+  'track-agents.js': [
+    { label: 'subagent starts', payload: (ctx) => envelope('SubagentStart', ctx, { agent_id: 'audit-agent', agent_type: 'general-purpose' }) },
+    { label: 'subagent stops', payload: subagentStop() },
+    {
+      label: 'Agent launched in the background',
+      payload: postTool('Agent', { prompt: 'p', description: 'd' }, { tool_response: { status: 'async_launched', agentId: 'audit-agent' } }),
+    },
+    { label: 'session stop', payload: stop() },
+  ],
   'statusline.js': [
     {
       label: 'status render',

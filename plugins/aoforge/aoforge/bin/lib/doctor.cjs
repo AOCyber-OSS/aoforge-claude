@@ -237,7 +237,7 @@ function buildContext({ projectRoot = null, userHome, env = process.env, now, pl
     userHome,
     env: theEnv,
     now: when,
-    pluginVersion: pluginVersion || helpers.pluginVersion({ homeDir: userHome }),
+    pluginVersion: pluginVersion || helpers.pluginVersion(),
     dfToolsPath: dfToolsPath ? path.resolve(dfToolsPath) : DEFAULT_DF_TOOLS_PATH,
     changedThisRun: new Set(),
     paths,

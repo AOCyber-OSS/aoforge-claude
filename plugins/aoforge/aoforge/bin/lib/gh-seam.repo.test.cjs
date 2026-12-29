@@ -73,6 +73,9 @@ const GUARDED = [
   // objective 78 (TRD 78-09): the "is this repository rebranded" check. One label GET through gh-client.ghRead; it
   // spawns nothing and never writes.
   'gh-legacy-labels.cjs',
+  // objective 86 (TRD 86-04): review posting. It writes check runs, reviews, statuses and one sticky comment through
+  // gh-client.ghWrite (the runner has no outbox), so it is guarded but not in NO_DIRECT_WRITE.
+  'gh-review.cjs',
   // objective 51 (TRD 51-03): the backfill core. Pure: it reads local files and the journal, returns ops, and never
   // spawns gh or git, enqueues, flushes or writes to GitHub.
   'gh-backfill.cjs',

@@ -147,6 +147,27 @@ describe('loadConfig', () => {
     assert.ok(!('require_tests' in cfg), 'require_tests must not be in return value');
   });
 
+  // quick 56: workflow.auto_decisions stops the auto-selection of checkpoint:decision when false. Default true.
+  test('10. auto_decisions defaults to true: no config, no key, unreadable config', () => {
+    for (const config of [null, { mode: 'yolo' }, { workflow: { auto_advance: true } }, '{ not json']) {
+      tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-config-'));
+      buildPlanningDirWithConfig(tmpdir, config);
+      assert.strictEqual(loadConfig(tmpdir).auto_decisions, true, JSON.stringify(config));
+      fs.rmSync(tmpdir, { recursive: true, force: true });
+    }
+    tmpdir = null;
+  });
+
+  test('11. an explicit auto_decisions false is read, nested or flat', () => {
+    for (const config of [{ workflow: { auto_decisions: false } }, { auto_decisions: false }]) {
+      tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-config-'));
+      buildPlanningDirWithConfig(tmpdir, config);
+      assert.strictEqual(loadConfig(tmpdir).auto_decisions, false, JSON.stringify(config));
+      fs.rmSync(tmpdir, { recursive: true, force: true });
+    }
+    tmpdir = null;
+  });
+
 });
 
 // quick 35: loadConfig returned a fixed key list without the two model settings, so init.cjs always read undefined.
@@ -418,9 +439,12 @@ describe('config-get documented defaults', () => {
       ['parallelization', 'parallelization.enabled'],
       ['verifier_checkpoints', 'workflow.verifier_checkpoints'],
       ['decision_queue', 'workflow.decision_queue'],
+      ['auto_decisions', 'workflow.auto_decisions'],
     ];
     const SHAPES = [
       {},
+      { auto_decisions: false },
+      { workflow: { auto_decisions: false } },
       { mode: 'autonomous' },
       { workflow: { mode: 'autonomous' } },
       { parallelization: false },
@@ -446,6 +470,25 @@ describe('config-get documented defaults', () => {
       }
     }
     assert.deepStrictEqual(resolveConfigValue({}, 'workflow.nope'), { found: false });
+  });
+
+  test('11. config-get workflow.auto_decisions: the default, an explicit false, and config-set (quick 56)', () => {
+    assert.deepStrictEqual(documentedDefault('workflow.auto_decisions'), { known: true, value: true });
+    for (const [config, expected] of [
+      [{ mode: 'yolo' }, 'true'],
+      [{ workflow: { auto_advance: true } }, 'true'],
+      [{ workflow: { auto_decisions: false } }, 'false'],
+      [{ auto_decisions: false }, 'false'],
+      [{ mode: 'autonomous', workflow: { auto_decisions: true } }, 'true'],
+    ]) {
+      const r = runConfigGet(projectWith(config), ['workflow.auto_decisions', '--raw']);
+      assert.strictEqual(r.status, 0, `${JSON.stringify(config)}: stderr=${r.stderr}`);
+      assert.strictEqual(r.stdout, expected, JSON.stringify(config));
+    }
+    const dir = projectWith({ mode: 'yolo' });
+    const set = spawnSync(process.execPath, [DF_TOOLS, '--cwd', dir, 'config-set', 'workflow.auto_decisions', 'false'], { encoding: 'utf-8' });
+    assert.strictEqual(set.status, 0, set.stderr);
+    assert.strictEqual(runConfigGet(dir, ['workflow.auto_decisions', '--raw']).stdout, 'false');
   });
 
 });

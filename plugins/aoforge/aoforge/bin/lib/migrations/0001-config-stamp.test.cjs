@@ -293,4 +293,41 @@ describe('migration 0001 config-stamp', () => {
     assert.doesNotMatch(det.reason, /decision/);
     assert.deepEqual(m.buildConfig(withoutDaemon).daemon, daemon);
   });
+
+  // objective 84 (TRD 84-04): `review` is optional for the same reason as `decision`: off by default, so adding the
+  // template section alone is no reason for an upgrade commit on every existing project.
+  test('13. a current nested config that lacks only the optional review section -> detect does not apply; buildConfig(existing) never adds it', () => {
+    const m = m0001();
+    const { review, ...withoutReview } = template();
+    assert.equal(typeof review, 'object', 'the template carries a review section');
+    const root = makeConfigProject(withoutReview);
+    const det = m.detect(ctxFor(root));
+    assert.equal(det.applies, false, det.reason);
+    const report = upgrade.check({ projectRoot: root, userHome: ctxFor(root).userHome, pluginVersion: '2.11.0', only: '0001' });
+    assert.deepEqual(report.pending, []);
+    assert.deepEqual(report.pending_confirm, []);
+    assert.deepEqual(report.failed, []);
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig(withoutReview), 'review'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(m.buildConfig({ mode: 'yolo' }), 'review'), false);
+    assert.equal(typeof m.buildConfig(null).review, 'object', 'a fresh template config carries review');
+    assert.deepEqual(m.buildConfig(null).review, review);
+    const mine = { enabled: true, max_findings: 20 };
+    assert.deepEqual(m.buildConfig({ ...withoutReview, review: mine }).review, mine, 'the user section stays as written');
+  });
+
+  // quick 56: workflow.auto_decisions is a workflow key like the others: a flat form moves under workflow (where
+  // config-get reads it), an existing config gains no upgrade commit for lacking it, and a fill-in keeps behaviour.
+  test('14. auto_decisions: a flat false is nested as false; a nested config without the key does not apply and fills true', () => {
+    const m = m0001();
+    const nested = m.buildConfig({ auto_decisions: false });
+    assert.equal(nested.workflow.auto_decisions, false);
+    assert.equal(Object.prototype.hasOwnProperty.call(nested, 'auto_decisions'), false);
+
+    const older = template();
+    delete older.workflow.auto_decisions;
+    const root = makeConfigProject(older);
+    assert.equal(m.detect(ctxFor(root)).applies, false, 'a missing key alone is not an upgrade');
+    assert.equal(m.buildConfig(older).workflow.auto_decisions, true);
+    assert.equal(loadConfig(root).auto_decisions, true);
+  });
 });
