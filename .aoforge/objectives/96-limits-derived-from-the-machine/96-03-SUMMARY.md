@@ -31,5 +31,5 @@ completed: 2026-12-29
 ## Progress
 - [x] Task 1: Fixtures: several sessions' registries, lock files, a lock race — 137a8719
 - [x] Task 2: An owned lock: pid and token, safe takeover, release by token — bfc8c10e
-- [x] Task 3: machineCount across every session, read only, and the reading's agent count — (this commit)
-- [ ] Task 4: Machine-wide admit, the gate's refusals and the lock-busy path — next step: write agents.test.cjs 96-03 case 5 (admit with machineLimit), run it RED, then the machine rule in agents.cjs admit; cases 6-8, then gate-agents.test.js cases 10-12 and 15 with the gate's machineLimit and texts
+- [x] Task 3: machineCount across every session, read only, and the reading's agent count — cc6946f3
+- [x] Task 4: Machine-wide admit, the gate's refusals and the lock-busy path — (this commit)

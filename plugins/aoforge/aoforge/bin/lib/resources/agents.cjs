@@ -354,10 +354,60 @@ function liveCount(o) {
 }
 
 /**
+ * TRD 96-03 (RES-33): admission against the machine total. Under the owned machine lock (`agents/machine.lock`),
+ * then the session lock: this session's own count after its pruning, plus every other live session's (read only).
+ *   allowed = own === 0 || (machine < machineLimit && (ceiling === null || own < ceiling))
+ * A LockTimeout on the machine lock propagates (the gate admits without the count). Lock order is always machine
+ * lock, then session lock; track-agents takes only the session lock.
+ */
+function admitMachine(o) {
+  const s = seams(o);
+  const staleMs = staleMsOf(o);
+  const ceiling = Number.isInteger(o.ceiling) && o.ceiling >= 1 ? o.ceiling : null;
+  const out = { allowed: false, count: 0, machine: 0, sessions: 0, machineLimit: o.machineLimit, ceiling, why: null, agents: [], pending: 0 };
+  s.fs.mkdirSync(s.paths.agentsDir, { recursive: true });
+  const { acquire } = require('./owned-lock.cjs');
+  const held = acquire(path.join(s.paths.agentsDir, 'machine.lock'), {
+    isAlive: o.isAlive || defaultIsAlive,
+    now: s.now,
+    sleepSync: s.sleepSync,
+    fs: s.fs,
+  });
+  try {
+    update(o, (reg) => {
+      const nowMs = s.now();
+      for (const [id, a] of Object.entries(reg.agents)) {
+        if (agentGone(s, reg, id, a, nowMs, staleMs)) delete reg.agents[id];
+      }
+      reg.pending = reg.pending.filter((p) => pendingLive(p, nowMs));
+      out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
+      out.pending = reg.pending.length;
+      const own = out.agents.length + out.pending;
+      const others = machineCount({ paths: s.paths, fs: s.fs, now: s.now, isAlive: o.isAlive, staleMinutes: o.staleMinutes, skipSession: o.sessionId });
+      out.count = own;
+      out.machine = own + others.total;
+      out.sessions = others.sessions.length + (own > 0 ? 1 : 0);
+      out.allowed = own === 0 || (out.machine < o.machineLimit && (ceiling === null || own < ceiling));
+      out.why = own === 0 ? 'first' : out.allowed ? 'room' : ceiling !== null && own >= ceiling ? 'ceiling' : 'machine';
+      if (out.allowed) {
+        noteTranscript(reg, o.transcriptPath);
+        if (Number.isInteger(o.claudePid) && o.claudePid > 1) reg.claude_pid = o.claudePid;
+        reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(nowMs).toISOString() });
+      }
+    });
+  } finally {
+    held.release();
+  }
+  return out;
+}
+
+/**
  * The gate's check and reservation under one lock: prune, count, and reserve when the count is below `limit`.
+ * With a finite `machineLimit` >= 0 (TRD 96-03) the machine rule runs instead (admitMachine).
  * @returns {{allowed: boolean, count: number, agents, pending}}
  */
 function admit(o) {
+  if (Number.isFinite(o.machineLimit) && o.machineLimit >= 0) return admitMachine(o);
   const s = seams(o);
   const staleMs = staleMsOf(o);
   const out = { allowed: false, count: 0, agents: [], pending: 0 };
