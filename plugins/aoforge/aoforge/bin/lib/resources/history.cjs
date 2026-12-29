@@ -5,6 +5,7 @@
  *
  *   history/capacity-YYYY-MM.jsonl  one line per capacity check (hourly or daily)
  *   history/jobs-YYYY-MM.jsonl      one line per finished limited job (written by the runner, 93-05)
+ *   history/agents-YYYY-MM.jsonl    one line per sampled subagent start or stop (track-agents, TRD 96-02)
  *
  * Every function takes `{paths, fs, now}` (paths = resourcePaths(...)); months are UTC.
  */
@@ -12,12 +13,12 @@
 const nodeFs = require('fs');
 const path = require('path');
 
-const STREAMS = Object.freeze(['capacity', 'jobs']);
+const STREAMS = Object.freeze(['capacity', 'jobs', 'agents']);
 const DAY_MS = 86400000;
-const FILE_RE = /^(capacity|jobs)-(\d{4})-(\d{2})\.jsonl$/;
+const FILE_RE = /^(capacity|jobs|agents)-(\d{4})-(\d{2})\.jsonl$/;
 
 function checkStream(stream) {
-  if (!STREAMS.includes(stream)) throw new Error(`history: unknown stream "${stream}" (expected capacity or jobs)`);
+  if (!STREAMS.includes(stream)) throw new Error(`history: unknown stream "${stream}" (expected capacity, jobs or agents)`);
   return stream;
 }
 

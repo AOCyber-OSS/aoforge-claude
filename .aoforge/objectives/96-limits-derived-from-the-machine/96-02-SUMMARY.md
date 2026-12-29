@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 96 TRD 02: The per-agent cost, measured from the session's own memory Summary
 
 ## Progress
-- [x] Task 1: Fixture builders: Claude process trees, sample lines, registries — (this commit)
-- [ ] Task 2: agent-cost.cjs and the agents history stream — next step: create agent-cost.test.cjs with the forbidRealExec guard and case 1 (sessionTreeRss), run it RED, then agent-cost.cjs; cases 2-8b in turn, history.cjs agents stream at case 6
-- [ ] Task 3: The registry's base and the tracker's samples
+- [x] Task 1: Fixture builders: Claude process trees, sample lines, registries — 9b83d092
+- [x] Task 2: agent-cost.cjs and the agents history stream — (this commit)
+- [ ] Task 3: The registry's base and the tracker's samples — next step: write agents.test.cjs case 9 (rss_base on the first agent), run it RED, then claudePid/sample in agents.cjs onStart; cases 10-14 in turn, track-agents.js sampling at case 11
