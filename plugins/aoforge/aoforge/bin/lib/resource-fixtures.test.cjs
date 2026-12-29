@@ -437,3 +437,83 @@ test('F6. makeScenario accepts lsof; an unmatched lsof call fails loudly; the PA
   assert.equal(res.status, 0);
   assert.equal(res.stdout, 'p2\n');
 });
+
+// ─── TRD 95-02 Task 1: plugin meta, CPU scenarios and the real-exec guard ───
+
+test('95-02 F1. pluginMeta equals the meta.json claimSlot writes, plus child_pid and progress when given', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const slots = require('./resources/slots.cjs');
+  const { resourcePaths } = require('./resources/paths.cjs');
+  const at = Date.parse('2026-12-29T14:47:00.000Z');
+  const claimed = slots.claimSlot({
+    kind: 'heavy',
+    count: 1,
+    pid: 5000,
+    cwd: '/tmp/wt-b',
+    command: 'go test ./...',
+    meta: { session_id: fx.SESSION_B.id, claude_pid: 7002, label: 'go test' },
+    paths: resourcePaths({ home: h.home }),
+    now: () => at,
+  });
+  const written = JSON.parse(fs.readFileSync(path.join(claimed.dir, 'meta.json'), 'utf-8'));
+  const same = { pid: 5000, session_id: fx.SESSION_B.id, claude_pid: 7002, started_at: new Date(at).toISOString(), cwd: '/tmp/wt-b' };
+  assert.deepEqual(fx.pluginMeta(same), written);
+  const more = fx.pluginMeta({ ...same, child_pid: 5001, progress: { sampled_at: at } });
+  assert.equal(more.child_pid, 5001);
+  assert.deepEqual(more.progress, { sampled_at: at });
+  assert.deepEqual(Object.keys(fx.pluginMeta(same)), Object.keys(written), 'no extra keys unless given');
+});
+
+test('95-02 F2. cpuScenario answers ps (CPU and RSS argv) and lsof; lsofCode 1 makes lsof exit 1; quietCpuScenario is empty', () => {
+  const trees = [{ root: { pid: 4242, elapsedS: 3660, cpuS: 0.01 }, children: [{ pid: 4250, elapsedS: 3540, cpuS: 0.07 }] }];
+  const exec = fx.fakeExec(fx.cpuScenario({ trees, lsof: [{ pid: 4250, fd: 1, name: '/private/tmp/x.log' }] }));
+  assert.equal(exec('ps', ['-axo', 'pid=,ppid=,etime=,time=']).stdout, fx.psCpuText(fx.processTree(trees[0])));
+  assert.equal(
+    exec('ps', fx.PS_TREE_ARGV.slice()).stdout,
+    fx.psText([{ pid: 4242, ppid: 1, rssKiB: 102400 }, { pid: 4250, ppid: 4242, rssKiB: 102400 }]),
+  );
+  const lsof = exec('lsof', ['-a', '-b', '-w', '-p', '4242,4250', '-d', '1,2', '-Fpfn']);
+  assert.equal(lsof.status, 0);
+  assert.equal(lsof.stdout, 'p4250\nf1\nn/private/tmp/x.log\n');
+  const failing = fx.fakeExec(fx.cpuScenario({ trees, lsof: null, lsofCode: 1 }));
+  assert.equal(failing('lsof', ['-a', '-b', '-w', '-p', '4242']).status, 1);
+  const quiet = fx.fakeExec(fx.quietCpuScenario());
+  assert.equal(quiet('ps', ['-axo', 'pid=,ppid=,etime=,time=']).stdout, '');
+  assert.equal(quiet('ps', fx.PS_TREE_ARGV.slice()).stdout, '');
+  assert.equal(quiet('lsof', ['-a', '-b', '-w', '-p', '1']).status, 1);
+});
+
+test('95-02 F3. forbidRealExec: observe with no exec reaches the recorder and returns an error, never throws; reset, restore', (t) => {
+  const probe = require('./resources/probe.cjs');
+  const stuck = require('./resources/stuck.cjs');
+  const real = probe.realExec;
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const guard = fx.forbidRealExec();
+  try {
+    const holder = fx.holder({ pid: 4242, plugin: false, session_id: null, owner_line: 'pid 4242 13:46 /tmp/wt-b :: npm test' });
+    let res;
+    assert.doesNotThrow(() => {
+      res = stuck.observe({ home: h.home, env: {}, now: () => Date.parse('2026-12-29T14:47:00.000Z'), holders: [holder], platform: 'darwin' });
+    });
+    assert.deepEqual(guard.calls, [{ cmd: 'ps', args: ['-axo', 'pid=,ppid=,etime=,time='] }]);
+    assert.match(res.error, /real exec called in a test: ps/);
+    assert.equal(res.holders[0].stuck, null);
+    assert.throws(() => probe.realExec('ls', []), /real exec called in a test: ls/);
+    guard.reset();
+    assert.deepEqual(guard.calls, []);
+  } finally {
+    guard.restore();
+  }
+  assert.equal(probe.realExec, real, 'restore puts the real exec back');
+});
+
+test('95-02 F4. every test file that reaches observe takes the guard and ends with "no test in this file called the real exec"', () => {
+  for (const rel of ['resources/runner.test.cjs', 'resources/slots-view.test.cjs', 'resources/resources-cli.test.cjs', 'resources/stuck.test.cjs']) {
+    const src = fs.readFileSync(path.join(__dirname, rel), 'utf-8');
+    assert.match(src, /^const realExecGuard = fx\.forbidRealExec\(\);$/m, `${rel} takes the guard at the top`);
+    const titles = [...src.matchAll(/^test\('([^']+)'/gm)].map((m) => m[1]);
+    assert.equal(titles[titles.length - 1], 'no test in this file called the real exec', `${rel} ends with the guard case`);
+  }
+});
