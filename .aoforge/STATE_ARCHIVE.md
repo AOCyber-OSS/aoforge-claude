@@ -31556,6 +31556,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: Session attribution is computed at sample time and stored per entry; observers between samples answer from progress.json without ps
 - [Objective 95]: outputFiles accepts lsof's stdout when it exits 1 with output (a pid that left since ps); exit 1 with no output is not visible
 - [Objective 95]: lsof runs for entries whose CPU mark is not this sample (cpu_mark_at !== now), which includes a first-sight back-dated mark
+- [Objective 95]: observe trusts a plugin holder's own heartbeat only while it is under 3 minutes old; older, the holder is sampled from child_pid like any other
+- [Objective 95]: A write to the job's output file within 2 s after the runner's own notice is the notice, not job output
+- [Objective 95]: Three failed heartbeat samples in a row stop the heartbeat with one stderr line; the job keeps running
+- [Objective 95]: (you) in resources slots follows the attributed session (meta, else the process tree), never the viewer's env alone
 
 ## Performance Metrics
 
@@ -31857,3 +31861,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 93 P08 | 30min | 3 tasks | 14 files |
 | Objective 93 P09 | 25min | 2 tasks | 12 files |
 | Objective 95 P01 | 97min | 3 tasks | 10 files |
+| Objective 95 P02 | 30min | 3 tasks | 13 files |

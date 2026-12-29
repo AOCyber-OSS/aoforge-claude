@@ -1,6 +1,6 @@
 {
   "current_objective": "95",
-  "current_job": 1,
+  "current_job": 2,
   "total_jobs": 9,
   "progress_pct": 96,
   "status": "executing",
@@ -2779,6 +2779,26 @@
     {
       "objective": "95",
       "summary": "lsof runs for entries whose CPU mark is not this sample (cpu_mark_at !== now), which includes a first-sight back-dated mark",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "observe trusts a plugin holder's own heartbeat only while it is under 3 minutes old; older, the holder is sampled from child_pid like any other",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "A write to the job's output file within 2 s after the runner's own notice is the notice, not job output",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Three failed heartbeat samples in a row stop the heartbeat with one stderr line; the job keeps running",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "(you) in resources slots follows the attributed session (meta, else the process tree), never the viewer's env alone",
       "rationale": null
     }
   ],
