@@ -562,6 +562,43 @@ function scriptedClock({ start = Date.parse('2026-12-28T12:30:00.000Z'), actions
   };
 }
 
+// ─── TRD 95-04: shim runs ───
+
+const REPO_BIN = path.resolve(__dirname, '..', '..');
+/** The repo's own runner and `heavy` shim (never the mirror in ~/.claude/aoforge, never ~/.local/bin/heavy). */
+const REPO_SLOT_RUNNER = path.join(REPO_BIN, 'aof-slot.cjs');
+const REPO_HEAVY_SHIM = path.join(REPO_BIN, 'heavy');
+
+/** A PATH-shim scenario for a shim run: sysctl and an empty machine for ps (CPU and RSS) and lsof. */
+function shimScenario() {
+  return { tools: { ...makeScenario({ sysctl: [{ argv: SYSCTL_ARGV, stdout: sysctlText() }] }).tools, ...quietCpuScenario().tools } };
+}
+
+/**
+ * Run the repo's `bin/heavy` as `/bin/sh <shim> ...args` with HOME = `home` (a temp home), AOFORGE_SLOT_RUNNER = the
+ * repo runner (unless `env` sets it), AOFORGE_RESOURCES_NO_REFRESH=1, and PATH = the resource shims' bin + node's dir,
+ * plus `/bin:/usr/bin` only when `withSystemPath` (the fallback needs mkdir, awk, date, sleep, rm). The shims answer
+ * shimScenario() unless `shims` (an installResourceShims result) is given. Returns `{status, signal, stdout, stderr,
+ * env, shims}`.
+ */
+function shimRun({ home, args = [], env = {}, shims, withSystemPath = false, timeoutMs = 20000, cwd } = {}) {
+  const { installResourceShims } = require('./resource-shims.cjs');
+  const s = shims || installResourceShims({ dir: path.join(home, '.shim-tools'), scenario: shimScenario() });
+  const PATH = [s.binDir, path.dirname(process.execPath), ...(withSystemPath ? ['/bin', '/usr/bin'] : [])].join(path.delimiter);
+  const runEnv = { AOFORGE_SLOT_RUNNER: REPO_SLOT_RUNNER, AOFORGE_RESOURCES_NO_REFRESH: '1', ...env, HOME: home, PATH };
+  const res = spawnSync('/bin/sh', [REPO_HEAVY_SHIM, ...args], { cwd: cwd || home, env: runEnv, encoding: 'utf-8', timeout: timeoutMs });
+  return { status: res.status, signal: res.signal, stdout: res.stdout, stderr: res.stderr, env: runEnv, shims: s };
+}
+
+/** Write `<home>/.claude/aoforge/state/resources/capacity.json` checked now (so no lazy refresh starts). Returns the path. */
+function freshCapacity(home, limits = {}) {
+  const file = require('../resources/paths.cjs').resourcePaths({ home }).capacityFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const rec = capacityFile({ checked_at: new Date().toISOString(), limits: { heavy_slots: 2, light_slots: 1, agents_per_session: 1, ...limits } });
+  fs.writeFileSync(file, JSON.stringify(rec));
+  return file;
+}
+
 /** Write a plugin waiter's queue entry; returns its path. */
 function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
@@ -610,6 +647,11 @@ module.exports = {
   quietCpuScenario,
   stalledOldScript,
   scriptedClock,
+  REPO_SLOT_RUNNER,
+  REPO_HEAVY_SHIM,
+  shimScenario,
+  shimRun,
+  freshCapacity,
   fakeExec,
   forbidRealExec,
 };
