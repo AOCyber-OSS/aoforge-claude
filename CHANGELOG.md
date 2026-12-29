@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-29
+
 ### Added
 
 - **Machine capacity check** (objective 93): `aof-tools resources check [--full]` reads memory, swap, memory
