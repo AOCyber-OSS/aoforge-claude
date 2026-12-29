@@ -135,3 +135,20 @@ test('7. twenty claim attempts against count 2 yield exactly two holders until o
   assert.equal(again.slot, 1);
   assert.deepEqual(fs.readdirSync(h.heavyDir).sort(), ['slot1', 'slot2']);
 });
+
+test('95-02 5. isolation: updateSlotMeta on session B\'s slot returns false and leaves its meta.json byte-identical', (t) => {
+  const { h, base } = setup(t);
+  const bMeta = fx.pluginMeta({ pid: 5000, session_id: fx.SESSION_B.id, claude_pid: 7002, started_at: new Date(NOW).toISOString(), cwd: '/tmp/wt-b' });
+  const dir = fx.writeSlotDir(h.heavyDir, 1, { pid: 5000, cwd: '/tmp/wt-b', meta: bMeta });
+  const before = fs.readFileSync(path.join(dir, 'meta.json'));
+  const ownerBefore = fs.readFileSync(path.join(dir, 'owner'));
+  assert.equal(slots.updateSlotMeta({ ...base, dir, pid: 4242, patch: { child_pid: 4243, progress: { sampled_at: NOW } } }), false);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'meta.json')), before);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'owner')), ownerBefore);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['meta.json', 'owner'], 'no tmp file left');
+  // B's own runner may update it; the owner line still does not change.
+  assert.equal(slots.updateSlotMeta({ ...base, dir, pid: 5000, patch: { child_pid: 5001 } }), true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf-8')).child_pid, 5001);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'owner')), ownerBefore);
+  assert.equal(slots.updateSlotMeta({ ...base, dir: path.join(h.heavyDir, 'slot9'), pid: 5000, patch: {} }), false, 'a removed slot is ignored');
+});

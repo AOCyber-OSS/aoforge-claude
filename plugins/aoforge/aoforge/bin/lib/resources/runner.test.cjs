@@ -211,6 +211,8 @@ function jobOpts(h, more = {}) {
       env: { PATH: path.dirname(process.execPath), CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id, CLAUDE_PID: String(process.pid) },
       readMemory: () => mem(16),
       exec: fx.fakeExec(fx.quietCpuScenario()),
+      // The heartbeat's output lookup follows the platform: lsof (answered by the fake exec), never a real /proc.
+      platform: 'darwin',
       sleep: async () => {},
       stderr: (s) => lines.push(s),
       stdio: 'ignore',
@@ -346,6 +348,154 @@ test('15 (93-08). a stale capacity file starts the refresh once, never awaited, 
   const broken = jobOpts(h, { spawnDetached: () => { throw new Error('spawn failed'); } });
   fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(Date.now() - 2 * 3600000).toISOString() })));
   assert.equal(await runner.runJob({ ...broken.opts, argv: [fakeJob, '--exit', '7'] }), 7, 'a refresh error never stops the job');
+});
+
+// ─── TRD 95-02 Task 2: the runner heartbeat and the owner's notice ───
+
+/** An fs that records every write to an `owner` file and every meta.json it renames into place. */
+function spyFs() {
+  const ownerWrites = [];
+  const metas = [];
+  const spy = {
+    ...fs,
+    writeFileSync: (file, ...rest) => {
+      if (path.basename(String(file)) === 'owner') ownerWrites.push(String(file));
+      return fs.writeFileSync(file, ...rest);
+    },
+    renameSync: (from, to) => {
+      if (path.basename(String(to)) === 'meta.json') metas.push(JSON.parse(fs.readFileSync(from, 'utf-8')));
+      return fs.renameSync(from, to);
+    },
+  };
+  return { spy, ownerWrites, metas };
+}
+
+test('95-02 1. runJob writes child_pid into its own slot meta right after spawn; the owner line is written once', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const { spy, ownerWrites } = spyFs();
+  let seen = null;
+  const { opts } = jobOpts(h, {
+    fs: spy,
+    onSpawn: (child) => {
+      const dir = path.join(h.heavyDir, 'slot1');
+      seen = {
+        child: child.pid,
+        meta: JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf-8')),
+        owner: fs.readFileSync(path.join(dir, 'owner'), 'utf-8'),
+      };
+    },
+  });
+  const code = await runner.runJob({ ...opts, argv: [fakeJob, '--ms', '100'] });
+  assert.equal(code, 0);
+  assert.equal(seen.meta.child_pid, seen.child);
+  assert.equal(seen.meta.pid, process.pid);
+  assert.equal(seen.meta.session_id, fx.SESSION_A.id);
+  assert.match(seen.owner, new RegExp(`^pid ${process.pid} \\d\\d:\\d\\d `));
+  assert.equal(ownerWrites.length, 1, 'the owner line is written once, by the claim');
+});
+
+function answer(stdout) {
+  return { status: 0, stdout, stderr: '', timedOut: false };
+}
+
+/**
+ * A scripted machine for heartbeat cases: each heartbeat `ps` is one beat, and beat k runs at T0 + (k - 1) x stepMs
+ * up to beat `stopAfter` (the runner reads its clock before the ps, so the clock moves after each answer). ps answers
+ * this process (the runner) and the child with `cpuAt(beat)` seconds; lsof answers the child's fd 1 as `lsofFile`;
+ * `onBeat(beat)` runs before the answer. Anything else exits 1.
+ */
+function beatMachine({ cpuAt = () => 0.2, lsofFile = null, stepMs = 5 * 60000, stopAfter = Infinity, onBeat = () => {} } = {}) {
+  const m = { beat: 0, t: T0, child: null };
+  m.now = () => m.t;
+  m.onSpawn = (c) => {
+    m.child = c;
+  };
+  m.exec = (cmd, args) => {
+    if (cmd === 'ps' && args[1] === 'pid=,ppid=,etime=,time=') {
+      m.beat += 1;
+      onBeat(m.beat, m);
+      const out = answer(
+        fx.psCpuText([
+          { pid: process.pid, ppid: 1, etime: '10:00', time: '1:00.00' },
+          { pid: m.child.pid, ppid: process.pid, etime: '00:01', time: fx.cpuTime(cpuAt(m.beat)) },
+        ]),
+      );
+      if (m.beat < stopAfter) m.t += stepMs;
+      return out;
+    }
+    if (cmd === 'lsof' && lsofFile) return answer(fx.lsofText([{ pid: m.child.pid, fd: 1, name: lsofFile }]));
+    return { status: 1, stdout: '', stderr: 'unanswered in this case', timedOut: false };
+  };
+  return m;
+}
+
+test('95-02 2. the heartbeat samples the child tree (not the runner) and writes meta.progress', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const { spy, metas } = spyFs();
+  const m = beatMachine({ stopAfter: 1 });
+  const { opts } = jobOpts(h, { fs: spy, exec: m.exec, now: m.now, heartbeatEveryMs: 20, onSpawn: m.onSpawn });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob, '--ms', '300'] }), 0);
+  const beats = metas.filter((x) => x.progress);
+  assert.ok(beats.length >= 1, `beats: ${beats.length}`);
+  const p = beats[0].progress;
+  assert.equal(p.sampled_at, T0);
+  assert.equal(p.cpu_s, 0.2);
+  assert.equal(p.cpu_mark_at, T0);
+  assert.deepEqual(p.pids, [m.child.pid], 'the runner\'s own pid is not in the tree');
+  assert.equal(beats[0].child_pid, m.child.pid);
+});
+
+test('95-02 3. a flat child with old output gets one owner notice; its own notice write is not output; a later job write is', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const { spy, metas } = spyFs();
+  const log = path.join(h.home, 'job.log');
+  fs.writeFileSync(log, 'job output\n');
+  const setMtime = (ms) => fs.utimesSync(log, ms / 1000, ms / 1000);
+  setMtime(T0 - 60 * 60000);
+  const NOTICE_AT = T0 + 15 * 60000;
+  const m = beatMachine({
+    lsofFile: log,
+    stopAfter: 6,
+    onBeat: (beat) => {
+      if (beat === 5) setMtime(NOTICE_AT + 1000); // the runner's own notice line landed in the job's output file
+      if (beat === 6) setMtime(NOTICE_AT + 10000); // the job wrote again
+    },
+  });
+  const { opts, lines } = jobOpts(h, { fs: spy, exec: m.exec, now: m.now, heartbeatEveryMs: 20, onSpawn: m.onSpawn });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob, '--ms', '700'] }), 0);
+  assert.ok(m.beat >= 6, `beats: ${m.beat}`);
+  const notices = lines.filter((l) => l.includes('has used no CPU'));
+  assert.deepEqual(notices, [
+    '[aoforge] fake-job --ms has used no CPU for 15m and written no output for 75m while holding heavy slot 1; 0 waiting. If it hangs, stop it: AOForge will not.\n',
+  ]);
+  const at = (ms) => metas.filter((x) => x.progress && x.progress.sampled_at === ms).pop().progress;
+  assert.equal(at(NOTICE_AT).notice_at, NOTICE_AT);
+  assert.equal(at(T0 + 20 * 60000).output_mtime_ms, T0 - 60 * 60000, 'a write 1 s after the notice is the runner\'s own');
+  assert.equal(at(T0 + 25 * 60000).output_mtime_ms, NOTICE_AT + 10000, 'a write 10 s after it is the job\'s');
+});
+
+test('95-02 4. a child whose CPU grows every beat never gets a notice', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const m = beatMachine({ cpuAt: (beat) => beat * 1.0 });
+  const { opts, lines } = jobOpts(h, { exec: m.exec, now: m.now, heartbeatEveryMs: 20, onSpawn: m.onSpawn });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob, '--ms', '400'] }), 0);
+  assert.ok(m.beat >= 4, `beats: ${m.beat}`);
+  assert.deepEqual(lines.filter((l) => l.includes('has used no CPU')), []);
+});
+
+test('95-02 4b. three failed beats in a row stop the heartbeat with one line; the job keeps running', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  let psCalls = 0;
+  const exec = (cmd, args) => {
+    if (cmd === 'ps' && args[1] === 'pid=,ppid=,etime=,time=') psCalls += 1;
+    return { status: 1, stdout: '', stderr: 'ps: boom', timedOut: false };
+  };
+  const { opts, lines } = jobOpts(h, { exec, heartbeatEveryMs: 20 });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob, '--ms', '400', '--exit', '4'] }), 4, 'the job ran to its end');
+  assert.equal(psCalls, 3, 'no beat after the third failure');
+  const stopped = lines.filter((l) => l.includes('stuck check stopped'));
+  assert.equal(stopped.length, 1);
+  assert.match(stopped[0], /^\[aoforge\] stuck check stopped for fake-job --ms after 3 failed samples \(ps exited 1: ps: boom\); the job keeps running\n$/);
 });
 
 // Keep this case last (TRD 95-02).
