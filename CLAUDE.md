@@ -87,7 +87,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 ### Hooks
 
 **Session:**
-- `sync-runtime.js` — SessionStart; mirrors the runtime, then runs the global upgrade (v1 skills and agents to a backup). No runtime-state migration since 3.1.0.
+- `sync-runtime.js` — SessionStart; mirrors the runtime, then runs the global upgrade (v1 skills and agents to a backup).
 - `upgrade-project.js` — SessionStart; backup prune (24h), background transcript export (24h), in-place project upgrade with a background commit, one notice for a legacy-only project. Fast path when the stamp matches. Escapes `AOFORGE_SKIP_UPGRADE|PRUNE|TRANSCRIPT_EXPORT=1`.
 - `awareness-cache-populate.js` — SessionStart; warms the cross-repo awareness cache, out of tree.
 - `classify-session.js` — SessionStart; routing directive for an AOForge project.
@@ -102,8 +102,9 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `verify-commits.js` — SubagentStop; warns on no recent commits, blocks an `aoforge:executor` stop once in autonomous mode.
 - `gh-flush.js` — PostToolUse(Bash) + Stop; store mode only, flushes the outbox. Escape `AOFORGE_SKIP_GH_FLUSH_HOOK=1`.
 - `todo-sync.js` — Stop; merges session todos into the archive. Escape `AOFORGE_SKIP_TODO_SYNC=1`.
-- `work-ledger-hook.js` — PostToolUse(Bash) + Stop + SessionStart; `gh pr merge` moves its linked items to merged, a release-tag push links the tag to the items it contains, Stop renews the session's leases at most every 15 minutes, SessionStart injects at most 8 lines; never blocks. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`.
-- Hook markers live in `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI on a runtime dotfile a hook writes into `.aoforge/` outside its allowlist.
+- `work-ledger-hook.js` — PostToolUse(Bash) + Stop + SessionStart; merges and tag pushes update items, Stop renews leases, SessionStart names the session (≤ 8 lines); never blocks. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`.
+- `work-ledger-attention.js` — AskUserQuestion, permission dialogs, Notification, Stop, prompts, Interrupt, SessionEnd; journals waits on its person for a detached worker; never blocks. Same escape.
+- Hook markers live in `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI on a hook's dotfile in `.aoforge/` outside its allowlist.
 
 **Enforcement (active gates):**
 - `pre-bash.js` — PreToolUse(Bash); runs the six Bash hooks below in one process, deny over ask. Each carries `DISPATCHED-BY: pre-bash.js`; `hooks/pre-bash-equivalence.test.js` proves it equals six processes.
@@ -114,7 +115,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `gate-interactive.js` — Bash via pre-bash; invocation-aware, queues a TTY-requiring command to `aoforge-watch`.
 - `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash); warns at 3 identical calls, asks at 5. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
 - `changelog-on-tag.js` — Bash via pre-bash; blocks `git tag -a vX.Y.Z` without a `## [X.Y.Z]` entry. Escape `AOFORGE_SKIP_CHANGELOG_GATE=1`.
-- `merge-preflight.js` — Bash via pre-bash; before `gh pr merge`, Stage A denies (stale base, BEHIND/DIRTY/BLOCKED), Stage B shows the ledger, then asks; replaces `merge-preflight.sh`. Escapes `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
+- `merge-preflight.js` — Bash via pre-bash; before `gh pr merge`, Stage A denies (stale base, BEHIND/DIRTY/BLOCKED), Stage B shows the ledger, then asks. Escapes `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
 - `gate-executor-stop.js` — SubagentStop; blocks an executor's natural stop once without a SUMMARY or token stamp. Escape `AOFORGE_SKIP_EXECUTOR_STOP_GATE=1`.
 - `auto-continue.js` — Stop; blocks once when a skill is live and the last sentence announced the model's own next step. Escape `AOFORGE_SKIP_AUTOCONTINUE=1`.
 

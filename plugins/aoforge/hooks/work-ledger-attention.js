@@ -39,6 +39,10 @@
  * A session the AOCore Node runs (AOCORE_NODE_SESSION_ID) records no permission waits: the Node's approvals board,
  * shown in Studio, already holds them (R4-5 (3)). A machine that never configured the ledger is silent.
  *
+ * Cost: a PostToolUse or PostToolUseFailure of any tool but AskUserQuestion, for a session with no marker, is one stat
+ * and nothing else (no parse, no require; the hook runs on every tool call). The worker is started once per batch that
+ * leaves it a record to write or to close; a batch that only drops records never written starts nothing.
+ *
  * Escapes: AOFORGE_SKIP_WORK_LEDGER_HOOKS=1, AOFORGE_WORK_LEDGER=off. AOFORGE_ATTENTION_NO_WORKER=1 appends only (tests).
  */
 
@@ -52,6 +56,10 @@ const EVENTS = new Set([
   'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Notification', 'Stop',
   'UserPromptSubmit', 'Interrupt', 'SessionEnd',
 ]);
+/** A tool call's payload, found before JSON.parse (the cheap path). */
+const TOOL_CALL_PRECHECK = /"hook_event_name"\s*:\s*"PostToolUse(?:Failure)?"/;
+const ASK_PRECHECK = /"tool_name"\s*:\s*"AskUserQuestion"/;
+const SESSION_PRECHECK = /"session_id"\s*:\s*"([^"\\]{1,200})"/;
 /** At most this many explicit waits are named in the reminder. */
 const MAX_REMINDED = 3;
 /** Text from the journal or the name file: at most this many characters on a line. */
@@ -87,6 +95,25 @@ function stateDirOf(env) {
 function markerPath(sessionId, env) {
   const dir = stateDirOf(env);
   return dir ? path.join(dir, 'attention', `${String(sessionId).replace(/[^A-Za-z0-9._-]/g, '_')}.perm`) : null;
+}
+
+/**
+ * The cheap path: a PostToolUse or PostToolUseFailure of a tool other than AskUserQuestion, for a session with no open
+ * permission record (no marker), has nothing to record. Decided on the raw text with one stat, before any parse or
+ * require: this hook runs on every tool call.
+ */
+function quietToolCall(text, env) {
+  if (!TOOL_CALL_PRECHECK.test(text) || ASK_PRECHECK.test(text)) return false;
+  const m = SESSION_PRECHECK.exec(text);
+  if (!m) return true;
+  const marker = markerPath(m[1], env);
+  return !(marker && fs.existsSync(marker));
+}
+
+/** Whether the session's state leaves the worker something to do: a record to write or one to close. */
+function workerHasWork(attn, sessionId, env, home) {
+  const next = attn.plan(attn.readState(sessionId, { env, home }), Date.now(), 0);
+  return next.actions.length > 0 || next.nextWakeAt !== null;
 }
 
 /** Whether the marker is there after `ops`, given whether it was there before. */
@@ -208,7 +235,7 @@ function promptEvent(ctx, payload) {
  */
 function run(text, env = process.env) {
   const res = { output: null, errors: [] };
-  if (escaped(env)) return res;
+  if (escaped(env) || quietToolCall(text, env)) return res;
   const payload = parsePayload(text);
   if (!payload || typeof payload.session_id !== 'string' || !payload.session_id) return res;
   const event = payload.hook_event_name;
@@ -251,7 +278,9 @@ function run(text, env = process.env) {
     const after = markerAfter(ops, markerOn);
     if (after !== markerOn) setMarker(marker, after);
   }
-  if (env.AOFORGE_ATTENTION_NO_WORKER !== '1') {
+  // One start per batch that leaves the worker something to do; a batch that only drops records never written (an
+  // answer inside the grace, a turn with nothing open) needs no worker. startWorker leaves a live one alone.
+  if (env.AOFORGE_ATTENTION_NO_WORKER !== '1' && workerHasWork(attn, sessionId, env, home)) {
     const started = attn.startWorker(sessionId, { env, home });
     if (started.error) res.errors.push(`work ledger: the wait worker did not start (${clean(started.error)})`);
   }

@@ -29,5 +29,5 @@ completed: 2026-12-29
 # Objective 83 TRD 22: The attention hook and its hooks.json entries Summary
 
 ## Progress
-- [x] Task 1: The hook (rows 1-11) — (this commit)
-- [ ] Task 2: Registration and the cost row (rows 12-14) — next step: write plugins/aoforge/hooks/work-ledger-attention.cost.test.js rows 12-14, the coexistence and audit RUNS entries and Interrupt in builtin-status REQUIRED_EVENTS, run them red
+- [x] Task 1: The hook (rows 1-11) — 7c64e00a
+- [x] Task 2: Registration and the cost row (rows 12-14) — (this commit)
