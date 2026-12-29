@@ -4,7 +4,8 @@
 /**
  * AOForge Tag Gate (PreToolUse, Bash)
  *
- * Fires when Claude is about to run `git tag -a vX.Y.Z`. Enforces two invariants:
+ * Fires when Claude is about to run `git tag -a vX.Y.Z`. Enforces two invariants
+ * on the repository being tagged:
  *
  *   1. CHANGELOG.md has a heading for that version (`## [X.Y.Z]`).
  *   2. The three release manifests carry matching versions:
@@ -30,21 +31,30 @@
  * working-tree behavior (never denies or throws on a bad ref). No commit-ish
  * at all => working-tree behavior, structurally unchanged.
  *
+ * Which repository (quick 58): the session's directory, then each literal
+ * `cd <path>` earlier in the same command, then the invocation's `-C` operands
+ * (or a `--git-dir=<repo>/.git`). A `cd` in a pipeline, a background job or a
+ * closed `( )` does not count. A directory that cannot be read from the text (a
+ * variable, `cd -`, a path that is not there) falls back to the session's.
+ * Every `git tag` invocation in the command is judged, each on its own.
+ *
  * Repos without a CHANGELOG.md (at the resolved tree) skip the changelog
  * check silently — and that return skips the manifest check too.
  * Repos missing any of the three manifests (at the resolved tree) skip the
  * version-sync check silently (so the hook stays a no-op for repos that
  * aren't this one).
- * Tags that do not match vMAJOR.MINOR.PATCH skip silently.
+ * Tags that do not match vMAJOR.MINOR.PATCH skip silently, a pre-release
+ * (`vX.Y.Z-rc.1`) among them.
  *
- * Detection is invocation-aware (mirrors TRD 27-04's gate-commits.js fix):
- * heredoc bodies and quoted arguments are stripped (via the shared
- * stripHeredocs/stripQuoted helpers) before the tag-command regex runs, so a
+ * Detection is invocation-aware (TRD 27-04): it reads gate-commits.js's parse of
+ * the command, where heredoc bodies are removed and quoted text is masked, so a
  * command that merely MENTIONS a tag command inside quotes (e.g.
  * `echo "git tag -a v9.9.9 -m x"`) is not treated as an invocation.
  *
  * Escape hatch: AOFORGE_SKIP_CHANGELOG_GATE=1 (covers both checks, with or
- * without a commit-ish).
+ * without a commit-ish), either in the hook's own env (set before Claude Code
+ * was launched) or as an inline assignment prefix on the tag command itself,
+ * optionally after `env`, which skips that invocation only.
  *
  * Filename intentionally retained as `changelog-on-tag.js` for now; rename deferred.
  */
@@ -52,7 +62,8 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { stripHeredocs, stripQuoted } = require('./gate-commits.js');
+const { gitInvocations, invocationDir, prefixAllows } = require('./gate-commits.js');
+const { resolvePathWord } = require('../aoforge/bin/lib/shell-words.cjs');
 const { escapeRegExp } = require('../aoforge/bin/lib/text-escape.cjs');
 const { NAMES } = require('../aoforge/bin/lib/legacy-names.cjs');
 
@@ -62,14 +73,18 @@ const PLUGIN_MANIFEST = `plugins/${NAMES.slug}/.claude-plugin/plugin.json`;
 
 // Flags that consume the NEXT token as their value (never a commit-ish candidate).
 const VALUE_FLAGS = new Set(['-m', '--message', '-F', '--file', '-u', '--local-user']);
-// Tokens that stop the positional scan (shell control-flow, not part of `git tag`).
-const SEPARATORS = new Set(['&&', '||', ';', '|', ')']);
 
-// Today's tag-matching regex, unchanged — applied to the CLEANED command (see parseTagCommand).
+// Matched against one `git tag` invocation's masked words, from `tag` on. `(?!-)` leaves a pre-release alone.
 // Objective 77: also `<plugin>--vX.Y.Z`, the form Claude Code resolves plugin dependency ranges
 // from. `aoforge--vX.Y.Z` is core's own release; any other prefix is a stack pack's release.
-const TAG_RE = /\bgit\s+tag\s+(?:-a\s+)?(?:-m\s+\S+\s+)?((?:[a-z][a-z0-9-]*--)?v\d+\.\d+\.\d+)\b/;
+const TAG_RE = /^tag\s+(?:-a\s+)?(?:-m\s+\S+\s+)?((?:[a-z][a-z0-9-]*--)?v\d+\.\d+\.\d+)\b(?!-)/;
 const CORE_PLUGIN = 'aoforge';
+
+const SKIP_VAR = 'AOFORGE_SKIP_CHANGELOG_GATE';
+const ESCAPE_HINT = `Escape hatch: \`${SKIP_VAR}=1 git tag …\` (the assignment on the tag command itself).`;
+
+// A path operand that names a place by itself, whatever directory the command was in.
+const ABSOLUTE_OPERAND = /^["']?(?:\/|~(?:\/|$))/;
 
 function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
@@ -105,43 +120,78 @@ function parseJsonSafe(text) {
 }
 
 /**
- * Parses a (possibly heredoc/quote-laden) shell command string into the tag
- * being created and an optional commit-ish, if the command actually invokes
- * `git tag -a vX.Y.Z [...]`.
+ * The command word of a git call: `git`, and also `/usr/bin/git`, `\git` or one opening a backtick substitution,
+ * which this gate has always read. The longer spellings count only where they are the command itself, and no
+ * spelling counts as a `-C` operand, so a directory named `git` (`cd ~/git`, `git -C git`) is not taken for one.
+ */
+function isGitWord(word, at, words) {
+  if (words[at - 1] === '-C') return false;
+  if (word === 'git') return true;
+  return /[`\\/]git$/.test(word)
+    && words.slice(0, at).every((w) => /^(?:env|command|exec|nohup|sudo|time|\w+=.*)$/.test(w));
+}
+
+/** The first word after a tag name that is neither a flag nor a flag's value, or null. */
+function commitishIn(words) {
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].startsWith('-')) {
+      if (VALUE_FLAGS.has(words[i])) i++; // skip the flag's value too
+      continue;
+    }
+    return words[i];
+  }
+  return null;
+}
+
+/**
+ * Every release tag `cmd` creates, in command order. `inv` is gate-commits' record of the invocation (its `cd`s,
+ * `-C` operands and assignment prefix). Heredoc bodies and quoted text are data.
  *
- * Returns `{ tag, commitish }` (commitish may be null) or `null` when the
- * command does not invoke a tag command at all (including when the only
- * apparent invocation was inside a heredoc body or a quoted string).
+ * @param {string} cmd
+ * @returns {Array<{tag: string, commitish: string|null, inv: object}>}
+ */
+function parseTagCommands(cmd) {
+  const found = [];
+  for (const inv of gitInvocations(cmd, { isGit: isGitWord })) {
+    if (inv.subcommand !== 'tag') continue;
+    const words = ['tag', ...inv.args.map((a) => a.masked)];
+    const m = words.join(' ').match(TAG_RE);
+    if (!m) continue;
+    const afterTag = m[0].split(/\s+/).length;
+    found.push({ tag: m[1], commitish: commitishIn(words.slice(afterTag)), inv });
+  }
+  return found;
+}
+
+/**
+ * The first release tag of `cmd` as `{ tag, commitish }` (commitish may be null), or null when the command creates
+ * none.
  *
  * @param {string} cmd
  * @returns {{ tag: string, commitish: string|null } | null}
  */
 function parseTagCommand(cmd) {
-  const cleaned = stripQuoted(stripHeredocs(String(cmd || '')));
-  const m = cleaned.match(TAG_RE);
-  if (!m) return null;
+  const [first] = parseTagCommands(cmd);
+  return first ? { tag: first.tag, commitish: first.commitish } : null;
+}
 
-  const tag = m[1];
+function isDirectory(dir) {
+  try { return fs.statSync(dir).isDirectory(); } catch { return false; }
+}
 
-  // Tokenize from the matched point onward so we can walk positionals after the tag.
-  const tokens = cleaned.slice(m.index).split(/\s+/).filter(Boolean);
-  // tokens[0..] look like: git tag -a v2.6.0 <rest...> — find the tag token, then walk after it.
-  const tagIdx = tokens.indexOf(tag);
-  let commitish = null;
-
-  for (let i = tagIdx + 1; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (SEPARATORS.has(tok)) break;
-    if (tok.startsWith('-')) {
-      if (VALUE_FLAGS.has(tok)) i++; // skip the flag's value too
-      continue;
-    }
-    // First non-flag, non-separator token after the tag is the commit-ish.
-    commitish = tok;
-    break;
+/**
+ * The directory one tag invocation runs in: `cwd`, each `cd` in effect, then its `-C` operands. Falls back to `cwd`
+ * when that cannot be read from the text: a variable, `cd -`, or a path that is not there.
+ */
+function taggedDir(inv, cwd) {
+  const operands = [...inv.cds, ...inv.cWords];
+  const from = operands.reduce((at, w, i) => (ABSOLUTE_OPERAND.test(w) ? i : at), 0);
+  let dir = invocationDir({ cWords: operands.slice(from) }, cwd);
+  if (dir && inv.gitDirWord !== null) {
+    const gitDir = resolvePathWord(inv.gitDirWord, dir);
+    if (gitDir && path.basename(gitDir) === '.git') dir = path.dirname(gitDir);
   }
-
-  return { tag, commitish };
+  return dir && isDirectory(dir) ? dir : cwd;
 }
 
 /**
@@ -203,80 +253,69 @@ function makeTreeReader(repoRoot, commitish) {
   };
 }
 
+/** `text` as one shell word. */
+function shellWord(text) {
+  return /^[\w./@:+-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
 /**
  * A stack pack's release tag `<pack>--vX.Y.Z` (objective 77): its own CHANGELOG (when it has one)
  * names the version, and its plugin.json and marketplace entry carry it. package.json is core's.
+ * Returns the reason to deny, or null.
  */
-function checkPackTag({ reader, tag, tagPlugin, version, at }) {
+function packTagDenial({ reader, tag, tagPlugin, version, where }) {
   const dir = `plugins/${tagPlugin}`;
   const plugin = parseJsonSafe(reader.read(`${dir}/.claude-plugin/plugin.json`));
   const market = parseJsonSafe(reader.read('.claude-plugin/marketplace.json'));
-  if (!plugin || !market || !Array.isArray(market.plugins)) return; // not a plugin of this marketplace
+  if (!plugin || !market || !Array.isArray(market.plugins)) return null; // not a plugin of this marketplace
   const changelog = reader.read(`${dir}/CHANGELOG.md`);
   if (changelog !== null && !new RegExp(`^## \\[${escapeRegExp(version)}\\]`, 'm').test(changelog)) {
-    deny([
-      `${dir}/CHANGELOG.md has no entry for ${tag}${at}.`,
+    return [
+      `${dir}/CHANGELOG.md has no entry for ${tag} ${where}.`,
       `Add a \`## [${version}]\` section, commit it, then re-run the tag command.`,
-      `Escape hatch: AOFORGE_SKIP_CHANGELOG_GATE=1`,
-    ].join(' '));
+      ESCAPE_HINT,
+    ].join(' ');
   }
   const entry = market.plugins.find((p) => p && p.name === tagPlugin);
   const mismatches = [];
   if (plugin.version !== version) mismatches.push(`  ${dir}/.claude-plugin/plugin.json: ${plugin.version} (expected ${version})`);
   if (!entry) mismatches.push(`  .claude-plugin/marketplace.json: no entry named ${tagPlugin}`);
   else if (entry.version !== version) mismatches.push(`  .claude-plugin/marketplace.json [${tagPlugin}]: ${entry.version} (expected ${version})`);
-  if (mismatches.length > 0) {
-    deny([
-      `Manifest versions out of sync for tag ${tag}${at}:`,
-      ...mismatches,
-      ``,
-      `Update each file to ${version} and commit before tagging.`,
-      `Escape hatch: AOFORGE_SKIP_CHANGELOG_GATE=1`,
-    ].join('\n'));
-  }
+  if (mismatches.length === 0) return null;
+  return [
+    `Manifest versions out of sync for tag ${tag} ${where}:`,
+    ...mismatches,
+    ``,
+    `Update each file to ${version} and commit before tagging.`,
+    ESCAPE_HINT,
+  ].join('\n');
 }
 
-function main() {
-  if (process.env.AOFORGE_SKIP_CHANGELOG_GATE === '1') return;
-
-  let input;
-  try { input = JSON.parse(readStdin() || '{}'); } catch { return; }
-  // `null`, an array or a string parses fine but is not a payload (TRD 63-05): exit 0 and say nothing.
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
-  if (input.tool_name !== 'Bash') return;
-
-  const cmd = (input.tool_input && input.tool_input.command) || '';
-  if (!cmd) return;
-
-  const parsed = parseTagCommand(cmd);
-  if (!parsed) return;
-
-  const { tag } = parsed;
+/** The reason to deny one release tag of the repository at `repoRoot`, or null. */
+function tagDenial(repoRoot, { tag, commitish: named }) {
   const prefixMatch = tag.match(/^([a-z][a-z0-9-]*)--v/);
   const tagPlugin = prefixMatch ? prefixMatch[1] : null;
   const version = tag.replace(/^(?:[a-z][a-z0-9-]*--)?v/, '');
-  const repoRoot = findRepoRoot(process.cwd());
-  if (!repoRoot) return;
 
-  const commitish = parsed.commitish ? resolveCommit(repoRoot, parsed.commitish) : null;
+  const commitish = named ? resolveCommit(repoRoot, named) : null;
   const reader = makeTreeReader(repoRoot, commitish);
-  const at = commitish ? ` (at commit ${commitish})` : '';
+  const where = `in ${repoRoot}${commitish ? ` (at commit ${commitish})` : ''}`;
 
-  if (tagPlugin && tagPlugin !== CORE_PLUGIN) return checkPackTag({ reader, tag, tagPlugin, version, at });
+  if (tagPlugin && tagPlugin !== CORE_PLUGIN) return packTagDenial({ reader, tag, tagPlugin, version, where });
 
   const content = reader.read('CHANGELOG.md');
-  if (content === null) return; // No CHANGELOG at the resolved tree = nothing to gate (skips manifest check too)
+  if (content === null) return null; // No CHANGELOG at the resolved tree = nothing to gate (skips manifest check too)
 
   const versionRe = new RegExp(`^## \\[${escapeRegExp(version)}\\]`, 'm');
   if (!versionRe.test(content)) {
-    deny([
-      `CHANGELOG.md has no entry for ${tag}${at}.`,
+    return [
+      `CHANGELOG.md has no entry for ${tag} ${where}.`,
       `Run before tagging:`,
       // The bare version, not the tag: `--version aoforge--vX.Y.Z` would write `## [aoforge--vX.Y.Z]` (quick 34).
-      `  node ~/.claude/aoforge/bin/aof-tools.cjs changelog update --version v${version}`,
+      `  node ~/.claude/aoforge/bin/aof-tools.cjs --cwd ${shellWord(repoRoot)} changelog update --version v${version}`,
       `Then commit the CHANGELOG update, then re-run the tag command.`,
-      `Escape hatch: AOFORGE_SKIP_CHANGELOG_GATE=1`,
-    ].join(' '));
+      ESCAPE_HINT,
+    ].join(' ');
   }
 
   // Manifest version-sync check.
@@ -285,8 +324,8 @@ function main() {
   const market = parseJsonSafe(reader.read('.claude-plugin/marketplace.json'));
 
   // Skip silently if any of the three are absent / unparseable — keeps hook a no-op for other repos.
-  if (!pkg || !plugin || !market) return;
-  if (!Array.isArray(market.plugins) || market.plugins.length === 0) return;
+  if (!pkg || !plugin || !market) return null;
+  if (!Array.isArray(market.plugins) || market.plugins.length === 0) return null;
 
   const pluginName = plugin.name;
   const marketEntry =
@@ -303,15 +342,47 @@ function main() {
     mismatches.push(`  .claude-plugin/marketplace.json [${marketEntry.name}]: ${marketEntry.version} (expected ${version})`);
   }
 
-  if (mismatches.length > 0) {
-    deny([
-      `Manifest versions out of sync for tag ${tag}${at}:`,
-      ...mismatches,
-      ``,
-      `Update each file to ${version} and commit before tagging.`,
-      `Escape hatch: AOFORGE_SKIP_CHANGELOG_GATE=1`,
-    ].join('\n'));
+  if (mismatches.length === 0) return null;
+  return [
+    `Manifest versions out of sync for tag ${tag} ${where}:`,
+    ...mismatches,
+    ``,
+    `Update each file to ${version} and commit before tagging.`,
+    ESCAPE_HINT,
+  ].join('\n');
+}
+
+/** The reason to deny the first release tag of `cmd` that fails, or null. */
+function commandDenial(cmd, cwd) {
+  for (const tagged of parseTagCommands(cmd)) {
+    if (prefixAllows(tagged.inv.prefix, SKIP_VAR)) continue;
+    try {
+      const repoRoot = findRepoRoot(taggedDir(tagged.inv, cwd));
+      const reason = repoRoot && tagDenial(repoRoot, tagged);
+      if (reason) return reason;
+    } catch {
+      // This repository cannot be read, so it is not judged. The other invocations still are.
+    }
   }
+  return null;
+}
+
+function main() {
+  if (process.env[SKIP_VAR] === '1') return;
+
+  let input;
+  try { input = JSON.parse(readStdin() || '{}'); } catch { return; }
+  // `null`, an array or a string parses fine but is not a payload (TRD 63-05): exit 0 and say nothing.
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+  if (input.tool_name !== 'Bash') return;
+
+  const cmd = (input.tool_input && input.tool_input.command) || '';
+  if (!cmd) return;
+
+  let reason = null;
+  try { reason = commandDenial(String(cmd), process.cwd()); } catch { return; } // never throw
+  // Outside the try: under pre-bash, deny()'s process.exit is a throw that must reach the dispatcher.
+  if (reason) deny(reason);
 }
 
 if (require.main === module) main();
