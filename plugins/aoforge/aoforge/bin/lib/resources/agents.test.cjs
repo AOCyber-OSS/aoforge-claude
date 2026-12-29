@@ -173,3 +173,39 @@ test('8. lock: a lock older than 5 s is removed and the write goes ahead; a fres
   assert.ok(fs.existsSync(lock), 'a live lock is never removed by a waiter');
   fs.rmdirSync(lock);
 });
+
+// ─── TRD 96-02: the session's memory base and its Claude pid (cases 9-10) ───
+
+const MIB = 1048576;
+const sampleOf = (mib, at = '2026-12-28T12:30:00.000Z') => ({ tree_rss_bytes: mib * MIB, at });
+
+test('96-02 9. the first agent of a registry holding only a reservation sets rss_base and claude_pid; later starts keep that base', (t) => {
+  const { base, read } = setup(t);
+  agents.reserve({ ...base, sessionId: A, toolUseId: 't1' });
+  agents.onStart({ ...base, sessionId: A, agentId: 'a1', agentType: 'general-purpose', claudePid: fx.SESSION_A.claudePid, sample: sampleOf(500) });
+  let reg = read(A);
+  assert.deepEqual(reg.rss_base, { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' });
+  assert.equal(reg.claude_pid, fx.SESSION_A.claudePid);
+  agents.onStart({ ...base, sessionId: A, agentId: 'a2', agentType: 'general-purpose', claudePid: fx.SESSION_A.claudePid, sample: sampleOf(900, '2026-12-28T12:35:00.000Z') });
+  reg = read(A);
+  assert.deepEqual(reg.rss_base, { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' }, 'a second agent keeps the base');
+  agents.onStart({ ...base, sessionId: A, agentId: 'a1', agentType: 'general-purpose', claudePid: fx.SESSION_A.claudePid, sample: sampleOf(1200, '2026-12-28T12:36:00.000Z') });
+  reg = read(A);
+  assert.deepEqual(reg.rss_base, { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' }, 'a resumed agent changes nothing');
+  assert.deepEqual(Object.keys(reg.agents).sort(), ['a1', 'a2']);
+});
+
+test('96-02 10. onStop of a known agent returns removed, the agents running before it, and the base; an unknown id is false, file untouched', (t) => {
+  const { base, file, read } = setup(t);
+  agents.onStart({ ...base, sessionId: A, agentId: 'a1', agentType: 'general-purpose', claudePid: fx.SESSION_A.claudePid, sample: sampleOf(500) });
+  agents.onStart({ ...base, sessionId: A, agentId: 'a2', agentType: 'general-purpose', claudePid: fx.SESSION_A.claudePid, sample: sampleOf(900) });
+  assert.deepEqual(agents.onStop({ ...base, sessionId: A, agentId: 'a1' }), {
+    removed: true,
+    running: 2,
+    rss_base: { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' },
+  });
+  assert.deepEqual(Object.keys(read(A).agents), ['a2']);
+  const before = fs.readFileSync(file(A), 'utf-8');
+  assert.equal(agents.onStop({ ...base, sessionId: A, agentId: 'zz' }), false);
+  assert.equal(fs.readFileSync(file(A), 'utf-8'), before);
+});
