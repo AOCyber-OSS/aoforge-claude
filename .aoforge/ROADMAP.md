@@ -437,6 +437,7 @@ TRDs:
 ### Objective 96: Limits derived from the machine
 
 **Goal:** Every resource limit comes from what this machine has and what jobs and agents measurably cost, never a fixed number: no built-in heavy cap, light slots from the remaining budget, one machine-wide agent budget shared across sessions in place of the per-session busy/normal/idle table, a measured per-agent cost, and an inline reading instead of fixed fallback limits (issue aoforge-claude#183, Mark 2026-12-29: "We shouldn't block to an arbitrary limit, we should accommodate the resources available on the machine").
+**Requirements**: RES-30, RES-31, RES-32, RES-33, RES-34, RES-35, RES-36, RES-37
 **Depends on:** Objective 95
 **Success criteria:**
 1. With no `max_heavy_slots` configured, heavy slots are the memory budget divided by the measured heavy-job footprint, bounded only by the CPU count; a configured cap is honored as an opt-in ceiling.
@@ -445,7 +446,12 @@ TRDs:
 4. The per-agent cost is learned from the session's process memory around agent starts and stops, with a stated default until it has samples.
 5. With no capacity check, or one over 24 hours old, the limits come from a light reading taken on the spot (about 0.3 s), not from fixed numbers.
 6. `resources limits` explains each limit as arithmetic on the readings, and the docs, CHANGELOG and CLAUDE.md describe the new rule.
-**Jobs:** 0 jobs
+**TRDs**: 6 plans (6 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, ps trees, registries and samples, with wrong-session isolation cases)
 
-Jobs:
-- [ ] TBD (run /aoforge:plan-objective 96 to break down)
+TRDs:
+- [ ] 96-01-machine-slots-TRD.md — (W1) heavy bounded by cpus, `max_heavy_slots` an opt-in ceiling; light from the budget left
+- [ ] 96-02-agent-cost-samples-TRD.md — (W2) per-agent cost from Claude-tree RSS samples at agent start/stop; `agents` history
+- [ ] 96-03-machine-agent-admission-TRD.md — (W3) the gate admits against the machine total across every session's registry
+- [ ] 96-04-machine-agent-budget-TRD.md — (W4) the check derives `agents_total` and the share; state a label; agents E2E
+- [ ] 96-05-inline-reading-TRD.md — (W5) a light reading on the spot instead of fixed fallback limits
+- [ ] 96-06-explanations-and-docs-TRD.md — (W6) `resources limits` arithmetic; docs, site guide, help, CHANGELOG, CLAUDE.md
