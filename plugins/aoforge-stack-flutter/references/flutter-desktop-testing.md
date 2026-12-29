@@ -70,7 +70,7 @@ Put a test in the lowest layer that can catch the fault.
   enough; the app delegate also had to post `NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification`.
   Whether XCTest turns the tree on by itself, and so whether a release build can be driven, is not proven.
 - Appium Mac2 needs a logged-in desktop, Xcode's first launch done, Automation Mode without a password
-  (`sudo automationmodetool enable-automationmode-without-authentication`), and Accessibility for Xcode Helper and
+  (`automationmodetool enable-automationmode-without-authentication`, without `sudo`: it refuses to run as root), and Accessibility for Xcode Helper and
   WebDriverAgentRunner. These are the owner's to grant: check them before building, name the missing one and its fix, and
   never run `sudo` or change the privacy settings from a script.
 - A test build that shares its bundle id with an installed copy also shares its preferences. Refuse to run while that
