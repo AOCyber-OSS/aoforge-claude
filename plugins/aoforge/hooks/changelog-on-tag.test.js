@@ -942,6 +942,12 @@ describe('changelog-on-tag — unchanged matching, and no throw (quick 58)', () 
     ]) assertDenied(command, ws.gated);
   });
 
+  test('an unquoted command substitution as the -m value does not hide the tag', () => {
+    assertDenied('git tag -a -m $(date +%s) v9.9.9', ws.gated);
+    assertDenied('git tag -m $(date +%s) v9.9.9 && git push origin v9.9.9', ws.gated);
+    assertDenied('x=$(git tag -m x v9.9.9)', ws.gated);
+  });
+
   test('a backslash continuation is one command', () => {
     assertDenied('git tag -a \\\n  v9.9.9 -m x', ws.gated);
   });
