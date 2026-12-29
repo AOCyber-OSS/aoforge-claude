@@ -659,3 +659,55 @@ test('96-01 F1. machineReading builds memory, cpu, swap and slots from literal s
     assert.deepEqual([rd.cpu.count, rd.cpu.load15], [cpus, load15]);
   }
 });
+
+test('96-02 F1. SAMPLE_TREE_A sums to 2678 MiB from the Claude pid (holder included); sample lines and registries are literal', (t) => {
+  const probe = require('./resources/probe.cjs');
+  const MIB = 1048576;
+  assert.equal(probe.treeRss(fx.SAMPLE_TREE_A, fx.SESSION_A.claudePid), 2678 * MIB);
+  assert.equal(probe.treeRss(fx.SAMPLE_TREE_A, 7101), 2078 * MIB, 'the slot holder and its job');
+  assert.equal(probe.treeRss(fx.SAMPLE_TREE_A, 900), 5000 * MIB, 'an unrelated row is its own tree');
+  assert.equal(probe.treeRss(fx.claudeTreePs({ claudePid: 4242 }), 4242), 450 * MIB);
+
+  assert.deepEqual(fx.agentSample(), {
+    schema: 1,
+    at: '2026-12-28T12:40:00.000Z',
+    event: 'stop',
+    session_id: fx.SESSION_A.id,
+    agent_id: 'a1',
+    agent_type: 'general-purpose',
+    claude_pid: fx.SESSION_A.claudePid,
+    tree_rss_bytes: 1300 * MIB,
+    excluded_rss_bytes: 0,
+    running: 2,
+    base_bytes: 500 * MIB,
+    per_agent_bytes: 400 * MIB,
+  });
+  assert.deepEqual(fx.AGENT_SAMPLES_A, [317, 430, 563, 389, 625]);
+  assert.deepEqual(fx.AGENT_SAMPLES_B, [702, 455, 288]);
+  assert.ok(Object.isFrozen(fx.AGENT_SAMPLES_A) && Object.isFrozen(fx.AGENT_SAMPLES_B));
+  const lines = fx.agentSampleLines(fx.SESSION_B.id, fx.AGENT_SAMPLES_B);
+  assert.deepEqual(
+    lines.map((l) => [l.session_id, l.claude_pid, l.event, l.per_agent_bytes, l.at]),
+    [
+      [fx.SESSION_B.id, fx.SESSION_B.claudePid, 'stop', 702 * MIB, '2026-12-28T12:40:00.000Z'],
+      [fx.SESSION_B.id, fx.SESSION_B.claudePid, 'stop', 455 * MIB, '2026-12-28T12:41:00.000Z'],
+      [fx.SESSION_B.id, fx.SESSION_B.claudePid, 'stop', 288 * MIB, '2026-12-28T12:42:00.000Z'],
+    ],
+  );
+
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const reg = fx.agentRegistry({ sessionId: fx.SESSION_A.id, claude_pid: fx.SESSION_A.claudePid, rss_base: { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' } });
+  assert.deepEqual(reg, {
+    schema: 1,
+    session_id: fx.SESSION_A.id,
+    transcript_dir: null,
+    agents: {},
+    pending: [],
+    claude_pid: fx.SESSION_A.claudePid,
+    rss_base: { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' },
+  });
+  const file = fx.writeAgentRegistry(h.stateDir, reg);
+  assert.equal(file, path.join(h.stateDir, 'agents', `${fx.SESSION_A.id}.json`));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf-8')), reg);
+});
