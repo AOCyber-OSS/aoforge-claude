@@ -216,6 +216,17 @@ test('95-02 12. two resources slots runs 10 s apart sample ps once; the second a
   assert.deepEqual(calls.filter((c) => c === `ps ${fx.PS_CPU_ARGV.join(' ')}`).length, 1, calls.join('\n'));
 });
 
+test('95-03 hint. limits --set says jobs already waiting apply it on their next poll; --clear does too', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const set = run(h, ['limits', '--set', 'heavy_slots=2', '--reason', 'x'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } });
+  assert.equal(set.code, 0, set.stderr);
+  assert.match(set.stdout, / \(jobs already waiting apply it on their next poll\)$/m);
+  const clear = run(h, ['limits', '--clear']);
+  assert.equal(clear.code, 0, clear.stderr);
+  assert.match(clear.stdout, / \(jobs already waiting apply it on their next poll\)$/m);
+});
+
 // Keep this case last (TRD 95-02).
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);

@@ -14,6 +14,7 @@ const fx = require('../__fixtures__/resource-fixtures.cjs');
 const { installResourceShims, makeScenario } = require('../__fixtures__/resource-shims.cjs');
 const { resourcePaths } = require('./paths.cjs');
 const history = require('./history.cjs');
+const capacity = require('./capacity.cjs');
 const runner = require('./runner.cjs');
 
 // TRD 95-02: every poll and heartbeat reaches `ps`/`lsof`; a case that forgets its exec seam fails here instead.
@@ -569,6 +570,183 @@ test('95-02 13c. a waiter whose stuck check fails (ps exits 1) prints its usual 
   const r = await runner.waitForSlot(opts);
   assert.equal(r.gaveUp, true);
   assert.deepEqual(lines, ['[aoforge] waiting for a heavy slot: slots: 1/1 held by slot1 old script bash -c 1h01m; 0 ahead; waited 0m00s\n']);
+});
+
+// ─── TRD 95-03: limits and holders re-read on every poll ───
+
+function hhmmLocal(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** capacity.json checked 30 min before T0 (fresh: no refresh) with `limits` merged over the defaults. */
+function capacityAt(h, limits, checkedAt = T0 - 30 * 60000) {
+  const file = resourcePaths({ home: h.home }).capacityFile;
+  const rec = fx.capacityFile({ checked_at: new Date(checkedAt).toISOString(), limits: { heavy_slots: 1, light_slots: 1, agents_per_session: 1, ...limits } });
+  fs.writeFileSync(file, JSON.stringify(rec));
+}
+
+/** A plugin holder of `session` in heavy slot `n` (pid alive through the case's `isAlive`). */
+function sessionHolder(h, n, { pid, session = fx.SESSION_B, label = 'go test' }) {
+  const meta = fx.pluginMeta({ pid, session_id: session.id, claude_pid: session.claudePid, label, started_at: new Date(T0 - 5 * 60000).toISOString(), cwd: `/tmp/src/wt-${n}` });
+  fx.writeSlotDir(h.heavyDir, n, { pid, cwd: `/tmp/src/wt-${n}`, command: `${label} ./...`, meta });
+}
+
+test('95-03 1. A waits at 1/1; B raises heavy_slots to 2 mid-wait: A claims slot2 on the next poll and names B\'s override', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  sessionHolder(h, 1, { pid: 6101 });
+  const c = fx.scriptedClock({
+    start: T0,
+    actions: {
+      1: () => capacity.writeOverride({ home: h.home, now: c.now }, { values: { heavy_slots: 2 }, hours: 1, set_by: fx.SESSION_B.id, reason: 'soak' }),
+    },
+  });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 0, lines.join(''));
+  assert.ok(lines.includes(`[aoforge] heavy slots now 2 (was 1; override by bbbbbbbb until ${hhmmLocal(T0 + 60 * 60000)}: soak)\n`), lines.join(''));
+  assert.ok(lines.includes('[aoforge] got heavy slot 2 after 0m02s\n'), lines.join(''));
+});
+
+const SESSION_C = Object.freeze({ id: 'cccccccc-0000-4000-8000-00000000000c', claudePid: 7003 });
+
+test('95-03 2. A waits at 1/1; B\'s slot dir goes away during the first sleep: A claims slot1 on the next poll (2 s)', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  sessionHolder(h, 1, { pid: 6101 });
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true }) } });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 0, lines.join(''));
+  assert.ok(lines.includes('[aoforge] got heavy slot 1 after 0m02s\n'), lines.join(''));
+  assert.equal(c.polls, 1);
+});
+
+test('95-03 3. the override (2) is cleared mid-wait while B and C hold both slots: A keeps waiting at 1/1 and says why', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  capacity.writeOverride({ home: h.home, now: () => T0 }, { values: { heavy_slots: 2 }, hours: 1, set_by: fx.SESSION_B.id, reason: 'soak' });
+  sessionHolder(h, 1, { pid: 6101 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => capacity.clearOverride({ home: h.home }) } });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 2 });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  const at = lines.findIndex((l) => l.includes('heavy slots now'));
+  assert.match(lines[at - 1], /slots: 2\/2 held by slot1 session bbbbbbbb go test 5m, slot2 session cccccccc go test 5m; 0 ahead; waited 0m00s/, lines.join(''));
+  assert.equal(lines[at], `[aoforge] heavy slots now 1 (was 2; capacity check ${hhmmLocal(T0 - 30 * 60000)})\n`);
+  assert.match(lines[at + 1], /^\[aoforge\] waiting for a heavy slot: slots: 1\/1 held by slot1 session bbbbbbbb go test 5m; 0 ahead; waited 0m02s\n$/);
+});
+
+test('95-03 4. capacity.json rewritten mid-wait with heavy_slots 2 (a check finished): applied on the next poll', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  sessionHolder(h, 1, { pid: 6101 });
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => capacityAt(h, { heavy_slots: 2 }, T0) } });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 0, lines.join(''));
+  assert.ok(lines.includes(`[aoforge] heavy slots now 2 (was 1; capacity check ${hhmmLocal(T0)})\n`), lines.join(''));
+  assert.ok(lines.includes('[aoforge] got heavy slot 2 after 0m02s\n'), lines.join(''));
+});
+
+test('95-03 5. the label\'s admission memory falls from 6 GiB to 3 GiB with 4 GiB free: admitted on the next poll', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const label = 'fake-job'; // labelOf([<bin>/fake-job]): the basename, no subcommand
+  capacityAt(h, { heavy_slots: 1, admit_bytes: { [label]: 6 * GIB } });
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => capacityAt(h, { heavy_slots: 1, admit_bytes: { [label]: 3 * GIB } }) } });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, readMemory: () => mem(4) });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 0, lines.join(''));
+  assert.ok(lines.some((l) => /^\[aoforge\] waiting for a heavy slot: memory: 4\.0 GiB free \(.*\), this job needs 6\.0 GiB; 0 ahead; waited 0m00s\n$/.test(l)), lines.join(''));
+  assert.ok(lines.includes('[aoforge] got heavy slot 1 after 0m02s\n'), lines.join(''));
+});
+
+test('95-03 6. readLimits throws once: one line, the previous count is kept, and the wait goes on to a claim', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  let reads = 0;
+  const readLimits = () => {
+    reads += 1;
+    if (reads === 1) throw new Error('capacity file unreadable');
+    return { count: 1, admitBytes: 5 * GIB, override: null, checked_at: null };
+  };
+  const c = fx.scriptedClock({ start: T0, actions: { 2: () => fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true }) } });
+  const { opts, lines } = waitOpts(h, c, { readLimits, isAlive: () => true });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.claimed.slot, 1, lines.join(''));
+  assert.deepEqual(lines.filter((l) => l.includes('could not re-read')), ['[aoforge] could not re-read the limits (capacity file unreadable); keeping heavy slots 1\n']);
+  assert.equal(reads, 2, 'read at the top of polls 2 and 3');
+});
+
+test('95-03 7. gave up after the count rose to 2 with both slots held: the exit-75 message says 2/2', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  sessionHolder(h, 1, { pid: 6101 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  const c = fx.scriptedClock({
+    start: T0,
+    actions: { 1: () => capacity.writeOverride({ home: h.home, now: c.now }, { values: { heavy_slots: 2 }, hours: 1, set_by: fx.SESSION_B.id, reason: 'soak' }) },
+  });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 4 });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  const gaveUp = lines.find((l) => l.startsWith('[aoforge] gave up'));
+  assert.match(gaveUp, /^\[aoforge\] gave up after 0m04s waiting for a heavy slot \(slots: 2\/2 held by slot1 session bbbbbbbb go test 5m, slot2 session cccccccc go test 5m\)\. /);
+});
+
+test('95-03 8. isolation: B\'s override is named as B\'s, never A\'s; B\'s slot dir, meta and queue entry stay byte-identical', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  sessionHolder(h, 1, { pid: 6101 });
+  // B also has a job waiting ahead of A, so A keeps waiting after the count rises.
+  const bQueue = fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 6103, session_id: fx.SESSION_B.id, since: new Date(T0 - 60000).toISOString(), reason: 'slots: 1/1 held' });
+  const bFiles = [path.join(h.heavyDir, 'slot1', 'owner'), path.join(h.heavyDir, 'slot1', 'meta.json'), bQueue];
+  const before = bFiles.map((f) => fs.readFileSync(f));
+  const c = fx.scriptedClock({
+    start: T0,
+    actions: { 1: () => capacity.writeOverride({ home: h.home, now: c.now }, { values: { heavy_slots: 2 }, hours: 1, set_by: fx.SESSION_B.id, reason: 'soak' }) },
+  });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 6 });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  const now2 = lines.filter((l) => l.includes('heavy slots now 2'));
+  assert.equal(now2.length, 1, lines.join(''));
+  assert.match(now2[0], /override by bbbbbbbb until/);
+  assert.doesNotMatch(lines.join(''), /override by aaaaaaaa/);
+  bFiles.forEach((f, i) => assert.ok(fs.readFileSync(f).equals(before[i]), `${path.basename(f)} is byte-identical`));
+});
+
+test('95-03 9. nothing changes for 5 minutes of polls: 6 status lines (the first, then one a minute), not 150', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const readLimits = () => ({ count: 1, admitBytes: 5 * GIB, override: null, checked_at: null });
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts, lines } = waitOpts(h, c, { readLimits, isAlive: () => true, waitS: 300 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.equal(c.polls, 150);
+  assert.deepEqual(
+    lines.map((l) => l.match(/waited (\S+)\n$/)[1]),
+    ['0m00s', '1m00s', '2m00s', '3m00s', '4m00s', '5m00s'],
+  );
+});
+
+test('95-03 10. readCapacity runs once per poll and the poll interval stays 2000 ms', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  sessionHolder(h, 1, { pid: 6101 });
+  let reads = 0;
+  const readCap = (o) => {
+    reads += 1;
+    return capacity.readCapacity(o);
+  };
+  const slept = [];
+  const c = fx.scriptedClock({ start: T0 });
+  const sleep = async (ms) => {
+    slept.push(ms);
+    await c.sleep(ms);
+  };
+  const { opts } = jobOpts(h, { now: c.now, sleep, isAlive: () => true, waitS: 10, readCapacity: readCap });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  assert.deepEqual(slept, [2000, 2000, 2000, 2000, 2000]);
+  assert.equal(reads, 6, 'six polls (0, 2, 4, 6, 8, 10 s), one read each');
 });
 
 // Keep this case last (TRD 95-02).
