@@ -539,3 +539,33 @@ test('95-03 F1. scriptedClock runs actions[1] during the first sleep, before the
   assert.deepEqual(seen[1], ['action 3', 5000, 3]);
   assert.equal(c.now(), 5500);
 });
+
+test('95-04 F1. REPO_SLOT_RUNNER and REPO_HEAVY_SHIM are absolute repo paths; shimRun runs with the temp HOME, never the real one', (t) => {
+  const repoBin = path.resolve(__dirname, '..');
+  assert.equal(fx.REPO_SLOT_RUNNER, path.join(repoBin, 'aof-slot.cjs'));
+  assert.equal(fx.REPO_HEAVY_SHIM, path.join(repoBin, 'heavy'));
+  assert.ok(path.isAbsolute(fx.REPO_SLOT_RUNNER) && fs.existsSync(fx.REPO_SLOT_RUNNER));
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = fx.shimRun({ home: h.home, args: ['--status'] });
+  assert.equal(r.env.HOME, h.home);
+  assert.notEqual(r.env.HOME, os.homedir());
+  assert.equal(r.env.AOFORGE_SLOT_RUNNER, fx.REPO_SLOT_RUNNER);
+  const parts = r.env.PATH.split(path.delimiter);
+  assert.deepEqual(parts, [r.shims.binDir, path.dirname(process.execPath)], 'no system dirs unless asked');
+  assert.ok(r.shims.binDir.startsWith(h.home + path.sep), 'the PATH shims live in the temp home');
+  const sys = fx.shimRun({ home: h.home, args: ['--status'], withSystemPath: true, env: { AOFORGE_SLOT_RUNNER: '/nonexistent' } });
+  assert.deepEqual(sys.env.PATH.split(path.delimiter).slice(-2), ['/bin', '/usr/bin']);
+  assert.equal(sys.env.AOFORGE_SLOT_RUNNER, '/nonexistent');
+});
+
+test('95-04 F2. freshCapacity writes a capacity file readCapacity reads as fresh, with the given limits', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.freshCapacity(h.home, { heavy_slots: 1 });
+  const rc = require('./resources/capacity.cjs').readCapacity({ home: h.home });
+  assert.equal(rc.stale, false);
+  assert.equal(rc.missing, false);
+  assert.equal(rc.limits.heavy_slots, 1);
+  assert.equal(rc.limits.light_slots, 1);
+});
