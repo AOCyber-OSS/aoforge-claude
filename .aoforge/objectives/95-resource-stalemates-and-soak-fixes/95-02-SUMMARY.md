@@ -30,5 +30,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Fixture builders, CPU/lsof scenarios, and fake exec in every existing helper — 8c41443d
-- [x] Task 2: Runner heartbeat and the owner's notice — (this commit)
-- [ ] Task 3: Stuck marks in the waiter's messages and in resources slots
+- [x] Task 2: Runner heartbeat and the owner's notice — 4197bdee
+- [x] Task 3: Stuck marks in the waiter's messages and in resources slots — (this commit)

@@ -70,16 +70,59 @@ function holderAgeMs(h, nowMs) {
   return Number.isFinite(started) ? nowMs - started : hhmmAge(h.hhmm, nowMs);
 }
 
-/** `slot1 session aaaaaaaa go test 12m, slot2 old script npm test 3m` */
+/** `.../<parent>/<dir>` for a long path; short paths as they are. */
+function shortCwd(cwd) {
+  if (!cwd) return '?';
+  const parts = String(cwd).split('/').filter(Boolean);
+  return parts.length > 2 ? `.../${parts.slice(-2).join('/')}` : cwd;
+}
+
+/** `session bbbbbbbb "B session"`, `session bbbbbbbb`, or `session unknown` for a stuck verdict. */
+function stuckSession(v) {
+  if (!v || !v.session_id) return 'session unknown';
+  return `session ${String(v.session_id).slice(0, 8)}${v.session_name ? ` "${v.session_name}"` : ''}`;
+}
+
+/** `no CPU 59m, no output 61m` | `no CPU 59m, output not visible` */
+function stuckIdle(v) {
+  const output = v.output === 'idle' ? `no output ${minutes(v.output_idle_ms)}m` : 'output not visible';
+  return `no CPU ${minutes(v.cpu_idle_ms)}m, ${output}`;
+}
+
+/** ` STUCK (no CPU 59m, no output 61m; session bbbbbbbb "B session", worktree .../aodex/flutter, pid 4242)` or `` */
+function stuckMark(h) {
+  const v = h.stuck;
+  if (!v || !v.stuck) return '';
+  return ` STUCK (${stuckIdle(v)}; ${stuckSession(v)}, worktree ${shortCwd(v.worktree || h.cwd)}, pid ${h.pid})`;
+}
+
+/** `slot1 session aaaaaaaa go test 12m, slot2 old script npm test 3m STUCK (...)` */
 function formatHolders(holders, nowMs = Date.now()) {
   return holders
     .map((h) => {
       if (h.pid === null && !h.owner_line) return `slot${h.slot} starting`;
       const who = h.plugin ? `session ${String(h.session_id || '?').slice(0, 8)}` : 'old script';
       const label = h.label || String(h.command || '').trim().split(/\s+/).slice(0, 2).join(' ') || '?';
-      return `slot${h.slot} ${who} ${label} ${ageText(holderAgeMs(h, nowMs))}`;
+      return `slot${h.slot} ${who} ${label} ${ageText(holderAgeMs(h, nowMs))}${stuckMark(h)}`;
     })
     .join(', ');
+}
+
+/**
+ * `held` with each holder's stuck verdict (TRD 95-02), from stuck.observe over every holder; an observe that fails or
+ * throws leaves them unmarked (only the slots view reports it).
+ */
+function markStuck(o, s, held) {
+  if (!o.home || !held.length) return held;
+  let res;
+  try {
+    res = stuck.observe({ home: o.home, env: o.env || {}, fs: s.fs, exec: o.exec, now: s.now, platform: o.platform, procRoot: o.procRoot, isAlive: s.isAlive });
+  } catch {
+    return held;
+  }
+  if (!res || res.error) return held;
+  const byKey = new Map(res.holders.filter((x) => (x.kind || 'heavy') === o.kind).map((x) => [`${x.slot}:${x.pid}`, x.stuck]));
+  return held.map((h) => ({ ...h, stuck: byKey.get(`${h.slot}:${h.pid}`) || null }));
 }
 
 function seams(o) {
@@ -119,6 +162,7 @@ async function waitForSlot(o) {
   const start = s.now();
   let enqueued = false;
   let lastPrint = null;
+  let lastStuck = '';
   let waited = false;
   for (;;) {
     const reading = s.readMemory();
@@ -152,7 +196,7 @@ async function waitForSlot(o) {
       }
     }
 
-    const heldNow = slots.freeSlots({ ...base, kind: o.kind, count: o.count }).held;
+    const heldNow = markStuck(o, s, slots.freeSlots({ ...base, kind: o.kind, count: o.count }).held);
     let reason;
     if (!memOk) {
       reason = critical
@@ -170,13 +214,16 @@ async function waitForSlot(o) {
     waited = true;
     const waitedMs = s.now() - start;
     const position = slots.queuePosition({ ...base, kind: o.kind, pid: o.pid });
-    if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS) {
+    // A holder turning stuck (or recovering) is news: print it now rather than at the next minute (95-02).
+    const stuckNow = heldNow.filter((h) => h.stuck && h.stuck.stuck).map((h) => `${h.slot}:${h.pid}`).join(',');
+    if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS || stuckNow !== lastStuck) {
       s.stderr(`[aoforge] waiting for a ${o.kind} slot: ${reason}; ${Math.max(0, position)} ahead; waited ${waitedText(waitedMs)}\n`);
       lastPrint = s.now();
+      lastStuck = stuckNow;
     }
     if (waitedMs >= o.waitS * 1000) {
       slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
-      return { gaveUp: true, reason, waitedMs, waited };
+      return { gaveUp: true, reason, waitedMs, waited, held: heldNow };
     }
     await s.sleep(POLL_MS);
   }
@@ -376,6 +423,14 @@ async function runJob(o) {
         `[aoforge] gave up after ${waitedText(w.waitedMs)} waiting for a ${kind} slot (${w.reason}). ` +
           `Re-run with run_in_background: true or a longer timeout; see: ${SLOTS_HINT}\n`,
       );
+      // Who to ask about each stuck holder. AOForge never signals it (P-20).
+      for (const h of w.held || []) {
+        if (!h.stuck || !h.stuck.stuck) continue;
+        const who = h.stuck.session_id
+          ? `ask session ${String(h.stuck.session_id).slice(0, 8)}${h.stuck.session_name ? ` ("${h.stuck.session_name}")` : ''} to stop pid ${h.pid}, or stop it yourself if it is yours`
+          : `its session is unknown; stop pid ${h.pid} yourself if it is yours`;
+        s.stderr(`[aoforge] slot${h.slot} looks stuck: ${who}; AOForge does not stop another session's job.\n`);
+      }
       return 75;
     }
     claimed = w.claimed;
@@ -465,4 +520,15 @@ async function runJob(o) {
   return result.code;
 }
 
-module.exports = { waitForSlot, runJob, formatHolders, waitedText, ageText, holderAgeMs, DEFAULT_ADMIT };
+module.exports = {
+  waitForSlot,
+  runJob,
+  formatHolders,
+  waitedText,
+  ageText,
+  holderAgeMs,
+  shortCwd,
+  stuckSession,
+  stuckIdle,
+  DEFAULT_ADMIT,
+};

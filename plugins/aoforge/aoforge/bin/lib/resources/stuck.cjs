@@ -23,6 +23,7 @@ const LOCK_STALE_MS = 10000;
 const CPU_EPSILON_S = 0.5;
 const FIRST_SIGHT_CPU_S = 1.0;
 const PS_TIMEOUT_MS = 2000;
+const HEARTBEAT_TRUST_MS = 3 * 60000;
 const SCHEMA = 1;
 
 const TIME_RE = /^(?:(\d+)-)?(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)$/;
@@ -351,9 +352,9 @@ function verdict(entry, nowMs, stuckMs) {
   return { stuck: cpu_idle_ms >= stuckMs && output !== 'active', cpu_idle_ms, output_idle_ms, output };
 }
 
-function readAllHolders(fs, p) {
+function readAllHolders(fs, p, isAlive) {
   const out = [];
-  for (const kind of KINDS) for (const h of listHolders(p.slotsDir(kind), { fs })) out.push({ ...h, kind });
+  for (const kind of KINDS) for (const h of listHolders(p.slotsDir(kind), isAlive ? { fs, isAlive } : { fs })) out.push({ ...h, kind });
   return out;
 }
 
@@ -372,13 +373,23 @@ function observe(opts = {}) {
   const p = resourcePaths({ home: opts.home, env });
   const config = opts.config || resourceConfig({ home: opts.home, fs, env });
   const stuckMs = (Number(config.stuck_minutes) > 0 ? Number(config.stuck_minutes) : 15) * 60000;
-  const holders = Array.isArray(opts.holders) ? opts.holders : readAllHolders(fs, p);
+  const holders = Array.isArray(opts.holders) ? opts.holders : readAllHolders(fs, p, opts.isAlive);
+
+  // A plugin holder whose own runner sampled it under 3 minutes ago is judged from that heartbeat (95-02); an older
+  // heartbeat is not trusted (the runner may be hung or paused) and the holder is sampled like any other.
+  const heartbeat = (h) => {
+    const hb = h.plugin && h.progress && typeof h.progress === 'object' ? h.progress : null;
+    if (!hb || !Number.isFinite(hb.sampled_at) || !Number.isFinite(hb.cpu_mark_at)) return null;
+    const age = nowMs - hb.sampled_at;
+    return age >= 0 && age < HEARTBEAT_TRUST_MS ? hb : null;
+  };
+  const toSample = holders.filter((h) => h.alive && h.pid !== null && !heartbeat(h));
 
   let store = readStore(fs, p.progressFile);
   let sampled = false;
   let writeError = null;
   const due = !(store.sampled_at !== null && nowMs - store.sampled_at < SAMPLE_EVERY_MS);
-  if (due && takeLock(fs, p.progressLock, nowMs)) {
+  if (due && toSample.length > 0 && takeLock(fs, p.progressLock, nowMs)) {
     try {
       store = readStore(fs, p.progressFile);
       const res = safeExec(exec, 'ps', PS_CPU_ARGV.slice(), { timeout: PS_TIMEOUT_MS });
@@ -388,8 +399,8 @@ function observe(opts = {}) {
       const next = { schema: SCHEMA, sampled_at: nowMs, error: failure, holders: failure ? store.holders : {} };
       if (!failure) {
         const map = parsePsCpu(res.stdout);
-        for (const h of holders) {
-          if (!h.alive || h.pid === null || !map.has(h.pid)) continue;
+        for (const h of toSample) {
+          if (!map.has(h.pid)) continue;
           const { root, excludeRoot } = jobRoot(h, map);
           const tree = treeOf(map, root, { excludeRoot });
           if (!tree) continue;
@@ -418,6 +429,20 @@ function observe(opts = {}) {
   }
 
   const annotated = holders.map((h) => {
+    const hb = h.alive && h.pid !== null ? heartbeat(h) : null;
+    if (hb) {
+      const s = attributeSession({ holder: h, map: null, home: opts.home, env, fs });
+      return {
+        ...h,
+        stuck: {
+          ...verdict(hb, nowMs, stuckMs),
+          session_id: s.session_id,
+          session_name: s.session_name,
+          source: s.source,
+          worktree: h.cwd === undefined ? null : h.cwd,
+        },
+      };
+    }
     const entry = store.holders[holderKey(h)];
     if (store.error || !h.alive || h.pid === null || !entry || entry.pid !== h.pid || entry.owner_line !== h.owner_line) {
       return { ...h, stuck: null };

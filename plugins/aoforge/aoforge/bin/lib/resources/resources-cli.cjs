@@ -159,7 +159,16 @@ function summaryLines(rc) {
 }
 
 function runSlotsCommand(ctx, flags) {
-  const view = slotsView({ home: ctx.home, env: ctx.env, now: ctx.now, fs: ctx.fs });
+  const view = slotsView({
+    home: ctx.home,
+    env: ctx.env,
+    now: ctx.now,
+    fs: ctx.fs,
+    exec: ctx.exec,
+    platform: ctx.platform,
+    procRoot: ctx.procRoot,
+    isAlive: ctx.isAlive,
+  });
   if (flags.json) return { code: 0, stdout: JSON.stringify(view, null, 2) + '\n', stderr: '' };
   return { code: 0, stdout: formatSlotsView(view), stderr: '' };
 }
@@ -274,7 +283,7 @@ function runLimitsCommand(ctx, flags) {
 
 /**
  * @param {{argv: string[], home: string, env?: object, exec?: Function, fs?: object, now?: () => number,
- *          platform?: string, procRoot?: string, cpus?: () => number}} opts
+ *          platform?: string, procRoot?: string, cpus?: () => number, isAlive?: (pid) => boolean}} opts
  * @returns {{code: number, stdout: string, stderr: string}}
  */
 function runResourcesCli(opts = {}) {
@@ -287,6 +296,7 @@ function runResourcesCli(opts = {}) {
     platform: opts.platform,
     procRoot: opts.procRoot,
     cpus: opts.cpus,
+    isAlive: opts.isAlive,
   };
   let parsed;
   try {
