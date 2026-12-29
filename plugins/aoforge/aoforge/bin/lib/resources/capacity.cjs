@@ -222,8 +222,24 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   else if (ceiling.ignored !== undefined) heavyParts.push(`ceiling ignored (max_heavy_slots ${ceiling.ignored} is not an integer >= 1)`);
   reasons.push(heavyParts.join('; '));
 
-  const light = heavy >= 3 ? 2 : 1;
-  reasons.push(`light_slots ${light}: heavy ${heavy} ${heavy >= 3 ? '>=' : '<'} 3`);
+  // TRD 96-01 (RES-31): light gets what the budget holds after the heavy slots and, under a counted warn or swapping,
+  // the memory of one heavy job held back (P-32), so light does not grow when heavy loses a slot.
+  const heldBack = penalty * jobMem.heavy;
+  const left = budget - heldBack - heavy * jobMem.heavy;
+  const lightRaw = Math.floor(left / jobMem.light + FLOOR_EPSILON);
+  const lightBound = Math.max(1, cpus - heavy);
+  const light = pressure === 'critical' ? 1 : clamp(lightRaw, 1, lightBound);
+  const lightParts = [
+    `light_slots ${light}: budget ${gib(budget)} GiB${heldBack ? ` - ${gib(heldBack)} held back for memory pressure` : ''}` +
+      ` - ${heavy} x ${gib(jobMem.heavy)} per heavy job = ${gib(left)} / ${gib(jobMem.light)} per light job = ${lightRaw}`,
+  ];
+  if (pressure === 'critical') {
+    lightParts.push('critical memory pressure forces 1');
+  } else {
+    if (lightRaw < 1) lightParts.push('at least 1');
+    lightParts.push(`at most ${lightBound} (${cpus} cpus - ${heavy} heavy)`);
+  }
+  reasons.push(lightParts.join('; '));
 
   const waiting = ((reading.queue && reading.queue.heavy) || 0) + ((reading.queue && reading.queue.light) || 0);
   const busy = [];
@@ -263,6 +279,8 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
       baseline,
       reserve,
       budget,
+      held_back: heldBack,
+      left,
       job_mem: jobMem,
       swap_growth: swapGrowth,
       swap_rate: sw.rate,

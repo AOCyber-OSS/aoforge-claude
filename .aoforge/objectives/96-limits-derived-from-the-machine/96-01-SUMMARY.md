@@ -30,5 +30,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Fixture readings for machines of several sizes — 562162bf
-- [x] Task 2: Heavy slots bounded by the CPU count; max_heavy_slots an opt-in ceiling — (this commit)
-- [ ] Task 3: Light slots from the budget left after the heavy slots — next step: write test-list cases 8-13 in capacity.test.cjs one at a time, then the left/held_back light arithmetic in capacity.cjs deriveLimits, then resources-cli.test.cjs case 15's light line
+- [x] Task 2: Heavy slots bounded by the CPU count; max_heavy_slots an opt-in ceiling — 9f8cabe4
+- [x] Task 3: Light slots from the budget left after the heavy slots — (this commit)
