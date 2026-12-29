@@ -720,6 +720,7 @@ describe('changelog-on-tag — the repository a `cd` leads to (quick 58)', () =>
       `(cd ${ws.gated} && ${tag})`,
     ]) assertDenied(command, ws.plain);
     assertDenied(`cd ~/gated && ${tag}`, ws.plain, '9.9.9', { HOME: ws.base });
+    assertDenied(`cd && cd gated && ${tag}`, ws.plain, '9.9.9', { HOME: ws.base });
   });
 
   test('a session outside any repository still judges the repository it cds into', () => {
@@ -733,11 +734,18 @@ describe('changelog-on-tag — the repository a `cd` leads to (quick 58)', () =>
       `(cd ${ws.plain}); ${tag}`,
       `cd ${ws.plain} | cat; ${tag}`,
       `cd ${ws.plain} & ${tag}`,
+      `cd ${ws.plain} 2>&1 | cat; ${tag}`,
       `echo cd ${ws.plain} && ${tag}`,
       `echo "cd ${ws.plain} && x" && ${tag}`,
       `cat <<'EOF'\ncd ${ws.plain}\nEOF\n${tag}`,
       `${tag} && cd ${ws.plain}`,
     ]) assertDenied(command, ws.gated);
+  });
+
+  test('a cd after || is the failure path and is not applied', () => {
+    const tag = 'git tag -a v9.9.9 -m x';
+    assertDenied(`true || cd ${ws.plain}; ${tag}`, ws.gated);
+    assertDenied(`cd ${ws.gated} || cd ${ws.plain}; ${tag}`, ws.plain);
   });
 
   test('a directory that cannot be resolved falls back to the session directory', () => {
@@ -782,6 +790,14 @@ describe('changelog-on-tag — `git -C <repo> tag` (quick 58)', () => {
     assertDenied(`git --no-pager -C ${ws.gated} tag v9.9.9`, ws.plain);
     assertDenied(`git -c tag.gpgsign=false -C ${ws.gated} tag v9.9.9`, ws.plain);
     assertDenied(`git --git-dir=${ws.gated}/.git tag v9.9.9`, ws.plain);
+  });
+
+  test('a -C operand spelled `git` is a directory, not a second git command', () => {
+    const own = mkWorkspace();
+    try {
+      mkRepo({ at: path.join(own.gated, 'git'), commitFiles: { 'README.md': '# nested\n' } });
+      assertAllowed('git -C git tag -a v9.9.9 -m x', own.gated);
+    } finally { own.cleanup(); }
   });
 
   test('a commit-ish is read from the repository -C names', () => {
