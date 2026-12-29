@@ -589,3 +589,31 @@ test('95-05 F2. installOldHeavy writes <home>/.local/bin/heavy with mode 755 ins
   assert.equal(fs.readFileSync(other, 'utf-8'), 'echo hi\n');
   assert.equal(fs.statSync(other).mode & 0o777, 0o700);
 });
+
+test('95-06 F1. vmStatText() is the 12-29 vm_stat output: the page-size header, then 53-column lines ending in "."', () => {
+  const text = fx.vmStatText();
+  assert.ok(text.startsWith('Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'));
+  assert.match(text, /^Swapouts: +190277902\.$/m);
+  assert.match(text, /^Pages free: +5108\.$/m);
+  assert.match(text, /^Swapins: +181003761\.$/m);
+  for (const line of text.trimEnd().split('\n').slice(1)) assert.equal(line.length, 53, line);
+  assert.match(fx.vmStatText({ pageSize: 4096, swapouts: 7 }), /^Mach Virtual Memory Statistics: \(page size of 4096 bytes\)\n[\s\S]*^Swapouts: +7\.$/m);
+});
+
+test('95-06 F2. procFiles().vmstat has pswpin 1200 and pswpout 3400 lines', () => {
+  const { vmstat } = fx.procFiles();
+  assert.match(vmstat, /^pswpin 1200$/m);
+  assert.match(vmstat, /^pswpout 3400$/m);
+  assert.match(fx.procFiles({ pswpout: 99 }).vmstat, /^pswpout 99$/m);
+});
+
+test('95-06 F3. STICKY_SWAP_READING is the 14:47 reading: warn at 43% free, swap 15619850240 of 17179869184, load15 4.52, heavy 2 waiting', () => {
+  const r = fx.STICKY_SWAP_READING;
+  assert.equal(r.at, '2026-12-29T14:47:30.000Z');
+  assert.deepEqual(r.memory, { total_bytes: 34359738368, available_bytes: 14774687498, available_pct: 43, pressure: 'warn' });
+  assert.deepEqual([r.swap.total_bytes, r.swap.used_bytes, r.swap.swapouts_bytes], [17179869184, 15619850240, 190277902 * 16384]);
+  assert.deepEqual([r.cpu.count, r.cpu.load1, r.cpu.load5, r.cpu.load15], [10, 3.18, 3.5, 4.52]);
+  assert.equal(r.slots.held_rss_bytes, 409026560);
+  assert.deepEqual(r.queue, { heavy: 2, light: 0 });
+  assert.deepEqual(fx.STICKY_STATS.byKind, { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } });
+});
