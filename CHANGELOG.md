@@ -6,6 +6,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Stuck-holder marks** (objective 95): a job that holds a slot and has used no CPU and written no output for
+  `resources.stuck_minutes` (15) is marked `STUCK` in waiting jobs' lines, in `resources slots` and in the gave-up
+  message. The mark names the session that owns the job, its worktree and pid. The owning job itself gets one notice
+  in its own output. AOForge never stops another session's job: the message says whom to ask.
+- **The `heavy` shim and `resources install-heavy`**: the repo ships a POSIX `sh` replacement for
+  `~/.local/bin/heavy`. It keeps the old command line and sends old-CLI callers through the same queue and limits,
+  falling back to the old script's rules when node is missing. `resources install-heavy` is a dry run.
+  `--apply` installs the shim after a backup under `~/.claude/aoforge/backups/heavy/`, `--restore` puts the newest
+  backup back, and `--force` replaces unknown content. `aof-slot --status` (and `heavy --status`) lists every slot's
+  owner.
+- **Memory rule** (objective 95): a memory pressure `warn` costs a heavy slot, and makes the machine busy, only when
+  swap is being written out at `resources.swap_growth_gib_per_hour` (1 GiB/h) over a 10-minute to 3-hour window, or
+  free memory is under `resources.pressure_free_pct` (25 %). Otherwise the reason says the warn was ignored and why.
+  On 12-29's reading (warn, 43 % free, nothing swapping) that is heavy 2 where the old rule gave 1.
+- **Waiting jobs re-read the limits** on every 2-second poll, so `limits --set`, `--clear` or a new capacity check
+  reaches a job that is already waiting. It prints `heavy slots now N (was M; ...)` with who set the change.
+- **One count for old and new callers**: every live holder of a slot counts against the limit, whatever its slot
+  number or who started it, and claims are taken one at a time under a short lock. Doctor check 41 reports the old
+  script at any count and names `resources install-heavy --apply`.
+- **Light lane for narrow runs**: `go test` of one package with `-run` (even with `-race` or `-count`), and
+  `node --test` of one to five named test files, take a light slot. `-bench`, `./...` or several packages stay
+  heavy.
+
 ### Fixed
 
 - **The tag gate judges the repository being tagged** (quick 58). `changelog-on-tag.js` read CHANGELOG.md and the
@@ -16,6 +41,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `AOFORGE_SKIP_CHANGELOG_GATE=1` prefix that the deny message recommends was ignored, and a pre-release tag
   `vX.Y.Z-rc.1` was judged as `vX.Y.Z`. The deny message names the repository it judged, and its
   `changelog update` command carries `--cwd`.
+- **Commands after a heredoc are routed**: a heavy command after a closed heredoc now goes through the limiter, and
+  the heredoc's body is left as it was. One after an unterminated heredoc is left alone with a note.
+- **The `heavy --light` note**: the hook's note names each job's lane (`go test -> light lane`), and says
+  `(explicit heavy --light)` instead of calling a light job heavy.
+- **Job labels skip `env`, `nice`, `nohup`, `timeout` and `stdbuf` prefixes**, in the hook's note and in
+  `resources slots`.
+- **The agents-per-session cap has an end-to-end test**: the real `gate-agents.js` and `track-agents.js` processes
+  run in Claude Code's order, with the limit from the real capacity rule, and the fourth Agent call is refused.
 
 ## [3.3.0] - 2026-12-29
 
@@ -44,16 +77,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   parked. An approval covers only the listed steps on the listed targets.
 - **`workflow.auto_decisions`** (default `true`). Set it to `false` and a `checkpoint:decision` waits for you even when
   `workflow.auto_advance` is on. Existing projects behave as before.
-- **Stuck-holder marks** (objective 95): a job that holds a slot and has used no CPU and written no output for
-  `resources.stuck_minutes` (15) is marked `STUCK` in waiting jobs' lines, in `resources slots` and in the gave-up
-  message. The mark names the session that owns the job, its worktree and pid. The owning job itself gets one notice
-  in its own output. AOForge never stops another session's job: the message says whom to ask.
-- **The `heavy` shim and `resources install-heavy`**: the repo ships a POSIX `sh` replacement for
-  `~/.local/bin/heavy`. It keeps the old command line and sends old-CLI callers through the same queue and limits,
-  falling back to the old script's rules when node is missing. `resources install-heavy` is a dry run.
-  `--apply` installs the shim after a backup under `~/.claude/aoforge/backups/heavy/`, `--restore` puts the newest
-  backup back, and `--force` replaces unknown content. `aof-slot --status` (and `heavy --status`) lists every slot's
-  owner.
 
 ### Changed
 
@@ -63,29 +86,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `bypassPermissions` mode, so with `gates.bashEditGate: warn` (the shipped default) a Bash write to a tracked file
   stopped a session that had prompts turned off. The command now runs, and Claude gets a short notice naming the files
   and the tracked route. `strict` still denies, and every other permission mode still asks.
-- **Memory rule** (objective 95): a memory pressure `warn` costs a heavy slot, and makes the machine busy, only when
-  swap is being written out at `resources.swap_growth_gib_per_hour` (1 GiB/h) over a 10-minute to 3-hour window, or
-  free memory is under `resources.pressure_free_pct` (25 %). Otherwise the reason says the warn was ignored and why.
-  On 12-29's reading (warn, 43 % free, nothing swapping) that is heavy 2 where the old rule gave 1.
-- **Waiting jobs re-read the limits** on every 2-second poll, so `limits --set`, `--clear` or a new capacity check
-  reaches a job that is already waiting. It prints `heavy slots now N (was M; ...)` with who set the change.
-- **One count for old and new callers**: every live holder of a slot counts against the limit, whatever its slot
-  number or who started it, and claims are taken one at a time under a short lock. Doctor check 41 reports the old
-  script at any count and names `resources install-heavy --apply`.
-- **Light lane for narrow runs**: `go test` of one package with `-run` (even with `-race` or `-count`), and
-  `node --test` of one to five named test files, take a light slot. `-bench`, `./...` or several packages stay
-  heavy.
-
-### Fixed
-
-- **Commands after a heredoc are routed**: a heavy command after a closed heredoc now goes through the limiter, and
-  the heredoc's body is left as it was. One after an unterminated heredoc is left alone with a note.
-- **The `heavy --light` note**: the hook's note names each job's lane (`go test -> light lane`), and says
-  `(explicit heavy --light)` instead of calling a light job heavy.
-- **Job labels skip `env`, `nice`, `nohup`, `timeout` and `stdbuf` prefixes**, in the hook's note and in
-  `resources slots`.
-- **The agents-per-session cap has an end-to-end test**: the real `gate-agents.js` and `track-agents.js` processes
-  run in Claude Code's order, with the limit from the real capacity rule, and the fourth Agent call is refused.
 
 ## [3.2.2] - 2026-12-26
 
