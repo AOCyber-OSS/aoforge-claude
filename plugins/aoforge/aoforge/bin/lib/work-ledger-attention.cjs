@@ -31,6 +31,7 @@
  *   {op: "explicit", lg, title, options?, kind?, at} and {op: "explicit-done", lg, at}   (83-21)
  *   {op: "written", id, lg, at}, {op: "closed", id, lg, outcome?, reason?, at}            (the worker: so a re-fold of
  *     the whole journal never writes a wait twice)
+ *   {op: "surfaced", id, key, at}   (the hook, 83-22: the session was told a record could not be written; `surfaced`)
  * Kinds: ask, permission, question, elicitation (automatic) and explicit. `fold` turns ops into state (records keyed
  * by `<key>@<opened at>`), `plan` says what the worker writes now. KIND_PREFIX is each kind's title prefix, which the
  * digest (83-23, 83-26) reads to know a wait's kind on any machine.
@@ -542,6 +543,10 @@ function applyOp(s, op) {
     case 'closed':
       for (const r of s.records.filter((x) => x.id === op.id)) drop(r);
       return;
+    case 'surfaced':
+      // 83-22: the session was told this record could not be written; it is not told again.
+      for (const r of s.records.filter((x) => (op.id ? x.id === op.id : x.key === op.key))) r.surfaced = true;
+      return;
     default:
       s.bad_lines += 1;
   }
@@ -550,7 +555,7 @@ function applyOp(s, op) {
 /**
  * The state after `ops`, in order (pure; `state` is not changed). Records: `{id, key, kind, title, options?, links?,
  * files?, questions?, tool_use_id?, cwd, opened_at, status: open|written|failed|no-person, attempts, lg?, close?:
- * {state: resolved|withdrawn, reason, answer?, at}, retry_at?, error?, link_retry?}`. An open answered before it was
+ * {state: resolved|withdrawn, reason, answer?, at}, retry_at?, error?, link_retry?, surfaced?}`. An open answered before it was
  * written is dropped (nothing reaches the ledger); a written one gets `close`. A resolve or withdraw of `auto` leaves
  * explicit records alone. An op folded twice changes nothing; an unknown or malformed op counts in `bad_lines`.
  */
