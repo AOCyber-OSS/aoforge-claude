@@ -617,3 +617,45 @@ test('95-06 F3. STICKY_SWAP_READING is the 14:47 reading: warn at 43% free, swap
   assert.deepEqual(r.queue, { heavy: 2, light: 0 });
   assert.deepEqual(fx.STICKY_STATS.byKind, { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } });
 });
+
+test('96-01 F1. machineReading builds memory, cpu, swap and slots from literal sizes; the three machine readings are frozen', () => {
+  const GIB = 1073741824;
+  const r = fx.machineReading({ totalGib: 32, freePct: 70, cpus: 10 });
+  assert.deepEqual(r.memory, { total_bytes: 34359738368, available_bytes: 24051816858, available_pct: 70, pressure: 'normal' });
+  assert.deepEqual(r.cpu, { count: 10, load1: 1, load5: 1, load15: 2 });
+  assert.deepEqual(r.swap, { total_bytes: 8 * GIB, used_bytes: 2 * GIB });
+  assert.deepEqual(r.slots, { heavy: [], light: [], held_rss_bytes: 0 });
+  assert.equal(r.at, '2026-12-28T12:00:00.000Z');
+  assert.equal(r.schema, 1);
+  const busy = fx.machineReading({
+    totalGib: 16,
+    freePct: 25,
+    cpus: 4,
+    heldGib: 3,
+    holders: [fx.holder()],
+    pressure: 'warn',
+    load: [5, 6, 7],
+    at: '2026-12-29T09:00:00.000Z',
+    swap: { total_bytes: GIB, used_bytes: 0 },
+  });
+  assert.equal(busy.memory.available_bytes, 4 * GIB);
+  assert.equal(busy.memory.pressure, 'warn');
+  assert.deepEqual(busy.cpu, { count: 4, load1: 5, load5: 6, load15: 7 });
+  assert.equal(busy.slots.held_rss_bytes, 3 * GIB);
+  assert.equal(busy.slots.heavy.length, 1);
+  assert.deepEqual(busy.swap, { total_bytes: GIB, used_bytes: 0 });
+  assert.equal(busy.at, '2026-12-29T09:00:00.000Z');
+
+  const cases = [
+    [fx.IDLE_32_READING, 32, 70, 10, 2],
+    [fx.BIG_BOX_READING, 128, 80, 16, 4],
+    [fx.SMALL_MAC_READING, 16, 60, 8, 2],
+  ];
+  for (const [rd, total, pct, cpus, load15] of cases) {
+    assert.ok(Object.isFrozen(rd));
+    assert.equal(rd.memory.total_bytes, total * GIB);
+    assert.equal(rd.memory.available_pct, pct);
+    assert.equal(rd.memory.pressure, 'normal');
+    assert.deepEqual([rd.cpu.count, rd.cpu.load15], [cpus, load15]);
+  }
+});
