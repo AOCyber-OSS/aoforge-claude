@@ -105,6 +105,10 @@ command only when one of those directories exists.
   harness. System: `integration_test/` + Patrol (or Maestro for native flows). Visual:
   `aof-flutter verify flutter-ui-eval` (golden net + VLM judge; `matchesGoldenFile` where goldens
   run pinned, as on aodex/eden-biz). Contract/parity for a port: widget-tree behavioral parity.
+- **Desktop (macOS).** `flutter_test` for screens, `flutter_test` with a temporary local service, `integration_test -d macos`
+  for flows in the real app, Appium Mac2 for the menu bar, relaunch and system prompts, and a release check of the signed
+  download. Not Maestro, Patrol or a hand-written XCUITest target. Look for the project's suites before proposing one. The
+  rules and traps are in `<runtime>/stacks/flutter/references/flutter-desktop-testing.md`.
 - **Outside-in route:** the `integration_test` driver, then widget tests, then service, then repository.
 - **Codegen:** Drift / Floor (SQLite ORMs) schemas generate DAO classes; commit the generated code.
 - **Web gotcha:** on mobile `await tester.pumpAndSettle()` drains pending animations and

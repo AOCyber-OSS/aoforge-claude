@@ -216,6 +216,8 @@ mv "$PACKAGE_DIR"/build/integration_test_screenshots/* "$REPO_ROOT"/.aoforge/obj
 echo "Web verification complete — flutter drive ran tests.integration. Maestro not invoked on web (mobile-only by design)."
 ```
 
+**Desktop** (`macos` in platform): neither Maestro nor `flutter drive`. Read `<runtime>/stacks/flutter/references/flutter-desktop-testing.md`, then run the project's own suite against the real app: its smoke script when it has one (it starts a temporary service), else `flutter test <tests.integration> -d macos`. Run the outside-the-app suite too when the TRD changes the menu bar, quitting, relaunching, permissions or accessibility labels. A missing prerequisite is a checkpoint that names its fix. Do NOT record the suite as passed, and never touch the person's own running app or service.
+
 **Both platforms are REQUIRED coverage by default.** If `platform:` is missing from TRD, treat it as `[mobile, web]`. If chromedriver isn't available, emit a checkpoint — do NOT silently skip web verification.
 
 **SUMMARY.md evidence attachment:**
@@ -243,5 +245,6 @@ If any post-all-tasks gate fails:
 For non-Flutter TRDs (type != ui OR stack != flutter), skip ALL Flutter UI verification.
 
 **Flutter UI reference docs:**
+- `<runtime>/stacks/flutter/references/flutter-desktop-testing.md` — the layers, frameworks and rules for a desktop app
 - `<runtime>/stacks/flutter/references/flutter-state-patterns.md` — state-coverage regex catalog AND "Web verification mechanism" section (why tests.maestro is mobile-only-by-design; why flutter drive is the web verifier)
 - `aof-flutter verify flutter-ui-bootstrap` — bootstrap gate at executor start (REQ-10-07; shipped by TRD 10-04a)
