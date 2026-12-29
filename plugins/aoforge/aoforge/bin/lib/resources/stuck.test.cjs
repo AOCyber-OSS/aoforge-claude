@@ -464,6 +464,41 @@ test('15. Linux: /proc/<pid>/fd/1 and 2 links in a fake proc root give the outpu
   assert.deepEqual(exec.calls.map((c) => c.tool), ['ps'], 'Linux reads /proc, never lsof');
 });
 
+// ─── TRD 95-02: heartbeats ───
+
+test('95-02 9. a plugin holder with a heartbeat 30 s old is judged from it (no ps); one 5 min old is sampled from child_pid', (t) => {
+  const progress = {
+    first_seen_at: T0 - 20 * MIN,
+    sampled_at: T0 - 30000,
+    cpu_s: 0.3,
+    pids: [5001],
+    cpu_mark_s: 0.3,
+    cpu_mark_at: T0 - 20 * MIN,
+    output_mtime_ms: null,
+    output_visible: false,
+    notice_at: null,
+  };
+  const h = tempHome(t);
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: fx.SESSION_B.id, name: 'B session' });
+  const fresh = psExec([]);
+  const res = observeAt(h, T0, { exec: fresh, holders: [pluginHolder({ progress })] });
+  assert.deepEqual(fresh.calls, [], 'judged from the heartbeat: no ps, no lsof');
+  assert.equal(res.holders[0].stuck.stuck, true);
+  assert.equal(res.holders[0].stuck.cpu_idle_ms, 20 * MIN);
+  assert.equal(res.holders[0].stuck.session_id, fx.SESSION_B.id);
+  assert.equal(res.holders[0].stuck.session_name, 'B session');
+
+  const h2 = tempHome(t);
+  const rows = [
+    { pid: 5000, ppid: 7002, etime: '30:00', time: '0:01.00' },
+    { pid: 5001, ppid: 5000, etime: '30:00', time: '0:00.10' },
+  ];
+  const stale = psExec(rows);
+  const res2 = observeAt(h2, T0, { exec: stale, holders: [pluginHolder({ progress: { ...progress, sampled_at: T0 - 5 * MIN } })] });
+  assert.equal(stale.calls.filter((c) => c.tool === 'ps').length, 1, 'a heartbeat 5 min old is not trusted');
+  assert.equal(res2.holders[0].stuck.cpu_idle_ms, 30 * MIN, 'sampled from child_pid 5001 (30 min, 0.1 s): stuck at first sight');
+});
+
 // Keep this case last (TRD 95-02).
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);

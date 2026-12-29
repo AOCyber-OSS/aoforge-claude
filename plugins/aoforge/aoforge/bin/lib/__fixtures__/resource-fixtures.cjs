@@ -509,6 +509,38 @@ function forbidRealExec() {
   };
 }
 
+/**
+ * Session B's 12-29 stall as one holder (TRD 95-02): an old-script `bash -c '... build_runner build'` in heavy slot1
+ * (pid 4242, worktree `/tmp/src/aodex/flutter`, owner line 61 min before `now`) under B's Claude pid 7002
+ * (`sessions/7002.json`, name "B session"); its tree 4242 > 4243 > 4250 used 0.10 s of CPU in 61 min, and 4250's
+ * stdout is `<home>/b-build.log`, last written 61 min ago. Returns `{exec, isAlive, log, pid, claudePid}`;
+ * `isAlive` treats every pid as live, so the fake pids hold their slot on any machine.
+ */
+function stalledOldScript(h, { now }) {
+  const at = now - 61 * 60000;
+  const d = new Date(at);
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  writeSlotDir(h.heavyDir, 1, { pid: 4242, hhmm, cwd: '/tmp/src/aodex/flutter', command: "bash -c 'gen_api.sh && dart pub run build_runner build'" });
+  writeClaudeSession(h.home, { pid: 7002, sessionId: SESSION_B.id, name: 'B session', cwd: '/tmp/src/aodex' });
+  const log = path.join(h.home, 'b-build.log');
+  fs.writeFileSync(log, 'build output\n');
+  fs.utimesSync(log, at / 1000, at / 1000);
+  const scenario = cpuScenario({
+    trees: [
+      {
+        root: { pid: 7002, elapsedS: 18000, cpuS: 600 },
+        children: [
+          { pid: 4242, ppid: 7002, elapsedS: 3660, cpuS: 0.01 },
+          { pid: 4243, ppid: 4242, elapsedS: 3660, cpuS: 0.02 },
+          { pid: 4250, ppid: 4243, elapsedS: 3540, cpuS: 0.07 },
+        ],
+      },
+    ],
+    lsof: [{ pid: 4250, fd: 1, name: log }],
+  });
+  return { exec: fakeExec(scenario), isAlive: () => true, log, pid: 4242, claudePid: 7002 };
+}
+
 /** Write a plugin waiter's queue entry; returns its path. */
 function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
@@ -555,6 +587,7 @@ module.exports = {
   PS_CPU_ARGV,
   cpuScenario,
   quietCpuScenario,
+  stalledOldScript,
   fakeExec,
   forbidRealExec,
 };

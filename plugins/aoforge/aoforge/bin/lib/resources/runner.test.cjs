@@ -49,6 +49,8 @@ function waitOpts(h, c, more = {}) {
       command: 'go test ./...',
       waitS: 60,
       paths: resourcePaths({ home: h.home }),
+      home: h.home,
+      platform: 'darwin',
       fs,
       now: c.now,
       sleep: c.sleep,
@@ -496,6 +498,77 @@ test('95-02 4b. three failed beats in a row stop the heartbeat with one line; th
   const stopped = lines.filter((l) => l.includes('stuck check stopped'));
   assert.equal(stopped.length, 1);
   assert.match(stopped[0], /^\[aoforge\] stuck check stopped for fake-job --ms after 3 failed samples \(ps exited 1: ps: boom\); the job keeps running\n$/);
+});
+
+// ─── TRD 95-02 Task 3: stuck marks in the waiter's lines ───
+
+const STUCK_MARK = 'STUCK (no CPU 59m, no output 61m; session bbbbbbbb "B session", worktree .../aodex/flutter, pid 4242)';
+
+test('95-02 6. a waiter behind B\'s stuck old-script holder names it STUCK with B\'s session, worktree and pid', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { exec, isAlive } = fx.stalledOldScript(h, { now: T0 });
+  const { opts, lines } = waitOpts(h, clock(), { exec, isAlive, waitS: 0 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.equal(lines[0], `[aoforge] waiting for a heavy slot: slots: 1/1 held by slot1 old script bash -c 1h01m ${STUCK_MARK}; 0 ahead; waited 0m00s\n`);
+});
+
+test('95-02 7. a holder that turns stuck between polls makes the waiter print again within the same minute', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  // B's plugin job, heartbeat 30 s old: CPU idle 14m59s at the first poll, 15m01s at the second.
+  const progress = { first_seen_at: T0 - 20 * 60000, sampled_at: T0 - 30000, cpu_s: 0.3, pids: [5001], cpu_mark_s: 0.3, cpu_mark_at: T0 - 15 * 60000 + 1000, output_mtime_ms: null, output_visible: false, notice_at: null };
+  const meta = fx.pluginMeta({ pid: 5000, session_id: fx.SESSION_B.id, claude_pid: 7002, child_pid: 5001, started_at: new Date(T0 - 20 * 60000).toISOString(), progress, cwd: '/tmp/src/wt-b' });
+  fx.writeSlotDir(h.heavyDir, 1, { pid: 5000, cwd: '/tmp/src/wt-b', command: 'go test ./...', meta });
+  const { opts, lines } = waitOpts(h, clock(), { isAlive: () => true, waitS: 4 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.equal(lines.length, 2, lines.join(''));
+  assert.doesNotMatch(lines[0], /STUCK/);
+  assert.match(lines[1], /slot1 session bbbbbbbb go test 20m STUCK \(no CPU 15m, output not visible; session bbbbbbbb, worktree \.\.\.\/src\/wt-b, pid 5000\); 0 ahead; waited 0m02s/);
+});
+
+test('95-02 8. gave up (75): the message carries the mark and who to ask; nothing signals a holder', async (t) => {
+  const { h, shim, fakeJob } = shimSetup(t);
+  const { exec, isAlive } = fx.stalledOldScript(h, { now: T0 });
+  const paths = resourcePaths({ home: h.home });
+  fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(T0).toISOString(), limits: { heavy_slots: 1, light_slots: 1, agents_per_session: 1, admit_bytes: {} } })));
+  const signals = [];
+  const realKill = process.kill;
+  process.kill = (pid, sig) => {
+    signals.push([pid, sig === undefined ? 'SIGTERM' : sig]);
+    return true;
+  };
+  let code;
+  let lines;
+  try {
+    const j = jobOpts(h, { exec, isAlive, waitS: 0, now: () => T0 });
+    lines = j.lines;
+    code = await runner.runJob({ ...j.opts, argv: [fakeJob] });
+  } finally {
+    process.kill = realKill;
+  }
+  assert.equal(code, 75);
+  assert.deepEqual(shim.records('fake-job'), [], 'the job never ran');
+  const gaveUp = lines.find((l) => l.startsWith('[aoforge] gave up'));
+  assert.ok(gaveUp.includes(`slots: 1/1 held by slot1 old script bash -c 1h01m ${STUCK_MARK}`), gaveUp);
+  assert.ok(
+    lines.includes('[aoforge] slot1 looks stuck: ask session bbbbbbbb ("B session") to stop pid 4242, or stop it yourself if it is yours; AOForge does not stop another session\'s job.\n'),
+    lines.join(''),
+  );
+  assert.deepEqual(signals.filter(([, sig]) => sig !== 0), [], 'no signal other than the liveness probe');
+});
+
+test('95-02 13c. a waiter whose stuck check fails (ps exits 1) prints its usual line: no mark, no error text', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { isAlive } = fx.stalledOldScript(h, { now: T0 });
+  const exec = () => ({ status: 1, stdout: '', stderr: 'ps: boom', timedOut: false });
+  const { opts, lines } = waitOpts(h, clock(), { exec, isAlive, waitS: 0 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.deepEqual(lines, ['[aoforge] waiting for a heavy slot: slots: 1/1 held by slot1 old script bash -c 1h01m; 0 ahead; waited 0m00s\n']);
 });
 
 // Keep this case last (TRD 95-02).

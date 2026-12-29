@@ -198,6 +198,24 @@ test('11 (93-08). resources schedule: a bad action exits 1 with usage; Linux say
   assert.match(text.stdout, /macOS-only/);
 });
 
+test('95-02 12. two resources slots runs 10 s apart sample ps once; the second answers from the stored sample', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const stalled = fx.stalledOldScript(h, { now: NOW });
+  const calls = [];
+  const exec = (cmd, args, o) => {
+    calls.push([cmd, ...(args || [])].join(' '));
+    return stalled.exec(cmd, args, o);
+  };
+  const first = run(h, ['slots'], { exec, isAlive: stalled.isAlive });
+  assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stdout, /STUCK no CPU 59m, no output 61m$/m);
+  const second = run(h, ['slots', '--json'], { exec, isAlive: stalled.isAlive, now: () => NOW + 10000 });
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout).heavy.holders[0].stuck.stuck, true);
+  assert.deepEqual(calls.filter((c) => c === `ps ${fx.PS_CPU_ARGV.join(' ')}`).length, 1, calls.join('\n'));
+});
+
 // Keep this case last (TRD 95-02).
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
