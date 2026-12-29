@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 96 TRD 01: Heavy and light slots from the machine Summary
 
 ## Progress
-- [x] Task 1: Fixture readings for machines of several sizes — (this commit)
-- [ ] Task 2: Heavy slots bounded by the CPU count; max_heavy_slots an opt-in ceiling — next step: write test-list cases 1-7 and 14 in capacity.test.cjs one at a time, then ceilingOf and the cpus bound in capacity.cjs and max_heavy_slots null in paths.cjs
-- [ ] Task 3: Light slots from the budget left after the heavy slots
+- [x] Task 1: Fixture readings for machines of several sizes — 562162bf
+- [x] Task 2: Heavy slots bounded by the CPU count; max_heavy_slots an opt-in ceiling — (this commit)
+- [ ] Task 3: Light slots from the budget left after the heavy slots — next step: write test-list cases 8-13 in capacity.test.cjs one at a time, then the left/held_back light arithmetic in capacity.cjs deriveLimits, then resources-cli.test.cjs case 15's light line

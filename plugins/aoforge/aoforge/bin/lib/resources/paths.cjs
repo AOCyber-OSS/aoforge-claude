@@ -23,9 +23,13 @@ function deepFreeze(obj) {
 /** The `resources` settings in global-config.json, merged over these (93-CONTEXT "Shared state"). */
 const RESOURCE_DEFAULTS = deepFreeze({
   enabled: true,
-  max_heavy_slots: 4,
+  // TRD 96-01 (RES-30): an opt-in ceiling on heavy slots, unset by default. The memory budget and the CPU count set
+  // the heavy slots; an integer >= 1 here caps them (and an override), anything else is ignored with a reason.
+  max_heavy_slots: null,
   max_agents_per_session: 3,
   default_job_mem_gib: { heavy: 4, light: 1.5 },
+  // TRD 96-01: the stated per-agent memory until 96-02 has 5 samples (Claude session trees measured 300-500 MiB).
+  default_agent_mem_gib: 1,
   admit_margin_gib: 1,
   reserve_fraction: 0.15,
   reserve_min_gib: 4,

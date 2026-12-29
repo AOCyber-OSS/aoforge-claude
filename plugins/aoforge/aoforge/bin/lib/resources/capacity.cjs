@@ -107,16 +107,31 @@ function admitBytes(stats, config, jobMem) {
   return admit;
 }
 
-/** Replace the limits an unexpired override names (heavy clamped to [1, max_heavy_slots]); returns the applied override. */
+/**
+ * TRD 96-01 (RES-30): the opt-in heavy ceiling. `{value: n}` for an integer >= 1; `{ignored: <JSON text>}` for any
+ * other configured value (global-config can hold anything); `{}` when none is configured (null or undefined).
+ */
+function ceilingOf(cfg) {
+  const v = cfg ? cfg.max_heavy_slots : undefined;
+  if (v === null || v === undefined) return {};
+  if (Number.isInteger(v) && v >= 1) return { value: v };
+  return { ignored: JSON.stringify(v) };
+}
+
+/**
+ * Replace the limits an unexpired override names; returns the applied override. An override is a human's explicit
+ * choice (TRD 96-01): heavy is clamped only to a configured max_heavy_slots ceiling, never to a built-in number.
+ */
 function applyOverride(limits, reasons, override, config, nowMs) {
   const out = { ...limits };
   if (!override || !(Date.parse(override.expires_at) > nowMs)) return { limits: out, applied: null };
+  const ceiling = ceilingOf(config);
   for (const key of LIMIT_KEYS) {
     if (!Number.isInteger(override[key]) || override[key] < 1) continue;
     let value = override[key];
-    if (key === 'heavy_slots' && value > config.max_heavy_slots) {
-      reasons.push(`override heavy_slots ${value} clamped to ${config.max_heavy_slots} (max_heavy_slots)`);
-      value = config.max_heavy_slots;
+    if (key === 'heavy_slots' && ceiling.value !== undefined && value > ceiling.value) {
+      reasons.push(`override heavy_slots ${value} clamped to ${ceiling.value} (max_heavy_slots)`);
+      value = ceiling.value;
     }
     out[key] = value;
   }
@@ -186,9 +201,10 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   const swapping = sw.swapping;
   const warnCounts = pressure === 'warn' && (swapping || lowFree);
   const penalty = warnCounts || swapping ? 1 : 0;
-  const cap = Math.min(cfg.max_heavy_slots, Math.max(1, Math.floor(cpus / 2)));
-  let heavy = clamp(heavyRaw - penalty, 1, cap);
+  const ceiling = ceilingOf(cfg);
+  let heavy = clamp(heavyRaw - penalty, 1, cpus);
   if (pressure === 'critical') heavy = 1;
+  if (ceiling.value !== undefined) heavy = Math.min(heavy, ceiling.value);
 
   const pctText = freePct === null ? 'free memory unknown' : `${freePct}% free`;
   const warnWith = [swapping ? sw.text : null, lowFree ? pctText : null].filter(Boolean).join(' and ');
@@ -201,7 +217,9 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   else if (pressure === 'warn') heavyParts.push(`memory pressure warn ignored (${sw.ignoredWhy}; ${pctText})`);
   if (pressure === 'critical') heavyParts.push('critical memory pressure forces 1');
   else if (heavyRaw - penalty < 1) heavyParts.push('at least 1');
-  heavyParts.push(`cap ${cap}`);
+  heavyParts.push(`at most ${cpus} cpus`);
+  if (ceiling.value !== undefined) heavyParts.push(`ceiling ${ceiling.value} (max_heavy_slots)`);
+  else if (ceiling.ignored !== undefined) heavyParts.push(`ceiling ignored (max_heavy_slots ${ceiling.ignored} is not an integer >= 1)`);
   reasons.push(heavyParts.join('; '));
 
   const light = heavy >= 3 ? 2 : 1;
