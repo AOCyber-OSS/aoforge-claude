@@ -36,6 +36,10 @@ const RESOURCE_DEFAULTS = deepFreeze({
   docker_headroom_gib: 20,
   docker_disk_image: null,
   stuck_minutes: 15,
+  // TRD 95-06 (RES-24): a pressure warn costs a heavy slot only with free memory under this percent, or swap written
+  // out at this many GiB per hour over the window.
+  pressure_free_pct: 25,
+  swap_growth_gib_per_hour: 1,
 });
 
 function checkKind(kind) {

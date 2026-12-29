@@ -141,7 +141,12 @@ test('9. an override above max_heavy_slots is clamped with a reason; an expired 
   const one = derive(busyReading(true), { override: { ...live, heavy_slots: 1, agents_per_session: 2 } });
   assert.equal(one.limits.heavy_slots, 1);
   assert.equal(one.limits.agents_per_session, 2);
-  const expired = derive(busyReading(true), { override: { ...live, expires_at: '2026-12-28T11:00:00.000Z' } });
+  // RES-24 (TRD 95-06 recovery): this expectation relied on the warn always costing a slot; like case 5, the 12-28
+  // reading gets the swap growth its scenario implies (2.0 GiB swapped out over the 60 min window).
+  const expired = derive(fx.deepMerge(busyReading(true), { swap: { swapouts_bytes: 100 * GIB } }), {
+    previous: { at: '2026-12-28T11:00:00.000Z', swap: { ...fx.reading().swap, swapouts_bytes: 98 * GIB } },
+    override: { ...live, expires_at: '2026-12-28T11:00:00.000Z' },
+  });
   assert.equal(expired.limits.heavy_slots, 2);
   assert.ok(!expired.reasons.some((x) => x.startsWith('override')));
   const nullMemory = derive(fx.reading({ memory: { total_bytes: null, available_bytes: null, available_pct: null, pressure: null } }));
@@ -336,7 +341,7 @@ test('95-06 7. warn with 2.1 GiB more swapped out than 60 min earlier: heavy 1, 
   const r = sticky();
   const d = deriveSticky(r, { previous: windowOf(r, 60, { swapouts: 2.1 * GIB }) });
   assert.equal(d.limits.heavy_slots, 1);
-  assert.equal(heavyOf(d), `${STICKY_BUDGET}; -1 memory pressure warn with swap growing 2.1 GiB/h; cap 4`);
+  assert.equal(heavyOf(d), `${STICKY_BUDGET.replace('heavy_slots 2', 'heavy_slots 1')}; -1 memory pressure warn with swap growing 2.1 GiB/h; cap 4`);
   assert.equal(d.state, 'busy');
   assert.equal(d.limits.agents_per_session, 1);
   assert.equal(agentsOf(d), 'agents_per_session 1: state busy (memory pressure warn with swap growing 2.1 GiB/h)');

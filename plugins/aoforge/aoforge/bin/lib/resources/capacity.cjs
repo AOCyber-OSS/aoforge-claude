@@ -11,7 +11,9 @@
  *   overrides     one machine-wide override with an expiry (`aof-tools resources limits --set`).
  *
  * The arithmetic is 93-CONTEXT "How the limits are derived", implemented exactly; nothing is rounded except in the
- * reason text (one decimal GiB).
+ * reason text (one decimal GiB). TRD 95-06 (RES-24) changed the memory rule: a pressure `warn` costs a heavy slot
+ * and makes the machine busy only with swap written out at swap_growth_gib_per_hour over a 10 min to 3 h window, or
+ * free memory under pressure_free_pct; otherwise the heavy reason says it was ignored and why.
  */
 
 const nodeFs = require('fs');
@@ -24,6 +26,9 @@ const GIB = 1073741824;
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
 const PREVIOUS_WINDOW_MS = 3 * HOUR_MS;
+// TRD 95-06: a swap rate needs at least 10 minutes, so a lazy refresh minutes after the hourly check never turns a
+// tiny interval into a huge per-hour rate.
+const WINDOW_MIN_MS = 10 * 60000;
 const STALE_MS = 90 * 60000;
 const MISSING_MS = DAY_MS;
 const STATS_WINDOW_MS = 14 * DAY_MS;
@@ -48,6 +53,42 @@ function clamp(v, lo, hi) {
 }
 
 /** Per-kind job memory: the 14-day p90 when there are enough samples, else the configured default. */
+/**
+ * Swap growth between `previous` (the window reading) and `reading` (RES-24). `usedDelta` is 93's swap_growth (the
+ * used-bytes delta, previous up to 3 h old). The rate needs a window of 10 min to 3 h: bytes swapped out since the
+ * window reading (the cumulative counter), else (no counter, or a lower one after a reboot) the used-bytes growth,
+ * never below 0 (macOS releases swap files, so used bytes falling is not pressure), per hour.
+ * -> {usedDelta, rate (bytes/h), minutes, swapping, text, ignoredWhy}
+ */
+function swapWindow(reading, previous, cfg) {
+  const out = { usedDelta: null, rate: null, minutes: null, swapping: false, text: null, ignoredWhy: 'no reading 10 min to 3 h old' };
+  const cur = reading && reading.swap;
+  const prev = previous && previous.swap;
+  const dt = previous ? Date.parse(reading.at) - Date.parse(previous.at) : NaN;
+  if (!(dt >= 0 && dt <= PREVIOUS_WINDOW_MS)) return out;
+  if (cur && prev && Number.isFinite(cur.used_bytes) && Number.isFinite(prev.used_bytes)) out.usedDelta = cur.used_bytes - prev.used_bytes;
+  if (dt < WINDOW_MIN_MS) return out;
+  out.minutes = Math.round(dt / 60000);
+  const counted =
+    cur && prev && Number.isFinite(cur.swapouts_bytes) && Number.isFinite(prev.swapouts_bytes) && cur.swapouts_bytes >= prev.swapouts_bytes
+      ? cur.swapouts_bytes - prev.swapouts_bytes
+      : null;
+  const growth = counted !== null ? counted : out.usedDelta === null ? null : Math.max(0, out.usedDelta);
+  if (growth === null) {
+    out.ignoredWhy = `no swap reading in the ${out.minutes}m window`;
+    return out;
+  }
+  out.rate = growth / (dt / HOUR_MS);
+  const limit = cfg.swap_growth_gib_per_hour;
+  out.swapping = out.rate >= limit * GIB;
+  const r = (out.rate / GIB).toFixed(1);
+  out.text = counted !== null ? `swap growing ${r} GiB/h` : `swap grew ${gib(growth)} GiB in ${out.minutes}m (${r} GiB/h)`;
+  if (r === '0.0') out.ignoredWhy = `swap not growing: 0.0 GiB/h over ${out.minutes}m`;
+  else if (counted !== null) out.ignoredWhy = `swap growing ${r} GiB/h over ${out.minutes}m, under ${limit} GiB/h`;
+  else out.ignoredWhy = `${out.text}, under ${limit} GiB/h`;
+  return out;
+}
+
 function jobMemory(stats, config) {
   const pick = (kind) => {
     const s = stats && stats.byKind && stats.byKind[kind];
@@ -105,7 +146,21 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
       derived,
       state: 'busy',
       reasons,
-      inputs: { total: null, avail: null, held: null, baseline: null, reserve: null, budget: null, job_mem: jobMem, swap_growth: null, pressure: null, load_ratio: null },
+      inputs: {
+        total: null,
+        avail: null,
+        held: null,
+        baseline: null,
+        reserve: null,
+        budget: null,
+        job_mem: jobMem,
+        swap_growth: null,
+        swap_rate: null,
+        window_minutes: null,
+        warn_counted: false,
+        pressure: null,
+        load_ratio: null,
+      },
       override: o.applied,
     };
   }
@@ -118,31 +173,32 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   const budget = total - baseline - reserve;
   const heavyRaw = Math.floor((budget - jobMem.light) / jobMem.heavy + FLOOR_EPSILON);
 
-  let swapGrowth = null;
-  if (previous && previous.swap && reading.swap && Number.isFinite(previous.swap.used_bytes) && Number.isFinite(reading.swap.used_bytes)) {
-    const dt = Date.parse(reading.at) - Date.parse(previous.at);
-    if (dt >= 0 && dt <= PREVIOUS_WINDOW_MS) swapGrowth = reading.swap.used_bytes - previous.swap.used_bytes;
-  }
+  const sw = swapWindow(reading, previous, cfg);
+  const swapGrowth = sw.usedDelta;
   const pressure = mem.pressure === undefined ? null : mem.pressure;
   const cpus = (reading.cpu && reading.cpu.count) || 1;
   const load15 = reading.cpu && Number.isFinite(reading.cpu.load15) ? reading.cpu.load15 : null;
   const loadRatio = load15 === null ? null : load15 / cpus;
-  const swapUp = swapGrowth !== null && swapGrowth >= GIB;
-  const penalty = pressure === 'warn' || swapUp ? 1 : 0;
+  // RES-24: macOS raises `warn` when swap is nearly full even with half the memory free and nothing swapping, so a
+  // warn counts only with swap being written out over the window, or free memory under pressure_free_pct.
+  const freePct = Number.isFinite(mem.available_pct) ? mem.available_pct : null;
+  const lowFree = freePct !== null && freePct < cfg.pressure_free_pct;
+  const swapping = sw.swapping;
+  const warnCounts = pressure === 'warn' && (swapping || lowFree);
+  const penalty = warnCounts || swapping ? 1 : 0;
   const cap = Math.min(cfg.max_heavy_slots, Math.max(1, Math.floor(cpus / 2)));
   let heavy = clamp(heavyRaw - penalty, 1, cap);
   if (pressure === 'critical') heavy = 1;
 
+  const pctText = freePct === null ? 'free memory unknown' : `${freePct}% free`;
+  const warnWith = [swapping ? sw.text : null, lowFree ? pctText : null].filter(Boolean).join(' and ');
+  const memoryWhy = warnCounts ? `memory pressure warn with ${warnWith}` : swapping ? sw.text : null;
   const heavyParts = [
     `heavy_slots ${heavy}: budget ${gib(budget)} GiB (${gib(total)} total - ${gib(baseline)} baseline - ${gib(reserve)} reserve)` +
       ` - ${gib(jobMem.light)} light = ${gib(budget - jobMem.light)} / ${gib(jobMem.heavy)} per heavy job = ${heavyRaw}`,
   ];
-  if (penalty) {
-    const why = [];
-    if (pressure === 'warn') why.push('memory pressure warn');
-    if (swapUp) why.push(`swap grew ${gib(swapGrowth)} GiB`);
-    heavyParts.push(`-1 ${why.join(' and ')}`);
-  }
+  if (penalty) heavyParts.push(`-1 ${memoryWhy}`);
+  else if (pressure === 'warn') heavyParts.push(`memory pressure warn ignored (${sw.ignoredWhy}; ${pctText})`);
   if (pressure === 'critical') heavyParts.push('critical memory pressure forces 1');
   else if (heavyRaw - penalty < 1) heavyParts.push('at least 1');
   heavyParts.push(`cap ${cap}`);
@@ -153,22 +209,22 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
 
   const waiting = ((reading.queue && reading.queue.heavy) || 0) + ((reading.queue && reading.queue.light) || 0);
   const busy = [];
-  if (pressure !== 'normal') busy.push(`memory pressure ${pressure === null ? 'unknown' : pressure}`);
-  if (swapUp) busy.push(`swap grew ${gib(swapGrowth)} GiB`);
+  if (pressure === 'critical' || pressure === null) busy.push(`memory pressure ${pressure === null ? 'unknown' : pressure}`);
+  if (memoryWhy) busy.push(memoryWhy);
   if (load15 !== null && load15 >= 1.5 * cpus) busy.push(`load15 ${load15} >= 1.5 x ${cpus} cpus`);
   let state;
   let why;
   if (busy.length) {
     state = 'busy';
     why = busy.join(', ');
-  } else if (load15 !== null && load15 < 0.5 * cpus && (swapGrowth === null || swapGrowth <= 0) && waiting === 0) {
+  } else if (load15 !== null && load15 < 0.5 * cpus && !(sw.rate > 0) && waiting === 0) {
     state = 'idle';
-    why = `pressure normal, load15 ${load15} < 0.5 x ${cpus} cpus, swap not growing, nobody waiting`;
+    why = `pressure ${pressure === 'warn' ? 'warn (ignored)' : 'normal'}, load15 ${load15} < 0.5 x ${cpus} cpus, swap not growing, nobody waiting`;
   } else {
     state = 'normal';
     const parts = [];
     if (load15 === null || load15 >= 0.5 * cpus) parts.push(`load15 ${load15 === null ? 'unknown' : load15}`);
-    if (swapGrowth !== null && swapGrowth > 0) parts.push(`swap grew ${gib(swapGrowth)} GiB`);
+    if (sw.rate > 0) parts.push(sw.text);
     if (waiting) parts.push(`${waiting} waiting`);
     why = parts.join(', ');
   }
@@ -182,7 +238,21 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     derived,
     state,
     reasons,
-    inputs: { total, avail, held, baseline, reserve, budget, job_mem: jobMem, swap_growth: swapGrowth, pressure, load_ratio: loadRatio },
+    inputs: {
+      total,
+      avail,
+      held,
+      baseline,
+      reserve,
+      budget,
+      job_mem: jobMem,
+      swap_growth: swapGrowth,
+      swap_rate: sw.rate,
+      window_minutes: sw.minutes,
+      warn_counted: warnCounts,
+      pressure,
+      load_ratio: loadRatio,
+    },
     override: o.applied,
   };
 }
@@ -299,7 +369,13 @@ function runCheck(opts = {}) {
   const reading = kind === 'full' ? readFull(probeOpts) : readLight(probeOpts);
   const hctx = { paths: c.paths, fs: c.fs, now: c.now };
   const recent = readHistory('capacity', { ...hctx, sinceMs: PREVIOUS_WINDOW_MS });
-  const previous = recent.length ? recent[recent.length - 1] : null;
+  // TRD 95-06: the window reading is the newest one 10 min to 3 h before this reading, not simply the newest.
+  const readingMs = Date.parse(reading.at);
+  const inWindow = recent.filter((l) => {
+    const age = readingMs - Date.parse(l && l.at);
+    return age >= WINDOW_MIN_MS && age <= PREVIOUS_WINDOW_MS;
+  });
+  const previous = inWindow.length ? inWindow[inWindow.length - 1] : null;
   const stats = jobStats(readHistory('jobs', { ...hctx, sinceMs: STATS_WINDOW_MS }), { now: c.now() });
   const override = readOverride(c);
   const nowMs = c.now();
