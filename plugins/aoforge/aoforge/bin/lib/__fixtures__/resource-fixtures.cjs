@@ -541,6 +541,27 @@ function stalledOldScript(h, { now }) {
   return { exec: fakeExec(scenario), isAlive: () => true, log, pid: 4242, claudePid: 7002 };
 }
 
+/**
+ * A fake clock for multi-poll waits (TRD 95-03): `sleep(ms)` counts a poll, runs `actions[polls]` when there is one
+ * (an explicit function the test wrote: write an override, remove a slot dir, rewrite capacity.json), then moves the
+ * clock by `ms`. So `actions[1]` runs during the first sleep, before the second poll. `{now, sleep, polls}`.
+ */
+function scriptedClock({ start = Date.parse('2026-12-28T12:30:00.000Z'), actions = {} } = {}) {
+  let t = start;
+  let polls = 0;
+  return {
+    now: () => t,
+    sleep: async (ms) => {
+      polls += 1;
+      if (typeof actions[polls] === 'function') await actions[polls]();
+      t += ms;
+    },
+    get polls() {
+      return polls;
+    },
+  };
+}
+
 /** Write a plugin waiter's queue entry; returns its path. */
 function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
@@ -588,6 +609,7 @@ module.exports = {
   cpuScenario,
   quietCpuScenario,
   stalledOldScript,
+  scriptedClock,
   fakeExec,
   forbidRealExec,
 };
