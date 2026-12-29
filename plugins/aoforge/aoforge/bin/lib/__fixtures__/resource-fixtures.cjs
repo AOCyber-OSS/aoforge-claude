@@ -582,12 +582,22 @@ function shimScenario() {
  * env, shims}`.
  */
 function shimRun({ home, args = [], env = {}, shims, withSystemPath = false, timeoutMs = 20000, cwd } = {}) {
-  const { installResourceShims } = require('./resource-shims.cjs');
-  const s = shims || installResourceShims({ dir: path.join(home, '.shim-tools'), scenario: shimScenario() });
-  const PATH = [s.binDir, path.dirname(process.execPath), ...(withSystemPath ? ['/bin', '/usr/bin'] : [])].join(path.delimiter);
-  const runEnv = { AOFORGE_SLOT_RUNNER: REPO_SLOT_RUNNER, AOFORGE_RESOURCES_NO_REFRESH: '1', ...env, HOME: home, PATH };
+  const s = shims || shimTools(home);
+  const runEnv = shimEnv({ home, env, shims: s, withSystemPath });
   const res = spawnSync('/bin/sh', [REPO_HEAVY_SHIM, ...args], { cwd: cwd || home, env: runEnv, encoding: 'utf-8', timeout: timeoutMs });
   return { status: res.status, signal: res.signal, stdout: res.stdout, stderr: res.stderr, env: runEnv, shims: s };
+}
+
+/** The PATH shims for a shim run, under `<home>/.shim-tools`, answering shimScenario(). */
+function shimTools(home) {
+  const { installResourceShims } = require('./resource-shims.cjs');
+  return installResourceShims({ dir: path.join(home, '.shim-tools'), scenario: shimScenario() });
+}
+
+/** The environment shimRun uses (for a case that spawns the shim itself, to signal it or watch it run). */
+function shimEnv({ home, env = {}, shims, withSystemPath = false }) {
+  const PATH = [shims.binDir, path.dirname(process.execPath), ...(withSystemPath ? ['/bin', '/usr/bin'] : [])].join(path.delimiter);
+  return { AOFORGE_SLOT_RUNNER: REPO_SLOT_RUNNER, AOFORGE_RESOURCES_NO_REFRESH: '1', ...env, HOME: home, PATH };
 }
 
 /** Write `<home>/.claude/aoforge/state/resources/capacity.json` checked now (so no lazy refresh starts). Returns the path. */
@@ -651,6 +661,8 @@ module.exports = {
   REPO_HEAVY_SHIM,
   shimScenario,
   shimRun,
+  shimTools,
+  shimEnv,
   freshCapacity,
   fakeExec,
   forbidRealExec,
