@@ -633,7 +633,8 @@ test('95-03 3. the override (2) is cleared mid-wait while B and C hold both slot
   const at = lines.findIndex((l) => l.includes('heavy slots now'));
   assert.match(lines[at - 1], /slots: 2\/2 held by slot1 session bbbbbbbb go test 5m, slot2 session cccccccc go test 5m; 0 ahead; waited 0m00s/, lines.join(''));
   assert.equal(lines[at], `[aoforge] heavy slots now 1 (was 2; capacity check ${hhmmLocal(T0 - 30 * 60000)})\n`);
-  assert.match(lines[at + 1], /^\[aoforge\] waiting for a heavy slot: slots: 1\/1 held by slot1 session bbbbbbbb go test 5m; 0 ahead; waited 0m02s\n$/);
+  // RES-23 (TRD 95-04): C's slot2 above the new limit still counts, so this reads 2/1 (was 1/1 before 95-04).
+  assert.match(lines[at + 1], /^\[aoforge\] waiting for a heavy slot: slots: 2\/1 held by slot1 session bbbbbbbb go test 5m, slot2 session cccccccc go test 5m; 0 ahead; waited 0m02s\n$/);
 });
 
 test('95-03 4. capacity.json rewritten mid-wait with heavy_slots 2 (a check finished): applied on the next poll', async (t) => {
@@ -747,6 +748,23 @@ test('95-03 10. readCapacity runs once per poll and the poll interval stays 2000
   assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
   assert.deepEqual(slept, [2000, 2000, 2000, 2000, 2000]);
   assert.equal(reads, 6, 'six polls (0, 2, 4, 6, 8, 10 s), one read each');
+});
+
+// ─── TRD 95-04: one count ───
+
+test('95-04 7. limit 1 with A\'s job in slot1 and an old script in slot2: the waiter says 2/1 held and waits', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101, session: fx.SESSION_A });
+  // sessionHolder starts its holders 5 min before T0; this case wants 3 min.
+  const metaFile = path.join(h.heavyDir, 'slot1', 'meta.json');
+  fs.writeFileSync(metaFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaFile, 'utf-8')), started_at: new Date(T0 - 3 * 60000).toISOString() }) + '\n');
+  fx.writeSlotDir(h.heavyDir, 2, { pid: 6102, hhmm: hhmmLocal(T0 - 9 * 60000), cwd: '/tmp/src/old', command: 'npm test -- --watch=false' });
+  const { opts, lines } = waitOpts(h, clock(), { isAlive: () => true, waitS: 0 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.equal(lines[0], '[aoforge] waiting for a heavy slot: slots: 2/1 held by slot1 session aaaaaaaa go test 3m, slot2 old script npm test 9m; 0 ahead; waited 0m00s\n');
+  assert.deepEqual(fs.readdirSync(h.heavyDir).sort(), ['slot1', 'slot2'], 'no third slot');
 });
 
 // Keep this case last (TRD 95-02).

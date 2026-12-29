@@ -112,7 +112,8 @@ test('4. an old-script slot above the limit is listed under over the limit; a de
   assert.deepEqual(v.heavy.holders.map((x) => x.slot), [1, 2]);
   assert.deepEqual(v.heavy.over_limit.map((x) => x.slot), [3]);
   const text = formatSlotsView(v);
-  assert.match(text, /^Heavy slots: 1 of 2 held/m);
+  // RES-23 (TRD 95-04): the live slot3 above the limit counts in the header now (was "1 of 2 held").
+  assert.match(text, /^Heavy slots: 2 of 2 held/m);
   assert.match(text, /^ {2}slot1 {2}dead \(reclaimable\)/m);
   assert.match(text, /^Over the limit \(the old script uses its own count\): 1$/m);
   assert.match(text, /^ {2}slot3 {2}old script +go build \.\/\.\.\./m);
@@ -188,6 +189,17 @@ test('95-02 13. a dead holder is reclaimable with no mark; ps exiting 1 leaves r
   assert.equal(lines[at], 'stuck check unavailable: ps exited 1: ps: boom');
   assert.ok(lines[at + 1].startsWith('Light slots:'), 'right after the heavy block');
   assert.equal(lines.filter((l) => l.startsWith('stuck check unavailable')).length, 1);
+});
+
+test('95-04 6. one count: limit 1 with A in slot1 and an old script in slot2 reads "2 of 1 held"; slot2 stays under over the limit', (t) => {
+  const { h, now, view } = setup(t, { limits: { heavy_slots: 1, light_slots: 1 } });
+  pluginSlot(h, 1, { now, minutes: 3 });
+  fx.writeSlotDir(h.heavyDir, 2, { pid: process.pid, hhmm: localHHMM(now - 9 * 60000), cwd: '/Users/x/wt/app', command: 'npm test' });
+  const v = view(A.id);
+  assert.equal(v.heavy.held, 2);
+  const text = formatSlotsView(v);
+  assert.match(text, /^Heavy slots: 2 of 1 held \(limit 1; /m);
+  assert.match(text, /^Over the limit \(the old script uses its own count\): 1\n {2}slot2 {2}old script {2}npm test/m);
 });
 
 // Keep this case last (TRD 95-02).
