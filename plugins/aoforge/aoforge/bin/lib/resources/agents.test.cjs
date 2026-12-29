@@ -145,6 +145,9 @@ test('7. isolation: session B\'s agents live in B\'s file; A counts none of them
   agents.reconcile({ ...base, sessionId: A, backgroundTasks: [] });
   assert.equal(fs.readFileSync(file(B), 'utf-8'), bBefore);
   assert.equal(fs.statSync(file(B)).mtimeMs, bStat);
+  // TRD 96-03 (named change): machineCount reads B's file for the machine total and leaves it byte-identical.
+  assert.equal(agents.machineCount({ paths, fs }).by_session[B], 3);
+  assert.equal(fs.readFileSync(file(B), 'utf-8'), bBefore);
   assert.equal(agents.liveCount({ ...base, sessionId: B }).count, 3);
   assert.throws(() => agents.liveCount({ ...base, sessionId: '../escape' }), /session id/);
   assert.deepEqual(fs.readdirSync(paths.agentsDir).filter((n) => n.endsWith('.json')).sort(), [`${A}.json`, `${B}.json`].sort());
@@ -208,4 +211,84 @@ test('96-02 10. onStop of a known agent returns removed, the agents running befo
   const before = fs.readFileSync(file(A), 'utf-8');
   assert.equal(agents.onStop({ ...base, sessionId: A, agentId: 'zz' }), false);
   assert.equal(fs.readFileSync(file(A), 'utf-8'), before);
+});
+
+// ─── TRD 96-03: the machine-wide count across every session's registry (cases 1-4, 13) ───
+
+const NOW96 = Date.parse('2026-12-28T12:30:00.000Z');
+const C = fx.SESSION_C.id;
+
+/** Case 1's machine: A (live pid) 2 agents; B (live pid) 3 agents, 1 reservation, 2 stale; C (dead pid) 4 agents. */
+function threeSessions(t) {
+  const s = setup(t);
+  const deadPid = fx.deadPid();
+  const { files } = fx.sessionsWithAgents(
+    s.h.stateDir,
+    [
+      { sessionId: A, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: B, claudePid: fx.SESSION_B.claudePid, agents: 3, pending: 1, stale: 2 },
+      { sessionId: C, claudePid: deadPid, agents: 4 },
+    ],
+    { now: NOW96 },
+  );
+  const count = (more = {}) => agents.machineCount({ paths: s.paths, fs, now: () => NOW96, ...more });
+  return { ...s, files, deadPid, count };
+}
+
+test('96-03 1. machineCount sums every live session\'s agents and reservations; a session whose Claude pid is gone counts 0', (t) => {
+  const { count } = threeSessions(t);
+  assert.deepEqual(count(), { total: 6, by_session: { [A]: 2, [B]: 4 }, sessions: [A, B], dead: [C], unreadable: [] });
+});
+
+test('96-03 2. isolation: counting reads B\'s and C\'s files and leaves them byte-identical (B\'s stale agents stay); skipSession A gives 4', (t) => {
+  const { count, files } = threeSessions(t);
+  const before = [B, C].map((id) => [fs.readFileSync(files[id], 'utf-8'), fs.statSync(files[id]).mtimeMs]);
+  count();
+  assert.deepEqual([B, C].map((id) => [fs.readFileSync(files[id], 'utf-8'), fs.statSync(files[id]).mtimeMs]), before);
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(files[B], 'utf-8')).agents).length, 5, 'only B prunes B');
+  assert.equal(count({ skipSession: A }).total, 4);
+});
+
+test('96-03 3. edge: no claude_pid counts as live; a 130 s reservation and a finished agent do not count; an empty or missing agents dir is 0', (t) => {
+  const s = setup(t);
+  const main = writeTranscriptLayout(s.projects, A, [{ id: 'a2', finished: true }]);
+  fx.writeAgentRegistry(
+    s.h.stateDir,
+    fx.agentRegistry({
+      sessionId: A,
+      transcript_dir: path.dirname(main),
+      agents: {
+        a1: { type: 'general-purpose', started_at: '2026-12-28T12:25:00.000Z', last_event_at: '2026-12-28T12:25:00.000Z' },
+        a2: { type: 'general-purpose', started_at: '2026-12-28T12:25:00.000Z', last_event_at: '2026-12-28T12:25:00.000Z' },
+      },
+      pending: [{ tool_use_id: 'old', at: '2026-12-28T12:27:50.000Z' }],
+    }),
+  );
+  const count = () => agents.machineCount({ paths: s.paths, fs, now: () => NOW96 });
+  assert.deepEqual(count(), { total: 1, by_session: { [A]: 1 }, sessions: [A], dead: [], unreadable: [] });
+  fs.rmSync(s.paths.agentsDir, { recursive: true, force: true });
+  assert.equal(count().total, 0, 'no agents dir');
+  fs.mkdirSync(s.paths.agentsDir);
+  assert.equal(count().total, 0, 'an empty agents dir');
+  assert.throws(() => agents.machineCount({ fs, now: () => NOW96 }), /paths is required/);
+});
+
+test('96-03 4. failure: B\'s file is {bad and is named unreadable; A and C as in case 1; a stray notes.json and an .aside file are ignored', (t) => {
+  const { count, files, paths } = threeSessions(t);
+  fs.writeFileSync(files[B], '{bad');
+  fs.writeFileSync(path.join(paths.agentsDir, 'notes.json'), JSON.stringify({ note: 'not a registry' }));
+  fs.writeFileSync(path.join(paths.agentsDir, 'machine.lock.123.ab.aside'), '{}');
+  assert.deepEqual(count(), { total: 2, by_session: { [A]: 2 }, sessions: [A], dead: [C], unreadable: [`${B}.json`] });
+});
+
+test('96-03 13. liveSessionCount: A\'s and B\'s live session files count, a dead pid and a reused pid do not; no dir is 0; no paths throws', (t) => {
+  const s = setup(t);
+  const count = () => agents.liveSessionCount({ paths: s.paths, fs });
+  assert.equal(count(), 0, 'no sessions dir');
+  fx.writeClaudeSession(s.h.home, { pid: fx.SESSION_A.claudePid, sessionId: A });
+  fx.writeClaudeSession(s.h.home, { pid: fx.SESSION_B.claudePid, sessionId: B });
+  fx.writeClaudeSession(s.h.home, { pid: fx.deadPid(), sessionId: C });
+  fx.writeClaudeSession(s.h.home, { pid: 1, sessionId: 'reused', fields: { pid: 2 } });
+  assert.equal(count(), 2);
+  assert.throws(() => agents.liveSessionCount({ fs }), /liveSessionCount: paths is required/);
 });
