@@ -15,6 +15,7 @@ A detailed reference for workflows, troubleshooting, and configuration. For quic
 - [Troubleshooting](#troubleshooting)
 - [Recovery Quick Reference](#recovery-quick-reference)
 - [Developer secrets with 1Password](SECRETS-1PASSWORD.md) (separate guide)
+- [Machine resources](RESOURCES.md) (separate guide)
 
 ---
 
@@ -978,7 +979,19 @@ A `checkpoint:decision` is different: an auto-advancing run takes its first opti
 node ~/.claude/aoforge/bin/aof-tools.cjs config-set workflow.auto_decisions false
 ```
 
-TRDs planned before this release may still put a live step behind `checkpoint:decision` or `checkpoint:human-verify`. Re-plan them before running them unattended.
+TRDs planned before 3.3.0 may still put a live step behind `checkpoint:decision` or `checkpoint:human-verify`. Re-plan them before running them unattended.
+
+### Machine resources
+
+Since 3.3.0 AOForge limits how many full test runs and builds happen at once across all sessions on a machine, and how many subagents each session runs. It is on by default. After installing or updating, run one check so the limits fit your machine:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs resources check
+```
+
+Without a check from the last 24 hours the limits are 2 heavy jobs, 1 light job and 1 subagent per session, so parallel waves run slower. On macOS, `resources schedule install` keeps the check fresh. A command that exits 75 did not run because the wait for a slot ran out.
+
+To turn the limits off, set `"resources": {"enabled": false}` in `~/.claude/aoforge/global-config.json`. Limits, permissions and troubleshooting are in [Machine resources](RESOURCES.md).
 
 ### Parallelization
 
@@ -1313,10 +1326,13 @@ AOForge installs hooks into Claude Code's `settings.json`. Hooks run in a separa
 |---|---|---|---|
 | `route-intent.js` | UserPromptSubmit | Detects AOForge projects (`.aoforge/`) and matches user intent against 13 categories (build, plan, verify, debug, gh-sync, ...). Injects a system reminder telling Claude to use the appropriate skill rather than editing code directly. | None — silent for non-AOForge repos and explicit `/aoforge:` invocations |
 | `route-results.js` | UserPromptSubmit | On your next prompt, adds queued notices (from `upgrade-project.js`, `coexistence-guard.js` and others) and every finished handoff result that no other hook delivered yet, whichever session or agent queued it: the catch-all behind `inject-handoff-results.js`. Each result is delivered once, through the same claim as the other hook. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_HANDOFF_RESULTS=1` (handoff results only), `AOFORGE_SKIP_NOTICES=1` (notices only) |
-| `pre-bash.js` | PreToolUse (Bash) | The one registration for the event: runs `gate-commits`, `changelog-on-tag`, `gate-interactive`, `gate-bash-writes` and `guard-no-progress` in one process with the same stdin and merges their decisions (deny over ask, every reason kept; a hook that throws is skipped). Five `node` processes per Bash call became one. The rows below describe the hooks it runs. | each hook's own |
+| `pre-bash.js` | PreToolUse (Bash) | The one registration for the event: runs `gate-commits`, `changelog-on-tag`, `gate-interactive`, `gate-bash-writes`, `guard-no-progress` and `limit-heavy` in one process with the same stdin and merges their decisions (deny over ask, every reason kept; a hook that throws is skipped), so a Bash call starts one `node` process. The rows below describe the hooks it runs. | each hook's own |
 | `gate-commits.js` | PreToolUse (Bash) | Blocks raw `git commit` in AOForge projects; demands `aof-tools commit` so atomic per-task commits and STATE.md stay consistent. Merge, rebase and cherry-pick completions are allowed automatically. | Inline `AOFORGE_ALLOW_RAW_COMMIT=1 git commit …`, or `AOFORGE_ALLOW_RAW_COMMIT=1` exported before launching Claude Code (see below) |
 | `gate-edits.js` | PreToolUse (Edit/Write/MultiEdit) | **Strict DENY by default** in ambient mode. Allows edits when `.aoforge/.skill-active` marker exists (executor writes this), the editing agent is an AOForge agent (`agent_type` `aoforge:<name>`; since 3.1.0 the pre-rename namespace is not trusted), user prompt contains an override phrase (`skip aoforge`, `just edit`, `bypass aoforge`, `force edit`), or env var is set. Always permits `.aoforge/**` and `*.md` paths. (Prior `AOFORGE_STRICT_EDITS=1` behavior is now the default.) | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from disables the gate entirely (see [Bash writes and the edit gate](#bash-writes-and-the-edit-gate)) |
 | `gate-bash-writes.js` | PreToolUse (Bash) | Applies the Edit gate to Bash. In ambient mode, denies (`strict`) or asks (`warn`, the shipped default) when a command writes a tracked source file: a redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv` or inline python/node. In bypass mode `warn` does not ask: the command runs and Claude is told. Mentions, `.aoforge/`, `*.md`, untracked files and paths outside the project are never gated. Same escapes as `gate-edits.js`. Needs an installed plugin carrying objective 60. See [Bash writes and the edit gate](#bash-writes-and-the-edit-gate). | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from (not as an inline prefix), `gates.bashEditGate: off` |
+| `limit-heavy.js` | PreToolUse (Bash) | Sends full test runs and builds through a runner that waits for a free slot and enough memory. Never denies or asks. See [Machine resources](#machine-resources). | `AOFORGE_LIMIT=off` in front of the command, `resources.enabled: false` in the global config |
+| `gate-agents.js` | PreToolUse (Agent) | Refuses a subagent when the session already runs its limit. | `AOFORGE_SKIP_AGENT_GATE=1` in the environment Claude Code was launched from, `resources.enabled: false` in the global config |
+| `track-agents.js` | SubagentStart, SubagentStop, PostToolUse (Agent), Stop | Keeps the count of running subagents that `gate-agents.js` reads. Never blocks. | n/a |
 | `gate-interactive.js` | PreToolUse (Bash) | Denies a command that needs a terminal or your shell's environment (auth logins, `passwd`, `ssh-keygen` without `-N` (or with `-y` but no `-P`), `nvm use`, `direnv allow`, ...) and queues it as `.aoforge-handoff/pending/<id>.json`, recording the session and agent that asked. Each call of a compound command is matched on its own words, so a quoted mention or heredoc data is never gated. With `aoforge-watch` running, Claude tells you in one line that the command waits in your aoforge-watch terminal, and the result comes back by itself; without it, Claude asks you to run `! cmd`. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_INTERACTIVE_GATE=1` |
 | `inject-handoff-results.js` | PostToolUse (`*`), Stop | Delivers a finished handoff result to the session and agent that queued it, once: after Claude's next tool call (PostToolUse, as added context), or when Claude ends its turn (Stop, as a block that tells Claude to continue). At Stop it waits up to 120 s for a command you are still answering in the aoforge-watch terminal; its Stop registration has a 150 s timeout. Silent when nothing is ready. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_HANDOFF_INJECT=1` (this hook), `AOFORGE_SKIP_HANDOFF_RESULTS=1` (all handoff delivery), `AOFORGE_HANDOFF_STOP_WAIT_MS=0` (no Stop wait) |
 | `changelog-on-tag.js` | PreToolUse (Bash) | Blocks `git tag -a vX.Y.Z` if `CHANGELOG.md` has no `## [X.Y.Z]` heading. Tells you to run `aof-tools changelog update --version vX.Y.Z` first. | `AOFORGE_SKIP_CHANGELOG_GATE=1` |

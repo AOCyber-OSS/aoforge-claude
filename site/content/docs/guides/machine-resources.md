@@ -1,0 +1,84 @@
+---
+title: "Machine resources"
+weight: 45
+lede: "How AOForge keeps many sessions from running one machine out of memory: a capacity check, a queue for heavy jobs, and a limit on subagents."
+---
+
+Several Claude Code sessions can each start a test suite or a build at the same
+moment, and together push the machine into swap. Since 3.3.0 AOForge measures the
+machine and holds heavy work back until there is room. It is on by default.
+
+## Set it up
+
+Run one check after you install or update:
+
+```bash
+aof-tools resources check
+```
+
+Until a check exists, or when the last one is over 24 hours old, the limits are
+cautious: 2 heavy jobs, 1 light job and **1 subagent per session**. That slows
+parallel waves, so run the check first.
+
+On macOS, install the schedule to keep the limits fresh:
+
+```bash
+aof-tools resources schedule install
+aof-tools resources schedule status
+```
+
+It adds two LaunchAgents, one hourly and one daily at 03:45. `schedule uninstall`
+removes them. On Linux there is no schedule; a starting job refreshes an old check
+in the background.
+
+## What it limits
+
+| Limit | What counts |
+|---|---|
+| heavy slots | full test suites and builds, across every session |
+| light slots | narrow test runs, such as one Go package |
+| agents per session | subagents one session runs at once: 1 on a busy machine, 2 normally, 3 when idle |
+
+A heavy command is rewritten to go through a small runner, which waits for a slot
+and for enough free memory:
+
+```text
+go test ./...
+node ~/.claude/aoforge/bin/aof-slot.cjs --kind heavy --wait 100 -- go test ./...
+```
+
+Dev servers and other long-running commands are never routed.
+
+## When a command exits 75
+
+The wait ran out and **the job did not run**. See who holds the slots, then run it
+again in the background or with a longer timeout:
+
+```bash
+aof-tools resources slots
+```
+
+## Permissions
+
+Claude Code checks permission rules against the rewritten command, which starts
+with `node`. In `auto`, `bypassPermissions` and `dontAsk` mode nothing changes. In
+other modes, routed commands ask unless you allow `Bash(node:*)`, and a rule you
+wrote for `go test` no longer matches.
+
+{{< callout title="Do not allow the runner on its own" type="warn" >}}
+The runner runs whatever follows `--`. A rule that allows only `aof-slot.cjs`
+allows any command written through it.
+{{< /callout >}}
+
+## Change a limit or turn it off
+
+| To | Do this |
+|---|---|
+| See how each limit was worked out | `aof-tools resources limits` |
+| Override a limit for a few hours | `aof-tools resources limits --set heavy_slots=2 --reason "..."` |
+| Run one command unrouted | put `AOFORGE_LIMIT=off` in front of it |
+| Turn off only the subagent limit | set `AOFORGE_SKIP_AGENT_GATE=1` before you start Claude Code |
+| Turn everything off | `"resources": {"enabled": false}` in `~/.claude/aoforge/global-config.json` |
+
+`aof-tools doctor --global` reports a missing or old check, a broken schedule and
+leftover slots.

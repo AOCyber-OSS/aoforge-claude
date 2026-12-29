@@ -41,6 +41,8 @@ The complexity is in the system, not in your workflow. Behind the scenes: contex
 ### Highlights
 
 - **Skill enforcement hooks** — `route-intent` injects skill suggestions on every prompt; `gate-commits` blocks raw `git commit` and forces atomic per-task commits via `aof-tools`; `gate-edits` **strict DENY by default** in ambient mode — allows edits only when a skill is active (`.aoforge/.skill-active` marker), user includes an override phrase, or `AOFORGE_SKIP_EDIT_GATE=1` env var is set. Hard gates with documented escape hatches (`AOFORGE_ALLOW_RAW_COMMIT=1`, `AOFORGE_SKIP_EDIT_GATE=1`).
+- **Live changes wait for you** — a plan step that changes a running system (a deploy, an apply, DNS, a restart) is a `checkpoint:live-change`. It lists the exact commands and stops for your reply in every mode, including yolo and autonomous.
+- **Machine resource limits** — many sessions on one machine share a queue for full test runs and builds, and each session has a subagent limit. Run `aof-tools resources check` once after installing or updating: without it, the limit is one subagent per session. See [Machine resources](docs/RESOURCES.md).
 - **Backend-aware functional verification** — verifier Step 8 now selects between Playwright MCP (web) and Maestro MCP (Flutter) based on stack. Web path adds three reliability fixes (curl readiness probe, `browser_wait_for` landmark, seeded `storageState`). Flutter flows live as YAML at `.aoforge/objectives/<obj>/verification/`.
 - **Confidence-tagged findings** — `codebase-mapper` and `security-auditor` now require `Confidence: VERIFIED | SUSPECTED` on every concern; downstream planners only act on VERIFIED.
 - **GitHub integration** (opt-in) — with the opt-in GitHub store (`github.store: true`) GitHub is the system of record and `.aoforge/` is a cache rebuilt from it; store-off projects keep the one-way `aof-tools gh sync --all` mirror of the roadmap to issues + a milestone. Migrate an existing project with `/aoforge:gh-sync migrate` (dry run first). `gh comment` posts verification gaps and `gh sync-release` generates release notes from SUMMARY files.
@@ -617,7 +619,8 @@ These spawn additional agents during planning/execution. They improve quality bu
 | `workflow.research` | `true` | Researches domain before planning each objective |
 | `workflow.job_check` | `true` | Verifies jobs achieve objective goals before execution |
 | `workflow.verifier` | `true` | Confirms must-haves were delivered after execution |
-| `workflow.auto_advance` | `false` | Auto-chain discuss → plan → execute without stopping |
+| `workflow.auto_advance` | `true` | Auto-chain discuss → plan → execute without stopping |
+| `workflow.auto_decisions` | `true` | Let an auto-advancing run take the first option of a decision checkpoint; `false` makes it wait for you |
 
 Use `/aoforge:settings` to toggle these, or override per-invocation:
 - `/aoforge:plan-objective --skip-research`
@@ -690,6 +693,12 @@ This prevents Claude from reading these files entirely, regardless of what comma
 **Hooks or statusline not firing?**
 - Check `~/.claude/aoforge/.plugin-version` exists (proves the SessionStart sync hook ran)
 - If you previously installed via npm, remove stale entries from `~/.claude/settings.json` (see migration note in Getting Started)
+
+**A test or build command exited 75?**
+- The machine was full and the command did not run. `node ~/.claude/aoforge/bin/aof-tools.cjs resources slots` shows what holds the slots; see [Machine resources](docs/RESOURCES.md)
+
+**"Agent limit" refusals, or waves running one agent at a time?**
+- Run `node ~/.claude/aoforge/bin/aof-tools.cjs resources check`; without a recent check each session gets one subagent
 
 **Updating to the latest version?**
 ```
