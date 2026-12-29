@@ -29,5 +29,5 @@ completed: 2026-12-29
 # Objective 95 TRD 08: The agents-per-session refusal, end to end Summary
 
 ## Progress
-- [x] Task 1: Fixture helpers for spawned hooks and fake machines — (this commit)
-- [ ] Task 2: The refusal at the cap, end to end — next step: run agents-cap.e2e.test.js against the broken gate (admit's count < limit made count <= limit), then the second mutation set, revert, run green
+- [x] Task 1: Fixture helpers for spawned hooks and fake machines — e19d826d
+- [x] Task 2: The refusal at the cap, end to end — (this commit)
