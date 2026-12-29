@@ -1,0 +1,83 @@
+#!/bin/sh
+# aoforge-heavy-shim v1
+#
+# heavy: run a build or test under the machine-wide slot limit that Claude sessions share.
+#
+#   heavy <command...>           wait for a heavy slot, then run the command
+#   heavy --light <command...>   the same with a light slot
+#   heavy --status               list every slot and its owner line
+#   HEAVY_WAIT=<s> heavy ...     give up after <s> seconds (exit 75; the command never ran)
+#
+# With node and the AOForge runtime, every call goes through aof-slot.cjs: one capacity limit for people, scripts
+# and Claude sessions, first come first served, with stuck holders named. Without them it falls back to the old
+# script's mkdir locks on the same slot dirs (HEAVY_SLOTS, default 2; HEAVY_LIGHT_SLOTS, default 1), so it never
+# stops working. POSIX sh only: Linux has no zsh.
+#
+# Source: plugins/aoforge/aoforge/bin/heavy (TRD 95-04); installed to ~/.local/bin/heavy by
+# `aof-tools resources install-heavy --apply` (TRD 95-05).
+
+USAGE='usage: heavy [--light] <command...> | heavy --status'
+
+R="${AOFORGE_SLOT_RUNNER:-$HOME/.claude/aoforge/bin/aof-slot.cjs}"
+if command -v node >/dev/null 2>&1 && [ -f "$R" ]; then
+  [ "$1" = "--status" ] && exec node "$R" --status
+  KIND=heavy
+  [ "$1" = "--light" ] && { KIND=light; shift; }
+  [ $# -eq 0 ] && { echo "$USAGE" >&2; exit 2; }
+  [ -n "$HEAVY_WAIT" ] && exec node "$R" --kind "$KIND" --wait "$HEAVY_WAIT" -- "$@"
+  exec node "$R" --kind "$KIND" -- "$@"
+fi
+
+# Fallback: the old script's rules on the same dirs.
+HEAVY_DIR="$HOME/.cache/heavy-slots"
+LIGHT_DIR="$HOME/.cache/heavy-light-slots"
+
+if [ "$1" = "--status" ]; then
+  for kind in heavy light; do
+    if [ "$kind" = heavy ]; then d="$HEAVY_DIR"; else d="$LIGHT_DIR"; fi
+    [ -d "$d" ] || continue
+    for n in $(ls "$d" 2>/dev/null | sed -n 's/^slot\([0-9][0-9]*\)$/\1/p' | sort -n); do
+      line=""
+      [ -f "$d/slot$n/owner" ] && line=$(head -n 1 "$d/slot$n/owner")
+      echo "$kind slot$n: $line"
+    done
+  done
+  exit 0
+fi
+
+KIND=heavy
+[ "$1" = "--light" ] && { KIND=light; shift; }
+[ $# -eq 0 ] && { echo "$USAGE" >&2; exit 2; }
+if [ "$KIND" = light ]; then
+  SLOTS="${HEAVY_LIGHT_SLOTS:-1}"
+  DIR="$LIGHT_DIR"
+else
+  SLOTS="${HEAVY_SLOTS:-2}"
+  DIR="$HEAVY_DIR"
+fi
+mkdir -p "$DIR"
+
+SLOT=""
+while [ -z "$SLOT" ]; do
+  i=1
+  while [ "$i" -le "$SLOTS" ]; do
+    d="$DIR/slot$i"
+    if mkdir "$d" 2>/dev/null; then
+      echo "pid $$ $(date +%H:%M) $PWD :: $*" > "$d/owner"
+      SLOT="$d"
+      break
+    fi
+    owner=$(awk 'NR == 1 { print $2 }' "$d/owner" 2>/dev/null)
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+      rm -rf "$d"
+      continue
+    fi
+    i=$((i + 1))
+  done
+  [ -n "$SLOT" ] || sleep 15
+done
+
+trap 'rm -rf "$SLOT"' EXIT
+trap 'rm -rf "$SLOT"; exit 130' INT
+trap 'rm -rf "$SLOT"; exit 143' TERM
+"$@"

@@ -30,5 +30,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Fixture builders for shim runs — 4794a0b4
-- [x] Task 2: Every live holder counts — (this commit)
-- [ ] Task 3: The heavy shim and aof-slot --status
+- [x] Task 2: Every live holder counts — d7582be3
+- [x] Task 3: The heavy shim and aof-slot --status — (this commit)
