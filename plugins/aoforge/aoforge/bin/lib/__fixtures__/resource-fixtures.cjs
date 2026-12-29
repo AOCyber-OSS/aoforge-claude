@@ -340,6 +340,38 @@ const STICKY_SWAP_READING = Object.freeze(
   }),
 );
 
+/**
+ * A reading of a machine of a given size (TRD 96-01): `totalGib` of memory with `freePct` free, `cpus` cores,
+ * `heldGib` held by the slot holders `holders`. Every default is a literal; nothing is generated.
+ */
+function machineReading({
+  totalGib,
+  freePct,
+  cpus,
+  heldGib = 0,
+  holders = [],
+  pressure = 'normal',
+  load = [1, 1, 2],
+  at = '2026-12-28T12:00:00.000Z',
+  swap = { total_bytes: 8 * GIB, used_bytes: 2 * GIB },
+} = {}) {
+  const total = totalGib * GIB;
+  return reading({
+    at,
+    memory: { total_bytes: total, available_bytes: Math.round((total * freePct) / 100), available_pct: freePct, pressure },
+    swap,
+    cpu: { count: cpus, load1: load[0], load5: load[1], load15: load[2] },
+    slots: { heavy: holders, light: [], held_rss_bytes: heldGib * GIB },
+  });
+}
+
+/** An idle 32 GiB Mac: 70 % free, 10 cpus, pressure normal, load15 2. Memory alone sets heavy 4. */
+const IDLE_32_READING = Object.freeze(machineReading({ totalGib: 32, freePct: 70, cpus: 10 }));
+/** A 128 GiB, 16 cpu box at 80 % free, load15 4: memory allows 20 heavy jobs, the CPU count bounds it at 16. */
+const BIG_BOX_READING = Object.freeze(machineReading({ totalGib: 128, freePct: 80, cpus: 16, load: [2, 3, 4] }));
+/** A 16 GiB, 8 cpu Mac at 60 % free, load15 2: a 5.6 GiB budget, one heavy job. */
+const SMALL_MAC_READING = Object.freeze(machineReading({ totalGib: 16, freePct: 60, cpus: 8 }));
+
 /** The job statistics behind the 14:47 reading's job_mem: heavy p90 3.3 GiB, light p90 1.1 GiB. */
 const STICKY_STATS = Object.freeze({
   byKind: { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } },
@@ -405,8 +437,8 @@ function capacityFile(overrides = {}) {
       },
       state: 'busy',
       reasons: [
-        'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn; cap 4',
-        'light_slots 1: heavy 2 < 3',
+        'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn with swap growing 2.0 GiB/h; at most 10 cpus',
+        'light_slots 1: budget 14.0 GiB - 4.0 held back for memory pressure - 2 x 4.0 per heavy job = 2.0 / 1.5 per light job = 1; at most 8 (10 cpus - 2 heavy)',
         'agents_per_session 1: state busy (memory pressure warn)',
       ],
       override: null,
@@ -751,6 +783,10 @@ module.exports = {
   vmStatText,
   STICKY_SWAP_READING,
   STICKY_STATS,
+  machineReading,
+  IDLE_32_READING,
+  BIG_BOX_READING,
+  SMALL_MAC_READING,
   fakeExec,
   forbidRealExec,
 };
