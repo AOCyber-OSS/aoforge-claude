@@ -29,5 +29,5 @@ completed: 2026-12-29
 # Objective 95 TRD 03: Waiters re-read limits and holders on every poll Summary
 
 ## Progress
-- [x] Task 1: A scripted fake clock for multi-poll waits — (this commit)
-- [ ] Task 2: readLimits each poll and change-driven status lines
+- [x] Task 1: A scripted fake clock for multi-poll waits — fee031ff
+- [x] Task 2: readLimits each poll and change-driven status lines — (this commit)

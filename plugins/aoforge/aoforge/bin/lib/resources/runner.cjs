@@ -163,17 +163,50 @@ async function waitForSlot(o) {
   let enqueued = false;
   let lastPrint = null;
   let lastStuck = '';
+  let lastHeld = null;
   let waited = false;
+  // The limits in force (TRD 95-03): fixed `count`/`admitBytes`, or re-read through `readLimits` at the top of every
+  // poll after the first (the caller's first read is this poll's). A failed read keeps the previous limits.
+  let limits = Number.isInteger(o.count)
+    ? { count: o.count, admitBytes: o.admitBytes, override: null, checked_at: null, ...(o.limits || {}) }
+    : null;
+  let limitsError = null;
+  let polls = 0;
   for (;;) {
+    let countChanged = false;
+    if (typeof o.readLimits === 'function' && (limits === null || polls > 0)) {
+      let next = null;
+      let error = null;
+      try {
+        next = o.readLimits();
+        if (!next || !Number.isInteger(next.count) || next.count < 1) error = `${o.kind}_slots ${next ? next.count : next}`;
+      } catch (err) {
+        error = err.message;
+      }
+      if (error && limits) {
+        if (error !== limitsError) s.stderr(`[aoforge] could not re-read the limits (${error}); keeping ${o.kind} slots ${limits.count}\n`);
+        limitsError = error;
+      } else if (error) {
+        throw new Error(`could not read the limits (${error})`);
+      } else {
+        limitsError = null;
+        if (limits && next.count !== limits.count) {
+          s.stderr(`[aoforge] ${o.kind} slots now ${next.count} (was ${limits.count}; ${limitsWhy(next, o.kind)})\n`);
+          countChanged = true;
+        }
+        limits = next;
+      }
+    }
+    polls += 1;
     const reading = s.readMemory();
     const m = reading && reading.memory;
     const recent = recentAdmissions(s, o.pid);
     const known = m && Number.isFinite(m.available_bytes);
     const effective = known ? m.available_bytes - recent : null;
     const critical = known && m.pressure === 'critical';
-    const memOk = !known || (effective >= o.admitBytes && !critical);
+    const memOk = !known || (effective >= limits.admitBytes && !critical);
 
-    const free = slots.freeSlots({ ...base, kind: o.kind, count: o.count });
+    const free = slots.freeSlots({ ...base, kind: o.kind, count: limits.count });
     slots.pruneDeadWaiters({ ...base, kind: o.kind });
     const waiters = slots.liveWaiters({ ...base, kind: o.kind });
     const mine = waiters.findIndex((w) => w.pid === o.pid);
@@ -183,11 +216,11 @@ async function waitForSlot(o) {
       const claimed = slots.claimSlot({
         ...base,
         kind: o.kind,
-        count: o.count,
+        count: limits.count,
         pid: o.pid,
         cwd: o.cwd,
         command: o.command,
-        meta: { session_id: o.session_id, agent_id: o.agent_id, claude_pid: o.claude_pid, label: o.label, admit_bytes: o.admitBytes },
+        meta: { session_id: o.session_id, agent_id: o.agent_id, claude_pid: o.claude_pid, label: o.label, admit_bytes: limits.admitBytes },
       });
       if (claimed) {
         slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
@@ -196,14 +229,14 @@ async function waitForSlot(o) {
       }
     }
 
-    const heldNow = markStuck(o, s, slots.freeSlots({ ...base, kind: o.kind, count: o.count }).held);
+    const heldNow = markStuck(o, s, slots.freeSlots({ ...base, kind: o.kind, count: limits.count }).held);
     let reason;
     if (!memOk) {
       reason = critical
         ? `memory: pressure critical, ${gib(effective)} GiB free`
-        : `memory: ${gib(effective)} GiB free (after ${gib(recent)} GiB just admitted), this job needs ${gib(o.admitBytes)} GiB`;
+        : `memory: ${gib(effective)} GiB free (after ${gib(recent)} GiB just admitted), this job needs ${gib(limits.admitBytes)} GiB`;
     } else {
-      reason = `slots: ${heldNow.length}/${o.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
+      reason = `slots: ${heldNow.length}/${limits.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
     }
     if (!enqueued && mine === -1) {
       slots.enqueue({ ...base, kind: o.kind, pid: o.pid, session_id: o.session_id, agent_id: o.agent_id, label: o.label, cwd: o.cwd, reason });
@@ -214,13 +247,17 @@ async function waitForSlot(o) {
     waited = true;
     const waitedMs = s.now() - start;
     const position = slots.queuePosition({ ...base, kind: o.kind, pid: o.pid });
-    // A holder turning stuck (or recovering) is news: print it now rather than at the next minute (95-02).
+    // News prints now rather than at the next minute: a holder turning stuck or recovering (95-02), a new limit or
+    // a changed set of holders (95-03). Otherwise one line a minute.
     const stuckNow = heldNow.filter((h) => h.stuck && h.stuck.stuck).map((h) => `${h.slot}:${h.pid}`).join(',');
-    if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS || stuckNow !== lastStuck) {
+    const heldKey = heldNow.map((h) => `${h.slot}:${h.pid}`).join(',');
+    const news = countChanged || stuckNow !== lastStuck || (lastHeld !== null && heldKey !== lastHeld);
+    if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS || news) {
       s.stderr(`[aoforge] waiting for a ${o.kind} slot: ${reason}; ${Math.max(0, position)} ahead; waited ${waitedText(waitedMs)}\n`);
       lastPrint = s.now();
       lastStuck = stuckNow;
     }
+    lastHeld = heldKey;
     if (waitedMs >= o.waitS * 1000) {
       slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
       return { gaveUp: true, reason, waitedMs, waited, held: heldNow };
@@ -364,6 +401,36 @@ function minutes(ms) {
   return Math.floor(Math.max(0, ms) / 60000);
 }
 
+/**
+ * The limits a `kind` job with `label` waits under, from one readCapacity result (TRD 95-03):
+ * `{count, admitBytes, override, checked_at}`; checked_at is null when the capacity check is missing (defaults).
+ */
+function limitsFor(rc, kind, label) {
+  const admit = rc.limits.admit_bytes || {};
+  const admitBytes = Number.isFinite(admit[label]) ? admit[label] : Number.isFinite(admit[`*${kind}`]) ? admit[`*${kind}`] : DEFAULT_ADMIT[kind];
+  return {
+    count: rc.limits[`${kind}_slots`],
+    admitBytes,
+    override: rc.override || null,
+    checked_at: rc.capacity && !rc.missing ? rc.capacity.checked_at : null,
+  };
+}
+
+function localHHMM(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Why the count is what it is: `override by bbbbbbbb until 18:47: soak` | `capacity check 14:47` | `defaults`. */
+function limitsWhy(l, kind) {
+  const o = l.override;
+  if (o && Object.prototype.hasOwnProperty.call(o, `${kind}_slots`)) {
+    return `override by ${String(o.set_by || 'unknown').slice(0, 8)} until ${localHHMM(Date.parse(o.expires_at))}${o.reason ? `: ${o.reason}` : ''}`;
+  }
+  if (l.checked_at) return `capacity check ${localHHMM(Date.parse(l.checked_at))}`;
+  return 'defaults';
+}
+
 function labelOf(argv) {
   const cls = classifyArgv(argv);
   if (cls) return cls;
@@ -392,22 +459,24 @@ async function runJob(o) {
   try {
     paths = resourcePaths({ home: o.home, env });
     const ss = seams({ ...o, paths });
-    const rc = readCapacity({ home: o.home, env, fs: ss.fs, now: ss.now });
+    const readCap = o.readCapacity || readCapacity;
+    const rc = readCap({ home: o.home, env, fs: ss.fs, now: ss.now });
     try {
       refresh.maybeRefresh({ home: o.home, env, fs: ss.fs, now: ss.now, spawnDetached: o.spawnDetached, readCapacity: () => rc });
     } catch {
       // The refresh is best effort: the job runs on the limits it has.
     }
-    const count = rc.limits[`${kind}_slots`];
     label = labelOf(o.argv).label;
-    const admit = rc.limits.admit_bytes || {};
-    const admitBytes = Number.isFinite(admit[label]) ? admit[label] : Number.isFinite(admit[`*${kind}`]) ? admit[`*${kind}`] : DEFAULT_ADMIT[kind];
+    const first = limitsFor(rc, kind, label);
     const w = await waitForSlot({
       ...o,
       paths,
       kind,
-      count,
-      admitBytes,
+      count: first.count,
+      admitBytes: first.admitBytes,
+      limits: first,
+      // A limit change, an override or a finished capacity check reaches a waiting job on its next poll (RES-22).
+      readLimits: () => limitsFor(readCap({ home: o.home, env, fs: ss.fs, now: ss.now }), kind, label),
       label,
       pid,
       session_id: env.CLAUDE_CODE_SESSION_ID || null,
@@ -530,5 +599,6 @@ module.exports = {
   shortCwd,
   stuckSession,
   stuckIdle,
+  limitsFor,
   DEFAULT_ADMIT,
 };

@@ -203,11 +203,14 @@ function runOverview(ctx) {
   return { code: 0, stdout: `${summary}\n\n${slots}`, stderr: '' };
 }
 
+// TRD 95-03: a waiting job re-reads the limits every poll (2 s), so a change reaches it without a restart.
+const WAITERS_HINT = ' (jobs already waiting apply it on their next poll)';
+
 function runLimitsCommand(ctx, flags) {
   const { env } = ctx;
   if (flags.clear) {
     const removed = capacity.clearOverride(ctx);
-    return { code: 0, stdout: removed ? 'override cleared\n' : 'no override to clear\n', stderr: '' };
+    return { code: 0, stdout: removed ? `override cleared${WAITERS_HINT}\n` : 'no override to clear\n', stderr: '' };
   }
   if (flags.set.length) {
     if (!flags.reason) throw new UsageError('--set needs --reason <text>');
@@ -224,7 +227,7 @@ function runLimitsCommand(ctx, flags) {
     } catch (err) {
       throw new UsageError(err.message);
     }
-    return { code: 0, stdout: `${overrideLine(o).replace(/^override: /, 'override set: ')} (expires ${o.expires_at})\n`, stderr: '' };
+    return { code: 0, stdout: `${overrideLine(o).replace(/^override: /, 'override set: ')} (expires ${o.expires_at})${WAITERS_HINT}\n`, stderr: '' };
   }
 
   const rc = capacity.readCapacity(ctx);
