@@ -127,11 +127,16 @@ function commitInvocations(cmd) {
  * split on `&&`, `||`, `;`, `&`, `|`, `(`, `)` and newline.
  *
  * @param {string} cmd
- * @returns {Array<{segment: number, subcommand: string|null, prefix: string[], cWords: string[], gitDirWord: string|null}>}
+ * @param {{isGit?: (word: string, at: number, words: string[]) => boolean}} [opts] which masked word starts an
+ *   invocation, given its place among its simple command's masked words; by default the word `git` exactly
+ * @returns {Array<{segment: number, subcommand: string|null, prefix: string[], cWords: string[], gitDirWord: string|null,
+ *   args: Array<{masked: string, raw: string}>, cds: string[]}>}
  *   segment    — index of the simple command (increases left to right)
  *   subcommand — the masked word after git's global flags, or null when there is none
+ *   args       — the words after the subcommand
+ *   cds        — raw operands of the `cd`s in effect when the invocation runs, in order (quick 58)
  */
-function gitInvocations(cmd) {
+function gitInvocations(cmd, { isGit = (word) => word === 'git' } = {}) {
   const src = stripHeredocs(String(cmd || '')).replace(/\\\n/g, '  ');
   const masked = maskQuoted(src);
 
@@ -140,13 +145,19 @@ function gitInvocations(cmd) {
   let start = 0;
   let m;
   while ((m = sep.exec(masked)) !== null) {
-    segments.push([start, m.index]);
+    segments.push([start, m.index, m[0]]);
     start = m.index + m[0].length;
   }
-  segments.push([start, masked.length]);
+  segments.push([start, masked.length, '']);
+
+  // The `&` and `|` of a redirect (`2>&1`, `&>`, `>|`) split a command here but do not end it.
+  const inRedirect = ([, end, by]) => (by === '&' || by === '|')
+    && (/[<>]/.test(masked[end - 1] || '') || (by === '&' && masked[end + 1] === '>'));
 
   const found = [];
-  segments.forEach(([s, e], segment) => {
+  let cds = [];
+  const outer = []; // cds as they were at each open `(`
+  segments.forEach(([s, e, next], segment) => {
     const words = [];
     const wordRe = /\S+/g;
     const seg = masked.slice(s, e);
@@ -156,8 +167,9 @@ function gitInvocations(cmd) {
       words.push({ masked: w[0], raw: src.slice(at, at + w[0].length) });
     }
 
+    const maskedWords = words.map((x) => x.masked);
     for (let k = 0; k < words.length; k++) {
-      if (words[k].masked !== 'git') continue;
+      if (!isGit(maskedWords[k], k, maskedWords)) continue;
       const cWords = [];
       let gitDirWord = null;
       let j = k + 1;
@@ -181,10 +193,35 @@ function gitInvocations(cmd) {
         prefix: words.slice(0, k).map((x) => x.masked),
         cWords,
         gitDirWord,
+        args: words.slice(j + 1),
+        cds: cds.slice(),
       });
     }
+
+    // A `cd` carries to the commands after it, unless it ran in a pipeline, a background job or a `( )` since closed,
+    // or follows `||`, where it runs only if something failed.
+    const operand = cdOperand(words);
+    const startedBy = segment > 0 ? segments[segment - 1][2] : '';
+    let last = segment;
+    while (last < segments.length - 1 && inRedirect(segments[last])) last += 1;
+    const endedBy = segments[last][2];
+    if (operand !== null && startedBy !== '||' && endedBy !== '|' && endedBy !== '&') cds.push(operand);
+    if (next === '(') outer.push(cds.slice());
+    else if (next === ')' && outer.length > 0) cds = outer.pop();
   });
   return found;
+}
+
+/**
+ * The raw directory operand of a simple command that is a literal `cd`, or null when it is not one. A bare `cd` goes
+ * home. `cd -` goes somewhere the text does not say, so it gets an operand that cannot be resolved.
+ */
+function cdOperand(words) {
+  if (words.length === 0 || words[0].masked !== 'cd') return null;
+  let i = 1;
+  while (i < words.length && /^(?:-[LPe@]+|--)$/.test(words[i].masked)) i += 1;
+  if (i >= words.length) return '~';
+  return words[i].masked === '-' ? '$OLDPWD' : words[i].raw;
 }
 
 // The git subcommands that stop with MERGE_HEAD / CHERRY_PICK_HEAD / a rebase dir
@@ -224,16 +261,16 @@ const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
 
 /**
  * The words before `git` are only `NAME=value` assignments (after at most one
- * leading `env`), and the effective (last) AOFORGE_ALLOW_RAW_COMMIT assignment
- * among them is exactly `=1`.
+ * leading `env`), and the effective (last) assignment to `name` among them is
+ * exactly `=1`. The tag gate passes its own escape variable (quick 58).
  */
-function prefixAllows(prefix) {
+function prefixAllows(prefix, name = ALLOW_VAR) {
   let i = prefix[0] === 'env' ? 1 : 0;
   let value = null;
   for (; i < prefix.length; i++) {
     const a = ASSIGNMENT.exec(prefix[i]);
     if (!a) return false;
-    if (a[1] === ALLOW_VAR) value = a[2];
+    if (a[1] === name) value = a[2];
   }
   return value === '1';
 }
@@ -453,6 +490,9 @@ module.exports = {
   gitCPath,
   resolveGitDir,
   gitOpInProgress,
+  gitInvocations,
+  invocationDir,
+  prefixAllows,
   DENY_MESSAGE,
   CHAINED_MERGE_HINT,
 };

@@ -24,8 +24,9 @@
  *   - `.git/MERGE_HEAD`: the HEAD sha. gate-commits treats MERGE_HEAD, rebase-merge/, rebase-apply/ or
  *     CHERRY_PICK_HEAD in the target repo's git dir as an operation in progress.
  *
- * Where the gates read their directory: gate-commits, changelog-on-tag, gate-interactive and guard-no-progress use
- * process.cwd(); gate-bash-writes uses the payload's absolute `cwd`. Both sides of the comparison spawn with
+ * Where the gates read their directory: gate-commits, changelog-on-tag, gate-interactive and guard-no-progress start
+ * from process.cwd() (changelog-on-tag then follows the command's `cd` and `-C` to the repository being tagged, quick
+ * 58); gate-bash-writes uses the payload's absolute `cwd`. Both sides of the comparison spawn with
  * cwd = payload cwd = the project root.
  *
  * gate-interactive, as objective 73 rewrote it, does not gate `ssh host` or `vim a.txt`: neither is in
