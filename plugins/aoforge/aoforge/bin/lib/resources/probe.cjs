@@ -77,6 +77,8 @@ function withDefaults(opts = {}) {
     env: opts.env || {},
     now: opts.now || (() => Date.now()),
     cpus: opts.cpus || (() => os.cpus().length),
+    // TRD 96-03: the liveness check of the agents step (slot-dirs isAlive, looked up when it runs).
+    isAlive: opts.isAlive || ((pid) => require('./slot-dirs.cjs').isAlive(pid)),
     config: opts.config,
     pageSize: Number.isInteger(opts.pageSize) && opts.pageSize > 0 ? opts.pageSize : LINUX_PAGE_SIZE,
   };
@@ -455,6 +457,7 @@ function readLight(opts = {}) {
     docker: { available: false, containers: [], vm_memory_bytes: null, disk: null, system_df: null },
     slots: { heavy: [], light: [], held_rss_bytes: 0 },
     queue: { heavy: 0, light: 0 },
+    agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
     worktrees: null,
     errors,
   };
@@ -494,9 +497,23 @@ function readLight(opts = {}) {
     step('queue', () => {
       reading.queue = readQueue(o, p);
     });
+    step('agents', () => {
+      reading.agents = readAgents(o, p, config);
+    });
   }
   reading.took_ms = o.now() - t0;
   return reading;
+}
+
+/**
+ * TRD 96-03: the subagents running machine-wide when the reading is taken (every session's registry, read only) and
+ * the live Claude sessions, so the check knows what runs when it measures. First used by 96-04.
+ */
+function readAgents(o, p, config) {
+  // Required here, not at the top: agents.cjs requires stuck.cjs, which requires this module.
+  const agents = require('./agents.cjs');
+  const count = agents.machineCount({ paths: p, fs: o.fs, now: o.now, isAlive: o.isAlive, staleMinutes: config && config.stale_agent_minutes });
+  return { running: count.total, by_session: count.by_session, sessions: agents.liveSessionCount({ paths: p, fs: o.fs, isAlive: o.isAlive }), dead: count.dead };
 }
 
 /** Directories at depth 1 or 2 under `root` that hold a `.git` FILE (a linked worktree), sorted. */

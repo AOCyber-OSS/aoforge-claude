@@ -19,8 +19,8 @@
  * meta file is only a fast prune, since some ended agents never get it (93-RESEARCH section 1). Anything started
  * over 24 h ago and any reservation over 120 s old is dropped.
  *
- * A function only ever reads and writes the file of the session it is given; another session's file is never
- * opened. Writes are lock-guarded (`agents/<session_id>.lock`, a mkdir) and atomic (tmp + rename). A lock that is
+ * A function only ever writes the file of the session it is given. `machineCount` (TRD 96-03) reads every other
+ * session's file for the machine-wide total, read only, and never writes one. Writes are lock-guarded (`agents/<session_id>.lock`, a mkdir) and atomic (tmp + rename). A lock that is
  * held for 500 ms makes the call throw `registry is locked`, which the hooks treat as fail open.
  *
  * All functions take `{paths, fs, now, sleepSync}` (defaults: real) plus a `sessionId`.
@@ -302,13 +302,34 @@ function reconcile(o) {
 }
 
 /**
+ * The liveness rule every count uses (liveCount, admit, machineCount): an agent is gone when its transcript is idle
+ * over `staleMs`, when it started over 24 h ago, or when its meta says finished.
+ */
+function agentGone(s, reg, id, a, nowMs, staleMs) {
+  const mtime = mtimeOf(s, transcriptOf(reg, id));
+  const started = Date.parse(a.started_at);
+  const stale = mtime !== null && nowMs - mtime > staleMs;
+  const tooOld = Number.isFinite(started) && nowMs - started > AGENT_MAX_MS;
+  return stale || tooOld || finished(s, reg, id);
+}
+
+/** A reservation is live for 120 s. */
+function pendingLive(p, nowMs) {
+  return nowMs - Date.parse(p.at) <= PENDING_MAX_MS;
+}
+
+function staleMsOf(o) {
+  return (Number.isFinite(o.staleMinutes) ? o.staleMinutes : 180) * 60000;
+}
+
+/**
  * Prune and count: agents whose transcript is idle over `staleMinutes`, whose meta says finished, or that started
  * over 24 h ago, and reservations over 120 s old, are dropped (and the drop saved).
  * @returns {{count: number, agents: Array<{id, type, started_at}>, pending: number}}
  */
 function liveCount(o) {
   const s = seams(o);
-  const staleMs = (Number.isFinite(o.staleMinutes) ? o.staleMinutes : 180) * 60000;
+  const staleMs = staleMsOf(o);
   const { exists } = readRegistry(s, o.sessionId);
   const result = { count: 0, agents: [], pending: 0 };
   if (!exists) return result;
@@ -316,16 +337,12 @@ function liveCount(o) {
     const nowMs = s.now();
     let changed = false;
     for (const [id, a] of Object.entries(reg.agents)) {
-      const mtime = mtimeOf(s, transcriptOf(reg, id));
-      const started = Date.parse(a.started_at);
-      const stale = mtime !== null && nowMs - mtime > staleMs;
-      const tooOld = Number.isFinite(started) && nowMs - started > AGENT_MAX_MS;
-      if (stale || tooOld || finished(s, reg, id)) {
+      if (agentGone(s, reg, id, a, nowMs, staleMs)) {
         delete reg.agents[id];
         changed = true;
       }
     }
-    const keep = reg.pending.filter((p) => nowMs - Date.parse(p.at) <= PENDING_MAX_MS);
+    const keep = reg.pending.filter((p) => pendingLive(p, nowMs));
     if (keep.length !== reg.pending.length) changed = true;
     reg.pending = keep;
     result.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
@@ -342,18 +359,14 @@ function liveCount(o) {
  */
 function admit(o) {
   const s = seams(o);
-  const staleMs = (Number.isFinite(o.staleMinutes) ? o.staleMinutes : 180) * 60000;
+  const staleMs = staleMsOf(o);
   const out = { allowed: false, count: 0, agents: [], pending: 0 };
   update(o, (reg) => {
     const nowMs = s.now();
     for (const [id, a] of Object.entries(reg.agents)) {
-      const mtime = mtimeOf(s, transcriptOf(reg, id));
-      const started = Date.parse(a.started_at);
-      if ((mtime !== null && nowMs - mtime > staleMs) || (Number.isFinite(started) && nowMs - started > AGENT_MAX_MS) || finished(s, reg, id)) {
-        delete reg.agents[id];
-      }
+      if (agentGone(s, reg, id, a, nowMs, staleMs)) delete reg.agents[id];
     }
-    reg.pending = reg.pending.filter((p) => nowMs - Date.parse(p.at) <= PENDING_MAX_MS);
+    reg.pending = reg.pending.filter((p) => pendingLive(p, nowMs));
     out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
     out.pending = reg.pending.length;
     out.count = out.agents.length + out.pending;
@@ -366,7 +379,93 @@ function admit(o) {
   return out;
 }
 
+/**
+ * TRD 96-03 (RES-33): the agents and reservations running on the whole machine, from every session's registry.
+ * Read only: the liveness rule is applied in memory and no other session's file is ever written. A registry whose
+ * recorded Claude pid is gone counts 0 (`dead`, P-37); one with no `claude_pid` (written before 96-02) counts as
+ * live; an unparsable one is skipped and named in `unreadable`; a stray `*.json` that is not a registry is ignored.
+ * @returns {{total, by_session: {<id>: n}, sessions: string[], dead: string[], unreadable: string[]}}
+ */
+function machineCount(o = {}) {
+  if (!o.paths) throw new Error('machineCount: paths is required');
+  const s = seams(o);
+  const alive = o.isAlive || defaultIsAlive;
+  const staleMs = staleMsOf(o);
+  const nowMs = s.now();
+  const out = { total: 0, by_session: {}, sessions: [], dead: [], unreadable: [] };
+  let names;
+  try {
+    names = s.fs.readdirSync(s.paths.agentsDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return out;
+    throw err;
+  }
+  for (const name of names.sort()) {
+    const m = /^(.+)\.json$/.exec(name);
+    if (!m || !SESSION_RE.test(m[1]) || m[1] === o.skipSession) continue;
+    const id = m[1];
+    let reg;
+    try {
+      reg = JSON.parse(s.fs.readFileSync(path.join(s.paths.agentsDir, name), 'utf-8'));
+    } catch {
+      out.unreadable.push(name);
+      continue;
+    }
+    if (!reg || typeof reg !== 'object' || reg.session_id !== id) continue; // not a registry
+    if (typeof reg.agents !== 'object' || reg.agents === null || !Array.isArray(reg.pending)) {
+      out.unreadable.push(name);
+      continue;
+    }
+    if (Number.isInteger(reg.claude_pid) && !alive(reg.claude_pid)) {
+      out.dead.push(id);
+      continue;
+    }
+    let n = 0;
+    for (const [aid, a] of Object.entries(reg.agents)) if (!agentGone(s, reg, aid, a || {}, nowMs, staleMs)) n++;
+    n += reg.pending.filter((p) => p && pendingLive(p, nowMs)).length;
+    if (n >= 1) {
+      out.by_session[id] = n;
+      out.sessions.push(id);
+      out.total += n;
+    }
+  }
+  return out;
+}
+
+function defaultIsAlive(pid) {
+  return require('./slot-dirs.cjs').isAlive(pid);
+}
+
+/**
+ * The number of live Claude Code sessions on the machine: `<claudeSessionsDir>/<pid>.json` files whose `pid` field
+ * equals the name (a reused pid keeps an old process's file) and whose pid is alive. A missing dir is 0.
+ */
+function liveSessionCount(o = {}) {
+  if (!o.paths) throw new Error('liveSessionCount: paths is required');
+  const s = seams(o);
+  const alive = o.isAlive || defaultIsAlive;
+  // Required here, not at the top: stuck.cjs requires probe.cjs, which requires this module for its agents step.
+  const { readClaudeSession } = require('./stuck.cjs');
+  let names;
+  try {
+    names = s.fs.readdirSync(s.paths.claudeSessionsDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return 0;
+    throw err;
+  }
+  let n = 0;
+  for (const name of names) {
+    const m = /^(\d+)\.json$/.exec(name);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (readClaudeSession(s.fs, s.paths.claudeSessionsDir, pid) && alive(pid)) n++;
+  }
+  return n;
+}
+
 module.exports = {
+  machineCount,
+  liveSessionCount,
   reserve,
   onStart,
   hasAgent,
