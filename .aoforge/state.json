@@ -1,6 +1,6 @@
 {
   "current_objective": "95",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 9,
   "progress_pct": 96,
   "status": "executing",
@@ -2799,6 +2799,21 @@
     {
       "objective": "95",
       "summary": "(you) in resources slots follows the attributed session (meta, else the process tree), never the viewer's env alone",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "runJob's own first readCapacity is poll 1's read; readLimits runs at the top of polls 2..n, so readCapacity runs exactly once per poll",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "A failed limits read prints once per distinct error and keeps the previous limits until a read succeeds",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The count-change line names the override only when the override sets this kind's slots; otherwise the capacity check time, or defaults",
       "rationale": null
     }
   ],
