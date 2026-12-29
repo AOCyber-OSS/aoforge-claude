@@ -30,5 +30,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: The old-script fixture — e9c07711
-- [x] Task 2: install-heavy: classify, plan, apply, restore, and the CLI — (this commit)
-- [ ] Task 3: Doctor check 41 knows the shim
+- [x] Task 2: install-heavy: classify, plan, apply, restore, and the CLI — 57ace98a
+- [x] Task 3: Doctor check 41 knows the shim — (this commit)
