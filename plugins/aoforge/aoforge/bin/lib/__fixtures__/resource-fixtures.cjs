@@ -372,6 +372,91 @@ const BIG_BOX_READING = Object.freeze(machineReading({ totalGib: 128, freePct: 8
 /** A 16 GiB, 8 cpu Mac at 60 % free, load15 2: a 5.6 GiB budget, one heavy job. */
 const SMALL_MAC_READING = Object.freeze(machineReading({ totalGib: 16, freePct: 60, cpus: 8 }));
 
+// ─── Claude process trees, agent samples and registries (TRD 96-02) ───
+
+/**
+ * `ps -axo pid=,ppid=,rss=` text for a Claude process tree: the Claude row (ppid 1, `claudeMiB`), `rows`
+ * (`{pid, ppid, mib}`), and two unrelated 5000 MiB rows (pids 900 and 901 under ppid 1) that must never count.
+ */
+function claudeTreePs({ claudePid, claudeMiB = 450, rows = [] } = {}) {
+  return psText([
+    { pid: claudePid, ppid: 1, rssKiB: claudeMiB * 1024 },
+    ...rows.map((r) => ({ pid: r.pid, ppid: r.ppid, rssKiB: r.mib * 1024 })),
+    { pid: 900, ppid: 1, rssKiB: 5000 * 1024 },
+    { pid: 901, ppid: 1, rssKiB: 5000 * 1024 },
+  ]);
+}
+
+/**
+ * Session A's Claude tree: Claude 450 MiB; an MCP server 50 MiB and two tools 60 + 40 MiB under it; a slot holder
+ * (aof-slot pid 7101, 30 MiB) under the first tool, running its job pid 7102 at 2048 MiB. 2678 MiB in all, 600
+ * without the holder's subtree.
+ */
+const SAMPLE_TREE_A = claudeTreePs({
+  claudePid: SESSION_A.claudePid,
+  rows: [
+    { pid: 7001, ppid: SESSION_A.claudePid, mib: 50 },
+    { pid: 7002, ppid: SESSION_A.claudePid, mib: 60 },
+    { pid: 7003, ppid: SESSION_A.claudePid, mib: 40 },
+    { pid: 7101, ppid: 7002, mib: 30 },
+    { pid: 7102, ppid: 7101, mib: 2048 },
+  ],
+});
+
+/** One `agents` history line (a stop sample of session A: 1300 MiB tree, 500 MiB base, two running). */
+function agentSample(overrides = {}) {
+  return deepMerge(
+    {
+      schema: 1,
+      at: '2026-12-28T12:40:00.000Z',
+      event: 'stop',
+      session_id: SESSION_A.id,
+      agent_id: 'a1',
+      agent_type: 'general-purpose',
+      claude_pid: SESSION_A.claudePid,
+      tree_rss_bytes: 1300 * MIB,
+      excluded_rss_bytes: 0,
+      running: 2,
+      base_bytes: 500 * MIB,
+      per_agent_bytes: 400 * MIB,
+    },
+    overrides,
+  );
+}
+
+/** Per-agent costs in MiB: five of session A, three of session B. */
+const AGENT_SAMPLES_A = Object.freeze([317, 430, 563, 389, 625]);
+const AGENT_SAMPLES_B = Object.freeze([702, 455, 288]);
+
+/** Stop lines of `sessionId`, one per MiB value, the first at `at` and each next one a minute later. */
+function agentSampleLines(sessionId, mibList, { at = '2026-12-28T12:40:00.000Z' } = {}) {
+  const claudePid = sessionId === SESSION_A.id ? SESSION_A.claudePid : sessionId === SESSION_B.id ? SESSION_B.claudePid : null;
+  const start = Date.parse(at);
+  return mibList.map((mib, i) =>
+    agentSample({
+      at: new Date(start + i * 60000).toISOString(),
+      session_id: sessionId,
+      agent_id: `${sessionId.slice(0, 1)}${i + 1}`,
+      claude_pid: claudePid,
+      per_agent_bytes: mib * MIB,
+    }),
+  );
+}
+
+/** A session's agent registry as agents.cjs writes it, with the 96-02 fields `claude_pid` and `rss_base`. */
+function agentRegistry({ sessionId, agents = {}, pending = [], claude_pid = null, rss_base = null, transcript_dir = null } = {}) {
+  return { schema: 1, session_id: sessionId, transcript_dir, agents, pending, claude_pid, rss_base };
+}
+
+/** Write `<stateDir>/agents/<session_id>.json`; returns the path. */
+function writeAgentRegistry(stateDir, reg) {
+  const dir = path.join(stateDir, 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${reg.session_id}.json`);
+  fs.writeFileSync(file, JSON.stringify(reg) + '\n');
+  return file;
+}
+
 /** The job statistics behind the 14:47 reading's job_mem: heavy p90 3.3 GiB, light p90 1.1 GiB. */
 const STICKY_STATS = Object.freeze({
   byKind: { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } },
@@ -787,6 +872,14 @@ module.exports = {
   IDLE_32_READING,
   BIG_BOX_READING,
   SMALL_MAC_READING,
+  claudeTreePs,
+  SAMPLE_TREE_A,
+  agentSample,
+  AGENT_SAMPLES_A,
+  AGENT_SAMPLES_B,
+  agentSampleLines,
+  agentRegistry,
+  writeAgentRegistry,
   fakeExec,
   forbidRealExec,
 };
