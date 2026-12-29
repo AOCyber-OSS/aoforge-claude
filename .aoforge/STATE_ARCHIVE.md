@@ -31566,6 +31566,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: An empty owner older than the 60 s grace is free in freeSlots too, matching the rule claimSlot reclaims by; otherwise the new free-place check would refuse a slot claimSlot could take over
 - [Objective 95]: The stale claim lock is re-checked (same mtime) just before it is removed, like the slot reclaim
 - [Objective 95]: The shim's fallback keeps HEAVY_SLOTS; with the runner reachable HEAVY_SLOTS changes nothing
+- [Objective 95]: Backup names use UTC (heavy-YYYYMMDD-HHMMSS), with -1, -2 when a name is taken, so a second backup in the same second never overwrites the first
+- [Objective 95]: Doctor has no info severity — an unknown ~/.local/bin/heavy is shown in the finding text with details.findings severity info, and the check stays ok
+- [Objective 95]: --restore refuses a symlink at the target too, the same rule as --apply
 
 ## Performance Metrics
 
@@ -31870,3 +31873,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P02 | 30min | 3 tasks | 13 files |
 | Objective 95 P03 | 15min | 2 tasks | 6 files |
 | Objective 95 P04 | 23min | 3 tasks | 11 files |
+| Objective 95 P05 | 15min | 3 tasks | 10 files |

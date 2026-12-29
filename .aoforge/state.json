@@ -1,6 +1,6 @@
 {
   "current_objective": "95",
-  "current_job": 4,
+  "current_job": 5,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2829,6 +2829,21 @@
     {
       "objective": "95",
       "summary": "The shim's fallback keeps HEAVY_SLOTS; with the runner reachable HEAVY_SLOTS changes nothing",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Backup names use UTC (heavy-YYYYMMDD-HHMMSS), with -1, -2 when a name is taken, so a second backup in the same second never overwrites the first",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Doctor has no info severity",
+      "rationale": "an unknown ~/.local/bin/heavy is shown in the finding text with details.findings severity info, and the check stays ok"
+    },
+    {
+      "objective": "95",
+      "summary": "--restore refuses a symlink at the target too, the same rule as --apply",
       "rationale": null
     }
   ],
