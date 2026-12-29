@@ -19,6 +19,8 @@
  *                 system_df: null | [ { Type, TotalCount, Active, Size, Reclaimable } ] },
  *       slots: { heavy: [holder], light: [holder], held_rss_bytes },
  *       queue: { heavy: <live waiters>, light: <live waiters> },
+ *       agents: { running: <live agents + reservations, every session>, by_session: { <id>: n },
+ *                 sessions: <live Claude sessions>, dead: [<id>] }   (TRD 96-03; the light reading only)
  *       worktrees: null | { roots, total_bytes, top: [{ path, bytes }] },
  *       errors: [{ source, message }] }
  *
@@ -315,6 +317,7 @@ const READING_DEFAULT = Object.freeze({
   },
   slots: { heavy: [], light: [], held_rss_bytes: 0 },
   queue: { heavy: 0, light: 0 },
+  agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
   worktrees: null,
   errors: [],
 });
@@ -455,6 +458,59 @@ function writeAgentRegistry(stateDir, reg) {
   const file = path.join(dir, `${reg.session_id}.json`);
   fs.writeFileSync(file, JSON.stringify(reg) + '\n');
   return file;
+}
+
+// ─── Several sessions' registries, lock files and a lock race (TRD 96-03) ───
+
+/** A third session for the machine-wide count; each test takes its (dead) pid from `deadPid()`. */
+const SESSION_C = Object.freeze({ id: 'cccccccc-0000-4000-8000-00000000000c' });
+
+/**
+ * One registry per spec `{sessionId, claudePid, agents, pending, stale}`: `agents` agents started 5 minutes before
+ * `now`, `pending` reservations 30 s old, `stale` agents started 25 h ago (dropped by the 24 h rule), and the
+ * `claude_pid` given (null when absent). -> {files: {<sessionId>: path}}
+ */
+function sessionsWithAgents(stateDir, specs, { now = Date.parse('2026-12-28T12:30:00.000Z') } = {}) {
+  const files = {};
+  const recent = new Date(now - 5 * 60000).toISOString();
+  const old = new Date(now - 25 * 3600000).toISOString();
+  for (const spec of specs) {
+    const tag = spec.sessionId.slice(0, 1);
+    const agents = {};
+    for (let i = 1; i <= (spec.agents || 0); i++) agents[`${tag}${i}`] = { type: 'general-purpose', started_at: recent, last_event_at: recent };
+    for (let i = 1; i <= (spec.stale || 0); i++) agents[`${tag}old${i}`] = { type: 'general-purpose', started_at: old, last_event_at: old };
+    const pending = [];
+    for (let i = 1; i <= (spec.pending || 0); i++) pending.push({ tool_use_id: `toolu_${tag}${i}`, at: new Date(now - 30000).toISOString() });
+    const reg = agentRegistry({ sessionId: spec.sessionId, agents, pending, claude_pid: spec.claudePid === undefined ? null : spec.claudePid });
+    files[spec.sessionId] = writeAgentRegistry(stateDir, reg);
+  }
+  return { files };
+}
+
+/** Write a lock body exactly as owned-lock.cjs does (`{"pid","token","at"}`, no newline); returns its bytes. */
+function lockFile(file, { pid, token, at }) {
+  const bytes = JSON.stringify({ pid, token, at });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, bytes);
+  return bytes;
+}
+
+/**
+ * The source of a `node -e` child for the real-process lock race: it acquires `lockFile` with owned-lock.cjs (by
+ * absolute path, the real isAlive), appends `enter <pid>`, holds `holdMs`, appends `exit <pid>` to `logFile`, then
+ * releases. Run it with env `{PATH}` only.
+ */
+function lockRaceScript({ lockFile: file, logFile, holdMs = 20 }) {
+  const lib = path.join(__dirname, '..', 'resources', 'owned-lock.cjs');
+  return [
+    `const lock = require(${JSON.stringify(lib)});`,
+    `const fs = require('fs');`,
+    `const held = lock.acquire(${JSON.stringify(file)}, { giveUpMs: 10000 });`,
+    `fs.appendFileSync(${JSON.stringify(logFile)}, 'enter ' + process.pid + '\\n');`,
+    `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${Number(holdMs)});`,
+    `fs.appendFileSync(${JSON.stringify(logFile)}, 'exit ' + process.pid + '\\n');`,
+    `held.release();`,
+  ].join('\n');
 }
 
 /** The job statistics behind the 14:47 reading's job_mem: heavy p90 3.3 GiB, light p90 1.1 GiB. */
@@ -880,6 +936,10 @@ module.exports = {
   agentSampleLines,
   agentRegistry,
   writeAgentRegistry,
+  SESSION_C,
+  sessionsWithAgents,
+  lockFile,
+  lockRaceScript,
   fakeExec,
   forbidRealExec,
 };
