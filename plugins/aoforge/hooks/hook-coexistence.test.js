@@ -466,6 +466,23 @@ function tableGaps(regs, runs) {
 /** A PATH with nothing on it, so a skill that requires `gh` is refused whatever this machine has installed. */
 const noToolsOnPath = (world) => ({ PATH: path.join(world.base, 'empty-bin') });
 
+/** A PATH with no aoforge-ledger on it (the work-ledger hooks are then silent). */
+const noLedgerOnPath = () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) });
+
+/** The AskUserQuestion question the attention hook's PreToolUse run carries. */
+const ATTENTION_QUESTION = {
+  question: 'Which layout should ship?',
+  header: 'Layout',
+  options: [{ label: 'A', description: 'Two columns' }, { label: 'B', description: 'One column' }],
+  multiSelect: false,
+};
+
+/**
+ * What a group's matcher is tested against: the notification type for Notification (its matcher names types, TRD
+ * 83-22), the tool name for the tool events. Groups of the other events here have no matcher.
+ */
+const matchedValue = (event, payload) => (event === 'Notification' ? payload.notification_type : payload.tool_name);
+
 /**
  * A session transcript holding one `/aoforge:todo` item, written into the world's home; returns its path. The todo
  * carries an explicit stem, so the hook's message names the same relative path in every world.
@@ -635,6 +652,80 @@ const RUNS = {
     expect: 'silent',
     env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
     payload: fx.sessionStart,
+  },
+  // work-ledger-attention.js (TRD 83-22): no aoforge-ledger in the world (PATH without one, no state dir under HOME), so
+  // every event is silent: a tool call returns after one stat of the session's marker, the rest once the client says the
+  // ledger is not configured. work-ledger-attention.test.js covers each event against the fake.
+  'work-ledger-attention.js@PreToolUse': {
+    label: 'AskUserQuestion, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: fx.preTool('AskUserQuestion', { questions: [ATTENTION_QUESTION] }),
+  },
+  'work-ledger-attention.js@PostToolUse': {
+    label: 'a Read with no permission dialog open, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: fx.postTool('Read', { file_path: '/nonexistent/file' }),
+  },
+  'work-ledger-attention.js@PostToolUseFailure': {
+    label: 'a failed Bash call, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: (ctx) => fx.envelope('PostToolUseFailure', ctx, { tool_name: 'Bash', tool_input: { command: 'false' }, error: 'exit 1' }),
+  },
+  'work-ledger-attention.js@PermissionRequest': {
+    label: 'a permission dialog for gh pr merge, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: (ctx) =>
+      fx.envelope('PermissionRequest', ctx, {
+        tool_name: 'Bash',
+        tool_input: { command: 'gh pr merge 12 --repo AOCyberAI/aodex' },
+        permission_suggestions: [],
+      }),
+  },
+  'work-ledger-attention.js@PermissionDenied': {
+    label: 'a denied gh pr merge, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: (ctx) =>
+      fx.envelope('PermissionDenied', ctx, {
+        tool_name: 'Bash',
+        tool_input: { command: 'gh pr merge 12 --repo AOCyberAI/aodex' },
+        reason: 'The user denied this tool use',
+      }),
+  },
+  'work-ledger-attention.js@Notification': {
+    label: 'a permission prompt notification, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: (ctx) =>
+      fx.envelope('Notification', ctx, { message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' }),
+  },
+  'work-ledger-attention.js@Stop': {
+    label: 'a turn ending on a question, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: fx.stop({ last_assistant_message: 'Both are drawn.\n\nWhich of the two layouts should ship?' }),
+  },
+  'work-ledger-attention.js@UserPromptSubmit': {
+    label: 'a typed prompt, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: fx.prompt('the first one'),
+  },
+  'work-ledger-attention.js@Interrupt': {
+    label: 'an interrupt, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: (ctx) => fx.envelope('Interrupt', ctx, { source: 'user', reason: 'escape' }),
+  },
+  'work-ledger-attention.js@SessionEnd': {
+    label: 'the session ends, no work-ledger binary in the world',
+    expect: 'silent',
+    env: noLedgerOnPath,
+    payload: (ctx) => fx.envelope('SessionEnd', ctx, { reason: 'prompt_input_exit' }),
   },
   'inject-handoff-results.js@PostToolUse': {
     label: 'completed handoff addressed to this session, after its next tool call',
@@ -1059,7 +1150,7 @@ describe('coexistence matrix', () => {
         });
 
         test('10. the AOForge hook is independent of the user hook beside it', () => {
-          assert.ok(matcherFires(reg.matcher, data.solo.payload.tool_name), `${reg.key}: the payload would not match matcher "${reg.matcher}"`);
+          assert.ok(matcherFires(reg.matcher, matchedValue(reg.event, data.solo.payload)), `${reg.key}: the payload would not match matcher "${reg.matcher}"`);
           const solo = data.solo.aoforge;
           for (const [stub, p] of Object.entries(data.paired)) {
             assert.equal(p.aoforge.code, solo.code, `${reg.key} beside ${stub}: exit code changed (stderr: ${p.aoforge.stderr})`);

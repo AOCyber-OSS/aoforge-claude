@@ -518,6 +518,25 @@ const RUNS = {
       payload: sessionStart,
     },
   ],
+  // work-ledger-attention.js (TRD 83-22): its journal, marker and the session's name file live in the work-ledger state
+  // dir under HOME, never `.aoforge/`; with no binary in the world it writes nothing at all.
+  'work-ledger-attention.js': [
+    {
+      label: 'a permission dialog, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: (ctx) =>
+        envelope('PermissionRequest', ctx, {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr merge 12 --repo AOCyberAI/aodex' },
+          permission_suggestions: [],
+        }),
+    },
+    {
+      label: 'a typed prompt, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: prompt('the first one'),
+    },
+  ],
   // todo-sync.js (TRD 63-03): at Stop it merges the session's todos into `.aoforge/todos/` through the todo verbs, so
   // this run DOES write files under `.aoforge/`: todo files (`pending/<stem>.md`, then `completed/<stem>.md`), never a
   // dotfile. It keeps no state of its own, which is what this entry pins; there is deliberately no `expectChanged`.
