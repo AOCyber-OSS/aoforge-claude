@@ -23,7 +23,7 @@ const probe = require('./probe.cjs');
 const { readCapacity } = require('./capacity.cjs');
 const { appendHistory } = require('./history.cjs');
 const refresh = require('./refresh.cjs');
-const { classifyArgv } = require('./classify-command.cjs');
+const { classifyArgv, stripProgramPrefixes } = require('./classify-command.cjs');
 const stuck = require('./stuck.cjs');
 
 const GIB = 1073741824;
@@ -434,7 +434,10 @@ function limitsWhy(l, kind) {
 function labelOf(argv) {
   const cls = classifyArgv(argv);
   if (cls) return cls;
-  return { label: [path.basename(String(argv[0] || '')), argv[1]].filter(Boolean).join(' '), kind: null, creates_containers: false };
+  // TRD 95-07: the program after env/nice/timeout, so `env TMPDIR=/private/tmp/... make daemon` is `make daemon`.
+  const bare = stripProgramPrefixes(argv);
+  const words = bare.length ? bare : argv;
+  return { label: [path.basename(String(words[0] || '')), words[1]].filter(Boolean).join(' '), kind: null, creates_containers: false };
 }
 
 /**
@@ -600,5 +603,6 @@ module.exports = {
   stuckSession,
   stuckIdle,
   limitsFor,
+  labelOf,
   DEFAULT_ADMIT,
 };

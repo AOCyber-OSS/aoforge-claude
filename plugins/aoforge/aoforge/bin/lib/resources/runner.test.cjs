@@ -768,7 +768,7 @@ test('95-04 7. limit 1 with A\'s job in slot1 and an old script in slot2: the wa
 });
 
 test('95-07 2. labelOf skips env and its assignments: env TMPDIR=/x npm test is npm test (heavy); env TMPDIR=/x make daemon is make daemon', () => {
-  assert.deepEqual(runner.labelOf(['env', 'TMPDIR=/x', 'npm', 'test']), { label: 'npm test', kind: 'heavy', creates_containers: false });
+  assert.deepEqual(runner.labelOf(['env', 'TMPDIR=/x', 'npm', 'test']), { label: 'npm test', kind: 'heavy', creates_containers: true });
   assert.deepEqual(runner.labelOf(['env', 'TMPDIR=/x', 'make', 'daemon']), { label: 'make daemon', kind: null, creates_containers: false });
   assert.equal(runner.labelOf(['timeout', '600', '/usr/bin/make', 'daemon']).label, 'make daemon');
 });

@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 95 TRD 07: Small jobs, heredocs and labels Summary
 
 ## Progress
-- [x] Task 1: Case table: the soak's literal commands and the new rules — (this commit)
-- [ ] Task 2: Narrow runs light, node --test, the lane in the note, labels
+- [x] Task 1: Case table: the soak's literal commands and the new rules — b76344ad
+- [x] Task 2: Narrow runs light, node --test, the lane in the note, labels — (this commit)
 - [ ] Task 3: Route commands after heredocs
