@@ -16,9 +16,13 @@
  * Never a job: long-running commands (`go run`, `flutter run`, `docker compose up` without -d/--detach/--wait,
  * `npm start`), anything already limited (`node .../aof-slot.cjs ...`), a non-literal command word, and a second
  * heavy command running alongside another in the same pipeline.
+ *
+ * TRD 95-07 (RES-25): narrow runs are light (`go test -run` of one package, `node --test` of one to five files); a
+ * command after a terminated heredoc is a job, its offsets mapped back through shell-words `originalOffset`; nothing
+ * after an unterminated heredoc is routed (to the shell it is the heredoc's body).
  */
 
-const { parseCommand, unquoteWord } = require('../shell-words.cjs');
+const { parseCommand, unquoteWord, originalOffset } = require('../shell-words.cjs');
 
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const RESERVED = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '}', 'fi', 'done', 'esac']);
@@ -510,13 +514,26 @@ function classifySegment(seg, depth) {
 
 // ─── the whole command ───
 
-/** Offset in `text` of the end of the line holding the first heredoc opener, or null without heredocs. */
-function heredocLimit(parsed) {
+// A heredoc opener word (`<<EOF`, `<<-'EOF'`, `2<<EOF`, or a bare `<<` before its word), never a `<<<` here-string.
+const HEREDOC_OPENER_RE = /^(\d*)<<-?(?:[ \t]*['"]?[A-Za-z_]|$)/;
+
+/**
+ * Offset in `parsed.text` of the first heredoc opener that has no terminator (TRD 95-07), or null. shell-words lists
+ * only terminated heredocs; to the shell everything after an unterminated one is its body, so it is data.
+ */
+function unterminatedHeredoc(parsed) {
+  const listed = new Set();
+  for (const seg of parsed.segments) for (const h of seg.heredocs) listed.add(h.opener);
   let first = null;
-  for (const seg of parsed.segments) for (const h of seg.heredocs) if (first === null || h.opener < first) first = h.opener;
-  if (first === null) return null;
-  const nl = parsed.text.indexOf('\n', first);
-  return nl === -1 ? parsed.text.length : nl;
+  for (const seg of parsed.segments) {
+    for (const w of seg.words) {
+      const m = HEREDOC_OPENER_RE.exec(w.masked);
+      if (!m) continue;
+      const at = w.start + m[1].length;
+      if (!listed.has(at) && (first === null || at < first)) first = at;
+    }
+  }
+  return first;
 }
 
 /** Segments joined by a single `|`, `|&` or `&` run at the same time. */
@@ -542,7 +559,8 @@ function classifyCommand(command, { toolName = 'Bash', depth = 0 } = {}) {
     result.notes.push({ label: null, text: 'unterminated quote; not routed' });
     return result;
   }
-  const limit = heredocLimit(parsed);
+  // RES-25 (TRD 95-07): a job after a heredoc is routed; its offsets are mapped back to `command` below.
+  const unterminated = unterminatedHeredoc(parsed);
 
   // Pipeline groups: a new group starts unless the separator before a segment runs it concurrently.
   const groupOf = new Map();
@@ -566,9 +584,12 @@ function classifyCommand(command, { toolName = 'Bash', depth = 0 } = {}) {
 
   for (const { seg, r } of found) {
     const g = groupOf.get(seg.index);
-    const end = r.replace ? r.replace.end : r.at;
-    if (limit !== null && (r.at >= limit || end > limit)) {
-      result.notes.push({ label: r.label, text: `${r.label} after a heredoc; not routed` });
+    if (unterminated !== null && r.at > unterminated) {
+      result.notes.push({ label: r.label, text: `${r.label} after an unterminated heredoc; not routed` });
+      continue;
+    }
+    if (r.replace && (parsed.removals || []).some((rm) => rm.at > r.replace.start && rm.at < r.replace.end)) {
+      result.notes.push({ label: r.label, text: `${r.label} spans a heredoc; not routed` });
       continue;
     }
     if (taken.has(g)) {
@@ -576,9 +597,10 @@ function classifyCommand(command, { toolName = 'Bash', depth = 0 } = {}) {
       continue;
     }
     taken.add(g);
-    const out = { segment: seg.index, at: r.at, kind: r.kind, label: r.label, creates_containers: r.creates_containers };
+    // Offsets index `command`, never the heredoc-free text: applyRewrites edits the original.
+    const out = { segment: seg.index, at: originalOffset(parsed, r.at), kind: r.kind, label: r.label, creates_containers: r.creates_containers };
     if (r.replace) {
-      out.replace = r.replace;
+      out.replace = { start: originalOffset(parsed, r.replace.start), end: originalOffset(parsed, r.replace.end) };
       out.from_heavy_script = true;
     }
     result.jobs.push(out);

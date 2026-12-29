@@ -30,5 +30,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Case table: the soak's literal commands and the new rules — b76344ad
-- [x] Task 2: Narrow runs light, node --test, the lane in the note, labels — (this commit)
-- [ ] Task 3: Route commands after heredocs
+- [x] Task 2: Narrow runs light, node --test, the lane in the note, labels — 5dbc2688
+- [x] Task 3: Route commands after heredocs — (this commit)
