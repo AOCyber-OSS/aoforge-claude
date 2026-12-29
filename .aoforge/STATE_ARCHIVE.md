@@ -31572,6 +31572,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: Without a swap-out counter (93 readings, or a reboot) the rate uses the used-bytes growth and the reason keeps 93's words (swap grew X GiB in Nm (R GiB/h)), so 93's case 7 passes unchanged
 - [Objective 95]: Unknown pressure (null) still makes the machine busy, as in 93; only a warn needs corroboration now
 - [Objective 95]: The rate needs the window reading in deriveLimits too — a previous under 10 min old gives swap_growth but no rate
+- [Objective 95]: An unterminated heredoc is found from the parsed words (a <<WORD opener with no listed heredoc at its offset); every job after it gets the note, since to the shell the rest is its body
+- [Objective 95]: Extra not-routed notes follow the lane sentence after '. ' in the hook note
+- [Objective 95]: The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)
 
 ## Performance Metrics
 
@@ -31878,3 +31881,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P04 | 23min | 3 tasks | 11 files |
 | Objective 95 P05 | 15min | 3 tasks | 10 files |
 | Objective 95 P06 | 19min | 3 tasks | 9 files |
+| Objective 95 P07 | 15min | 3 tasks | 10 files |

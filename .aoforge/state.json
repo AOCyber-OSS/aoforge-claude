@@ -1,6 +1,6 @@
 {
   "current_objective": "95",
-  "current_job": 6,
+  "current_job": 7,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2860,6 +2860,21 @@
       "objective": "95",
       "summary": "The rate needs the window reading in deriveLimits too",
       "rationale": "a previous under 10 min old gives swap_growth but no rate"
+    },
+    {
+      "objective": "95",
+      "summary": "An unterminated heredoc is found from the parsed words (a <<WORD opener with no listed heredoc at its offset); every job after it gets the note, since to the shell the rest is its body",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Extra not-routed notes follow the lane sentence after '. ' in the hook note",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)",
+      "rationale": null
     }
   ],
   "blockers": [
