@@ -73,6 +73,9 @@ Put a test in the lowest layer that can catch the fault.
   (`automationmodetool enable-automationmode-without-authentication`, without `sudo`: it refuses to run as root), and Accessibility for Xcode Helper and
   WebDriverAgentRunner. These are the owner's to grant: check them before building, name the missing one and its fix, and
   never run `sudo` or change the privacy settings from a script.
+- Appium's element click answers success on a Flutter widget and sends nothing. Find the element by its label, then send
+  `macos: click` with its `elementId` and the middle of its size: a real mouse click. Native menus take the element click.
+- Until a suite has run in full once, its selectors are guesses. Run it before you count on it.
 - A test build that shares its bundle id with an installed copy also shares its preferences. Refuse to run while that
   copy is open.
 - Building in a checkout replaces the app and the service binary there. Build in another worktree while somebody is
@@ -94,7 +97,7 @@ State on 2026-12-29, in `aodex/flutter`:
 | 1 | `flutter test --dart-define=AODEX_EDITION=studio test/src/edition/ test/src/features/studio/` | in CI |
 | 2 | `tool/studio_node_test.sh <aocore-node repo>` | by hand |
 | 3 | `tool/studio_smoke.sh <aocore-node repo>` | 10 cases, by hand, signed in only |
-| 4 | `tool/appium_mac/run.sh <aocore-node repo>` | 2 specs, no full run recorded; `--launch-check` and `--selfcheck` have passed |
+| 4 | `tool/appium_mac/run.sh <aocore-node repo>` | 2 specs, both passing on a developer's Mac (first full run 2026-12-29) |
 | 5 | none yet | to build |
 
 To add in layer 3, without an account: first launch and adding a project; asking a question and seeing who gets it and
