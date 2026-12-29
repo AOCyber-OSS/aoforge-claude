@@ -72,7 +72,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Executing objective 95 — 7/9 TRDs complete
+**Status:** Executing objective 95 — 8/9 TRDs complete
 Last activity: 2026-12-28 - Merged main into feat/machine-resources (objective 93)
 **Progress:** [██████████] 97%
 
@@ -177,6 +177,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-29T19:49:11.845Z
+Last session: 2026-12-29T20:03:25.700Z
 Resume file: `None`
-Stopped at: Completed 95-07-small-jobs-TRD.md
+Stopped at: Completed 95-08-agents-cap-refusal-TRD.md

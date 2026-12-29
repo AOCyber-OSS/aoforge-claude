@@ -31575,6 +31575,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: An unterminated heredoc is found from the parsed words (a <<WORD opener with no listed heredoc at its offset); every job after it gets the note, since to the shell the rest is its body
 - [Objective 95]: Extra not-routed notes follow the lane sentence after '. ' in the hook note
 - [Objective 95]: The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)
+- [Objective 95]: The broken-gate mutation went into agents.cjs admit (count < limit to count <= limit), where the comparison really lives; gate-agents.js only passes the limit
+- [Objective 95]: A second mutation set (M2) covered the cases M1 cannot reach — the agent_id and escape skips, the override, SubagentStop and the Stop trim
 
 ## Performance Metrics
 
@@ -31882,3 +31884,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P05 | 15min | 3 tasks | 10 files |
 | Objective 95 P06 | 19min | 3 tasks | 9 files |
 | Objective 95 P07 | 15min | 3 tasks | 10 files |
+| Objective 95 P08 | 13min | 2 tasks | 2 files |

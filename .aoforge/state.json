@@ -1,6 +1,6 @@
 {
   "current_objective": "95",
-  "current_job": 7,
+  "current_job": 8,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "executing",
@@ -2875,6 +2875,16 @@
       "objective": "95",
       "summary": "The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)",
       "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The broken-gate mutation went into agents.cjs admit (count < limit to count <= limit), where the comparison really lives; gate-agents.js only passes the limit",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "A second mutation set (M2) covered the cases M1 cannot reach",
+      "rationale": "the agent_id and escape skips, the override, SubagentStop and the Stop trim"
     }
   ],
   "blockers": [
