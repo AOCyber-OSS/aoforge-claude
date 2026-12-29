@@ -73,3 +73,15 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
   assert.equal(notObject.max_heavy_slots, 4);
   assert.match(notObject.warning, /resources/);
 });
+
+test('95-06. RESOURCE_DEFAULTS has pressure_free_pct 25 and swap_growth_gib_per_hour 1; global-config overrides them', (t) => {
+  assert.equal(paths.RESOURCE_DEFAULTS.pressure_free_pct, 25);
+  assert.equal(paths.RESOURCE_DEFAULTS.swap_growth_gib_per_hour, 1);
+  const h = makeResourceHome();
+  t.after(h.cleanup);
+  const file = paths.resourcePaths({ home: h.home }).globalConfigFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ resources: { pressure_free_pct: 30, swap_growth_gib_per_hour: 2 } }));
+  const c = paths.resourceConfig({ home: h.home });
+  assert.deepEqual([c.pressure_free_pct, c.swap_growth_gib_per_hour], [30, 2]);
+});

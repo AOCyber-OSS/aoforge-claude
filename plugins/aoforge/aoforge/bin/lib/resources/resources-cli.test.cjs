@@ -55,8 +55,11 @@ test('15. resources check prints each limit with its reason; --json prints the r
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^heavy slots 1 {2}heavy_slots 1: budget /m);
   assert.match(r.stdout, /^light slots 1 {2}light_slots 1/m);
-  assert.match(r.stdout, /^agents per session 1 {2}agents_per_session 1/m);
-  assert.match(r.stdout, /^state busy/m);
+  // RES-24 (TRD 95-06 case 15): the default sysctl shim's warn at 40 % free with no window reading no longer counts,
+  // so the machine is normal and agents per session 2; heavy stays 1 (the budget alone gives 1).
+  assert.match(r.stdout, /^agents per session 2 {2}agents_per_session 2/m);
+  assert.match(r.stdout, /^state normal/m);
+  assert.match(r.stdout, /memory pressure warn ignored \(no reading 10 min to 3 h old; 40% free\)/);
   const j = run(h, ['check', '--json']);
   assert.equal(j.code, 0);
   const rec = JSON.parse(j.stdout);
