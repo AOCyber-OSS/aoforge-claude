@@ -4,7 +4,11 @@
  * Each session's running subagents (TRD 93-06, 93-CONTEXT P-11).
  *
  * One registry file per session, `<state>/resources/agents/<session_id>.json`:
- *   {schema: 1, session_id, transcript_dir, agents: {<id>: {type, started_at, last_event_at}}, pending: [{tool_use_id, at}]}
+ *   {schema: 1, session_id, transcript_dir, agents: {<id>: {type, started_at, last_event_at}}, pending: [{tool_use_id, at}],
+ *    claude_pid, rss_base: {bytes, at}}
+ *
+ * TRD 96-02 added `claude_pid` (the session's Claude process, from CLAUDE_PID) and `rss_base` (its process tree's RSS
+ * when its first running agent started, the base of each per-agent cost sample); both are optional, schema stays 1.
  *
  * Fed by hooks/track-agents.js (SubagentStart adds, SubagentStop and a `completed` PostToolUse(Agent) remove, Stop
  * trims to the running `subagent` background tasks) and read by hooks/gate-agents.js, which reserves a `pending`
@@ -168,16 +172,41 @@ function reserve(o) {
   });
 }
 
-/** SubagentStart: add (or refresh) the agent; a new one takes the place of the oldest reservation. */
+/**
+ * SubagentStart: add (or refresh) the agent; a new one takes the place of the oldest reservation. With `claudePid`
+ * the registry records the session's Claude pid; with `sample` (`{tree_rss_bytes, at}`, TRD 96-02) a new agent
+ * joining a registry with no agents (reservations do not count) sets `rss_base`, the session's memory with none
+ * running. -> {added, running: <agents after>, rss_base}
+ */
 function onStart(o) {
   if (!o.agentId || o.agentType === '') return false; // internal agents (empty type) are not counted
   return update(o, (reg, s) => {
     noteTranscript(reg, o.transcriptPath);
-    addAgent(reg, s, o.agentId, o.agentType);
+    const wasEmpty = Object.keys(reg.agents).length === 0;
+    const added = addAgent(reg, s, o.agentId, o.agentType);
+    if (Number.isInteger(o.claudePid) && o.claudePid > 1) reg.claude_pid = o.claudePid;
+    if (added && wasEmpty && o.sample && Number.isFinite(o.sample.tree_rss_bytes)) {
+      reg.rss_base = { bytes: o.sample.tree_rss_bytes, at: o.sample.at };
+    }
+    return { added, running: Object.keys(reg.agents).length, rss_base: reg.rss_base || null };
   });
 }
 
-/** SubagentStop: remove the agent; an unknown id changes nothing. */
+/** Read only, no lock: whether the session's registry holds `agentId` (the tracker samples only a known agent's stop). */
+function hasAgent(o) {
+  if (!o.agentId) return false;
+  try {
+    const { reg, exists } = readRegistry(seams(o), o.sessionId);
+    return exists && Boolean(reg.agents[o.agentId]);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * SubagentStop: remove the agent; an unknown id changes nothing (false). A known one returns
+ * `{removed: true, running: <agents before the removal>, rss_base}` for the tracker's per-agent sample (TRD 96-02).
+ */
 function onStop(o) {
   if (!o.agentId) return false;
   const s = seams(o);
@@ -185,7 +214,10 @@ function onStop(o) {
   if (!exists || !reg.agents[o.agentId]) return false;
   return update(o, (r) => {
     if (!r.agents[o.agentId]) return false;
+    const running = Object.keys(r.agents).length;
     delete r.agents[o.agentId];
+    if (Number.isInteger(o.claudePid) && o.claudePid > 1) r.claude_pid = o.claudePid;
+    return { removed: true, running, rss_base: r.rss_base || null };
   });
 }
 
@@ -337,6 +369,7 @@ function admit(o) {
 module.exports = {
   reserve,
   onStart,
+  hasAgent,
   onStop,
   onPostAgent,
   reconcile,
