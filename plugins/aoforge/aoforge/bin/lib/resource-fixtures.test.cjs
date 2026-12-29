@@ -569,3 +569,23 @@ test('95-04 F2. freshCapacity writes a capacity file readCapacity reads as fresh
   assert.equal(rc.limits.heavy_slots, 1);
   assert.equal(rc.limits.light_slots, 1);
 });
+
+test('95-05 F1. OLD_HEAVY_SCRIPT is the 2026-12-29 old script: 1251 bytes, the recorded sha256, ending with "$@"', () => {
+  const buf = Buffer.from(fx.OLD_HEAVY_SCRIPT, 'utf-8');
+  assert.equal(buf.length, 1251);
+  assert.equal(require('crypto').createHash('sha256').update(buf).digest('hex'), '51241872e3052741d393b7872ab88a987b0290f93793767f15a2f69715e3c0eb');
+  assert.ok(fx.OLD_HEAVY_SCRIPT.endsWith('"$@"\n'));
+});
+
+test('95-05 F2. installOldHeavy writes <home>/.local/bin/heavy with mode 755 inside the temp home', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const file = fx.installOldHeavy(h.home);
+  assert.equal(file, path.join(h.home, '.local', 'bin', 'heavy'));
+  assert.ok(file.startsWith(fx.tmpBase() + path.sep));
+  assert.equal(fs.statSync(file).mode & 0o777, 0o755);
+  assert.equal(fs.readFileSync(file, 'utf-8'), fx.OLD_HEAVY_SCRIPT);
+  const other = fx.installOldHeavy(h.home, { text: 'echo hi\n', mode: 0o700 });
+  assert.equal(fs.readFileSync(other, 'utf-8'), 'echo hi\n');
+  assert.equal(fs.statSync(other).mode & 0o777, 0o700);
+});
