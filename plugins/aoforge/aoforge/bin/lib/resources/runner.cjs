@@ -89,7 +89,7 @@ function stuckIdle(v) {
   return `no CPU ${minutes(v.cpu_idle_ms)}m, ${output}`;
 }
 
-/** ` STUCK (no CPU 59m, no output 61m; session bbbbbbbb "B session", worktree .../aodex/flutter, pid 4242)` or `` */
+/** ` STUCK (no CPU 59m, no output 61m; session bbbbbbbb "B session", worktree .../aodex/app, pid 4242)` or `` */
 function stuckMark(h) {
   const v = h.stuck;
   if (!v || !v.stuck) return '';
