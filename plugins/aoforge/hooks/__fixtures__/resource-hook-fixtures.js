@@ -9,7 +9,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { SESSION_A } = require('../../aoforge/bin/lib/__fixtures__/resource-fixtures.cjs');
+const { spawnSync } = require('child_process');
+const rfx = require('../../aoforge/bin/lib/__fixtures__/resource-fixtures.cjs');
+const { makeScenario, fakeExec } = require('../../aoforge/bin/lib/__fixtures__/resource-shims.cjs');
+
+const { SESSION_A } = rfx;
 
 function defaultTranscript(sessionId) {
   return `/nonexistent/projects/${sessionId}.jsonl`;
@@ -178,6 +182,57 @@ function writeTranscriptLayout(projectsDir, sessionId, agents = []) {
   return main;
 }
 
+// ─── TRD 95-08: spawned hooks and fake machines for the agents-cap E2E ───
+
+/**
+ * Run a hook file as Claude Code does: `node <hookFile>` with the payload as JSON on stdin, HOME = the temp home,
+ * PATH kept for node, plus `env`. Returns `{status, stdout, stderr, json}` (`json` is the parsed stdout, or null).
+ */
+function runHookProcess(hookFile, payload, { home, env = {} } = {}) {
+  const r = spawnSync(process.execPath, [hookFile], {
+    input: JSON.stringify(payload),
+    env: { PATH: process.env.PATH, HOME: home, ...env },
+    encoding: 'utf-8',
+    timeout: 20000,
+  });
+  let json = null;
+  try {
+    json = r.stdout && r.stdout.trim() ? JSON.parse(r.stdout) : null;
+  } catch {
+    json = null;
+  }
+  return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', json };
+}
+
+/** The fake-tool answers that are the same for both machines: vm_stat, no Docker daemon, an empty process table. */
+function machineScenario(sysctl) {
+  return makeScenario({
+    sysctl: [{ argv: rfx.SYSCTL_ARGV, stdout: sysctl }],
+    vm_stat: [{ argv: [], stdout: rfx.vmStatText() }],
+    docker: [{ argv: null, code: 1, stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n' }],
+    ps: [{ argv: null, stdout: '' }],
+  });
+}
+
+/** An idle Mac: 70 % free, pressure normal, load 1.0 1.2 1.5 on 10 cpus, 2 GiB of swap used. */
+function idleMachineScenario() {
+  return machineScenario(rfx.sysctlText({ levelPct: 70, pressure: 1, load: [1.0, 1.2, 1.5], swapUsedMiB: 2048 }));
+}
+
+/** A busy Mac under TRD 95-06's rule: pressure warn at 18 % free (under pressure_free_pct, so the warn counts). */
+function busyMachineScenario() {
+  return machineScenario(rfx.sysctlText({ levelPct: 18, pressure: 2, load: [1.0, 1.2, 1.5], swapUsedMiB: 2048 }));
+}
+
+/**
+ * Run the real capacity check on a fake machine into `home` and return the record. The real clock on purpose: the
+ * spawned gate-agents.js ages capacity.json with Date.now(). No `kind`, so the light reading (no du, no system df).
+ */
+function capacityFromScenario(home, scenario) {
+  const capacity = require('../../aoforge/bin/lib/resources/capacity.cjs');
+  return capacity.runCheck({ home, env: {}, exec: fakeExec(scenario), platform: 'darwin', cpus: () => 10, now: () => Date.now() });
+}
+
 module.exports = {
   bashPayload,
   agentPayload,
@@ -186,4 +241,8 @@ module.exports = {
   subagentStopPayload,
   stopPayload,
   writeTranscriptLayout,
+  runHookProcess,
+  idleMachineScenario,
+  busyMachineScenario,
+  capacityFromScenario,
 };
