@@ -298,7 +298,7 @@ Spec: `docs/PROPOSAL-pr-review.md`. Requirements: `.aoforge/REQUIREMENTS.md` (64
 | 80. Adopt migrates legacy projects | v1.6 | 9/9 | Complete | 2026-10-17 |
 | 81. Haiku eval and model-efficiency measurement | v1.6 | 19/19 | Complete | 2026-10-17 |
 | 82. 3.1.0 follow-ups | v1.6 | 11/11 | Complete | 2026-10-18 |
-| 83. Shared work ledger: aoforge-claude integration | v1.7 | 13/29 | In Progress | - |
+| 83. Shared work ledger: aoforge-claude integration | v1.7 | 14/29 | In Progress | - |
 | 84. Review foundations | v1.7 | 0/0 | Not started | - |
 | 85. Model gateway | v1.7 | 0/0 | Not started | - |
 | 86. GitHub review posting | v1.7 | 0/0 | Not started | - |
@@ -349,7 +349,7 @@ TRDs:
 - [x] 83-19-session-names-TRD.md — (W6) readable session names (title, provisional derived `<repo>-<leaf>-<hex2>`), AOForge asks for a name at start, Wave and Node ids in the name file, the session's person, hook payload fixtures
 - [x] 83-20-attention-waits-core-TRD.md — (W7) waits on you core: classify hook payloads, stable dialog keys, ops journal, 300 s grace, detached worker, artifacts
 - [x] 83-21-explicit-waits-and-name-verb-TRD.md — (W9) `ledger wait --on me --kind --artifact`, explicit-wait bookkeeping, `ledger name`
-- [ ] 83-22-attention-hook-wiring-TRD.md — (W10) the attention hook: hooks.json entries, reminders, rename refresh, the chosen name as the session title, no permission waits for Node-run sessions
+- [x] 83-22-attention-hook-wiring-TRD.md — (W10) the attention hook: hooks.json entries, reminders, rename refresh, the chosen name as the session title, no permission waits for Node-run sessions
 - [ ] 83-23-waiting-digest-TRD.md — (W10) the digest model and `aof-tools ledger waiting [open]` (the by-session view)
 - [ ] 83-24-waiting-skill-and-session-start-line-TRD.md — (W15) `/aoforge:waiting` skill (answers by AskUserQuestion, Touch ID approvals, Wave view and jump); SessionStart count and protocol lines
 - [ ] 83-25-waiting-routing-and-docs-TRD.md — (W16) routing, help, `docs/waiting-on-you.md`, `docs/todo-contract.md` (the Studio and Node contract), references, CLAUDE.md, CHANGELOG

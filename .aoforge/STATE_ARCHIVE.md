@@ -31472,6 +31472,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 83]: An explicit question keeps its title as typed — KIND_PREFIX.question is the automatic Stop question's prefix (83-20), so only vote and review are prefixed
 - [Objective 83]: explicit-done is written for a resolve that exits 0, and for an update to withdrawn or expired that exits 0 when core's item is a wait; the explicit op only after core's wait exits 0 with an item id
 - [Objective 83]: ledger name keeps the existing name file's cwd, host, pid, socket and surfaces, drops suggestions and title, and sets source set, provisional false; with no file it builds one from where the command runs
+- [Objective 83]: A session_title is copied into the name file only when it differs from the title the hook last saw (seen_title), so a later `ledger name` choice is never undone by an old `claude -n` title
+- [Objective 83]: The worker starts only when the appended batch leaves it work (plan has actions or a wake time), not after every batch
+- [Objective 83]: A tool call with no open dialog costs one existsSync on the .perm marker, before any JSON parse or require
+- [Objective 83]: Interrupt (present in Claude Code 2.1.358) is registered and pinned in the built-in status events (now 34)
 
 ## Performance Metrics
 
@@ -31751,3 +31755,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 83 P19 | 23min | 3 tasks | 10 files |
 | Objective 83 P20 | 20min | 3 tasks | 5 files |
 | Objective 83 P21 | 75min | 2 tasks | 7 files |
+| Objective 83 P22 | 110min | 2 tasks | 11 files |
