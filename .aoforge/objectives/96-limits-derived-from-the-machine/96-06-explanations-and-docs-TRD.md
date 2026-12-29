@@ -23,6 +23,7 @@ must_haves:
     - "`agents now` counts every live session's agents and marks how many are the caller's own; a dead session counts nothing"
     - "docs/RESOURCES.md, the site guide, the hook and tool references, help and CHANGELOG (Unreleased) describe the machine-derived rule; no doc says heavy 2, light 1, agents 1 without a check, a cap of 4, or busy 1 / normal 2 / idle 3"
     - "CLAUDE.md names the machine-wide agent limit and stays at or under 20000 characters"
+    - "docs/RESOURCES.md tells other readers of capacity.json that agents_per_session is now an informational share and heavy_slots may exceed 4, so an enforcing reader (the AOCore Node draft N2) must admit against agents_total"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/resources/resources-cli.cjs
       provides: "inline read for limits and the overview; the per-limit lines; agents now, agent cost, agent samples"
@@ -109,6 +110,11 @@ After 96-01..96-05 the reasons are: `heavy_slots ...; at most 10 cpus`, `light_s
   no machine line.
 - `agents now` is read at view time, so it can differ from the `running` the check saw; label it `now`.
 - The `CLAUDE_CODE_SESSION_ID` in `ctx.env` marks the caller's own count; with none, print the machine count only.
+- No new fixture builder: this TRD reuses, unchanged, `fx.makeResourceHome`, `fx.capacityFile` (the 3.4.0 shape),
+  `fx.SESSION_A` / `SESSION_B` and `fx.deadPid` (93-95); `fx.agentSampleLines`, `fx.AGENT_SAMPLES_A` / `_B` and
+  `fx.writeAgentRegistry` (96-02); `fx.sessionsWithAgents` and `fx.SESSION_C` (96-03); `fx.machineCapacityFile`
+  (96-04). The test file's own `run` helper and `scenario()` stay the fake machine. If a case needs a shape none of
+  them builds, add the builder to `resource-fixtures.cjs` as a named change, never inline literals in the test.
 </gotchas>
 
 <tasks>
@@ -117,7 +123,11 @@ After 96-01..96-05 the reasons are: `heavy_slots ...; at most 10 cpus`, `light_s
   <name>Task 1: `resources limits` explains every limit</name>
   <files>plugins/aoforge/aoforge/bin/lib/resources/resources-cli.cjs, plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs, plugins/aoforge/aoforge/bin/lib/help.cjs</files>
   <action>
-Test list cases 1-9, one at a time.
+Test list cases 1-9, one at a time, with the builders named in the gotchas: case 3 `fx.sessionsWithAgents(<temp
+state>, [{sessionId: SESSION_A.id, agents: 2}, {sessionId: SESSION_B.id, agents: 3, pending: 1}, {sessionId:
+SESSION_C.id, claudePid: fx.deadPid(), agents: 4}])`; case 4 `history.appendHistory('agents', line, {paths})` for
+each line of `fx.agentSampleLines(SESSION_A.id, fx.AGENT_SAMPLES_A)` and `(SESSION_B.id, fx.AGENT_SAMPLES_B)` (3
+samples: B's alone); case 5 `fx.capacityFile()`; cases 7 and 9 `fx.machineCapacityFile({checked_at: ...})`.
 - `runLimitsCommand` and `runOverview` call `capacity.readCapacity({...ctx, inline: true})`.
 - `summaryLines(rc)` first line: a taken reading -> `no capacity check (or one over 24 h old); took a light reading
   now (<took_ms> ms)`; a fallback -> `no capacity check and no reading (<why>); fixed fallback heavy 2, light 1, 1
@@ -137,7 +147,8 @@ Test list cases 1-9, one at a time.
   `agents_total` among the `--set` keys.
 Named expected changes in `resources-cli.test.cjs`: case 16's first `limits` (no check) now matches the
 took-a-reading line and writes `capacity.json`; case 6 (93-08) bare `resources` line 0 is the took-a-reading line,
-lines 1-5 are the five limit lines, and the slots view shows the heavy count from the reading.
+lines 1-5 are the five limit lines, and the slots view shows the heavy count from the reading. Case 15 (light 2 since
+96-01, the share 8 since 96-04) keeps its patterns: `^state normal` now matches the state limit line.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs` exits 0</verify>
   <done>Cases 1-9 pass with RED evidence; the file's `forbidRealExec` check still passes.</done>
@@ -159,8 +170,13 @@ lines 1-5 are the five limit lines, and the slots view shows the heavy count fro
   the fixed fallback only for a failed reading; "Agents per session" becomes "Agents": the machine count over every
   live session's registry, at least one per session, a dead session counts nothing, the per-agent cost from samples
   at agent start and stop (CLAUDE_PID, slot holders left out, p90 of 14 days at 5 samples, 1 GiB default), the
-  refusal text from the 96-04 SUMMARY, overrides `agents_total` and `agents_per_session` (a ceiling); a short "Other
-  readers of capacity.json" paragraph: schema 1, fields only added, `agents_per_session` is the share;
+  refusal text from the 96-04 SUMMARY, overrides `agents_total` and `agents_per_session` (a ceiling); an "Other
+  readers of capacity.json" paragraph that says plainly: schema 1, fields only added; `agents_per_session` changes
+  from an enforced per-session limit to an informational share (`max(1, floor(agents_total / live sessions))`), and
+  `heavy_slots` is no longer capped at 4 (it can reach the CPU count). A reader that enforces limits (the AOCore Node
+  draft N2 among them) must admit against `agents_total` across every session, using the share only to display or
+  to split, and must not assume `heavy_slots <= 4`; a record without `agents_total` (3.4.0, or the fixed fallback)
+  keeps the old per-session meaning;
   Troubleshooting: `AOFORGE_RESOURCES_NO_REFRESH=1` turns off the refresh and the inline reading.
 - `site/content/docs/guides/machine-resources.md`: "Set it up" no longer says the limits are cautious without a
   check; the table's agents row describes the machine-wide budget; the change table names `agents_total`.
@@ -176,7 +192,7 @@ lines 1-5 are the five limit lines, and the slots view shows the heavy count fro
   must print 20000 or less (the planner measured 19996 with exactly these two replacements).
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs plugins/aoforge/aoforge/bin/lib/rename-guard.repo.test.cjs` exits 0; then, when `uptime`'s 5-minute load is under 10, `~/.local/bin/heavy npm test` (run_in_background)</verify>
-  <done>`rg -n -e "heavy 2, light 1, agents 1" -e "cap 4" -e "1 on a busy machine" docs/RESOURCES.md docs/AOF-TOOLS-REFERENCE.md site/content/docs/guides/machine-resources.md plugins/aoforge/aoforge/bin/lib/help.cjs` prints nothing; CLAUDE.md is at or under 20000 characters; the full suite fails only on the known base failures.</done>
+  <done>`rg -n -e "heavy 2, light 1, agents 1" -e "cap 4" -e "1 on a busy machine" docs/RESOURCES.md docs/AOF-TOOLS-REFERENCE.md site/content/docs/guides/machine-resources.md plugins/aoforge/aoforge/bin/lib/help.cjs` prints nothing; `rg -n -e "informational share" -e "no longer capped at 4" docs/RESOURCES.md` finds both sentences of "Other readers of capacity.json"; CLAUDE.md is at or under 20000 characters; the full suite fails only on the known base failures.</done>
   <recovery>If the CLAUDE.md count is over 20000, use a shorter wording on the same two lines.</recovery>
 </task>
 

@@ -11,6 +11,7 @@ files_modified:
   - plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs
   - plugins/aoforge/aoforge/bin/lib/resources/paths.cjs
   - plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs
+  - plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs
   - plugins/aoforge/hooks/gate-agents.js
   - plugins/aoforge/hooks/gate-agents.test.js
   - plugins/aoforge/hooks/agents-cap.e2e.test.js
@@ -22,10 +23,11 @@ must_haves:
     - "agents_per_session in capacity.json is the share max(1, floor(agents_total / live sessions)), an integer >= 1, and the file keeps schema 1 with only added fields"
     - "busy, normal and idle no longer set any limit: the state has its own reason line that says it is a label"
     - "max_agents_per_session is unset by default; when configured it is a per-session ceiling the gate enforces and the share respects; agents_total is a valid override key"
+    - "With no memory reading the limits carry no agents_total (absent, not 0), so the gate admits per session, 1 each"
     - "End to end through the real hook processes, a fake machine whose budget holds 3 agents refuses the fourth across two sessions, still lets a third session start its first, and never counts a dead session's agents"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs
-      provides: "agents_total, agent_bytes, the share, the state label, DEFAULT_LIMITS.agents_total 0, runCheck reads the agents history"
+      provides: "agents_total, agent_bytes, the share, the state label, an explicit LIMIT_KEYS (DEFAULT_LIMITS keeps no agents_total), runCheck reads the agents history"
     - path: plugins/aoforge/hooks/agents-cap.e2e.test.js
       provides: "the machine-wide refusal, end to end through track-agents.js and gate-agents.js"
     - path: plugins/aoforge/hooks/__fixtures__/resource-hook-fixtures.js
@@ -118,8 +120,13 @@ real clock) and spawns the hooks with `hp.runHookProcess`.
   `more = min(more, 0)`.
 - `sessions = max(1, reading.agents.sessions || 0)`; a reading without `agents` (93-style fixtures) means running 0,
   sessions 1.
-- `DEFAULT_LIMITS` gains `agents_total: 0`, so `LIMIT_KEYS` (the override keys) gains it; the null-memory branch
-  then means "1 agent per session".
+- The fallback carries no machine total: `DEFAULT_LIMITS` stays `{heavy_slots: 2, light_slots: 1,
+  agents_per_session: 1}` with no `agents_total` key (absent, not 0), so the null-memory branch and 96-05's fixed
+  fallback are gated per session (1 each, 96-03's per-session path). `LIMIT_KEYS` stops being derived from
+  `DEFAULT_LIMITS` and becomes the explicit list `['heavy_slots', 'light_slots', 'agents_per_session',
+  'agents_total']`, so `agents_total` is a valid override key.
+- `agentCost(...).ignored` (96-02: a `default_agent_mem_gib` that is not a number > 0) is appended to the
+  `agents_total` reason as `; default_agent_mem_gib ignored (<the ignored text>)`.
 - The idle E2E machine now derives `agents_total` 17 (budget 17.6 / 1 GiB): the E2E fills a tight machine instead.
 - gate-agents.js `capacityLine` appends the override text when the override sets `agents_per_session`; make it do the
   same for `agents_total`.
@@ -146,9 +153,9 @@ real clock) and spawns the hooks with `hp.runHookProcess`.
 
 <task type="auto" tdd="true">
   <name>Task 2: agents_total, the share and the state label in deriveLimits and runCheck</name>
-  <files>plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs, plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/paths.cjs, plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs</files>
+  <files>plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs, plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/paths.cjs, plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs</files>
   <action>
-Test list cases 1-10, one at a time.
+Test list cases 1-10 and 4b, one at a time.
 ```
 jobs     = max(held, sum over live holders of max(rss_bytes, admit_bytes || admit['*' + kind]))
 cost     = agentCost(agentStats, cfg)                           (deriveLimits gains an agentStats input)
@@ -160,23 +167,28 @@ share    = max(1, floor(agents_total / sessions)); a configured max_agents_per_s
 ```
 Reasons (exact shapes):
 - `agents_total <n>: free <f> GiB (budget <b>[ - <h> held back for memory pressure] - <j> running jobs at admit size)
-  / <c> per agent (<default 1 GiB; <n> of 5 samples | p90 of <n> samples>) = <more> more + <running> running`;
-  critical: `... = <raw> more; critical memory pressure allows 0 more + <running> running`.
+  / <c> per agent (<default 1 GiB; <n> of 5 samples | p90 of <n> samples>) = <more> more + <running> running`
+  [`; default_agent_mem_gib ignored (...)`]; critical: `... = <raw> more; critical memory pressure allows 0 more +
+  <running> running`.
 - `agents_per_session <s>: share of <total> across <sessions> session(s) (at least 1)[; ceiling <c>
   (max_agents_per_session)]`.
 - `state <state>: <why> (a label; no limit depends on it)` with today's `why` text.
 `limits` gains `agents_total` and `agent_bytes`; `inputs` gains `jobs`, `free_for_agents`, `agents` (the reading's)
-and `agent_cost`. `DEFAULT_LIMITS = {heavy_slots: 2, light_slots: 1, agents_per_session: 1, agents_total: 0}`.
+and `agent_cost`. `DEFAULT_LIMITS` is unchanged (no `agents_total`); `LIMIT_KEYS` is the explicit four-key list.
 `runCheck` passes `agentStats = agentCostStats(readHistory('agents', {sinceMs: 14 days}))`. `paths.cjs`:
 `max_agents_per_session: null` (an opt-in per-session ceiling).
 Named expected changes in `capacity.test.cjs`: every `agents_per_session` expectation becomes the share (case 5:
 1 and no `busy` in the agents reason; case 6 idle: 17; case 7 swap growth: the share from its budget); 95-06 cases
-use a new `stateOf(d)` for the state text where `agentsOf(d)` asserted it; case 12 `DEFAULT_LIMITS` gains
-`agents_total: 0`. `paths.test.cjs`: `max_agents_per_session` is `null` by default and 3 when the file sets 3.
+use a new `stateOf(d)` for the state text where `agentsOf(d)` asserted it; case 12's `DEFAULT_LIMITS` assertion is
+unchanged. `paths.test.cjs`: `max_agents_per_session` is `null` by default and 3 when the file sets 3.
+`resources-cli.test.cjs` case 15 (line 60, the default sysctl shim: budget 8.0, no penalty, 1 session): the agents
+line becomes `/^agents per session 8 {2}agents_per_session 8: share of 8 across 1 session\(s\) \(at least 1\)/m`
+(was `agents per session 2 {2}agents_per_session 2`); its `^state normal` line still matches (96-06 rewrites the
+CLI's lines).
   </action>
-  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs plugins/aoforge/aoforge/bin/lib/resources/agent-cost.test.cjs` exits 0</verify>
-  <done>Cases 1-10 pass with RED evidence; `rg -n "state === 'busy' \? 1" plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs` prints nothing.</done>
-  <recovery>If a resources-cli.test.cjs or doctor 40 case breaks on the agents line, update it as a named change (96-06 rewrites the CLI lines; 96-05 the doctor text).</recovery>
+  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs plugins/aoforge/aoforge/bin/lib/resources/agent-cost.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs` exits 0</verify>
+  <done>Cases 1-10 and 4b pass with RED evidence; `rg -n "state === 'busy' \? 1" plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs` prints nothing.</done>
+  <recovery>If another resources-cli.test.cjs or a doctor 40 case breaks on the agents line, update it as a named change in the SUMMARY (96-06 rewrites the CLI lines; 96-05 the doctor text).</recovery>
 </task>
 
 <task type="auto" tdd="true">
@@ -209,11 +221,12 @@ Test list cases 11-20.
 2. The sticky 12-29 reading: `agents_total 8: free 9.0 GiB (budget 9.3 - 0.4 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 8 more + 0 running`; `agents_per_session 8: share of 8 across 1 session(s) (at least 1)`; state `normal` with `2 waiting`.
 3. `IDLE_32_READING` with `agents: {running: 3, sessions: 4}`: total 20 (17 more + 3 running), share 5.
 4. With agent stats from `AGENT_SAMPLES_A` + `_B` (p90 702 MiB): `IDLE_32_READING` gives 25 more, reason `/ 0.7 per agent (p90 of 8 samples)`; `limits.agent_bytes` 702 MiB.
+4b. Bad setting: `default_agent_mem_gib: 0` (and `-1`, `"1"`) on `IDLE_32_READING` with no samples: the 1 GiB default is used (17 more) and the `agents_total` reason ends `; default_agent_mem_gib ignored (default_agent_mem_gib 0 is not a number > 0)`.
 5. Edge: an old-script holder (no `admit_bytes`) of 2.0 GiB rss counts at `admit['*heavy']` 5.0; a holder with rss above its admit counts at its rss.
 6. Critical pressure on `IDLE_32_READING` with 2 running: `... = 17 more; critical memory pressure allows 0 more + 2 running`, total 2.
 7. Free below zero (the 12-28 reading plus 2 more holders): `more` negative, total `max(0, ...)` = 0 with 0 running, share 1.
 8. `max_agents_per_session: 2` configured: share 2 with `; ceiling 2 (max_agents_per_session)`; unset: no ceiling text.
-9. Overrides: `agents_total=5` replaces the total and adds the override reason; `writeOverride` accepts `agents_total`; `agents_per_session=2` replaces the share. Null memory: `{heavy_slots: 2, light_slots: 1, agents_per_session: 1, agents_total: 0}`.
+9. Overrides: `agents_total=5` replaces the total and adds the override reason; `writeOverride` accepts `agents_total`; `agents_per_session=2` replaces the share. Null memory: exactly `{heavy_slots: 2, light_slots: 1, agents_per_session: 1}` with no `agents_total` key (`'agents_total' in limits` is false), so the gate takes the per-session path; `LIMIT_KEYS` deep-equals `['heavy_slots', 'light_slots', 'agents_per_session', 'agents_total']`.
 10. Isolation, `runCheck` on a temp home with A's and B's registries (2 and 3 agents) and 8 samples in `history/agents-*.jsonl` (5 from A, 3 from B): `inputs.agents.by_session {A: 2, B: 3}`, `running 5` added to the total, `agent_cost.n 8`; the same record whichever session's id is in `env`; the capacity file stays schema 1 and still has every 3.4.0 key.
 11. Gate ceiling from config: `max_agents_per_session: 1` in the temp home's global-config, machine room left: A at 1 denied with `the per-session ceiling is 1 (max_agents_per_session in ~/.claude/aoforge/global-config.json)`; an override `agents_per_session=3` wins over it.
 12. Gate: an override `agents_total=4` set by session B: `capacityLine` ends `; override by bbbbbbbb-... until HH:MM: soak`.

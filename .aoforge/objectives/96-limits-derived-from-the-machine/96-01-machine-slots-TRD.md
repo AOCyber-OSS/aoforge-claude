@@ -11,6 +11,7 @@ files_modified:
   - plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs
   - plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs
   - plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs
+  - plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs
 autonomous: true
 requirements: [RES-30, RES-31, RES-37]
 must_haves:
@@ -177,7 +178,7 @@ to 4 only with `config({max_heavy_slots: 4})`; 95-06 cases 5 and 7 end `; at mos
 
 <task type="auto" tdd="true">
   <name>Task 3: Light slots from the budget left after the heavy slots</name>
-  <files>plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs, plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs</files>
+  <files>plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs, plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs</files>
   <action>
 Test list cases 8-13, one at a time.
 ```
@@ -192,8 +193,11 @@ Reason: `light_slots <light>: budget <b> GiB[ - <h> held back for memory pressur
 `...= <lightRaw>; critical memory pressure forces 1`. Add `left` and `held_back` to `inputs` (additive).
 Named expected changes in `capacity.test.cjs`: case 5 light 1 with the reason in fixture `capacityFile`; case 5's
 `empty` reading gets light 2; case 6 idle light 1 (was 2); case 8 (`go test` p90 6 GiB) light 3 (was 1).
+In `resources-cli.test.cjs` case 15 (line 57, the default sysctl shim: budget 8.0, heavy 1): the light line becomes
+`/^light slots 2 {2}light_slots 2: budget 8.0 GiB - 1 x 4.0 per heavy job = 4.0 \/ 1.5 per light job = 2/m` (was
+`light slots 1`); its heavy, agents and state lines are unchanged here.
   </action>
-  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs` exits 0; then, when `uptime`'s 5-minute load is under 10, `~/.local/bin/heavy npm test` (run_in_background)</verify>
+  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs` exits 0; then, when `uptime`'s 5-minute load is under 10, `~/.local/bin/heavy npm test` (run_in_background)</verify>
   <done>Cases 8-13 pass with RED evidence; `rg -n ">= 3 \? 2 : 1" plugins/aoforge/aoforge/bin/lib/resources/capacity.cjs` prints nothing; the full suite fails only on the known base failures.</done>
   <recovery>If the full suite shows a pinned light or heavy value elsewhere (resources-cli, doctor 40, slots view), update it as a named change with the new arithmetic in the SUMMARY.</recovery>
 </task>
@@ -220,7 +224,7 @@ All cases are `deriveLimits` unless named; numbers are GiB, rounded as printed.
 14. Isolation: `runCheck` on one temp home with the same fake machine, once with `env.CLAUDE_CODE_SESSION_ID` = session A and once = session B, gives identical `limits` and reasons; with a holder of session B holding 6 GiB in the reading, the budget and light slots drop the same whichever session runs the check; an override `heavy_slots=12` set by B applies to the check A runs and names B.
 
 <validation_gates>
-<test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs</test>
+<test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs</test>
 <test>~/.local/bin/heavy npm test (once, at the end of the TRD, only when the 5-minute load in `uptime` is under 10; run_in_background, about 6.5 min)</test>
 </validation_gates>
 
@@ -231,7 +235,7 @@ All cases are `deriveLimits` unless named; numbers are GiB, rounded as printed.
 - Full-suite failures are only the known base ones (aoforge-watch 5, handoff-e2e 6, without node-pty); list them.
 - No test read the real machine, `~/.claude`, `~/.cache/heavy-slots` or `~/.local/bin`: every case uses injected
   readings or `fakeExec` with `platform: 'darwin'` and `cpus: () => <n>`, and homes from `fx.makeResourceHome()`.
-- `git diff --stat` touches only the six listed files (plus named expected changes, each in the SUMMARY).
+- `git diff --stat` touches only the seven listed files (plus named expected changes, each in the SUMMARY).
 </verification>
 
 <success_criteria>

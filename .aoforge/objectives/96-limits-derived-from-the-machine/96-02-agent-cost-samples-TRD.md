@@ -22,7 +22,7 @@ must_haves:
   truths:
     - "At SubagentStart and SubagentStop, with CLAUDE_PID set, track-agents samples the RSS of that Claude process tree with one ps call, leaving out every live slot holder's subtree"
     - "A stop sample's per-agent cost is (tree RSS now - the session's tree RSS when its first running agent started) / agents running, and is appended to history/agents-YYYY-MM.jsonl"
-    - "The cost is the p90 of stop samples from the last 14 days once there are 5, else default_agent_mem_gib (1 GiB), and says which"
+    - "The cost is the p90 of stop samples from the last 14 days once there are 5, else default_agent_mem_gib (1 GiB), and says which; a default_agent_mem_gib that is not a number > 0 is ignored with a reason"
     - "Without CLAUDE_PID, or when the pid's session file names another session, or when ps fails, nothing is sampled and the registry still updates as before"
     - "One session's base and samples are never used for another session; the cost pools every session's samples"
   artifacts:
@@ -103,6 +103,12 @@ subagents run inside the Claude process, so their memory shows in its tree.
 - No generated samples: `AGENT_SAMPLES_A`/`_B` are literal MiB lists.
 - The sample never blocks or fails the hook: every sampling problem is a skip with a reason; only a history write
   error prints the hook's one stderr line.
+- No captured exec: `agent-cost.cjs` and `track-agents.js` default `exec` to
+  `(cmd, args, o) => require('<lib>/probe.cjs').realExec(cmd, args, o)`, looked up when a sample runs (as
+  `probe.withDefaults` does), so `fx.forbidRealExec()` covers them.
+- No test leans on `process.env`: a suite started from a Claude Code Bash carries a real `CLAUDE_PID` and
+  `CLAUDE_CODE_SESSION_ID`. Every in-process `run(...)` passes `env` explicitly, and every spawned hook gets an env
+  built from literals (PATH and HOME), never `{...process.env}`.
 </anti_patterns>
 
 <error_recovery>
@@ -166,7 +172,7 @@ pid (everything, holder included), and the unrelated rows are outside it.
   <name>Task 2: agent-cost.cjs and the agents history stream</name>
   <files>plugins/aoforge/aoforge/bin/lib/resources/agent-cost.cjs, plugins/aoforge/aoforge/bin/lib/resources/agent-cost.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/history.cjs, plugins/aoforge/aoforge/bin/lib/resources/history.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/stuck.cjs</files>
   <action>
-Test list cases 1-8, one at a time.
+Test list cases 1-8 and 8b, one at a time.
 - `history.cjs`: `STREAMS` gains `agents`; `FILE_RE` becomes `/^(capacity|jobs|agents)-(\d{4})-(\d{2})\.jsonl$/`;
   the error text lists the three streams.
 - `stuck.cjs`: add `readClaudeSession` to `module.exports` (no other change).
@@ -183,12 +189,16 @@ Test list cases 1-8, one at a time.
   perAgentBytes({tree_rss_bytes, base_bytes, running}) -> max(0, tree - base) / running | null
   agentCostStats(records, {days = 14, minSamples = 5, now}) -> {n, p50, p90, sessions: {<id>: n}}
       (stop lines with finite per_agent_bytes >= 0 only; p50/p90 null under minSamples)
-  agentCost(stats, config) -> {bytes, source: 'samples' | 'default', n, needed: 5}
+  agentCost(stats, config) -> {bytes, source: 'samples' | 'default', n, needed: 5, ignored?}
       default: config.default_agent_mem_gib * GiB (1 GiB from 96-01's RESOURCE_DEFAULTS)
+      a value that is not a finite number > 0 (0, -1, "1", null) is ignored like 96-01's ceilingOf:
+      RESOURCE_DEFAULTS.default_agent_mem_gib is used and
+      ignored = 'default_agent_mem_gib <JSON value> is not a number > 0'
   ```
+  `exec` defaults to the run-time `probe.realExec` lookup (anti-patterns).
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/agent-cost.test.cjs plugins/aoforge/aoforge/bin/lib/resources/history.test.cjs plugins/aoforge/aoforge/bin/lib/resources/stuck.test.cjs` exits 0</verify>
-  <done>Cases 1-8 pass with RED evidence; agent-cost.test.cjs ends with a `forbidRealExec` check that no case called the real exec.</done>
+  <done>Cases 1-8 and 8b pass with RED evidence; agent-cost.test.cjs installs `fx.forbidRealExec()` at the top and ends with a case asserting no case called the real exec.</done>
   <recovery>If listHolders on a temp home's empty slot dirs throws, treat a missing dir as no holders (as probe.readSlots does).</recovery>
 </task>
 
@@ -205,7 +215,12 @@ Test list cases 9-14, one at a time.
   SubagentStop: `sample = takeSample(...)` first (skips are silent), then the registry call with `claudePid` and
   `sample`, then, when a sample was taken and the registry changed, one `appendHistory('agents', line)`: start lines
   carry `running` (agents after the add) and the base; stop lines carry `running`, `base_bytes` and
-  `per_agent_bytes = perAgentBytes(...)` (null without a base). The header comment says what is sampled and when.
+  `per_agent_bytes = perAgentBytes(...)` (null without a base). `opts.exec` defaults to the run-time
+  `probe.realExec` lookup. The header comment says what is sampled and when.
+- `track-agents.test.js`: `const realExecGuard = fx.forbidRealExec();` at the top and a last case `no test in this
+  file called the real exec` (`assert.deepEqual(realExecGuard.calls, [])`), as resources-cli.test.cjs does. Every
+  in-process `run(...)` passes `env` (cases 11-14 a literal `{CLAUDE_PID: String(fx.SESSION_A.claudePid)}` or `{}`);
+  the spawned cases keep their literal `{PATH, HOME}` env.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/agents.test.cjs plugins/aoforge/hooks/track-agents.test.js plugins/aoforge/hooks/agents-cap.e2e.test.js plugins/aoforge/hooks/gate-agents.test.js` exits 0; then, when `uptime`'s 5-minute load is under 10, `~/.local/bin/heavy npm test` (run_in_background)</verify>
   <done>Cases 9-14 pass with RED evidence; existing agents, track-agents, gate-agents and agents-cap E2E cases pass unchanged; the full suite fails only on the known base failures.</done>
@@ -224,6 +239,7 @@ Test list cases 9-14, one at a time.
 6. History: `appendHistory('agents', agentSample())` writes `agents-2026-12.jsonl`; `readHistory('agents')` returns it; `pruneHistory` removes an `agents-2026-08.jsonl` (ended over 90 days before 2026-12-28) and keeps `agents-2026-11.jsonl`; `readHistory('nope')` throws naming capacity, jobs and agents.
 7. `agentCostStats` over `agentSampleLines(A, AGENT_SAMPLES_A)` + `agentSampleLines(B, AGENT_SAMPLES_B)`: n 8, p50 430 MiB, p90 702 MiB, sessions `{A: 5, B: 3}`; a start line, a stop line with `per_agent_bytes: null` and a sample 15 days old are left out.
 8. `agentCost`: the 8 samples -> `{bytes: 702 MiB, source: 'samples', n: 8, needed: 5}`; A's 4 newest only -> `{bytes: 1 GiB, source: 'default', n: 4, needed: 5}`; `default_agent_mem_gib: 2` -> 2 GiB.
+8b. Bad setting: `default_agent_mem_gib` 0, -1, `"1"` or null -> 1 GiB (the RESOURCE_DEFAULTS value) with `ignored: 'default_agent_mem_gib -1 is not a number > 0'` (the JSON text of each value); with 5 or more samples the setting is not consulted and nothing is ignored.
 9. Registry: `onStart` (agent a1, sample 500 MiB, claudePid A) on a registry holding only a pending reservation sets `rss_base {bytes: 500 MiB, at}` and `claude_pid`; a second agent's onStart (sample 900 MiB) keeps the 500 base; a resumed a1 changes nothing.
 10. `onStop` of a1 with two running returns `{removed: true, running: 2, rss_base: {bytes: 500 MiB, ...}}`; an unknown id returns false and leaves the file byte-identical.
 11. Tracker in process (`run(payload, {home, env: {CLAUDE_PID: A pid}, exec, isAlive})`, exec returning 500, 900, then 1300 MiB trees): Start a1, Start a2, Stop a1 -> three agents history lines; the stop line has `running 2`, `base_bytes` 500 MiB, `per_agent_bytes` 400 MiB.
@@ -240,8 +256,8 @@ Test list cases 9-14, one at a time.
 - Before the full suite, read `uptime`; at a 5-minute load of 10 or more, wait 5 minutes and read it again (up to 6
   times); if it never drops, record the readings and say the full suite was not run.
 - Full-suite failures are only the known base ones (aoforge-watch 5, handoff-e2e 6, without node-pty).
-- No test called the real `ps`: agent-cost.test.cjs ends with the `forbidRealExec` check, and the spawned hook cases
-  run without `CLAUDE_PID`. No file under the real `~/.claude/aoforge/state/resources/` changed (compare `ls -l`
+- No test called the real `ps`: agent-cost.test.cjs and track-agents.test.js both end with the `forbidRealExec`
+  check, no in-process call reads `process.env`, and the spawned hook cases run without `CLAUDE_PID`. No file under the real `~/.claude/aoforge/state/resources/` changed (compare `ls -l`
   before and after; read only).
 </verification>
 

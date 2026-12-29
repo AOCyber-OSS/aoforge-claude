@@ -43,7 +43,8 @@ state     : busy / normal / idle, a label only
 
 No check, or one over 24 h old: the runner, the agent gate and `resources limits` take the light reading on the spot
 (the 93 probe, about 0.3 s) and write it as the capacity check. Fixed limits (heavy 2, light 1, 1 agent per session)
-only when that reading fails or `AOFORGE_RESOURCES_NO_REFRESH=1` turns it off.
+only when that reading fails or `AOFORGE_RESOURCES_NO_REFRESH=1` turns it off; they carry no `agents_total`, so the
+gate admits per session, 1 each.
 
 ## Requirements
 
@@ -52,7 +53,7 @@ only when that reading fails or `AOFORGE_RESOURCES_NO_REFRESH=1` turns it off.
 | RES-30 | Heavy slots are the memory budget divided by the measured heavy-job footprint, bounded by the CPU count; `max_heavy_slots` is an opt-in ceiling, unset by default; an override is clamped only to a configured ceiling. | 96-01 |
 | RES-31 | Light slots come from the budget left after the heavy slots (and the memory held back under pressure) divided by the light-job footprint, bounded by the cores left after the heavy slots, at least 1. | 96-01 |
 | RES-32 | The per-agent cost is learned from RSS samples of the session's Claude process tree (slot holders excluded) at SubagentStart and SubagentStop, kept in `history/agents-YYYY-MM.jsonl`, the p90 of 14 days once there are 5 samples, else `default_agent_mem_gib` (1 GiB). | 96-02 |
-| RES-33 | The agent gate admits a subagent against one machine-wide total summed over every live session's registry (a registry whose Claude process is gone counts 0), every session keeps at least 1, under one machine lock; the refusal names the machine count, this session's count, the limit and its reason. | 96-03 |
+| RES-33 | The agent gate admits a subagent against one machine-wide total summed over every live session's registry (a registry whose Claude process is gone counts 0), every session keeps at least 1, under one machine lock that only its owner (pid + token) releases and that fails open on contention; the refusal names the machine count, this session's count, the limit and its reason. | 96-03 |
 | RES-34 | The capacity check derives `agents_total` from the free budget after running jobs and the per-agent cost, plus the agents running at the reading; `agents_per_session` stays as the per-session share (additive schema); the busy/normal/idle state is a label only; `max_agents_per_session` is an opt-in per-session ceiling. | 96-04 |
 | RES-35 | With no capacity check, or one over 24 h old, the runner, the agent gate and `resources limits` take a light reading on the spot; fixed limits only when it fails or is switched off; the gate starts the lazy refresh when the check is stale. | 96-05, 96-06 |
 | RES-36 | `resources limits` explains every limit as arithmetic on the readings; `docs/RESOURCES.md`, the site guide, the references, help, CHANGELOG (Unreleased) and CLAUDE.md describe the new rule. | 96-06 |

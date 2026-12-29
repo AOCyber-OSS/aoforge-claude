@@ -116,6 +116,9 @@ light 1, agents 1)` when missing. Test seams: `fx.fakeExec(makeScenario({...}))`
 - The gate's new lazy refresh spawns a real `aof-tools resources check` unless `spawnDetached` is injected or
   `AOFORGE_RESOURCES_NO_REFRESH=1` is set: spawned gate tests must use a fresh capacity file (they do today).
 - `readCapacity` result gains `inline: {taken, why, took_ms?, error?}`; `missing` is false after a taken reading.
+- No reading at all (NO_REFRESH, a failed inline reading, or a record whose memory reading failed) means limits with
+  no `agents_total` key, so the gate takes 96-03's per-session path, 1 per session, with the texts of cases 6 and 10.
+  Never add `agents_total: 0` to a fallback: 0 would be the machine rule on a full machine, a different promise.
 </gotchas>
 
 <tasks>
@@ -198,8 +201,8 @@ inline reading never asks the real machine for its CPU count; doctor 40 cases 1 
 2. A 26 h old file: a reading is taken (`why: 'capacity check 26h old'`) and replaces the file; a corrupt file reads as `no capacity check`.
 3. Edge: a file 30 min or 2 h old: zero exec calls with `inline: true` (2 h stays `stale: true` for the lazy refresh).
 4. Edge: no `inline` (as doctor, the slots view and the refresh read): a missing file gives the fixed fallback and zero exec calls.
-5. `AOFORGE_RESOURCES_NO_REFRESH=1` with `inline: true`: zero exec calls, the fallback `{heavy_slots: 2, light_slots: 1, agents_per_session: 1, agents_total: 0}`, `inline {taken: false, why: 'off'}`.
-6. Failure: `failingMachineSeams()` -> the reading is written with the reason `memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session` and the fallback limits; the state dir replaced by a file (runCheck throws) -> `inline {taken: false, why: 'failed', error: ...}`, fallback limits, no throw.
+5. `AOFORGE_RESOURCES_NO_REFRESH=1` with `inline: true`: zero exec calls, the fallback `{heavy_slots: 2, light_slots: 1, agents_per_session: 1}` plus `admit_bytes`, with no `agents_total` key (96-04's `DEFAULT_LIMITS`), `inline {taken: false, why: 'off'}`.
+6. Failure: `failingMachineSeams()` -> the reading is written with the reason `memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session` and the fallback limits; the state dir replaced by a file (runCheck throws) -> `inline {taken: false, why: 'failed', error: ...}`, fallback limits, no throw; in both parts `'agents_total' in rc.limits` is false.
 7. `writeJsonAtomic` writes through `capacity.json.<pid>.tmp` (an fs wrapper records the rename source) and leaves no temp file.
 8. Override: session B's live `heavy_slots=1` override is applied over an inline-derived limit and the result's `override.set_by` is B.
 9. Runner: `runJob` with no capacity file and `machineSeams()` in its opts takes one reading for the whole wait (one `sysctl` call across three polls), the job runs, and a waiter line names `capacity check HH:MM`; with `AOFORGE_RESOURCES_NO_REFRESH=1` in the env the why is `fixed fallback (off)` and no `sysctl` is called.
