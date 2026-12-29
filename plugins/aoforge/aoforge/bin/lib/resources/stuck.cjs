@@ -99,6 +99,103 @@ function treeOf(map, rootPid, { excludeRoot = false } = {}) {
   return { pids: pids.sort((a, b) => a - b), cpu_s: round2(cpu), min_elapsed_s: minElapsed };
 }
 
+// ─── Output files ───
+
+const LSOF_TIMEOUT_MS = 2000;
+
+/**
+ * The regular files on fd 1 and 2 of `pids`: `{files: [{pid, path, mtime_ms, size}], visible}`. darwin: one `lsof`
+ * for every pid; linux: the `<procRoot>/<pid>/fd/1|2` links. `visible` is false when no regular file is left (a
+ * pipe, a TTY) or the lookup failed.
+ */
+function outputFiles({ pids, platform = process.platform, exec, fs = nodeFs, procRoot = '/proc' } = {}) {
+  const none = { files: [], visible: false };
+  if (!Array.isArray(pids) || pids.length === 0) return none;
+  const candidates = [];
+  if (platform === 'linux') {
+    for (const pid of pids) {
+      for (const fd of ['1', '2']) {
+        try {
+          candidates.push({ pid, path: fs.readlinkSync(path.join(procRoot, String(pid), 'fd', fd)) });
+        } catch {
+          // closed fd or another user's process: nothing to see
+        }
+      }
+    }
+  } else {
+    const run = exec || probe.realExec;
+    const res = run('lsof', ['-a', '-b', '-w', '-p', pids.join(','), '-d', '1,2', '-Fpfn'], { timeout: LSOF_TIMEOUT_MS });
+    // lsof exits 1 when one of the pids has gone since ps; what it printed for the others still counts.
+    if (!res || res.timedOut || res.error || (res.status !== 0 && !String(res.stdout || '').trim())) return none;
+    let pid = null;
+    for (const line of String(res.stdout || '').split('\n')) {
+      if (line.startsWith('p')) pid = Number(line.slice(1));
+      else if (line.startsWith('n') && Number.isInteger(pid)) candidates.push({ pid, path: line.slice(1) });
+    }
+  }
+  const files = [];
+  const seen = new Set();
+  for (const c of candidates) {
+    const key = `${c.pid}:${c.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try {
+      const st = fs.statSync(c.path);
+      if (st.isFile()) files.push({ pid: c.pid, path: c.path, mtime_ms: st.mtimeMs, size: st.size });
+    } catch {
+      // gone or unreadable: not an output we can watch
+    }
+  }
+  return { files, visible: files.length > 0 };
+}
+
+// ─── Session attribution (P-23) ───
+
+const MAX_HOPS = 64;
+
+/**
+ * Claude Code's `<dir>/<pid>.json` (read only, best effort), or null. Used only when its `pid` field equals the pid
+ * in its name: a reused pid keeps an old process's file.
+ */
+function readClaudeSession(fs, dir, pid) {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(dir, `${pid}.json`), 'utf-8'));
+    return s && typeof s === 'object' && !Array.isArray(s) && s.pid === pid ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+function text(v) {
+  return typeof v === 'string' && v ? v : null;
+}
+
+/**
+ * The session that owns a holder: a plugin holder's meta `session_id` (source `meta`, the name from Claude's
+ * session file for its `claude_pid`); otherwise the first ancestor of the owner pid with a Claude session file
+ * (source `process-tree`). Nothing found -> all null. The viewer's own session is never a fallback.
+ */
+function attributeSession({ holder, map, home, env = {}, fs = nodeFs } = {}) {
+  const dir = resourcePaths({ home, env }).claudeSessionsDir;
+  if (holder.plugin && text(holder.session_id)) {
+    const claudePid = Number.isInteger(holder.claude_pid) ? holder.claude_pid : null;
+    const file = claudePid === null ? null : readClaudeSession(fs, dir, claudePid);
+    const name = file && file.sessionId === holder.session_id ? text(file.name) : null;
+    return { session_id: holder.session_id, session_name: name, source: 'meta', claude_pid: claudePid };
+  }
+  let pid = holder.pid;
+  for (let hops = 0; hops < MAX_HOPS && map; hops++) {
+    const p = map.get(pid);
+    if (!p || !Number.isInteger(p.ppid) || p.ppid <= 1 || p.ppid === pid) break;
+    pid = p.ppid;
+    const file = readClaudeSession(fs, dir, pid);
+    if (file && text(file.sessionId)) {
+      return { session_id: file.sessionId, session_name: text(file.name), source: 'process-tree', claude_pid: pid };
+    }
+  }
+  return { session_id: null, session_name: null, source: null, claude_pid: null };
+}
+
 // ─── progress.json: observations shared by every observer on the machine ───
 
 function emptyStore() {
@@ -279,6 +376,18 @@ function observe(opts = {}) {
           if (!tree) continue;
           const key = holderKey(h);
           next.holders[key] = updateEntry(store.holders[key], h, tree, root, nowMs, stuckMs);
+          next.holders[key].session = attributeSession({ holder: h, map, home: opts.home, env, fs });
+        }
+        // lsof only for trees whose CPU did not move in this sample, once for all of them together.
+        const quiet = Object.values(next.holders).filter((e) => e.cpu_mark_at !== nowMs && e.pids.length > 0);
+        if (quiet.length) {
+          const pids = [...new Set(quiet.flatMap((e) => e.pids))].sort((a, b) => a - b);
+          const out = outputFiles({ pids, platform: opts.platform || process.platform, exec, fs, procRoot: opts.procRoot });
+          for (const e of quiet) {
+            const mine = out.files.filter((f) => e.pids.includes(f.pid));
+            e.output_visible = mine.length > 0;
+            e.output_mtime_ms = mine.length ? Math.max(...mine.map((f) => f.mtime_ms)) : null;
+          }
         }
       }
       store = next;
@@ -294,7 +403,17 @@ function observe(opts = {}) {
     if (store.error || !h.alive || h.pid === null || !entry || entry.pid !== h.pid || entry.owner_line !== h.owner_line) {
       return { ...h, stuck: null };
     }
-    return { ...h, stuck: verdict(entry, nowMs, stuckMs) };
+    const s = entry.session || {};
+    return {
+      ...h,
+      stuck: {
+        ...verdict(entry, nowMs, stuckMs),
+        session_id: s.session_id || null,
+        session_name: s.session_name || null,
+        source: s.source || null,
+        worktree: h.cwd === undefined ? null : h.cwd,
+      },
+    };
   });
   const result = { holders: annotated, sampled, error: store.error || null };
   if (writeError) result.write_error = writeError;
@@ -311,6 +430,8 @@ module.exports = {
   parseElapsed,
   parsePsCpu,
   treeOf,
+  outputFiles,
+  attributeSession,
   verdict,
   observe,
 };

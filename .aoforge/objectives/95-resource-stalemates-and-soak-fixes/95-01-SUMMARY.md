@@ -30,5 +30,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Fixture builders for process trees, CPU times, lsof, Claude session files and /private/tmp homes — d512be0d (test), 8db765d7 (feat)
-- [x] Task 2: Tree CPU sampling, the progress store and the CPU window — 1b52583b (test), (this commit)
-- [ ] Task 3: Output idle time and session attribution — next step: add outputFiles (lsof darwin, /proc fd links linux) and attributeSession to stuck.cjs, wire both into observe, cases 8, 9, 11, 12, 14, 15 in stuck.test.cjs
+- [x] Task 2: Tree CPU sampling, the progress store and the CPU window — 1b52583b (test), 329cba32
+- [x] Task 3: Output idle time and session attribution — (this commit)
