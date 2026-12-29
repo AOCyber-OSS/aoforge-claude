@@ -292,3 +292,61 @@ test('96-03 13. liveSessionCount: A\'s and B\'s live session files count, a dead
   assert.equal(count(), 2);
   assert.throws(() => agents.liveSessionCount({ fs }), /liveSessionCount: paths is required/);
 });
+
+// ─── TRD 96-03: admission against the machine total (cases 5-8) ───
+
+const D = 'dddddddd-0000-4000-8000-00000000000d';
+
+function machineAdmit(s, sessionId, more = {}) {
+  return agents.admit({ ...s.base, now: () => NOW96, sessionId, toolUseId: `toolu_${sessionId.slice(0, 1)}`, staleMinutes: 180, ...more });
+}
+
+const lockLeft = (s) => fs.readdirSync(s.paths.agentsDir).filter((n) => n.startsWith('machine.lock'));
+
+test('96-03 5. machine rule, limit 6 with 6 running: A (2 running) is denied for the machine; a session with none is allowed first; the count is then 7', (t) => {
+  const s = threeSessions(t);
+  const a = machineAdmit(s, A, { machineLimit: 6 });
+  assert.deepEqual(
+    { allowed: a.allowed, why: a.why, count: a.count, machine: a.machine, sessions: a.sessions, machineLimit: a.machineLimit, ceiling: a.ceiling },
+    { allowed: false, why: 'machine', count: 2, machine: 6, sessions: 2, machineLimit: 6, ceiling: null },
+  );
+  const d = machineAdmit(s, D, { machineLimit: 6 });
+  assert.deepEqual([d.allowed, d.why, d.count, d.machine], [true, 'first', 0, 6]);
+  assert.equal(s.count().total, 7);
+  assert.deepEqual(lockLeft(s), [], 'the machine lock is released');
+});
+
+test('96-03 6. room: limit 8, A at 2 is allowed and its reservation carries claude_pid; B\'s file is untouched; B then sees the machine at 7', (t) => {
+  const s = threeSessions(t);
+  const bBefore = fs.readFileSync(s.files[B], 'utf-8');
+  const a = machineAdmit(s, A, { machineLimit: 8, claudePid: fx.SESSION_A.claudePid });
+  assert.deepEqual([a.allowed, a.why, a.count, a.machine], [true, 'room', 2, 6]);
+  const regA = s.read(A);
+  assert.equal(regA.pending.length, 1);
+  assert.equal(regA.claude_pid, fx.SESSION_A.claudePid);
+  assert.equal(fs.readFileSync(s.files[B], 'utf-8'), bBefore);
+  const b = machineAdmit(s, B, { machineLimit: 8 });
+  assert.deepEqual([b.allowed, b.why, b.count, b.machine], [true, 'room', 4, 7]);
+  assert.deepEqual(lockLeft(s), []);
+});
+
+test('96-03 7. ceiling: an override agents_per_session=2 as ceiling 2 with limit 20 denies A at 2 (why ceiling) and allows A at 1', (t) => {
+  const s = threeSessions(t);
+  const at2 = machineAdmit(s, A, { machineLimit: 20, ceiling: 2 });
+  assert.deepEqual([at2.allowed, at2.why, at2.ceiling], [false, 'ceiling', 2]);
+  const reg = s.read(A);
+  delete reg.agents[Object.keys(reg.agents)[0]];
+  fx.writeAgentRegistry(s.h.stateDir, reg);
+  const at1 = machineAdmit(s, A, { machineLimit: 20, ceiling: 2 });
+  assert.deepEqual([at1.allowed, at1.why, at1.count], [true, 'room', 1]);
+});
+
+test('96-03 8. edge: machine limit 0 lets every session\'s first Agent call through and denies its second', (t) => {
+  const s = setup(t);
+  for (const sid of [A, B, D]) {
+    const first = machineAdmit(s, sid, { machineLimit: 0 });
+    assert.deepEqual([first.allowed, first.why], [true, 'first'], sid);
+    const second = machineAdmit(s, sid, { machineLimit: 0 });
+    assert.deepEqual([second.allowed, second.why, second.count], [false, 'machine', 1], sid);
+  }
+});
