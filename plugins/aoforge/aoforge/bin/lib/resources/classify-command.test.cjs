@@ -141,3 +141,11 @@ test('20. idempotence: every rewritten case, rewritten with the real prefix, cla
   }
   assert.ok(rewrote >= 25, `only ${rewrote} cases rewrote`);
 });
+
+test('95-07 1. stripProgramPrefixes skips leading assignments, env with its options and assignments, nice, nohup, timeout and stdbuf', () => {
+  assert.deepEqual(cc.stripProgramPrefixes(['env', 'TMPDIR=/private/tmp/aof-83-19-WRUtUo/83-20/tmp', 'npm', 'test']), ['npm', 'test']);
+  assert.deepEqual(cc.stripProgramPrefixes(['timeout', '600', 'nice', '-n', '5', 'go', 'test']), ['go', 'test']);
+  assert.deepEqual(cc.stripProgramPrefixes(['A=1', 'nohup', 'stdbuf', '-o', 'L', 'env', '-i', 'B=2', 'make', 'daemon']), ['make', 'daemon']);
+  assert.deepEqual(cc.stripProgramPrefixes(['go', 'test']), ['go', 'test']);
+  assert.deepEqual(cc.classifyArgv(['env', 'TMPDIR=/x', 'go', 'test', './...']), { label: 'go test', kind: 'heavy', creates_containers: true });
+});

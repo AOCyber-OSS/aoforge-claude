@@ -21,7 +21,8 @@ const limit = require('./limit-heavy.js');
 
 const PLUGIN_RUNNER = path.resolve(__dirname, '..', 'aoforge', 'bin', 'aof-slot.cjs');
 const MIRROR_RUNNER = '~/.claude/aoforge/bin/aof-slot.cjs';
-const CONTEXT = '[aoforge] go test routed through the heavy-job limiter (exit 75 = gave up waiting; node ~/.claude/aoforge/bin/aof-tools.cjs resources slots)';
+// RES-25 (TRD 95-07): the note names each job's lane instead of "routed through the heavy-job limiter".
+const CONTEXT = '[aoforge] limiter: go test -> heavy lane. Exit 75 = gave up waiting; see node ~/.claude/aoforge/bin/aof-tools.cjs resources slots';
 
 function home(t) {
   const h = fx.makeResourceHome();
@@ -224,4 +225,31 @@ test('17. CLAUDE.md lists limit-heavy.js and says six Bash hooks', () => {
   const md = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'CLAUDE.md'), 'utf-8');
   assert.ok(/^- `limit-heavy\.js` — PreToolUse\(Bash\) via pre-bash;/m.test(md), 'CLAUDE.md has a limit-heavy.js bullet');
   assert.ok(/Runs the six Bash hooks below/.test(md), 'the pre-bash bullet says six Bash hooks');
+});
+
+const HINT = 'Exit 75 = gave up waiting; see node ~/.claude/aoforge/bin/aof-tools.cjs resources slots';
+
+test('95-07 3. the note names each job\'s lane: the soak\'s make daemon says light lane (explicit heavy --light); go test says heavy lane', (t) => {
+  const h = home(t);
+  const make = build(h, bashPayload({ command: 'cd /tmp/node && ~/.local/bin/heavy --light make daemon 2>&1 | tail -3 && ls -la bin/aocore-node' }));
+  const note = make.hookSpecificOutput.additionalContext;
+  assert.equal(note, `[aoforge] limiter: make daemon -> light lane (explicit heavy --light). ${HINT}`);
+  assert.doesNotMatch(note, /routed through the heavy-job limiter/);
+  assert.equal(build(h, bashPayload({ command: 'go test ./...' })).hookSpecificOutput.additionalContext, `[aoforge] limiter: go test -> heavy lane. ${HINT}`);
+  const both = build(h, bashPayload({ command: 'heavy --light make daemon && go test ./...' }));
+  assert.equal(both.hookSpecificOutput.additionalContext, `[aoforge] limiter: make daemon -> light lane (explicit heavy --light); go test -> heavy lane. ${HINT}`);
+  const narrow = build(h, bashPayload({ command: 'go test -run TestX ./internal/job' }));
+  assert.equal(narrow.hookSpecificOutput.additionalContext, `[aoforge] limiter: go test -> light lane. ${HINT}`, 'a classified light job has no "explicit"');
+});
+
+test('95-07 4. isolation: the same payload under session A and B gives the same updatedInput and note; --agent comes only from agent_id', (t) => {
+  const h = home(t);
+  const payload = bashPayload({ command: 'heavy --light make daemon && go test ./...' });
+  const a = build(h, payload, { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  const b = build(h, payload, { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } });
+  assert.deepEqual(a, b);
+  assert.doesNotMatch(JSON.stringify(a), /aaaaaaaa|bbbbbbbb|--agent/);
+  const agent = build(h, bashPayload({ command: 'go test ./...', agentId: 'ag7' }), { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id, CLAUDE_AGENT_ID: 'zz' } });
+  assert.match(agent.hookSpecificOutput.updatedInput.command, / --agent ag7 -- go test/);
+  assert.doesNotMatch(agent.hookSpecificOutput.updatedInput.command, /zz/);
 });
