@@ -408,3 +408,28 @@ TRDs:
 - [ ] 94-06-reclaim-TRD.md — (W5) `reclaim.cjs`, `aof-tools resources reclaim [--apply]`
 - [ ] 94-07-ownership-guards-TRD.md — (W5) `guard-ownership.js`: other-live-session refusals, Docker disk headroom, Ryuk-off warning
 - [ ] 94-08-doctor-and-docs-TRD.md — (W6) doctor checks 42-44, `docs/RESOURCES.md` ownership sections, CLAUDE.md, CHANGELOG, full suite
+
+### Objective 95: Resource stalemates and soak fixes
+
+**Goal:** A heavy-job stalemate on a shared machine is visible and resolved in minutes, not hours: a stuck slot holder is detected and named with its session, waiters see limit changes and freed slots at once, old-script and new-limiter callers share one limit, the memory rule stops pinning the machine to one slot on sticky swap, and small jobs no longer wait in the heavy queue (issue aoforge-claude#177, Mark 2026-12-29).
+**Requirements**: RES-20, RES-21, RES-22, RES-23, RES-24, RES-25, RES-26, RES-27
+**Depends on:** Objective 93
+**Success criteria:**
+1. A holder whose process tree gains no CPU and writes no output for 15 min (configurable) shows as stuck in `resources slots` and in every waiter message, with its session and worktree; AOForge never kills another session's process.
+2. A waiting caller re-reads the limit and the holders on every poll: a `limits --set` or a freed slot takes effect on the next poll.
+3. `~/.local/bin/heavy` callers and `aof-slot` callers obey one limit (repo-owned script and install step; the live file is not edited by the build).
+4. The heavy-slot memory rule uses pressure level and swap growth, not swap fullness.
+5. Single-file and `-run`-scoped test commands are not heavy; `heavy --light` is honored; a command after a heredoc is routed.
+6. The agents-per-session limit has a refusal test.
+**TRDs**: 9 plans (9 waves, linear: one executor at a time; every feature TRD `type: tdd` on fake ps/vm_stat/lsof, process trees and slot files, with wrong-session isolation cases)
+
+TRDs:
+- [ ] 95-01-stuck-holder-model-TRD.md — (W1) `stuck.cjs`: tree CPU, output idle, session attribution, progress store; fixtures
+- [ ] 95-02-stuck-marks-and-owner-notice-TRD.md — (W2) runner heartbeat and owner notice; STUCK marks in waiter lines and `resources slots`
+- [ ] 95-03-waiters-reread-limits-TRD.md — (W3) waiters re-read limits, override and holders every poll
+- [ ] 95-04-one-count-and-heavy-shim-TRD.md — (W4) every live holder counts; repo-owned `bin/heavy` shim; `aof-slot --status`
+- [ ] 95-05-install-heavy-TRD.md — (W5) `resources install-heavy [--apply|--restore]` with backup; doctor check 41
+- [ ] 95-06-memory-rule-TRD.md — (W6) swap-out counters; pressure plus swap growth over a window
+- [ ] 95-07-small-jobs-TRD.md — (W7) narrow runs light, `heavy --light` lane named, heredoc routing, labels
+- [ ] 95-08-agents-cap-refusal-TRD.md — (W8) agents-per-session refusal at the cap, end to end
+- [ ] 95-09-docs-TRD.md — (W9) `docs/RESOURCES.md`, CLAUDE.md, references, CHANGELOG, full suite
