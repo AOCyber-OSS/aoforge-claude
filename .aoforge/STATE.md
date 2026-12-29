@@ -72,9 +72,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Objectives 85 and 86 complete and verified; objective 93 executed (9/9 TRDs), PR #176
+**Status:** Executing objective 95 — 1/9 TRDs complete
 Last activity: 2026-12-28 - Merged main into feat/machine-resources (objective 93)
-**Progress:** [██████████] 98%
+**Progress:** [██████████] 96%
 
 ## Branch State (post-merge)
 
@@ -177,6 +177,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-28T19:52:45.313Z
+Last session: 2026-12-29T17:46:21.170Z
 Resume file: `None`
-Stopped at: Completed 93-09-doctor-and-docs-TRD.md
+Stopped at: Completed 95-01-stuck-holder-model-TRD.md

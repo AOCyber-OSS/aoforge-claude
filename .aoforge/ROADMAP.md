@@ -424,7 +424,7 @@ TRDs:
 **TRDs**: 9 plans (9 waves, linear: one executor at a time; every feature TRD `type: tdd` on fake ps/vm_stat/lsof, process trees and slot files, with wrong-session isolation cases)
 
 TRDs:
-- [ ] 95-01-stuck-holder-model-TRD.md — (W1) `stuck.cjs`: tree CPU, output idle, session attribution, progress store; fixtures
+- [x] 95-01-stuck-holder-model-TRD.md — (W1) `stuck.cjs`: tree CPU, output idle, session attribution, progress store; fixtures
 - [ ] 95-02-stuck-marks-and-owner-notice-TRD.md — (W2) runner heartbeat and owner notice; STUCK marks in waiter lines and `resources slots`
 - [ ] 95-03-waiters-reread-limits-TRD.md — (W3) waiters re-read limits, override and holders every poll
 - [ ] 95-04-one-count-and-heavy-shim-TRD.md — (W4) every live holder counts; repo-owned `bin/heavy` shim; `aof-slot --status`

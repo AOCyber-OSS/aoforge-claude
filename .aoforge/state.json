@@ -1,10 +1,10 @@
 {
-  "current_objective": "93",
-  "current_job": 9,
+  "current_objective": "95",
+  "current_job": 1,
   "total_jobs": 9,
-  "progress_pct": 97,
-  "status": "ready_for_verification",
-  "last_activity": "2026-12-28",
+  "progress_pct": 96,
+  "status": "executing",
+  "last_activity": "2026-12-29",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -2754,6 +2754,31 @@
     {
       "objective": "93",
       "summary": "The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "observe takes the full holder set (default both slot dirs, each tagged with its kind) and prunes progress entries not in it, so a partial list would drop other entries",
+      "rationale": "callers pass all holders or none"
+    },
+    {
+      "objective": "95",
+      "summary": "A failed ps keeps the previous entries and is remembered for 60 s, so a failing ps still runs at most once a minute and a transient failure does not restart every CPU window",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Session attribution is computed at sample time and stored per entry; observers between samples answer from progress.json without ps",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "outputFiles accepts lsof's stdout when it exits 1 with output (a pid that left since ps); exit 1 with no output is not visible",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "lsof runs for entries whose CPU mark is not this sample (cpu_mark_at !== now), which includes a first-sight back-dated mark",
       "rationale": null
     }
   ],

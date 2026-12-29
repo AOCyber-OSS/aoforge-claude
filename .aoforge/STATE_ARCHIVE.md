@@ -31551,6 +31551,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 93]: Check 41's fix removes a slot dir only by the runner's own rule (slots.isReclaimable — dead owner pid, or an owner file empty for over 60 s), re-evaluated at fix time
 - [Objective 93]: Check 40 and 41 are report-only for the schedule, the old script and permissions; doctor never installs the schedule or edits settings.json or ~/.local/bin/heavy
 - [Objective 93]: The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns
+- [Objective 95]: observe takes the full holder set (default both slot dirs, each tagged with its kind) and prunes progress entries not in it, so a partial list would drop other entries — callers pass all holders or none
+- [Objective 95]: A failed ps keeps the previous entries and is remembered for 60 s, so a failing ps still runs at most once a minute and a transient failure does not restart every CPU window
+- [Objective 95]: Session attribution is computed at sample time and stored per entry; observers between samples answer from progress.json without ps
+- [Objective 95]: outputFiles accepts lsof's stdout when it exits 1 with output (a pid that left since ps); exit 1 with no output is not visible
+- [Objective 95]: lsof runs for entries whose CPU mark is not this sample (cpu_mark_at !== now), which includes a first-sight back-dated mark
 
 ## Performance Metrics
 
@@ -31851,3 +31856,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 93 P07 | 24min | 3 tasks | 10 files |
 | Objective 93 P08 | 30min | 3 tasks | 14 files |
 | Objective 93 P09 | 25min | 2 tasks | 12 files |
+| Objective 95 P01 | 97min | 3 tasks | 10 files |
