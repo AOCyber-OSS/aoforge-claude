@@ -1,6 +1,6 @@
 {
   "name": "@aocyberai/aoforge-cc",
-  "version": "3.2.2",
+  "version": "3.3.0",
   "private": true,
   "description": "A meta-prompting, context engineering and spec-driven development system for Claude Code by AO Cyber Systems.",
   "keywords": [

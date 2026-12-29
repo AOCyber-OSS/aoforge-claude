@@ -161,6 +161,13 @@ bundled version differs from `.plugin-version`.
 five. If you see that escalation, the agent is genuinely stuck — redirect it rather
 than approving. Disable with `AOFORGE_SKIP_PROGRESS_GUARD=1` if it misfires.
 
+## A test or build exited 75, or a subagent was refused
+
+The machine is at its limit. Exit 75 means the command waited for a slot and did
+**not** run; `aof-tools resources slots` shows what it waited for. If subagents are
+refused one at a time, run `aof-tools resources check`: without a recent check each
+session gets one. See [machine resources](/docs/guides/machine-resources/).
+
 ## "This agent is isolated in the worktree…"
 
 That is **Claude Code's** harness guard, not AOForge's. It refuses compound Bash

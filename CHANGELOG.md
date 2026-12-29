@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The tag gate judges the repository being tagged** (quick 58). `changelog-on-tag.js` read CHANGELOG.md and the
+  manifests from the session's directory, so `cd <other repo> && git tag -a v0.59.3-rc.1 <sha>` was denied from a
+  session in another project, although the tagged repository keeps no CHANGELOG. It now follows each literal `cd`
+  in the command and the tag's own `-C`; a variable or a missing path falls back to the session's directory. Also
+  fixed: `git -C <repo> tag` was not judged at all, only the first tag of a command was judged, the inline
+  `AOFORGE_SKIP_CHANGELOG_GATE=1` prefix that the deny message recommends was ignored, and a pre-release tag
+  `vX.Y.Z-rc.1` was judged as `vX.Y.Z`. The deny message names the repository it judged, and its
+  `changelog update` command carries `--cwd`.
+
+## [3.3.0] - 2026-12-29
+
 ### Added
 
 - **Machine capacity check** (objective 93): `aof-tools resources check [--full]` reads memory, swap, memory
