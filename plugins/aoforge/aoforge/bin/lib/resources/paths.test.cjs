@@ -27,6 +27,10 @@ test('1. resourcePaths puts state under the runtime home and slots under .cache;
   assert.equal(p.slotsDir('heavy'), h.heavyDir);
   assert.equal(p.slotsDir('light'), h.lightDir);
   assert.equal(p.globalConfigFile, path.join(h.home, '.claude', 'aoforge', 'global-config.json'));
+  assert.equal(p.progressFile, path.join(h.stateDir, 'progress.json'));
+  assert.equal(p.progressLock, path.join(h.stateDir, 'progress.lock'));
+  assert.equal(p.claudeSessionsDir, path.join(h.home, '.claude', 'sessions'), 'Claude Code\'s dir, not the runtime home');
+  assert.equal(paths.RESOURCE_DEFAULTS.stuck_minutes, 15);
   assert.throws(() => p.queueDir('medium'), /kind/);
   assert.throws(() => p.slotsDir('medium'), /kind/);
 
@@ -60,6 +64,9 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
   const bad = paths.resourceConfig({ home: h.home });
   assert.equal(bad.max_heavy_slots, 4);
   assert.match(bad.warning, /global-config/);
+
+  fs.writeFileSync(cfgFile, JSON.stringify({ resources: { stuck_minutes: 5 } }));
+  assert.equal(paths.resourceConfig({ home: h.home }).stuck_minutes, 5);
 
   fs.writeFileSync(cfgFile, JSON.stringify({ resources: 'yes' }));
   const notObject = paths.resourceConfig({ home: h.home });
