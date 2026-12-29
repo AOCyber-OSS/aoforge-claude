@@ -240,7 +240,7 @@ test('11. makeResourceHome builds every directory under a temp root; cleanup rem
   const before = process.env.HOME;
   const home = fx.makeResourceHome();
   try {
-    assert.ok(home.home.startsWith(fs.realpathSync(os.tmpdir())) || home.home.startsWith(os.tmpdir()));
+    assert.ok(home.home.startsWith(fx.tmpBase() + path.sep), home.home);
     assert.notEqual(home.home, os.homedir());
     for (const d of [
       home.heavyDir,
@@ -346,4 +346,94 @@ test('15. writeTranscriptLayout ages agent transcripts and marks finished only w
   // Another session's layout lives beside it and never mixes.
   hfx.writeTranscriptLayout(projects, fx.SESSION_B.id, [{ id: 'b1', mtimeMsAgo: 0, finished: false }]);
   assert.deepEqual(fs.readdirSync(sub).sort(), ['agent-done.jsonl', 'agent-done.meta.json', 'agent-old.jsonl', 'agent-old.meta.json']);
+});
+
+// ─── TRD 95-01 Task 1: process trees, CPU times, lsof, Claude session files, /private/tmp homes ───
+
+test('F1. psCpuText right-aligns each column and ends with a newline; cpuTime gives the real macOS and Linux shapes', () => {
+  const text = fx.psCpuText([
+    { pid: 1063, ppid: 1, etime: '29-23:27:04', time: '683:43.10' },
+    { pid: 531, ppid: 1, etime: '29-23:27:24', time: '10:08.90' },
+  ]);
+  assert.equal(text, '1063 1 29-23:27:04 683:43.10\n 531 1 29-23:27:24  10:08.90\n');
+  assert.equal(fx.cpuTime(0.07), '0:00.07');
+  assert.equal(fx.cpuTime(54589.57), '909:49.57');
+  assert.equal(fx.cpuTime(62, 'linux'), '00:01:02');
+});
+
+test('F2. elapsed gives the real etime shapes; processTree puts children under the root; STALLED_BUILD_RUNNER is the 12-29 shape', () => {
+  assert.equal(fx.elapsed(2590024), '29-23:27:04');
+  assert.equal(fx.elapsed(3660), '01:01:00');
+  assert.equal(fx.elapsed(312), '05:12');
+  const rows = fx.processTree({
+    root: { pid: 500, elapsedS: 3660, cpuS: 12 },
+    children: [{ pid: 501, elapsedS: 600, cpuS: 0.5 }, { pid: 502, ppid: 501, elapsedS: 60, cpuS: 0.07 }],
+  });
+  assert.deepEqual(rows, [
+    { pid: 500, ppid: 1, etime: '01:01:00', time: '0:12.00' },
+    { pid: 501, ppid: 500, etime: '10:00', time: '0:00.50' },
+    { pid: 502, ppid: 501, etime: '01:00', time: '0:00.07' },
+  ]);
+  assert.equal(fx.processTree({ root: { pid: 9, elapsedS: 62, cpuS: 62 }, platform: 'linux' })[0].time, '00:01:02');
+  const stalled = fx.STALLED_BUILD_RUNNER;
+  assert.equal(stalled.length, 3);
+  assert.deepEqual(stalled.map((r) => [r.pid, r.ppid]), [[4242, 1], [4243, 4242], [4250, 4243]]);
+  const cpu = stalled.reduce((sum, r) => sum + Number(r.time.split(':')[1]), 0);
+  assert.equal(Math.round(cpu * 100) / 100, 0.1);
+  assert.ok(Object.isFrozen(stalled));
+});
+
+test('F3. writeClaudeSession writes <home>/.claude/sessions/<pid>.json with the 2.1.348 field names inside the temp home', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const file = fx.writeClaudeSession(h.home, { pid: 7001, sessionId: fx.SESSION_B.id, cwd: '/tmp/wt-b' });
+  assert.equal(file, path.join(h.home, '.claude', 'sessions', '7001.json'));
+  const body = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  assert.deepEqual(Object.keys(body), ['pid', 'sessionId', 'cwd', 'name', 'startedAt', 'status']);
+  assert.equal(body.pid, 7001);
+  assert.equal(body.sessionId, fx.SESSION_B.id);
+  assert.equal(body.cwd, '/tmp/wt-b');
+  assert.equal(body.name, 'test session');
+  const extra = JSON.parse(fs.readFileSync(fx.writeClaudeSession(h.home, { pid: 7002, sessionId: 'x', fields: { pid: 9999 } }), 'utf-8'));
+  assert.equal(extra.pid, 9999, 'fields override, so a test can write a reused-pid file');
+  assert.ok(file.startsWith(h.home));
+});
+
+test('F4. lsofText emits p, f and n lines in order for two pids', () => {
+  const text = fx.lsofText([
+    { pid: 70932, fd: 1, name: '/private/tmp/t/out.log' },
+    { pid: 70932, fd: 2, name: '/private/tmp/t/out.log' },
+    { pid: 70940, fd: 1, name: 'pipe' },
+  ]);
+  assert.equal(text, 'p70932\nf1\nn/private/tmp/t/out.log\nf2\nn/private/tmp/t/out.log\np70940\nf1\nnpipe\n');
+  assert.equal(fx.lsofText([]), '');
+});
+
+test('F5. makeResourceHome builds under /private/tmp on darwin (os.tmpdir() elsewhere), never under the real home', () => {
+  const h = fx.makeResourceHome();
+  try {
+    const base = fx.tmpBase();
+    if (process.platform === 'darwin' && fs.existsSync('/private/tmp')) assert.ok(base.startsWith('/private/tmp'), base);
+    else assert.equal(base, os.tmpdir());
+    assert.ok(h.home.startsWith(base + path.sep + 'aof-res-'), h.home);
+    assert.equal(fs.realpathSync(h.home), h.home, 'no symlink in the path, so paths compare equal');
+    assert.ok(!h.home.startsWith(os.homedir() + path.sep));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('F6. makeScenario accepts lsof; an unmatched lsof call fails loudly; the PATH shim set includes lsof', (t) => {
+  const scenario = shims.makeScenario({ lsof: [{ argv: ['-a', '-b', '-w', '-p'], prefix: true, stdout: 'p1\n' }] });
+  const exec = shims.fakeExec(scenario);
+  assert.equal(exec('lsof', ['-a', '-b', '-w', '-p', '1', '-d', '1,2', '-Fpfn']).stdout, 'p1\n');
+  const miss = shims.fakeExec(shims.makeScenario({ lsof: [] }))('lsof', ['-p', '9']);
+  assert.equal(miss.status, 1);
+  assert.match(miss.stderr, /\[resource-shim\] no match: lsof -p 9/);
+  assert.ok(shims.TOOLS.includes('lsof'));
+  const dir = tempDir(t);
+  const installed = shims.installResourceShims({ dir, scenario: shims.makeScenario({ lsof: [{ argv: null, stdout: 'p2\n' }] }) });
+  const res = spawnSync(path.join(installed.binDir, 'lsof'), ['-p', '2'], { encoding: 'utf-8', env: installed.env() });
+  assert.equal(res.status, 0);
+  assert.equal(res.stdout, 'p2\n');
 });
