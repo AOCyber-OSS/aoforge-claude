@@ -16,6 +16,9 @@ const { resourcePaths } = require('./paths.cjs');
 const history = require('./history.cjs');
 const runner = require('./runner.cjs');
 
+// TRD 95-02: every poll and heartbeat reaches `ps`/`lsof`; a case that forgets its exec seam fails here instead.
+const realExecGuard = fx.forbidRealExec();
+
 const GIB = 1073741824;
 const MIB = 1048576;
 const T0 = Date.parse('2026-12-28T12:30:00.000Z');
@@ -50,6 +53,7 @@ function waitOpts(h, c, more = {}) {
       now: c.now,
       sleep: c.sleep,
       readMemory: () => mem(16),
+      exec: fx.fakeExec(fx.quietCpuScenario()),
       stderr: (s) => lines.push(s),
       ...more,
     },
@@ -206,7 +210,7 @@ function jobOpts(h, more = {}) {
       // PATH holds only node's own dir, so the fake-job shim's `#!/usr/bin/env node` resolves and nothing else does.
       env: { PATH: path.dirname(process.execPath), CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id, CLAUDE_PID: String(process.pid) },
       readMemory: () => mem(16),
-      exec: () => ({ status: 1, stdout: '', stderr: 'no ps in tests', timedOut: false }),
+      exec: fx.fakeExec(fx.quietCpuScenario()),
       sleep: async () => {},
       stderr: (s) => lines.push(s),
       stdio: 'ignore',
@@ -342,4 +346,9 @@ test('15 (93-08). a stale capacity file starts the refresh once, never awaited, 
   const broken = jobOpts(h, { spawnDetached: () => { throw new Error('spawn failed'); } });
   fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(Date.now() - 2 * 3600000).toISOString() })));
   assert.equal(await runner.runJob({ ...broken.opts, argv: [fakeJob, '--exit', '7'] }), 7, 'a refresh error never stops the job');
+});
+
+// Keep this case last (TRD 95-02).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });

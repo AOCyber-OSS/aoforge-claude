@@ -15,6 +15,9 @@ const shims = require('../__fixtures__/resource-shims.cjs');
 const paths = require('./paths.cjs');
 const stuck = require('./stuck.cjs');
 
+// TRD 95-02: a case that forgets its exec seam fails here instead of running the real ps or lsof.
+const realExecGuard = fx.forbidRealExec();
+
 const T0 = Date.parse('2026-12-29T14:47:00.000Z');
 const MIN = 60000;
 const PS_CPU = ['-axo', 'pid=,ppid=,etime=,time='];
@@ -459,4 +462,9 @@ test('15. Linux: /proc/<pid>/fd/1 and 2 links in a fake proc root give the outpu
   assert.equal(v.output_idle_ms, 40 * MIN);
   assert.equal(v.stuck, true);
   assert.deepEqual(exec.calls.map((c) => c.tool), ['ps'], 'Linux reads /proc, never lsof');
+});
+
+// Keep this case last (TRD 95-02).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });

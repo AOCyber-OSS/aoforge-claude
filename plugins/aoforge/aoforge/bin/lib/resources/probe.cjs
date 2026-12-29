@@ -62,7 +62,8 @@ function realExec(cmd, args, { timeout = 3000 } = {}) {
 
 function withDefaults(opts = {}) {
   return {
-    exec: opts.exec || realExec,
+    // Looked up when a reading runs, so a test guard that replaces `probe.realExec` covers this module too (95-02).
+    exec: opts.exec || ((cmd, args, o) => module.exports.realExec(cmd, args, o)),
     fs: opts.fs || nodeFs,
     platform: opts.platform || process.platform,
     procRoot: opts.procRoot || '/proc',

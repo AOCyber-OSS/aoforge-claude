@@ -22,11 +22,16 @@ const GIB = 1073741824;
 const NOW = Date.parse('2026-12-28T12:00:00.000Z');
 const AOF_TOOLS = path.join(__dirname, '..', '..', 'aof-tools.cjs');
 
+// TRD 95-02: `resources slots` samples holders through `ps`/`lsof`; a case that forgets its exec seam fails here.
+const realExecGuard = fx.forbidRealExec();
+
 function scenario() {
-  return makeScenario({
+  const s = makeScenario({
     sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }],
     docker: [{ argv: fx.DOCKER_PS_ARGV, stdout: '' }],
   });
+  // ps and lsof answer an empty machine, so a slots view or a sampled holder never reaches a real tool.
+  return { tools: { ...s.tools, ...fx.quietCpuScenario().tools } };
 }
 
 function run(h, argv, more = {}) {
@@ -191,4 +196,9 @@ test('11 (93-08). resources schedule: a bad action exits 1 with usage; Linux say
   assert.equal(s.hourly.installed, false);
   const text = run(h, ['schedule', 'status'], { platform: 'linux' });
   assert.match(text.stdout, /macOS-only/);
+});
+
+// Keep this case last (TRD 95-02).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });

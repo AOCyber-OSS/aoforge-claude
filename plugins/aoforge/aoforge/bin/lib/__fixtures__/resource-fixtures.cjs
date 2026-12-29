@@ -433,6 +433,82 @@ function writeClaudeSession(home, { pid, sessionId, name = 'test session', cwd =
   return file;
 }
 
+/**
+ * The meta.json object `claimSlot` writes (TRD 95-02), key for key, plus `child_pid` and `progress` when given (the
+ * runner adds them after spawn and on each heartbeat).
+ */
+function pluginMeta({
+  pid,
+  session_id = null,
+  agent_id = null,
+  claude_pid = null,
+  child_pid = null,
+  label = 'go test',
+  kind = 'heavy',
+  started_at,
+  admit_bytes = null,
+  progress = null,
+  cwd = null,
+} = {}) {
+  const meta = { schema: 1, pid, session_id, agent_id, claude_pid, kind, label, started_at, admit_bytes, cwd };
+  if (child_pid !== null) meta.child_pid = child_pid;
+  if (progress !== null) meta.progress = progress;
+  return meta;
+}
+
+// ─── CPU scenarios and the real-exec guard (TRD 95-02) ───
+
+const { makeScenario, fakeExec } = require('./resource-shims.cjs');
+
+const PS_CPU_ARGV = Object.freeze(['-axo', 'pid=,ppid=,etime=,time=']);
+const LSOF_PREFIX = Object.freeze(['-a', '-b', '-w', '-p']);
+
+/**
+ * One sample of a fake machine: `ps` with PS_CPU_ARGV answers psCpuText of the trees, `ps` with PS_TREE_ARGV a
+ * matching psText (102400 KiB per process), `lsof` (prefix `-a -b -w -p`) answers lsofText(lsof) or exits lsofCode.
+ * A second call describes a later sample; tests swap scenarios between samples.
+ */
+function cpuScenario({ trees = [], lsof = null, lsofCode = 0 } = {}) {
+  const rows = trees.flatMap((tr) => processTree(tr));
+  const rss = rows.map((r) => ({ pid: r.pid, ppid: r.ppid, rssKiB: 102400 }));
+  return makeScenario({
+    ps: [
+      { argv: PS_CPU_ARGV.slice(), stdout: rows.length ? psCpuText(rows) : '' },
+      { argv: PS_TREE_ARGV.slice(), stdout: rss.length ? psText(rss) : '' },
+    ],
+    lsof: [{ argv: LSOF_PREFIX.slice(), prefix: true, code: lsof ? 0 : lsofCode, stdout: lsof ? lsofText(lsof) : '' }],
+  });
+}
+
+/** Empty process tables and an lsof that exits 1: no holder gets a verdict, nothing reaches a real tool. */
+function quietCpuScenario() {
+  return cpuScenario({ trees: [], lsof: null, lsofCode: 1 });
+}
+
+/**
+ * Replace `probe.realExec` for the rest of this test process with a recorder that throws
+ * `real exec called in a test: <cmd>`. Every resource module looks `probe.realExec` up when it runs, so a test that
+ * forgets its exec seam fails instead of running the real `ps` or `lsof`. Returns `{calls, reset, restore}`.
+ */
+function forbidRealExec() {
+  const probe = require('../resources/probe.cjs');
+  const original = probe.realExec;
+  const calls = [];
+  probe.realExec = function forbiddenRealExec(cmd, args) {
+    calls.push({ cmd: String(cmd), args: (args || []).map(String) });
+    throw new Error(`real exec called in a test: ${cmd}`);
+  };
+  return {
+    calls,
+    reset: () => {
+      calls.length = 0;
+    },
+    restore: () => {
+      probe.realExec = original;
+    },
+  };
+}
+
 /** Write a plugin waiter's queue entry; returns its path. */
 function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
@@ -475,4 +551,10 @@ module.exports = {
   writeSlotDir,
   writeQueueEntry,
   writeClaudeSession,
+  pluginMeta,
+  PS_CPU_ARGV,
+  cpuScenario,
+  quietCpuScenario,
+  fakeExec,
+  forbidRealExec,
 };

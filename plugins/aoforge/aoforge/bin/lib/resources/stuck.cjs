@@ -99,6 +99,15 @@ function treeOf(map, rootPid, { excludeRoot = false } = {}) {
   return { pids: pids.sort((a, b) => a - b), cpu_s: round2(cpu), min_elapsed_s: minElapsed };
 }
 
+/** An exec call that never throws: a throw becomes an error result (`probe.execFailure` names it). */
+function safeExec(exec, cmd, args, opts) {
+  try {
+    return exec(cmd, args, opts);
+  } catch (err) {
+    return { status: null, stdout: '', stderr: '', error: err, timedOut: false };
+  }
+}
+
 // ─── Output files ───
 
 const LSOF_TIMEOUT_MS = 2000;
@@ -124,7 +133,7 @@ function outputFiles({ pids, platform = process.platform, exec, fs = nodeFs, pro
     }
   } else {
     const run = exec || probe.realExec;
-    const res = run('lsof', ['-a', '-b', '-w', '-p', pids.join(','), '-d', '1,2', '-Fpfn'], { timeout: LSOF_TIMEOUT_MS });
+    const res = safeExec(run, 'lsof', ['-a', '-b', '-w', '-p', pids.join(','), '-d', '1,2', '-Fpfn'], { timeout: LSOF_TIMEOUT_MS });
     // lsof exits 1 when one of the pids has gone since ps; what it printed for the others still counts.
     if (!res || res.timedOut || res.error || (res.status !== 0 && !String(res.stdout || '').trim())) return none;
     let pid = null;
@@ -362,7 +371,7 @@ function observe(opts = {}) {
   if (due && takeLock(fs, p.progressLock, nowMs)) {
     try {
       store = readStore(fs, p.progressFile);
-      const res = exec('ps', PS_CPU_ARGV.slice(), { timeout: PS_TIMEOUT_MS });
+      const res = safeExec(exec, 'ps', PS_CPU_ARGV.slice(), { timeout: PS_TIMEOUT_MS });
       const failure = probe.execFailure('ps', res, PS_TIMEOUT_MS);
       // A failed ps keeps the last entries (a transient failure must not restart every window) and is remembered
       // for SAMPLE_EVERY_MS, so a failing ps still runs at most once a minute.

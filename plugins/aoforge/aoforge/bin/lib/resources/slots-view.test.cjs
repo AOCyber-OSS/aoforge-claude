@@ -13,6 +13,9 @@ const fx = require('../__fixtures__/resource-fixtures.cjs');
 const { resourcePaths } = require('./paths.cjs');
 const { slotsView, formatSlotsView } = require('./slots-view.cjs');
 
+// TRD 95-02: the view samples holders through `ps`/`lsof`; a case that forgets its exec seam fails here instead.
+const realExecGuard = fx.forbidRealExec();
+
 const A = fx.SESSION_A;
 const B = fx.SESSION_B;
 
@@ -27,7 +30,9 @@ function setup(t, { limits = { heavy_slots: 2, light_slots: 1 } } = {}) {
   const now = Date.now();
   const paths = resourcePaths({ home: h.home });
   fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(now - 30 * 60000).toISOString(), limits })));
-  const view = (sessionId) => slotsView({ home: h.home, env: sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}, now: () => now, fs });
+  const exec = fx.fakeExec(fx.quietCpuScenario());
+  const view = (sessionId) =>
+    slotsView({ home: h.home, env: sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}, now: () => now, fs, exec, platform: 'darwin' });
   return { h, now, paths, view };
 }
 
@@ -119,4 +124,9 @@ test('5. a 9,000-character owner command is cut to 60 characters in text and kep
   const json = JSON.parse(JSON.stringify(v));
   assert.equal(json.heavy.holders[0].command, long, 'JSON keeps the whole owner command');
   assert.equal(path.basename(h.heavyDir), 'heavy-slots');
+});
+
+// Keep this case last (TRD 95-02).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });
