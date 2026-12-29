@@ -42,13 +42,14 @@ function setup(t, { heavySlots, script, settings = { permissions: { defaultMode:
 
 const OLD_SCRIPT = (n) => `#!/bin/zsh\n# Usage: heavy <command...>\nSLOTS=\${HEAVY_SLOTS:-${n}}; DIR=$HOME/.cache/heavy-slots\n`;
 
-test('5. the old script allowing more heavy slots than the capacity limit warns with both numbers', (t) => {
+test('5. the old script warns with its own count, whatever the capacity limit', (t) => {
   const over = setup(t, { heavySlots: 1, script: OLD_SCRIPT(2) });
   const r = check.run(over.ctx);
   assert.equal(r.severity, 'warn');
-  assert.match(r.finding, /the old heavy script allows 2 heavy slots, the capacity limit is 1: sessions on the old script can exceed it/);
+  // RES-23 (TRD 95-05): the old script skips the queue at any count, so the finding no longer compares the numbers.
+  assert.match(r.finding, /~\/\.local\/bin\/heavy is the old script \(its own count: 2\)/);
   const same = setup(t, { heavySlots: 2, script: OLD_SCRIPT(2) });
-  assert.equal(check.run(same.ctx).severity, 'ok');
+  assert.equal(check.run(same.ctx).severity, 'warn', 'RES-23: equal counts still skip the queue');
   const none = setup(t, { heavySlots: 1 });
   const rn = check.run(none.ctx);
   assert.equal(rn.severity, 'ok');
@@ -106,4 +107,64 @@ test('9. the engine runs the check (and its fix) on a fake home with no contract
   assert.doesNotMatch(mine.finding, /invalid doctor check/);
   assert.equal(report.fixes[0].applied, true);
   assert.equal(mine.severity, 'ok', 'after the fix the re-run is clean');
+});
+
+// ─── TRD 95-05: the check knows the shim (cases 13-16) ───
+
+const OLD_TEXT =
+  '~/.local/bin/heavy is the old script (its own count: 2): its callers skip the capacity limit and the queue; install the shim with resources install-heavy';
+const INSTALL_CMD = 'node ~/.claude/aoforge/bin/aof-tools.cjs resources install-heavy --apply';
+const SHIM_TEXT = fs.readFileSync(fx.REPO_HEAVY_SHIM, 'utf-8');
+
+test('95-05 13. the old script with count 2 and a limit of 2 warns; fix_command names resources install-heavy --apply', (t) => {
+  const { home, ctx } = setup(t, { heavySlots: 2 });
+  fx.installOldHeavy(home);
+  const r = check.run(ctx);
+  assert.equal(r.severity, 'warn');
+  assert.equal(r.finding, OLD_TEXT);
+  assert.equal(r.fix_command, INSTALL_CMD);
+  assert.equal(r.fixable, false, 'replacing the script is the user\'s step, never a doctor fix');
+});
+
+test('95-05 14. the shim installed: no old-script finding; the ok text says heavy shim v1 installed', (t) => {
+  const { home, ctx } = setup(t, { heavySlots: 2 });
+  fx.installOldHeavy(home, { text: SHIM_TEXT });
+  const r = check.run(ctx);
+  assert.equal(r.severity, 'ok');
+  assert.match(r.finding, /heavy shim v1 installed/);
+  assert.doesNotMatch(r.finding, /old script/);
+  assert.equal(r.fix_command, undefined);
+});
+
+test('95-05 15. unknown content gives the info finding; a missing file gives none', (t) => {
+  const odd = setup(t, { heavySlots: 2 });
+  fx.installOldHeavy(odd.home, { text: '#!/bin/sh\nexec "$@"\n' });
+  const r = check.run(odd.ctx);
+  assert.equal(r.severity, 'ok', 'information only: the doctor has no info severity, so the check stays ok');
+  assert.match(r.finding, /~\/\.local\/bin\/heavy is not the known old script or the shim; resources install-heavy shows what it would do/);
+  assert.deepEqual(r.details.findings.map((f) => f.severity), ['info']);
+  assert.equal(r.fix_command, undefined);
+  const none = setup(t, { heavySlots: 2 });
+  const rn = check.run(none.ctx);
+  assert.equal(rn.severity, 'ok');
+  assert.doesNotMatch(rn.finding, /local\/bin\/heavy|shim|old script/);
+});
+
+test('95-05 16. doctor --fix with the old script and a dead slot dir removes the dead slot dir only; the script is byte-identical', (t) => {
+  const { home, heavyDir } = setup(t, { heavySlots: 2 });
+  const script = fx.installOldHeavy(home);
+  fx.writeSlotDir(heavyDir, 1, { pid: fx.deadPid() });
+  fx.writeSlotDir(heavyDir, 2, { pid: fx.SESSION_B.claudePid, meta: { session_id: fx.SESSION_B.id } });
+  const ctx = doctor.buildContext({ userHome: home, env: {}, now: new Date(NOW) });
+  const r = check.run(ctx);
+  assert.equal(r.fixable, true);
+  assert.equal(r.fix_command, INSTALL_CMD, 'one fix_command: install-heavy');
+  assert.ok(r.details.also.some((s) => /doctor --fix/.test(s) && /dead slot dir/.test(s)), JSON.stringify(r.details.also));
+  const report = doctor.runDoctor({ userHome: home, env: {}, scope: 'global', checks: [check], fix: true });
+  assert.equal(report.fixes[0].applied, true);
+  assert.deepEqual(fs.readdirSync(heavyDir), ['slot2'], 'B\'s live slot stays');
+  assert.equal(fs.readFileSync(script, 'utf-8'), fx.OLD_HEAVY_SCRIPT);
+  assert.equal(fs.statSync(script).mode & 0o777, 0o755);
+  const mine = report.checks.find((c) => c.id === 'heavy-limiter');
+  assert.equal(mine.finding, OLD_TEXT, 'after the fix only the old-script finding is left');
 });

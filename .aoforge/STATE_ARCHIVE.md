@@ -31551,6 +31551,34 @@ STATE.md stays lean; this file grows over time.
 - [Objective 93]: Check 41's fix removes a slot dir only by the runner's own rule (slots.isReclaimable — dead owner pid, or an owner file empty for over 60 s), re-evaluated at fix time
 - [Objective 93]: Check 40 and 41 are report-only for the schedule, the old script and permissions; doctor never installs the schedule or edits settings.json or ~/.local/bin/heavy
 - [Objective 93]: The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns
+- [Objective 95]: observe takes the full holder set (default both slot dirs, each tagged with its kind) and prunes progress entries not in it, so a partial list would drop other entries — callers pass all holders or none
+- [Objective 95]: A failed ps keeps the previous entries and is remembered for 60 s, so a failing ps still runs at most once a minute and a transient failure does not restart every CPU window
+- [Objective 95]: Session attribution is computed at sample time and stored per entry; observers between samples answer from progress.json without ps
+- [Objective 95]: outputFiles accepts lsof's stdout when it exits 1 with output (a pid that left since ps); exit 1 with no output is not visible
+- [Objective 95]: lsof runs for entries whose CPU mark is not this sample (cpu_mark_at !== now), which includes a first-sight back-dated mark
+- [Objective 95]: observe trusts a plugin holder's own heartbeat only while it is under 3 minutes old; older, the holder is sampled from child_pid like any other
+- [Objective 95]: A write to the job's output file within 2 s after the runner's own notice is the notice, not job output
+- [Objective 95]: Three failed heartbeat samples in a row stop the heartbeat with one stderr line; the job keeps running
+- [Objective 95]: (you) in resources slots follows the attributed session (meta, else the process tree), never the viewer's env alone
+- [Objective 95]: runJob's own first readCapacity is poll 1's read; readLimits runs at the top of polls 2..n, so readCapacity runs exactly once per poll
+- [Objective 95]: A failed limits read prints once per distinct error and keeps the previous limits until a read succeeds
+- [Objective 95]: The count-change line names the override only when the override sets this kind's slots; otherwise the capacity check time, or defaults
+- [Objective 95]: An empty owner older than the 60 s grace is free in freeSlots too, matching the rule claimSlot reclaims by; otherwise the new free-place check would refuse a slot claimSlot could take over
+- [Objective 95]: The stale claim lock is re-checked (same mtime) just before it is removed, like the slot reclaim
+- [Objective 95]: The shim's fallback keeps HEAVY_SLOTS; with the runner reachable HEAVY_SLOTS changes nothing
+- [Objective 95]: Backup names use UTC (heavy-YYYYMMDD-HHMMSS), with -1, -2 when a name is taken, so a second backup in the same second never overwrites the first
+- [Objective 95]: Doctor has no info severity — an unknown ~/.local/bin/heavy is shown in the finding text with details.findings severity info, and the check stays ok
+- [Objective 95]: --restore refuses a symlink at the target too, the same rule as --apply
+- [Objective 95]: Without a swap-out counter (93 readings, or a reboot) the rate uses the used-bytes growth and the reason keeps 93's words (swap grew X GiB in Nm (R GiB/h)), so 93's case 7 passes unchanged
+- [Objective 95]: Unknown pressure (null) still makes the machine busy, as in 93; only a warn needs corroboration now
+- [Objective 95]: The rate needs the window reading in deriveLimits too — a previous under 10 min old gives swap_growth but no rate
+- [Objective 95]: An unterminated heredoc is found from the parsed words (a <<WORD opener with no listed heredoc at its offset); every job after it gets the note, since to the shell the rest is its body
+- [Objective 95]: Extra not-routed notes follow the lane sentence after '. ' in the hook note
+- [Objective 95]: The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)
+- [Objective 95]: The broken-gate mutation went into agents.cjs admit (count < limit to count <= limit), where the comparison really lives; gate-agents.js only passes the limit
+- [Objective 95]: A second mutation set (M2) covered the cases M1 cannot reach — the agent_id and escape skips, the override, SubagentStop and the Stop trim
+- [Objective 95]: The settings had no list in RESOURCES.md; one paragraph under Limits now lists every resources key the doc uses, with its default
+- [Objective 95]: The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged
 
 ## Performance Metrics
 
@@ -31851,3 +31879,12 @@ STATE.md stays lean; this file grows over time.
 | Objective 93 P07 | 24min | 3 tasks | 10 files |
 | Objective 93 P08 | 30min | 3 tasks | 14 files |
 | Objective 93 P09 | 25min | 2 tasks | 12 files |
+| Objective 95 P01 | 97min | 3 tasks | 10 files |
+| Objective 95 P02 | 30min | 3 tasks | 13 files |
+| Objective 95 P03 | 15min | 2 tasks | 6 files |
+| Objective 95 P04 | 23min | 3 tasks | 11 files |
+| Objective 95 P05 | 15min | 3 tasks | 10 files |
+| Objective 95 P06 | 19min | 3 tasks | 9 files |
+| Objective 95 P07 | 15min | 3 tasks | 10 files |
+| Objective 95 P08 | 13min | 2 tasks | 2 files |
+| Objective 95 P09 | 11min | 3 tasks | 5 files |

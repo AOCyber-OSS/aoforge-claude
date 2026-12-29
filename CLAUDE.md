@@ -67,7 +67,7 @@ The CLI every skill and agent calls as `node ~/.claude/aoforge/bin/aof-tools.cjs
 - **Local decision model** (quick 49) — `decision status|probe|shadow-report`; a loopback-only clef client (`lib/decision-*.cjs`) behind ten hook and CLI checks, `decision.useCases.<name>` off|shadow|on, rule-based fallback.
 - **Stack packs** (objective 77) — stack-specific procedure lives in pack plugins, never core: a pack ships `aoforge-stack.json` and is active when its plugin is enabled and the project selects it; `stack discover` only proposes, `stack verify --changed|--all` merges pack results, `stack doctor` checks a pack's tools. `stack-neutrality.repo.test.cjs` guards core.
 - **Stack and merge driver** — `stack resolve|context|validate|init|verify|report|mcp|discover|doctor`; `merge-driver install|resolve`.
-- **Resources** (objective 93) — `resources check|limits|slots|schedule`; `docs/RESOURCES.md`.
+- **Resources** (objective 93) — `resources check|limits|slots|schedule|install-heavy`; `docs/RESOURCES.md`.
 - **Review** (objectives 84-92, `docs/PROPOSAL-pr-review.md`) — `review plan|run|judge|report`: PR review that runs from a checkout with no Claude Code; each exits 2 (not implemented) until its objective lands; `lib/review/` is boundary-guarded.
 - **Rename leftovers** (objective 78) — 3.1.0 reads only AOForge names. `lib/legacy-names.cjs` alone spells the pre-rename names; `lib/compat.cjs` is single-name (`.aoforge/` only, `aoforge:` agents only, no env alias, no fallback home); `lib/planning-layout.cjs`, `lib/coexistence.cjs` and `lib/legacy-layout-guard.cjs` detect the old layout and leftovers only to report them (the CLI refuses planning writes and `init` in a legacy-only project). `docs/MIGRATING-TO-AOFORGE.md` is the user guide.
 
@@ -116,7 +116,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `gate-interactive.js` — PreToolUse(Bash) via pre-bash; invocation-aware, queues a TTY-requiring command to `aoforge-watch` (matcher `lib/interactive-commands.cjs`, shared with the daemon).
 - `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash, the rest registered directly); warns at 3 identical calls, asks at 5. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
 - `changelog-on-tag.js` — PreToolUse(Bash) via pre-bash; blocks `git tag -a vX.Y.Z` without a `## [X.Y.Z]` entry. Escape `AOFORGE_SKIP_CHANGELOG_GATE=1`.
-- `limit-heavy.js` — PreToolUse(Bash) via pre-bash; routes heavy commands through `bin/aof-slot.cjs`. Off: an `AOFORGE_LIMIT=off` prefix, `resources.enabled` false.
+- `limit-heavy.js` — PreToolUse(Bash) via pre-bash; routes heavy jobs to `bin/aof-slot.cjs`. Off: an `AOFORGE_LIMIT=off` prefix, `resources.enabled` false.
 - `gate-executor-stop.js` — SubagentStop; blocks an executor's natural stop once without a SUMMARY or token stamp. Escape `AOFORGE_SKIP_EXECUTOR_STOP_GATE=1`.
 - `auto-continue.js` — Stop; blocks once when a skill is live and the last sentence announced the model's own next step. Escape `AOFORGE_SKIP_AUTOCONTINUE=1`.
 - `gate-agents.js` — PreToolUse(Agent); denies a subagent over the session's limit. Off: `resources.enabled` false.

@@ -240,7 +240,7 @@ test('11. makeResourceHome builds every directory under a temp root; cleanup rem
   const before = process.env.HOME;
   const home = fx.makeResourceHome();
   try {
-    assert.ok(home.home.startsWith(fs.realpathSync(os.tmpdir())) || home.home.startsWith(os.tmpdir()));
+    assert.ok(home.home.startsWith(fx.tmpBase() + path.sep), home.home);
     assert.notEqual(home.home, os.homedir());
     for (const d of [
       home.heavyDir,
@@ -346,4 +346,274 @@ test('15. writeTranscriptLayout ages agent transcripts and marks finished only w
   // Another session's layout lives beside it and never mixes.
   hfx.writeTranscriptLayout(projects, fx.SESSION_B.id, [{ id: 'b1', mtimeMsAgo: 0, finished: false }]);
   assert.deepEqual(fs.readdirSync(sub).sort(), ['agent-done.jsonl', 'agent-done.meta.json', 'agent-old.jsonl', 'agent-old.meta.json']);
+});
+
+// ─── TRD 95-01 Task 1: process trees, CPU times, lsof, Claude session files, /private/tmp homes ───
+
+test('F1. psCpuText right-aligns each column and ends with a newline; cpuTime gives the real macOS and Linux shapes', () => {
+  const text = fx.psCpuText([
+    { pid: 1063, ppid: 1, etime: '29-23:27:04', time: '683:43.10' },
+    { pid: 531, ppid: 1, etime: '29-23:27:24', time: '10:08.90' },
+  ]);
+  assert.equal(text, '1063 1 29-23:27:04 683:43.10\n 531 1 29-23:27:24  10:08.90\n');
+  assert.equal(fx.cpuTime(0.07), '0:00.07');
+  assert.equal(fx.cpuTime(54589.57), '909:49.57');
+  assert.equal(fx.cpuTime(62, 'linux'), '00:01:02');
+});
+
+test('F2. elapsed gives the real etime shapes; processTree puts children under the root; STALLED_BUILD_RUNNER is the 12-29 shape', () => {
+  assert.equal(fx.elapsed(2590024), '29-23:27:04');
+  assert.equal(fx.elapsed(3660), '01:01:00');
+  assert.equal(fx.elapsed(312), '05:12');
+  const rows = fx.processTree({
+    root: { pid: 500, elapsedS: 3660, cpuS: 12 },
+    children: [{ pid: 501, elapsedS: 600, cpuS: 0.5 }, { pid: 502, ppid: 501, elapsedS: 60, cpuS: 0.07 }],
+  });
+  assert.deepEqual(rows, [
+    { pid: 500, ppid: 1, etime: '01:01:00', time: '0:12.00' },
+    { pid: 501, ppid: 500, etime: '10:00', time: '0:00.50' },
+    { pid: 502, ppid: 501, etime: '01:00', time: '0:00.07' },
+  ]);
+  assert.equal(fx.processTree({ root: { pid: 9, elapsedS: 62, cpuS: 62 }, platform: 'linux' })[0].time, '00:01:02');
+  const stalled = fx.STALLED_BUILD_RUNNER;
+  assert.equal(stalled.length, 3);
+  assert.deepEqual(stalled.map((r) => [r.pid, r.ppid]), [[4242, 1], [4243, 4242], [4250, 4243]]);
+  const cpu = stalled.reduce((sum, r) => sum + Number(r.time.split(':')[1]), 0);
+  assert.equal(Math.round(cpu * 100) / 100, 0.1);
+  assert.ok(Object.isFrozen(stalled));
+});
+
+test('F3. writeClaudeSession writes <home>/.claude/sessions/<pid>.json with the 2.1.348 field names inside the temp home', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const file = fx.writeClaudeSession(h.home, { pid: 7001, sessionId: fx.SESSION_B.id, cwd: '/tmp/wt-b' });
+  assert.equal(file, path.join(h.home, '.claude', 'sessions', '7001.json'));
+  const body = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  assert.deepEqual(Object.keys(body), ['pid', 'sessionId', 'cwd', 'name', 'startedAt', 'status']);
+  assert.equal(body.pid, 7001);
+  assert.equal(body.sessionId, fx.SESSION_B.id);
+  assert.equal(body.cwd, '/tmp/wt-b');
+  assert.equal(body.name, 'test session');
+  const extra = JSON.parse(fs.readFileSync(fx.writeClaudeSession(h.home, { pid: 7002, sessionId: 'x', fields: { pid: 9999 } }), 'utf-8'));
+  assert.equal(extra.pid, 9999, 'fields override, so a test can write a reused-pid file');
+  assert.ok(file.startsWith(h.home));
+});
+
+test('F4. lsofText emits p, f and n lines in order for two pids', () => {
+  const text = fx.lsofText([
+    { pid: 70932, fd: 1, name: '/private/tmp/t/out.log' },
+    { pid: 70932, fd: 2, name: '/private/tmp/t/out.log' },
+    { pid: 70940, fd: 1, name: 'pipe' },
+  ]);
+  assert.equal(text, 'p70932\nf1\nn/private/tmp/t/out.log\nf2\nn/private/tmp/t/out.log\np70940\nf1\nnpipe\n');
+  assert.equal(fx.lsofText([]), '');
+});
+
+test('F5. makeResourceHome builds under /private/tmp on darwin (os.tmpdir() elsewhere), never under the real home', () => {
+  const h = fx.makeResourceHome();
+  try {
+    const base = fx.tmpBase();
+    if (process.platform === 'darwin' && fs.existsSync('/private/tmp')) assert.ok(base.startsWith('/private/tmp'), base);
+    else assert.equal(base, os.tmpdir());
+    assert.ok(h.home.startsWith(base + path.sep + 'aof-res-'), h.home);
+    assert.equal(fs.realpathSync(h.home), h.home, 'no symlink in the path, so paths compare equal');
+    assert.ok(!h.home.startsWith(os.homedir() + path.sep));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('F6. makeScenario accepts lsof; an unmatched lsof call fails loudly; the PATH shim set includes lsof', (t) => {
+  const scenario = shims.makeScenario({ lsof: [{ argv: ['-a', '-b', '-w', '-p'], prefix: true, stdout: 'p1\n' }] });
+  const exec = shims.fakeExec(scenario);
+  assert.equal(exec('lsof', ['-a', '-b', '-w', '-p', '1', '-d', '1,2', '-Fpfn']).stdout, 'p1\n');
+  const miss = shims.fakeExec(shims.makeScenario({ lsof: [] }))('lsof', ['-p', '9']);
+  assert.equal(miss.status, 1);
+  assert.match(miss.stderr, /\[resource-shim\] no match: lsof -p 9/);
+  assert.ok(shims.TOOLS.includes('lsof'));
+  const dir = tempDir(t);
+  const installed = shims.installResourceShims({ dir, scenario: shims.makeScenario({ lsof: [{ argv: null, stdout: 'p2\n' }] }) });
+  const res = spawnSync(path.join(installed.binDir, 'lsof'), ['-p', '2'], { encoding: 'utf-8', env: installed.env() });
+  assert.equal(res.status, 0);
+  assert.equal(res.stdout, 'p2\n');
+});
+
+// ─── TRD 95-02 Task 1: plugin meta, CPU scenarios and the real-exec guard ───
+
+test('95-02 F1. pluginMeta equals the meta.json claimSlot writes, plus child_pid and progress when given', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const slots = require('./resources/slots.cjs');
+  const { resourcePaths } = require('./resources/paths.cjs');
+  const at = Date.parse('2026-12-29T14:47:00.000Z');
+  const claimed = slots.claimSlot({
+    kind: 'heavy',
+    count: 1,
+    pid: 5000,
+    cwd: '/tmp/wt-b',
+    command: 'go test ./...',
+    meta: { session_id: fx.SESSION_B.id, claude_pid: 7002, label: 'go test' },
+    paths: resourcePaths({ home: h.home }),
+    now: () => at,
+  });
+  const written = JSON.parse(fs.readFileSync(path.join(claimed.dir, 'meta.json'), 'utf-8'));
+  const same = { pid: 5000, session_id: fx.SESSION_B.id, claude_pid: 7002, started_at: new Date(at).toISOString(), cwd: '/tmp/wt-b' };
+  assert.deepEqual(fx.pluginMeta(same), written);
+  const more = fx.pluginMeta({ ...same, child_pid: 5001, progress: { sampled_at: at } });
+  assert.equal(more.child_pid, 5001);
+  assert.deepEqual(more.progress, { sampled_at: at });
+  assert.deepEqual(Object.keys(fx.pluginMeta(same)), Object.keys(written), 'no extra keys unless given');
+});
+
+test('95-02 F2. cpuScenario answers ps (CPU and RSS argv) and lsof; lsofCode 1 makes lsof exit 1; quietCpuScenario is empty', () => {
+  const trees = [{ root: { pid: 4242, elapsedS: 3660, cpuS: 0.01 }, children: [{ pid: 4250, elapsedS: 3540, cpuS: 0.07 }] }];
+  const exec = fx.fakeExec(fx.cpuScenario({ trees, lsof: [{ pid: 4250, fd: 1, name: '/private/tmp/x.log' }] }));
+  assert.equal(exec('ps', ['-axo', 'pid=,ppid=,etime=,time=']).stdout, fx.psCpuText(fx.processTree(trees[0])));
+  assert.equal(
+    exec('ps', fx.PS_TREE_ARGV.slice()).stdout,
+    fx.psText([{ pid: 4242, ppid: 1, rssKiB: 102400 }, { pid: 4250, ppid: 4242, rssKiB: 102400 }]),
+  );
+  const lsof = exec('lsof', ['-a', '-b', '-w', '-p', '4242,4250', '-d', '1,2', '-Fpfn']);
+  assert.equal(lsof.status, 0);
+  assert.equal(lsof.stdout, 'p4250\nf1\nn/private/tmp/x.log\n');
+  const failing = fx.fakeExec(fx.cpuScenario({ trees, lsof: null, lsofCode: 1 }));
+  assert.equal(failing('lsof', ['-a', '-b', '-w', '-p', '4242']).status, 1);
+  const quiet = fx.fakeExec(fx.quietCpuScenario());
+  assert.equal(quiet('ps', ['-axo', 'pid=,ppid=,etime=,time=']).stdout, '');
+  assert.equal(quiet('ps', fx.PS_TREE_ARGV.slice()).stdout, '');
+  assert.equal(quiet('lsof', ['-a', '-b', '-w', '-p', '1']).status, 1);
+});
+
+test('95-02 F3. forbidRealExec: observe with no exec reaches the recorder and returns an error, never throws; reset, restore', (t) => {
+  const probe = require('./resources/probe.cjs');
+  const stuck = require('./resources/stuck.cjs');
+  const real = probe.realExec;
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const guard = fx.forbidRealExec();
+  try {
+    const holder = fx.holder({ pid: 4242, plugin: false, session_id: null, owner_line: 'pid 4242 13:46 /tmp/wt-b :: npm test' });
+    let res;
+    assert.doesNotThrow(() => {
+      res = stuck.observe({ home: h.home, env: {}, now: () => Date.parse('2026-12-29T14:47:00.000Z'), holders: [holder], platform: 'darwin' });
+    });
+    assert.deepEqual(guard.calls, [{ cmd: 'ps', args: ['-axo', 'pid=,ppid=,etime=,time='] }]);
+    assert.match(res.error, /real exec called in a test: ps/);
+    assert.equal(res.holders[0].stuck, null);
+    assert.throws(() => probe.realExec('ls', []), /real exec called in a test: ls/);
+    guard.reset();
+    assert.deepEqual(guard.calls, []);
+  } finally {
+    guard.restore();
+  }
+  assert.equal(probe.realExec, real, 'restore puts the real exec back');
+});
+
+test('95-02 F4. every test file that reaches observe takes the guard and ends with "no test in this file called the real exec"', () => {
+  for (const rel of ['resources/runner.test.cjs', 'resources/slots-view.test.cjs', 'resources/resources-cli.test.cjs', 'resources/stuck.test.cjs']) {
+    const src = fs.readFileSync(path.join(__dirname, rel), 'utf-8');
+    assert.match(src, /^const realExecGuard = fx\.forbidRealExec\(\);$/m, `${rel} takes the guard at the top`);
+    const titles = [...src.matchAll(/^test\('([^']+)'/gm)].map((m) => m[1]);
+    assert.equal(titles[titles.length - 1], 'no test in this file called the real exec', `${rel} ends with the guard case`);
+  }
+});
+
+test('95-03 F1. scriptedClock runs actions[1] during the first sleep, before the second poll, and advances by the slept ms', async () => {
+  const seen = [];
+  const c = fx.scriptedClock({
+    start: 1000,
+    actions: {
+      1: () => seen.push(['action 1', c.now(), c.polls]),
+      3: () => seen.push(['action 3', c.now(), c.polls]),
+    },
+  });
+  assert.equal(c.now(), 1000);
+  assert.equal(c.polls, 0);
+  await c.sleep(2000);
+  assert.deepEqual(seen, [['action 1', 1000, 1]], 'the action runs at the sleep, before the clock moves');
+  assert.equal(c.now(), 3000);
+  await c.sleep(2000);
+  assert.equal(c.polls, 2);
+  assert.equal(c.now(), 5000);
+  await c.sleep(500);
+  assert.deepEqual(seen[1], ['action 3', 5000, 3]);
+  assert.equal(c.now(), 5500);
+});
+
+test('95-04 F1. REPO_SLOT_RUNNER and REPO_HEAVY_SHIM are absolute repo paths; shimRun runs with the temp HOME, never the real one', (t) => {
+  const repoBin = path.resolve(__dirname, '..');
+  assert.equal(fx.REPO_SLOT_RUNNER, path.join(repoBin, 'aof-slot.cjs'));
+  assert.equal(fx.REPO_HEAVY_SHIM, path.join(repoBin, 'heavy'));
+  assert.ok(path.isAbsolute(fx.REPO_SLOT_RUNNER) && fs.existsSync(fx.REPO_SLOT_RUNNER));
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = fx.shimRun({ home: h.home, args: ['--status'] });
+  assert.equal(r.env.HOME, h.home);
+  assert.notEqual(r.env.HOME, os.homedir());
+  assert.equal(r.env.AOFORGE_SLOT_RUNNER, fx.REPO_SLOT_RUNNER);
+  const parts = r.env.PATH.split(path.delimiter);
+  assert.deepEqual(parts, [r.shims.binDir, path.dirname(process.execPath)], 'no system dirs unless asked');
+  assert.ok(r.shims.binDir.startsWith(h.home + path.sep), 'the PATH shims live in the temp home');
+  const sys = fx.shimRun({ home: h.home, args: ['--status'], withSystemPath: true, env: { AOFORGE_SLOT_RUNNER: '/nonexistent' } });
+  assert.deepEqual(sys.env.PATH.split(path.delimiter).slice(-2), ['/bin', '/usr/bin']);
+  assert.equal(sys.env.AOFORGE_SLOT_RUNNER, '/nonexistent');
+});
+
+test('95-04 F2. freshCapacity writes a capacity file readCapacity reads as fresh, with the given limits', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.freshCapacity(h.home, { heavy_slots: 1 });
+  const rc = require('./resources/capacity.cjs').readCapacity({ home: h.home });
+  assert.equal(rc.stale, false);
+  assert.equal(rc.missing, false);
+  assert.equal(rc.limits.heavy_slots, 1);
+  assert.equal(rc.limits.light_slots, 1);
+});
+
+test('95-05 F1. OLD_HEAVY_SCRIPT is the 2026-12-29 old script: 1251 bytes, the recorded sha256, ending with "$@"', () => {
+  const buf = Buffer.from(fx.OLD_HEAVY_SCRIPT, 'utf-8');
+  assert.equal(buf.length, 1251);
+  assert.equal(require('crypto').createHash('sha256').update(buf).digest('hex'), '51241872e3052741d393b7872ab88a987b0290f93793767f15a2f69715e3c0eb');
+  assert.ok(fx.OLD_HEAVY_SCRIPT.endsWith('"$@"\n'));
+});
+
+test('95-05 F2. installOldHeavy writes <home>/.local/bin/heavy with mode 755 inside the temp home', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const file = fx.installOldHeavy(h.home);
+  assert.equal(file, path.join(h.home, '.local', 'bin', 'heavy'));
+  assert.ok(file.startsWith(fx.tmpBase() + path.sep));
+  assert.equal(fs.statSync(file).mode & 0o777, 0o755);
+  assert.equal(fs.readFileSync(file, 'utf-8'), fx.OLD_HEAVY_SCRIPT);
+  const other = fx.installOldHeavy(h.home, { text: 'echo hi\n', mode: 0o700 });
+  assert.equal(fs.readFileSync(other, 'utf-8'), 'echo hi\n');
+  assert.equal(fs.statSync(other).mode & 0o777, 0o700);
+});
+
+test('95-06 F1. vmStatText() is the 12-29 vm_stat output: the page-size header, then 53-column lines ending in "."', () => {
+  const text = fx.vmStatText();
+  assert.ok(text.startsWith('Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'));
+  assert.match(text, /^Swapouts: +190277902\.$/m);
+  assert.match(text, /^Pages free: +5108\.$/m);
+  assert.match(text, /^Swapins: +181003761\.$/m);
+  for (const line of text.trimEnd().split('\n').slice(1)) assert.equal(line.length, 53, line);
+  assert.match(fx.vmStatText({ pageSize: 4096, swapouts: 7 }), /^Mach Virtual Memory Statistics: \(page size of 4096 bytes\)\n[\s\S]*^Swapouts: +7\.$/m);
+});
+
+test('95-06 F2. procFiles().vmstat has pswpin 1200 and pswpout 3400 lines', () => {
+  const { vmstat } = fx.procFiles();
+  assert.match(vmstat, /^pswpin 1200$/m);
+  assert.match(vmstat, /^pswpout 3400$/m);
+  assert.match(fx.procFiles({ pswpout: 99 }).vmstat, /^pswpout 99$/m);
+});
+
+test('95-06 F3. STICKY_SWAP_READING is the 14:47 reading: warn at 43% free, swap 15619850240 of 17179869184, load15 4.52, heavy 2 waiting', () => {
+  const r = fx.STICKY_SWAP_READING;
+  assert.equal(r.at, '2026-12-29T14:47:30.000Z');
+  assert.deepEqual(r.memory, { total_bytes: 34359738368, available_bytes: 14774687498, available_pct: 43, pressure: 'warn' });
+  assert.deepEqual([r.swap.total_bytes, r.swap.used_bytes, r.swap.swapouts_bytes], [17179869184, 15619850240, 190277902 * 16384]);
+  assert.deepEqual([r.cpu.count, r.cpu.load1, r.cpu.load5, r.cpu.load15], [10, 3.18, 3.5, 4.52]);
+  assert.equal(r.slots.held_rss_bytes, 409026560);
+  assert.deepEqual(r.queue, { heavy: 2, light: 0 });
+  assert.deepEqual(fx.STICKY_STATS.byKind, { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } });
 });

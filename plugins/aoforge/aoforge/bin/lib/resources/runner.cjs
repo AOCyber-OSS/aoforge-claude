@@ -16,14 +16,15 @@ const nodeFs = require('fs');
 const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
-const { resourcePaths } = require('./paths.cjs');
+const { resourcePaths, resourceConfig } = require('./paths.cjs');
 const slotDirs = require('./slot-dirs.cjs');
 const slots = require('./slots.cjs');
 const probe = require('./probe.cjs');
 const { readCapacity } = require('./capacity.cjs');
 const { appendHistory } = require('./history.cjs');
 const refresh = require('./refresh.cjs');
-const { classifyArgv } = require('./classify-command.cjs');
+const { classifyArgv, stripProgramPrefixes } = require('./classify-command.cjs');
+const stuck = require('./stuck.cjs');
 
 const GIB = 1073741824;
 const POLL_MS = 2000;
@@ -31,6 +32,10 @@ const STATUS_EVERY_MS = 60000;
 const RECENT_ADMIT_MS = 60000;
 const DEFAULT_ADMIT = Object.freeze({ heavy: 5 * GIB, light: 2.5 * GIB });
 const FORWARDED_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+const HEARTBEAT_EVERY_MS = 60000;
+const NOTICE_OWN_WRITE_MS = 2000;
+const MAX_BEAT_FAILURES = 3;
+const PS_TIMEOUT_MS = 2000;
 const SLOTS_HINT = 'node ~/.claude/aoforge/bin/aof-tools.cjs resources slots';
 
 function gib(bytes) {
@@ -65,16 +70,59 @@ function holderAgeMs(h, nowMs) {
   return Number.isFinite(started) ? nowMs - started : hhmmAge(h.hhmm, nowMs);
 }
 
-/** `slot1 session aaaaaaaa go test 12m, slot2 old script npm test 3m` */
+/** `.../<parent>/<dir>` for a long path; short paths as they are. */
+function shortCwd(cwd) {
+  if (!cwd) return '?';
+  const parts = String(cwd).split('/').filter(Boolean);
+  return parts.length > 2 ? `.../${parts.slice(-2).join('/')}` : cwd;
+}
+
+/** `session bbbbbbbb "B session"`, `session bbbbbbbb`, or `session unknown` for a stuck verdict. */
+function stuckSession(v) {
+  if (!v || !v.session_id) return 'session unknown';
+  return `session ${String(v.session_id).slice(0, 8)}${v.session_name ? ` "${v.session_name}"` : ''}`;
+}
+
+/** `no CPU 59m, no output 61m` | `no CPU 59m, output not visible` */
+function stuckIdle(v) {
+  const output = v.output === 'idle' ? `no output ${minutes(v.output_idle_ms)}m` : 'output not visible';
+  return `no CPU ${minutes(v.cpu_idle_ms)}m, ${output}`;
+}
+
+/** ` STUCK (no CPU 59m, no output 61m; session bbbbbbbb "B session", worktree .../aodex/app, pid 4242)` or `` */
+function stuckMark(h) {
+  const v = h.stuck;
+  if (!v || !v.stuck) return '';
+  return ` STUCK (${stuckIdle(v)}; ${stuckSession(v)}, worktree ${shortCwd(v.worktree || h.cwd)}, pid ${h.pid})`;
+}
+
+/** `slot1 session aaaaaaaa go test 12m, slot2 old script npm test 3m STUCK (...)` */
 function formatHolders(holders, nowMs = Date.now()) {
   return holders
     .map((h) => {
       if (h.pid === null && !h.owner_line) return `slot${h.slot} starting`;
       const who = h.plugin ? `session ${String(h.session_id || '?').slice(0, 8)}` : 'old script';
       const label = h.label || String(h.command || '').trim().split(/\s+/).slice(0, 2).join(' ') || '?';
-      return `slot${h.slot} ${who} ${label} ${ageText(holderAgeMs(h, nowMs))}`;
+      return `slot${h.slot} ${who} ${label} ${ageText(holderAgeMs(h, nowMs))}${stuckMark(h)}`;
     })
     .join(', ');
+}
+
+/**
+ * `held` with each holder's stuck verdict (TRD 95-02), from stuck.observe over every holder; an observe that fails or
+ * throws leaves them unmarked (only the slots view reports it).
+ */
+function markStuck(o, s, held) {
+  if (!o.home || !held.length) return held;
+  let res;
+  try {
+    res = stuck.observe({ home: o.home, env: o.env || {}, fs: s.fs, exec: o.exec, now: s.now, platform: o.platform, procRoot: o.procRoot, isAlive: s.isAlive });
+  } catch {
+    return held;
+  }
+  if (!res || res.error) return held;
+  const byKey = new Map(res.holders.filter((x) => (x.kind || 'heavy') === o.kind).map((x) => [`${x.slot}:${x.pid}`, x.stuck]));
+  return held.map((h) => ({ ...h, stuck: byKey.get(`${h.slot}:${h.pid}`) || null }));
 }
 
 function seams(o) {
@@ -114,17 +162,51 @@ async function waitForSlot(o) {
   const start = s.now();
   let enqueued = false;
   let lastPrint = null;
+  let lastStuck = '';
+  let lastHeld = null;
   let waited = false;
+  // The limits in force (TRD 95-03): fixed `count`/`admitBytes`, or re-read through `readLimits` at the top of every
+  // poll after the first (the caller's first read is this poll's). A failed read keeps the previous limits.
+  let limits = Number.isInteger(o.count)
+    ? { count: o.count, admitBytes: o.admitBytes, override: null, checked_at: null, ...(o.limits || {}) }
+    : null;
+  let limitsError = null;
+  let polls = 0;
   for (;;) {
+    let countChanged = false;
+    if (typeof o.readLimits === 'function' && (limits === null || polls > 0)) {
+      let next = null;
+      let error = null;
+      try {
+        next = o.readLimits();
+        if (!next || !Number.isInteger(next.count) || next.count < 1) error = `${o.kind}_slots ${next ? next.count : next}`;
+      } catch (err) {
+        error = err.message;
+      }
+      if (error && limits) {
+        if (error !== limitsError) s.stderr(`[aoforge] could not re-read the limits (${error}); keeping ${o.kind} slots ${limits.count}\n`);
+        limitsError = error;
+      } else if (error) {
+        throw new Error(`could not read the limits (${error})`);
+      } else {
+        limitsError = null;
+        if (limits && next.count !== limits.count) {
+          s.stderr(`[aoforge] ${o.kind} slots now ${next.count} (was ${limits.count}; ${limitsWhy(next, o.kind)})\n`);
+          countChanged = true;
+        }
+        limits = next;
+      }
+    }
+    polls += 1;
     const reading = s.readMemory();
     const m = reading && reading.memory;
     const recent = recentAdmissions(s, o.pid);
     const known = m && Number.isFinite(m.available_bytes);
     const effective = known ? m.available_bytes - recent : null;
     const critical = known && m.pressure === 'critical';
-    const memOk = !known || (effective >= o.admitBytes && !critical);
+    const memOk = !known || (effective >= limits.admitBytes && !critical);
 
-    const free = slots.freeSlots({ ...base, kind: o.kind, count: o.count });
+    const free = slots.freeSlots({ ...base, kind: o.kind, count: limits.count });
     slots.pruneDeadWaiters({ ...base, kind: o.kind });
     const waiters = slots.liveWaiters({ ...base, kind: o.kind });
     const mine = waiters.findIndex((w) => w.pid === o.pid);
@@ -134,11 +216,11 @@ async function waitForSlot(o) {
       const claimed = slots.claimSlot({
         ...base,
         kind: o.kind,
-        count: o.count,
+        count: limits.count,
         pid: o.pid,
         cwd: o.cwd,
         command: o.command,
-        meta: { session_id: o.session_id, agent_id: o.agent_id, claude_pid: o.claude_pid, label: o.label, admit_bytes: o.admitBytes },
+        meta: { session_id: o.session_id, agent_id: o.agent_id, claude_pid: o.claude_pid, label: o.label, admit_bytes: limits.admitBytes },
       });
       if (claimed) {
         slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
@@ -147,14 +229,14 @@ async function waitForSlot(o) {
       }
     }
 
-    const heldNow = slots.freeSlots({ ...base, kind: o.kind, count: o.count }).held;
+    const heldNow = markStuck(o, s, slots.freeSlots({ ...base, kind: o.kind, count: limits.count }).held);
     let reason;
     if (!memOk) {
       reason = critical
         ? `memory: pressure critical, ${gib(effective)} GiB free`
-        : `memory: ${gib(effective)} GiB free (after ${gib(recent)} GiB just admitted), this job needs ${gib(o.admitBytes)} GiB`;
+        : `memory: ${gib(effective)} GiB free (after ${gib(recent)} GiB just admitted), this job needs ${gib(limits.admitBytes)} GiB`;
     } else {
-      reason = `slots: ${heldNow.length}/${o.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
+      reason = `slots: ${heldNow.length}/${limits.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
     }
     if (!enqueued && mine === -1) {
       slots.enqueue({ ...base, kind: o.kind, pid: o.pid, session_id: o.session_id, agent_id: o.agent_id, label: o.label, cwd: o.cwd, reason });
@@ -165,13 +247,20 @@ async function waitForSlot(o) {
     waited = true;
     const waitedMs = s.now() - start;
     const position = slots.queuePosition({ ...base, kind: o.kind, pid: o.pid });
-    if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS) {
+    // News prints now rather than at the next minute: a holder turning stuck or recovering (95-02), a new limit or
+    // a changed set of holders (95-03). Otherwise one line a minute.
+    const stuckNow = heldNow.filter((h) => h.stuck && h.stuck.stuck).map((h) => `${h.slot}:${h.pid}`).join(',');
+    const heldKey = heldNow.map((h) => `${h.slot}:${h.pid}`).join(',');
+    const news = countChanged || stuckNow !== lastStuck || (lastHeld !== null && heldKey !== lastHeld);
+    if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS || news) {
       s.stderr(`[aoforge] waiting for a ${o.kind} slot: ${reason}; ${Math.max(0, position)} ahead; waited ${waitedText(waitedMs)}\n`);
       lastPrint = s.now();
+      lastStuck = stuckNow;
     }
+    lastHeld = heldKey;
     if (waitedMs >= o.waitS * 1000) {
       slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
-      return { gaveUp: true, reason, waitedMs, waited };
+      return { gaveUp: true, reason, waitedMs, waited, held: heldNow };
     }
     await s.sleep(POLL_MS);
   }
@@ -185,7 +274,7 @@ function signalNumber(signal) {
  * Spawn the job and resolve with `{code, signal}`; samples the tree RSS while it runs when `sample` is given.
  * ENOENT -> code 127 with a `command not found` line.
  */
-function spawnJob(o, s, env, sample) {
+function spawnJob(o, s, env, sample, beat) {
   return new Promise((resolve) => {
     let child;
     let settled = false;
@@ -228,28 +317,127 @@ function spawnJob(o, s, env, sample) {
       finish({ code: err && err.code === 'ENOENT' ? 127 : 126, signal: null });
     });
     child.on('exit', (code, signal) => finish({ code: code === null ? 128 + signalNumber(signal) : code, signal: signal || null }));
-    if (sample && child.pid) {
-      const first = Number.isFinite(o.sampleFirstMs) ? o.sampleFirstMs : 1000;
-      const every = Number.isFinite(o.sampleEveryMs) ? o.sampleEveryMs : 5000;
+    const every = (fn, first, interval) => {
       const tick = (delay) => {
         const t = setTimeout(() => {
           if (settled) return;
-          sample(child.pid);
-          tick(every);
+          fn(child.pid);
+          tick(interval);
         }, delay);
         if (t.unref) t.unref();
         timers.push(t);
       };
       tick(first);
+    };
+    if (sample && child.pid) {
+      every(sample, Number.isFinite(o.sampleFirstMs) ? o.sampleFirstMs : 1000, Number.isFinite(o.sampleEveryMs) ? o.sampleEveryMs : 5000);
+    }
+    if (beat && child.pid) {
+      const interval = Number.isFinite(o.heartbeatEveryMs) ? o.heartbeatEveryMs : HEARTBEAT_EVERY_MS;
+      every(beat, interval, interval);
     }
     if (o.onSpawn) o.onSpawn(child);
   });
 }
 
+/**
+ * The owner's heartbeat (TRD 95-02): every beat samples the job's own tree with one `ps`, advances the shared window
+ * rule (stuck.advanceEntry) and writes the entry into our slot's meta as `progress`, so observers read it instead of
+ * sampling us. When the job turns stuck it prints one notice into our own stderr (the owner session's Bash output),
+ * at most once per `stuck_minutes`; it never signals anything (P-20).
+ */
+function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, platform, procRoot }) {
+  let entry = null;
+  let noticeAt = null;
+  let failures = 0;
+  let stopped = false;
+  // The notice lands in the job's output file (our stderr is its fd 2): a write within 2 s after it is ours.
+  const ours = (f) => noticeAt !== null && f.mtime_ms >= noticeAt && f.mtime_ms <= noticeAt + NOTICE_OWN_WRITE_MS;
+  return (childPid) => {
+    if (stopped) return;
+    const nowMs = s.now();
+    let res;
+    try {
+      res = exec('ps', stuck.PS_CPU_ARGV.slice(), { timeout: PS_TIMEOUT_MS });
+    } catch (err) {
+      res = { status: null, stdout: '', stderr: '', error: err, timedOut: false };
+    }
+    const failure = probe.execFailure('ps', res, PS_TIMEOUT_MS);
+    if (failure) {
+      // A failed beat is skipped; three in a row stop the heartbeat, never the job.
+      failures += 1;
+      if (failures >= MAX_BEAT_FAILURES) {
+        stopped = true;
+        s.stderr(`[aoforge] stuck check stopped for ${label} after ${MAX_BEAT_FAILURES} failed samples (${failure}); the job keeps running\n`);
+      }
+      return;
+    }
+    failures = 0;
+    const tree = stuck.treeOf(stuck.parsePsCpu(res.stdout), childPid);
+    if (!tree) return;
+    entry = stuck.advanceEntry(entry, tree, nowMs, stuckMs);
+    if (entry.cpu_mark_at !== nowMs) {
+      // lsof only when the CPU did not move in this beat.
+      const out = stuck.outputFiles({ pids: tree.pids, platform, exec, fs: s.fs, procRoot });
+      const jobFiles = out.files.filter((f) => !ours(f));
+      if (jobFiles.length) entry = { ...entry, output_visible: true, output_mtime_ms: Math.max(...jobFiles.map((f) => f.mtime_ms)) };
+      else if (!out.visible) entry = { ...entry, output_visible: false, output_mtime_ms: null };
+    }
+    const v = stuck.verdict(entry, nowMs, stuckMs);
+    if (v.stuck && (noticeAt === null || nowMs - noticeAt >= stuckMs)) {
+      const waiting = slots.liveWaiters({ paths, fs: s.fs, isAlive: s.isAlive, kind }).length;
+      const output = v.output === 'idle' ? `written no output for ${minutes(v.output_idle_ms)}m` : 'its output is not visible';
+      s.stderr(
+        `[aoforge] ${label} has used no CPU for ${minutes(v.cpu_idle_ms)}m and ${output} while holding ${kind} slot ${slot}; ` +
+          `${waiting} waiting. If it hangs, stop it: AOForge will not.\n`,
+      );
+      noticeAt = nowMs;
+    }
+    slots.updateSlotMeta({ paths, fs: s.fs, dir, pid, patch: { progress: { ...entry, sampled_at: nowMs, notice_at: noticeAt } } });
+  };
+}
+
+function minutes(ms) {
+  return Math.floor(Math.max(0, ms) / 60000);
+}
+
+/**
+ * The limits a `kind` job with `label` waits under, from one readCapacity result (TRD 95-03):
+ * `{count, admitBytes, override, checked_at}`; checked_at is null when the capacity check is missing (defaults).
+ */
+function limitsFor(rc, kind, label) {
+  const admit = rc.limits.admit_bytes || {};
+  const admitBytes = Number.isFinite(admit[label]) ? admit[label] : Number.isFinite(admit[`*${kind}`]) ? admit[`*${kind}`] : DEFAULT_ADMIT[kind];
+  return {
+    count: rc.limits[`${kind}_slots`],
+    admitBytes,
+    override: rc.override || null,
+    checked_at: rc.capacity && !rc.missing ? rc.capacity.checked_at : null,
+  };
+}
+
+function localHHMM(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Why the count is what it is: `override by bbbbbbbb until 18:47: soak` | `capacity check 14:47` | `defaults`. */
+function limitsWhy(l, kind) {
+  const o = l.override;
+  if (o && Object.prototype.hasOwnProperty.call(o, `${kind}_slots`)) {
+    return `override by ${String(o.set_by || 'unknown').slice(0, 8)} until ${localHHMM(Date.parse(o.expires_at))}${o.reason ? `: ${o.reason}` : ''}`;
+  }
+  if (l.checked_at) return `capacity check ${localHHMM(Date.parse(l.checked_at))}`;
+  return 'defaults';
+}
+
 function labelOf(argv) {
   const cls = classifyArgv(argv);
   if (cls) return cls;
-  return { label: [path.basename(String(argv[0] || '')), argv[1]].filter(Boolean).join(' '), kind: null, creates_containers: false };
+  // TRD 95-07: the program after env/nice/timeout, so `env TMPDIR=/private/tmp/... make daemon` is `make daemon`.
+  const bare = stripProgramPrefixes(argv);
+  const words = bare.length ? bare : argv;
+  return { label: [path.basename(String(words[0] || '')), words[1]].filter(Boolean).join(' '), kind: null, creates_containers: false };
 }
 
 /**
@@ -274,22 +462,24 @@ async function runJob(o) {
   try {
     paths = resourcePaths({ home: o.home, env });
     const ss = seams({ ...o, paths });
-    const rc = readCapacity({ home: o.home, env, fs: ss.fs, now: ss.now });
+    const readCap = o.readCapacity || readCapacity;
+    const rc = readCap({ home: o.home, env, fs: ss.fs, now: ss.now });
     try {
       refresh.maybeRefresh({ home: o.home, env, fs: ss.fs, now: ss.now, spawnDetached: o.spawnDetached, readCapacity: () => rc });
     } catch {
       // The refresh is best effort: the job runs on the limits it has.
     }
-    const count = rc.limits[`${kind}_slots`];
     label = labelOf(o.argv).label;
-    const admit = rc.limits.admit_bytes || {};
-    const admitBytes = Number.isFinite(admit[label]) ? admit[label] : Number.isFinite(admit[`*${kind}`]) ? admit[`*${kind}`] : DEFAULT_ADMIT[kind];
+    const first = limitsFor(rc, kind, label);
     const w = await waitForSlot({
       ...o,
       paths,
       kind,
-      count,
-      admitBytes,
+      count: first.count,
+      admitBytes: first.admitBytes,
+      limits: first,
+      // A limit change, an override or a finished capacity check reaches a waiting job on its next poll (RES-22).
+      readLimits: () => limitsFor(readCap({ home: o.home, env, fs: ss.fs, now: ss.now }), kind, label),
       label,
       pid,
       session_id: env.CLAUDE_CODE_SESSION_ID || null,
@@ -305,6 +495,14 @@ async function runJob(o) {
         `[aoforge] gave up after ${waitedText(w.waitedMs)} waiting for a ${kind} slot (${w.reason}). ` +
           `Re-run with run_in_background: true or a longer timeout; see: ${SLOTS_HINT}\n`,
       );
+      // Who to ask about each stuck holder. AOForge never signals it (P-20).
+      for (const h of w.held || []) {
+        if (!h.stuck || !h.stuck.stuck) continue;
+        const who = h.stuck.session_id
+          ? `ask session ${String(h.stuck.session_id).slice(0, 8)}${h.stuck.session_name ? ` ("${h.stuck.session_name}")` : ''} to stop pid ${h.pid}, or stop it yourself if it is yours`
+          : `its session is unknown; stop pid ${h.pid} yourself if it is yours`;
+        s.stderr(`[aoforge] slot${h.slot} looks stuck: ${who}; AOForge does not stop another session's job.\n`);
+      }
       return 75;
     }
     claimed = w.claimed;
@@ -335,8 +533,33 @@ async function runJob(o) {
       // A failed sample is skipped.
     }
   };
+  const onSpawn = (child) => {
+    // The job's own tree is what observers sample (95-01): record its pid in our slot's meta, never the owner line.
+    if (child && child.pid) slots.updateSlotMeta({ paths, fs: s.fs, dir: claimed.dir, pid, patch: { child_pid: child.pid } });
+    if (o.onSpawn) o.onSpawn(child);
+  };
+  let beat = null;
+  try {
+    const cfg = resourceConfig({ home: o.home, fs: s.fs, env });
+    const stuckMs = (Number(cfg.stuck_minutes) > 0 ? Number(cfg.stuck_minutes) : 15) * 60000;
+    beat = makeHeartbeat({
+      s,
+      exec,
+      paths,
+      dir: claimed.dir,
+      pid,
+      stuckMs,
+      kind,
+      slot: claimed.slot,
+      label,
+      platform: o.platform || process.platform,
+      procRoot: o.procRoot,
+    });
+  } catch {
+    // No heartbeat: the job still runs; observers sample it themselves.
+  }
   const started = s.now();
-  const result = await spawnJob(o, s, { ...env, AOFORGE_SLOT: `${kind}:${claimed.slot}` }, sample);
+  const result = await spawnJob({ ...o, onSpawn }, s, { ...env, AOFORGE_SLOT: `${kind}:${claimed.slot}` }, sample, beat);
   const durationMs = s.now() - started;
   try {
     slots.releaseSlot({ paths, fs: s.fs, dir: claimed.dir, pid });
@@ -369,4 +592,17 @@ async function runJob(o) {
   return result.code;
 }
 
-module.exports = { waitForSlot, runJob, formatHolders, waitedText, ageText, holderAgeMs, DEFAULT_ADMIT };
+module.exports = {
+  waitForSlot,
+  runJob,
+  formatHolders,
+  waitedText,
+  ageText,
+  holderAgeMs,
+  shortCwd,
+  stuckSession,
+  stuckIdle,
+  limitsFor,
+  labelOf,
+  DEFAULT_ADMIT,
+};

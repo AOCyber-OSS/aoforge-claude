@@ -10,7 +10,9 @@
  *   reading, schema 1
  *     { schema: 1, at, kind: 'light'|'full', platform, took_ms,
  *       memory: { total_bytes, available_bytes, available_pct, pressure: 'normal'|'warn'|'critical'|null },
- *       swap: { total_bytes, used_bytes } | null,
+ *       swap: { total_bytes, used_bytes, swapouts_bytes?, swapins_bytes? } | null,
+ *             (the two counters, TRD 95-06, are optional and cumulative since boot: bytes written to and read from
+ *             swap, from `vm_stat` or /proc/vmstat; null when unreadable; 93's readings have neither)
  *       cpu: { count, load1, load5, load15 },
  *       docker: { available, containers: [{ id, name, image, status, session }], vm_memory_bytes,
  *                 disk: { max_bytes, allocated_bytes, host_free_bytes, free_estimate_bytes, source } | null,
@@ -114,7 +116,24 @@ function sysctlText({
   );
 }
 
-/** Linux /proc files: `{meminfo, loadavg, 'pressure/memory'}`. */
+/**
+ * macOS `vm_stat` output (TRD 95-06), the four lines the 2026-12-29 machine printed after the header: each line is
+ * the name, the value right-aligned to column 52, then `.` (53 characters).
+ */
+function vmStatText({ pageSize = 16384, free = 5108, pageouts = 1517576, swapins = 181003761, swapouts = 190277902 } = {}) {
+  const line = (name, v) => `${name}${String(v).padStart(52 - name.length)}.`;
+  return (
+    [
+      `Mach Virtual Memory Statistics: (page size of ${pageSize} bytes)`,
+      line('Pages free:', free),
+      line('Pageouts:', pageouts),
+      line('Swapins:', swapins),
+      line('Swapouts:', swapouts),
+    ].join('\n') + '\n'
+  );
+}
+
+/** Linux /proc files: `{meminfo, loadavg, 'pressure/memory', vmstat}` (vmstat's pswpin/pswpout: TRD 95-06). */
 function procFiles({
   memTotalKiB = 32768000,
   memAvailableKiB = 13107200,
@@ -122,6 +141,8 @@ function procFiles({
   swapFreeKiB = 1330114,
   load = [0.5, 0.4, 0.3],
   psiSomeAvg60 = 5,
+  pswpin = 1200,
+  pswpout = 3400,
 } = {}) {
   const line = (key, kib) => `${(key + ':').padEnd(16)}${String(kib).padStart(8)} kB`;
   const meminfo =
@@ -139,7 +160,8 @@ function procFiles({
   const pressure =
     `some avg10=0.00 avg60=${avg(psiSomeAvg60)} avg300=0.00 total=0\n` +
     'full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n';
-  return { meminfo, loadavg, 'pressure/memory': pressure };
+  const vmstat = ['nr_free_pages 262144', `pswpin ${pswpin}`, `pswpout ${pswpout}`, 'pgfault 987654'].join('\n') + '\n';
+  return { meminfo, loadavg, 'pressure/memory': pressure, vmstat };
 }
 
 /** Write procFiles() output under a fake /proc root; returns the root. */
@@ -157,6 +179,79 @@ function psText(rows) {
   const cols = ['pid', 'ppid', 'rssKiB'];
   const widths = cols.map((c) => Math.max(...rows.map((r) => String(r[c]).length)));
   return rows.map((r) => cols.map((c, i) => String(r[c]).padStart(widths[i])).join(' ') + '\n').join('');
+}
+
+// ─── Process trees with CPU and elapsed times (TRD 95-01) ───
+
+/** `ps -axo pid=,ppid=,etime=,time=` output: right-aligned columns, each as wide as its widest value. */
+function psCpuText(rows) {
+  const cols = ['pid', 'ppid', 'etime', 'time'];
+  const widths = cols.map((c) => Math.max(...rows.map((r) => String(r[c]).length)));
+  return rows.map((r) => cols.map((c, i) => String(r[c]).padStart(widths[i])).join(' ') + '\n').join('');
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/** CPU seconds as `ps time` prints them: macOS `m:ss.cc` (minutes run past 60), Linux `[dd-]hh:mm:ss`. */
+function cpuTime(seconds, platform = 'darwin') {
+  if (platform === 'linux') {
+    const total = Math.floor(seconds);
+    const days = Math.floor(total / 86400);
+    const rest = total % 86400;
+    const hms = `${pad2(Math.floor(rest / 3600))}:${pad2(Math.floor((rest % 3600) / 60))}:${pad2(rest % 60)}`;
+    return days > 0 ? `${days}-${hms}` : hms;
+  }
+  const cs = Math.round(seconds * 100);
+  const minutes = Math.floor(cs / 6000);
+  const secs = Math.floor((cs % 6000) / 100);
+  return `${minutes}:${pad2(secs)}.${pad2(cs % 100)}`;
+}
+
+/** Elapsed seconds as `ps etime` prints them: `[[dd-]hh:]mm:ss`. */
+function elapsed(seconds) {
+  const total = Math.floor(seconds);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const ms = `${pad2(Math.floor((total % 3600) / 60))}:${pad2(total % 60)}`;
+  if (days > 0) return `${days}-${pad2(hours)}:${ms}`;
+  if (hours > 0) return `${pad2(hours)}:${ms}`;
+  return ms;
+}
+
+/**
+ * Rows for psCpuText from a typed tree: `root` (ppid 1 unless given) and `children` (ppid the root's pid unless
+ * given), each `{pid, ppid?, elapsedS, cpuS}`.
+ */
+function processTree({ root, children = [], platform = 'darwin' }) {
+  const row = (p, ppid) => ({ pid: p.pid, ppid, etime: elapsed(p.elapsedS), time: cpuTime(p.cpuS, platform) });
+  return [row(root, root.ppid === undefined ? 1 : root.ppid), ...children.map((c) => row(c, c.ppid === undefined ? root.pid : c.ppid))];
+}
+
+/**
+ * The 2026-12-29 stall as ps printed it: the old script's zsh (61 min, 0.01 s) -> `bash -c 'gen_api.sh && dart pub
+ * run build_runner build'` (61 min, 0.02 s) -> dart (59 min, 0.07 s). 0.10 s of CPU in an hour.
+ */
+const STALLED_BUILD_RUNNER = Object.freeze([
+  Object.freeze({ pid: 4242, ppid: 1, etime: '01:01:00', time: '0:00.01' }),
+  Object.freeze({ pid: 4243, ppid: 4242, etime: '01:01:00', time: '0:00.02' }),
+  Object.freeze({ pid: 4250, ppid: 4243, etime: '59:00', time: '0:00.07' }),
+]);
+
+/**
+ * `lsof -Fpfn` output: a `p<pid>` line, then `f<fd>` and `n<name>` per entry; consecutive entries of one pid share
+ * its `p` line, as lsof prints them.
+ */
+function lsofText(entries) {
+  let out = '';
+  let last = null;
+  for (const e of entries) {
+    if (e.pid !== last) out += `p${e.pid}\n`;
+    last = e.pid;
+    out += `f${e.fd}\nn${e.name}\n`;
+  }
+  return out;
 }
 
 /** `docker ps` output for DOCKER_PS_ARGV: five tab-separated fields per container. */
@@ -228,6 +323,28 @@ const READING_DEFAULT = Object.freeze({
 function reading(overrides = {}) {
   return deepMerge(clone(READING_DEFAULT), overrides);
 }
+
+/**
+ * The 2026-12-29 14:47:30 UTC reading of this Mac (TRD 95-06): pressure warn at 43 % free, swap 14.5 of 16 GiB and
+ * nothing swapping (Swapouts 190277902 pages of 16384 bytes), load 3.18 3.5 4.52, 390 MiB held, two heavy waiters.
+ * 93's rule gave heavy 1 from it.
+ */
+const STICKY_SWAP_READING = Object.freeze(
+  reading({
+    at: '2026-12-29T14:47:30.000Z',
+    memory: { total_bytes: 34359738368, available_bytes: 14774687498, available_pct: 43, pressure: 'warn' },
+    swap: { total_bytes: 17179869184, used_bytes: 15619850240, swapouts_bytes: 190277902 * 16384, swapins_bytes: 181003761 * 16384 },
+    cpu: { count: 10, load1: 3.18, load5: 3.5, load15: 4.52 },
+    slots: { held_rss_bytes: 409026560 },
+    queue: { heavy: 2, light: 0 },
+  }),
+);
+
+/** The job statistics behind the 14:47 reading's job_mem: heavy p90 3.3 GiB, light p90 1.1 GiB. */
+const STICKY_STATS = Object.freeze({
+  byKind: { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } },
+  byLabel: {},
+});
 
 /** One slot holder as a reading carries it. */
 function holder(overrides = {}) {
@@ -301,9 +418,21 @@ function capacityFile(overrides = {}) {
 
 // ─── Fake home, slot dirs and queue entries ───
 
+/**
+ * The base for temp homes (TRD 95-01): `os.tmpdir()` when it already starts with `/private/tmp`, else `/private/tmp`
+ * on darwin (where `/tmp` is a symlink to it, so a home built from `/tmp` compares unequal to its real path), else
+ * `os.tmpdir()` (Linux CI has no `/private/tmp`).
+ */
+function tmpBase() {
+  const tmp = os.tmpdir();
+  if (tmp.startsWith('/private/tmp')) return tmp;
+  if (process.platform === 'darwin' && fs.existsSync('/private/tmp')) return '/private/tmp';
+  return tmp;
+}
+
 /** A temp home with both slot dirs and the resources state tree. Nothing here touches the real home. */
 function makeResourceHome() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-res-'));
+  const home = fs.mkdtempSync(path.join(tmpBase(), 'aof-res-'));
   const heavyDir = path.join(home, '.cache', 'heavy-slots');
   const lightDir = path.join(home, '.cache', 'heavy-light-slots');
   const stateDir = path.join(home, '.claude', 'aoforge', 'state', 'resources');
@@ -335,6 +464,233 @@ function writeSlotDir(dir, n, { pid, hhmm = '12:30', cwd = '/tmp/wt', command = 
   return slot;
 }
 
+/**
+ * Write Claude Code's `<home>/.claude/sessions/<pid>.json` with the 2.1.348 field names (`pid`, `sessionId`, `cwd`,
+ * `name`, `startedAt`, `status`); `fields` override any of them (a reused pid writes a different `pid`). Returns the path.
+ */
+function writeClaudeSession(home, { pid, sessionId, name = 'test session', cwd = '/tmp/wt', fields = {} } = {}) {
+  const dir = path.join(home, '.claude', 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${pid}.json`);
+  const body = { pid, sessionId, cwd, name, startedAt: 1767009600000, status: 'idle', ...fields };
+  fs.writeFileSync(file, JSON.stringify(body) + '\n');
+  return file;
+}
+
+/**
+ * The meta.json object `claimSlot` writes (TRD 95-02), key for key, plus `child_pid` and `progress` when given (the
+ * runner adds them after spawn and on each heartbeat).
+ */
+function pluginMeta({
+  pid,
+  session_id = null,
+  agent_id = null,
+  claude_pid = null,
+  child_pid = null,
+  label = 'go test',
+  kind = 'heavy',
+  started_at,
+  admit_bytes = null,
+  progress = null,
+  cwd = null,
+} = {}) {
+  const meta = { schema: 1, pid, session_id, agent_id, claude_pid, kind, label, started_at, admit_bytes, cwd };
+  if (child_pid !== null) meta.child_pid = child_pid;
+  if (progress !== null) meta.progress = progress;
+  return meta;
+}
+
+// ─── CPU scenarios and the real-exec guard (TRD 95-02) ───
+
+const { makeScenario, fakeExec } = require('./resource-shims.cjs');
+
+const PS_CPU_ARGV = Object.freeze(['-axo', 'pid=,ppid=,etime=,time=']);
+const LSOF_PREFIX = Object.freeze(['-a', '-b', '-w', '-p']);
+
+/**
+ * One sample of a fake machine: `ps` with PS_CPU_ARGV answers psCpuText of the trees, `ps` with PS_TREE_ARGV a
+ * matching psText (102400 KiB per process), `lsof` (prefix `-a -b -w -p`) answers lsofText(lsof) or exits lsofCode.
+ * A second call describes a later sample; tests swap scenarios between samples.
+ */
+function cpuScenario({ trees = [], lsof = null, lsofCode = 0 } = {}) {
+  const rows = trees.flatMap((tr) => processTree(tr));
+  const rss = rows.map((r) => ({ pid: r.pid, ppid: r.ppid, rssKiB: 102400 }));
+  return makeScenario({
+    ps: [
+      { argv: PS_CPU_ARGV.slice(), stdout: rows.length ? psCpuText(rows) : '' },
+      { argv: PS_TREE_ARGV.slice(), stdout: rss.length ? psText(rss) : '' },
+    ],
+    lsof: [{ argv: LSOF_PREFIX.slice(), prefix: true, code: lsof ? 0 : lsofCode, stdout: lsof ? lsofText(lsof) : '' }],
+  });
+}
+
+/** Empty process tables and an lsof that exits 1: no holder gets a verdict, nothing reaches a real tool. */
+function quietCpuScenario() {
+  return cpuScenario({ trees: [], lsof: null, lsofCode: 1 });
+}
+
+/**
+ * Replace `probe.realExec` for the rest of this test process with a recorder that throws
+ * `real exec called in a test: <cmd>`. Every resource module looks `probe.realExec` up when it runs, so a test that
+ * forgets its exec seam fails instead of running the real `ps` or `lsof`. Returns `{calls, reset, restore}`.
+ */
+function forbidRealExec() {
+  const probe = require('../resources/probe.cjs');
+  const original = probe.realExec;
+  const calls = [];
+  probe.realExec = function forbiddenRealExec(cmd, args) {
+    calls.push({ cmd: String(cmd), args: (args || []).map(String) });
+    throw new Error(`real exec called in a test: ${cmd}`);
+  };
+  return {
+    calls,
+    reset: () => {
+      calls.length = 0;
+    },
+    restore: () => {
+      probe.realExec = original;
+    },
+  };
+}
+
+/**
+ * Session B's 12-29 stall as one holder (TRD 95-02): an old-script `bash -c '... build_runner build'` in heavy slot1
+ * (pid 4242, worktree `/tmp/src/aodex/flutter`, owner line 61 min before `now`) under B's Claude pid 7002
+ * (`sessions/7002.json`, name "B session"); its tree 4242 > 4243 > 4250 used 0.10 s of CPU in 61 min, and 4250's
+ * stdout is `<home>/b-build.log`, last written 61 min ago. Returns `{exec, isAlive, log, pid, claudePid}`;
+ * `isAlive` treats every pid as live, so the fake pids hold their slot on any machine.
+ */
+function stalledOldScript(h, { now }) {
+  const at = now - 61 * 60000;
+  const d = new Date(at);
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  writeSlotDir(h.heavyDir, 1, { pid: 4242, hhmm, cwd: '/tmp/src/aodex/flutter', command: "bash -c 'gen_api.sh && dart pub run build_runner build'" });
+  writeClaudeSession(h.home, { pid: 7002, sessionId: SESSION_B.id, name: 'B session', cwd: '/tmp/src/aodex' });
+  const log = path.join(h.home, 'b-build.log');
+  fs.writeFileSync(log, 'build output\n');
+  fs.utimesSync(log, at / 1000, at / 1000);
+  const scenario = cpuScenario({
+    trees: [
+      {
+        root: { pid: 7002, elapsedS: 18000, cpuS: 600 },
+        children: [
+          { pid: 4242, ppid: 7002, elapsedS: 3660, cpuS: 0.01 },
+          { pid: 4243, ppid: 4242, elapsedS: 3660, cpuS: 0.02 },
+          { pid: 4250, ppid: 4243, elapsedS: 3540, cpuS: 0.07 },
+        ],
+      },
+    ],
+    lsof: [{ pid: 4250, fd: 1, name: log }],
+  });
+  return { exec: fakeExec(scenario), isAlive: () => true, log, pid: 4242, claudePid: 7002 };
+}
+
+/**
+ * A fake clock for multi-poll waits (TRD 95-03): `sleep(ms)` counts a poll, runs `actions[polls]` when there is one
+ * (an explicit function the test wrote: write an override, remove a slot dir, rewrite capacity.json), then moves the
+ * clock by `ms`. So `actions[1]` runs during the first sleep, before the second poll. `{now, sleep, polls}`.
+ */
+function scriptedClock({ start = Date.parse('2026-12-28T12:30:00.000Z'), actions = {} } = {}) {
+  let t = start;
+  let polls = 0;
+  return {
+    now: () => t,
+    sleep: async (ms) => {
+      polls += 1;
+      if (typeof actions[polls] === 'function') await actions[polls]();
+      t += ms;
+    },
+    get polls() {
+      return polls;
+    },
+  };
+}
+
+// ─── TRD 95-04: shim runs ───
+
+const REPO_BIN = path.resolve(__dirname, '..', '..');
+/** The repo's own runner and `heavy` shim (never the mirror in ~/.claude/aoforge, never ~/.local/bin/heavy). */
+const REPO_SLOT_RUNNER = path.join(REPO_BIN, 'aof-slot.cjs');
+const REPO_HEAVY_SHIM = path.join(REPO_BIN, 'heavy');
+
+/** A PATH-shim scenario for a shim run: sysctl and an empty machine for ps (CPU and RSS) and lsof. */
+function shimScenario() {
+  return { tools: { ...makeScenario({ sysctl: [{ argv: SYSCTL_ARGV, stdout: sysctlText() }] }).tools, ...quietCpuScenario().tools } };
+}
+
+/**
+ * Run the repo's `bin/heavy` as `/bin/sh <shim> ...args` with HOME = `home` (a temp home), AOFORGE_SLOT_RUNNER = the
+ * repo runner (unless `env` sets it), AOFORGE_RESOURCES_NO_REFRESH=1, and PATH = the resource shims' bin + node's dir,
+ * plus `/bin:/usr/bin` only when `withSystemPath` (the fallback needs mkdir, awk, date, sleep, rm). The shims answer
+ * shimScenario() unless `shims` (an installResourceShims result) is given. Returns `{status, signal, stdout, stderr,
+ * env, shims}`.
+ */
+function shimRun({ home, args = [], env = {}, shims, withSystemPath = false, timeoutMs = 20000, cwd } = {}) {
+  const s = shims || shimTools(home);
+  const runEnv = shimEnv({ home, env, shims: s, withSystemPath });
+  const res = spawnSync('/bin/sh', [REPO_HEAVY_SHIM, ...args], { cwd: cwd || home, env: runEnv, encoding: 'utf-8', timeout: timeoutMs });
+  return { status: res.status, signal: res.signal, stdout: res.stdout, stderr: res.stderr, env: runEnv, shims: s };
+}
+
+/** The PATH shims for a shim run, under `<home>/.shim-tools`, answering shimScenario(). */
+function shimTools(home) {
+  const { installResourceShims } = require('./resource-shims.cjs');
+  return installResourceShims({ dir: path.join(home, '.shim-tools'), scenario: shimScenario() });
+}
+
+/** The environment shimRun uses (for a case that spawns the shim itself, to signal it or watch it run). */
+function shimEnv({ home, env = {}, shims, withSystemPath = false }) {
+  const PATH = [shims.binDir, path.dirname(process.execPath), ...(withSystemPath ? ['/bin', '/usr/bin'] : [])].join(path.delimiter);
+  return { AOFORGE_SLOT_RUNNER: REPO_SLOT_RUNNER, AOFORGE_RESOURCES_NO_REFRESH: '1', ...env, HOME: home, PATH };
+}
+
+/** Write `<home>/.claude/aoforge/state/resources/capacity.json` checked now (so no lazy refresh starts). Returns the path. */
+function freshCapacity(home, limits = {}) {
+  const file = require('../resources/paths.cjs').resourcePaths({ home }).capacityFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const rec = capacityFile({ checked_at: new Date().toISOString(), limits: { heavy_slots: 2, light_slots: 1, agents_per_session: 1, ...limits } });
+  fs.writeFileSync(file, JSON.stringify(rec));
+  return file;
+}
+
+// ─── TRD 95-05: the old ~/.local/bin/heavy ───
+
+/**
+ * The old `~/.local/bin/heavy` zsh script, byte for byte as it was on 2026-12-29 (1251 bytes, sha256
+ * 51241872e3052741d393b7872ab88a987b0290f93793767f15a2f69715e3c0eb). Typed here from the TRD, never read from disk.
+ */
+const OLD_HEAVY_SCRIPT =
+  [
+    '#!/bin/zsh',
+    '# heavy: machine-wide limit on heavy jobs (go test/build, flutter test/analyze, docker builds).',
+    '# Usage: heavy <command...>   Waits for one of $HEAVY_SLOTS slots (default 2, Mark 12-14), runs, frees the slot.',
+    '# Status: heavy --status',
+    'SLOTS=${HEAVY_SLOTS:-2}; DIR=$HOME/.cache/heavy-slots',
+    '# --light: a separate 1-slot lane for short single-file test runs (a few minutes at most),',
+    '# so they never queue behind a full-suite run.',
+    'if [[ "$1" == "--light" ]]; then shift; SLOTS=${HEAVY_LIGHT_SLOTS:-1}; DIR=$HOME/.cache/heavy-light-slots; mkdir -p $DIR; fi',
+    'if [[ "$1" == "--status" ]]; then',
+    '  for d in $HOME/.cache/heavy-slots/slot*(N); do echo "heavy $(basename $d): $(cat $d/owner 2>/dev/null)"; done',
+    '  for d in $HOME/.cache/heavy-light-slots/slot*(N); do echo "light $(basename $d): $(cat $d/owner 2>/dev/null)"; done; exit 0; fi',
+    'claim(){ for i in {1..$SLOTS}; do',
+    '  if mkdir $DIR/slot$i 2>/dev/null; then echo "pid $$ $(date +%H:%M) $PWD :: $*" > $DIR/slot$i/owner; SLOT=$DIR/slot$i; return 0; fi',
+    '  # reclaim a slot whose owner died',
+    '  p=$(awk \'{print $2}\' $DIR/slot$i/owner 2>/dev/null); [[ -n $p ]] && ! kill -0 $p 2>/dev/null && rm -rf $DIR/slot$i',
+    'done; return 1; }',
+    'until claim "$@"; do sleep 15; done',
+    'trap \'rm -rf $SLOT\' EXIT INT TERM',
+    '"$@"',
+  ].join('\n') + '\n';
+
+/** Write `<home>/.local/bin/heavy` (the old script by default) with `mode`, creating the dir. Returns its path. */
+function installOldHeavy(home, { text = OLD_HEAVY_SCRIPT, mode = 0o755 } = {}) {
+  const file = path.join(home, '.local', 'bin', 'heavy');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  fs.chmodSync(file, mode);
+  return file;
+}
+
 /** Write a plugin waiter's queue entry; returns its path. */
 function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
@@ -358,6 +714,12 @@ module.exports = {
   procFiles,
   writeProcRoot,
   psText,
+  psCpuText,
+  cpuTime,
+  elapsed,
+  processTree,
+  STALLED_BUILD_RUNNER,
+  lsofText,
   dockerPsText,
   dockerSystemDfText,
   duText,
@@ -366,7 +728,29 @@ module.exports = {
   holder,
   jobRecord,
   capacityFile,
+  tmpBase,
   makeResourceHome,
   writeSlotDir,
   writeQueueEntry,
+  writeClaudeSession,
+  pluginMeta,
+  PS_CPU_ARGV,
+  cpuScenario,
+  quietCpuScenario,
+  stalledOldScript,
+  scriptedClock,
+  REPO_SLOT_RUNNER,
+  REPO_HEAVY_SHIM,
+  shimScenario,
+  shimRun,
+  shimTools,
+  shimEnv,
+  freshCapacity,
+  OLD_HEAVY_SCRIPT,
+  installOldHeavy,
+  vmStatText,
+  STICKY_SWAP_READING,
+  STICKY_STATS,
+  fakeExec,
+  forbidRealExec,
 };

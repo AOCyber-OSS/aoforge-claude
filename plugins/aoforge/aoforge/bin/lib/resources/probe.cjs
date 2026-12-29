@@ -4,7 +4,8 @@
  * Machine readings for the capacity check and the heavy-job limiter (TRD 93-02).
  *
  *   readMemory(opts)  the ~20 ms reading a job takes at start: one `sysctl` call on macOS, /proc reads on Linux.
- *   readLight(opts)   the hourly reading (well under 1 s): memory, swap, CPU, load, `docker ps`, the Docker VM
+ *   readLight(opts)   the hourly reading (well under 1 s): memory, swap (with the cumulative swap-out and swap-in
+ *                     counters from one `vm_stat`, or /proc/vmstat on Linux: TRD 95-06), CPU, load, `docker ps`, the Docker VM
  *                     memory, a Docker free-disk estimate that never asks Docker, the slot holders with their
  *                     process-tree RSS (one `ps` call) and the live waiter counts. Never `docker system df`.
  *   readFull(opts)    the daily reading: readLight plus `docker system df` and `du -sk` of every worktree.
@@ -31,6 +32,11 @@ const SYSCTL_ARGV = Object.freeze([
   'vm.loadavg',
 ]);
 const PS_TREE_ARGV = Object.freeze(['-axo', 'pid=,ppid=,rss=']);
+// TRD 95-06: `vm_stat` (no arguments) for the cumulative swap-out and swap-in page counters, in the light reading only.
+const VM_STAT_ARGV = Object.freeze([]);
+const VM_STAT_TIMEOUT_MS = 2000;
+// Linux /proc/vmstat counts pages; 4096 bytes is the x86-64 page size (arm64 kernels may use 16 or 64 KiB: pageSize seam).
+const LINUX_PAGE_SIZE = 4096;
 const DOCKER_PS_ARGV = Object.freeze([
   'ps',
   '--no-trunc',
@@ -62,7 +68,8 @@ function realExec(cmd, args, { timeout = 3000 } = {}) {
 
 function withDefaults(opts = {}) {
   return {
-    exec: opts.exec || realExec,
+    // Looked up when a reading runs, so a test guard that replaces `probe.realExec` covers this module too (95-02).
+    exec: opts.exec || ((cmd, args, o) => module.exports.realExec(cmd, args, o)),
     fs: opts.fs || nodeFs,
     platform: opts.platform || process.platform,
     procRoot: opts.procRoot || '/proc',
@@ -71,7 +78,57 @@ function withDefaults(opts = {}) {
     now: opts.now || (() => Date.now()),
     cpus: opts.cpus || (() => os.cpus().length),
     config: opts.config,
+    pageSize: Number.isInteger(opts.pageSize) && opts.pageSize > 0 ? opts.pageSize : LINUX_PAGE_SIZE,
   };
+}
+
+/** `vm_stat` text -> `{page_size, swapins, swapouts}` (pages), or null without a page size or a Swapouts line. */
+function parseVmStat(text) {
+  const s = String(text || '');
+  const ps = /page size of (\d+) bytes/.exec(s);
+  const out = /^Swapouts:\s+(\d+)\.?\s*$/m.exec(s);
+  const inn = /^Swapins:\s+(\d+)\.?\s*$/m.exec(s);
+  if (!ps || !out) return null;
+  return { page_size: Number(ps[1]), swapins: inn ? Number(inn[1]) : null, swapouts: Number(out[1]) };
+}
+
+/**
+ * The cumulative swap counters, in bytes since boot: `{swapouts_bytes, swapins_bytes}` (null when unreadable).
+ * darwin: one `vm_stat`; linux: `<procRoot>/vmstat` pswpout/pswpin x pageSize. Failures go to `errors`.
+ */
+function readSwapCounters(o, errors) {
+  const none = { swapouts_bytes: null, swapins_bytes: null };
+  if (o.platform === 'darwin') {
+    const res = o.exec('vm_stat', [...VM_STAT_ARGV], { timeout: VM_STAT_TIMEOUT_MS });
+    const failure = execFailure('vm_stat', res, VM_STAT_TIMEOUT_MS);
+    if (failure) {
+      errors.push({ source: 'vm_stat', message: failure });
+      return none;
+    }
+    const v = parseVmStat(res.stdout);
+    if (!v) {
+      errors.push({ source: 'vm_stat', message: 'no page size or Swapouts line' });
+      return none;
+    }
+    return { swapouts_bytes: v.swapouts * v.page_size, swapins_bytes: v.swapins === null ? null : v.swapins * v.page_size };
+  }
+  if (o.platform === 'linux') {
+    let text;
+    try {
+      text = o.fs.readFileSync(path.join(o.procRoot, 'vmstat'), 'utf-8');
+    } catch {
+      errors.push({ source: 'vmstat', message: `cannot read ${path.join(o.procRoot, 'vmstat')}` });
+      return none;
+    }
+    const n = (key) => {
+      const m = new RegExp(`^${key} (\\d+)$`, 'm').exec(text);
+      return m ? Number(m[1]) * o.pageSize : null;
+    };
+    const out = { swapouts_bytes: n('pswpout'), swapins_bytes: n('pswpin') };
+    if (out.swapouts_bytes === null) errors.push({ source: 'vmstat', message: 'no pswpout line' });
+    return out;
+  }
+  return none;
 }
 
 function safeCpus(cpus) {
@@ -421,6 +478,12 @@ function readLight(opts = {}) {
     reading.cpu = m.cpu;
     errors.push(...m.errors);
   });
+  step('swap-counters', () => {
+    // RES-24: the light reading (never readMemory) carries the swap-out counter the memory rule measures growth by.
+    if (o.platform !== 'darwin' && o.platform !== 'linux') return;
+    const c = readSwapCounters(o, errors);
+    reading.swap = { ...(reading.swap || { total_bytes: null, used_bytes: null }), ...c };
+  });
   step('docker', () => {
     reading.docker = readDocker(o, errors, config);
   });
@@ -548,7 +611,10 @@ module.exports = {
   SYSCTL_ARGV,
   PS_TREE_ARGV,
   DOCKER_PS_ARGV,
+  VM_STAT_ARGV,
   realExec,
+  execFailure,
+  parseVmStat,
   readMemory,
   treeRss,
   dockerDiskEstimate,

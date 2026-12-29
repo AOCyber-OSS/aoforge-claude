@@ -13,6 +13,9 @@ const fx = require('../__fixtures__/resource-fixtures.cjs');
 const { resourcePaths } = require('./paths.cjs');
 const { slotsView, formatSlotsView } = require('./slots-view.cjs');
 
+// TRD 95-02: the view samples holders through `ps`/`lsof`; a case that forgets its exec seam fails here instead.
+const realExecGuard = fx.forbidRealExec();
+
 const A = fx.SESSION_A;
 const B = fx.SESSION_B;
 
@@ -21,14 +24,24 @@ function localHHMM(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function setup(t, { limits = { heavy_slots: 2, light_slots: 1 } } = {}) {
+function setup(t, { limits = { heavy_slots: 2, light_slots: 1 }, exec = fx.fakeExec(fx.quietCpuScenario()), isAlive } = {}) {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   const now = Date.now();
   const paths = resourcePaths({ home: h.home });
   fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(now - 30 * 60000).toISOString(), limits })));
-  const view = (sessionId) => slotsView({ home: h.home, env: sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}, now: () => now, fs });
+  const view = (sessionId, at = now) =>
+    slotsView({ home: h.home, env: sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}, now: () => at, fs, exec, platform: 'darwin', isAlive });
   return { h, now, paths, view };
+}
+
+/** setup() with B's stalled old-script build in slot1 (fx.stalledOldScript) answering ps and lsof. */
+function stalledSetup(t, more = {}) {
+  let stalled = null;
+  const exec = (...args) => stalled.exec(...args);
+  const s = setup(t, { exec, isAlive: (pid) => (more.dead ? !more.dead.includes(pid) : true) });
+  stalled = fx.stalledOldScript(s.h, { now: s.now });
+  return { ...s, stalled };
 }
 
 function pluginSlot(h, n, { now, session = A, label = 'go test', minutes = 12, cwd = '/Users/x/src/edenfamily-failclosed', pid = A.claudePid } = {}) {
@@ -99,7 +112,8 @@ test('4. an old-script slot above the limit is listed under over the limit; a de
   assert.deepEqual(v.heavy.holders.map((x) => x.slot), [1, 2]);
   assert.deepEqual(v.heavy.over_limit.map((x) => x.slot), [3]);
   const text = formatSlotsView(v);
-  assert.match(text, /^Heavy slots: 1 of 2 held/m);
+  // RES-23 (TRD 95-04): the live slot3 above the limit counts in the header now (was "1 of 2 held").
+  assert.match(text, /^Heavy slots: 2 of 2 held/m);
   assert.match(text, /^ {2}slot1 {2}dead \(reclaimable\)/m);
   assert.match(text, /^Over the limit \(the old script uses its own count\): 1$/m);
   assert.match(text, /^ {2}slot3 {2}old script +go build \.\/\.\.\./m);
@@ -119,4 +133,76 @@ test('5. a 9,000-character owner command is cut to 60 characters in text and kep
   const json = JSON.parse(JSON.stringify(v));
   assert.equal(json.heavy.holders[0].command, long, 'JSON keeps the whole owner command');
   assert.equal(path.basename(h.heavyDir), 'heavy-slots');
+});
+
+// ─── TRD 95-02: stuck marks ───
+
+test('95-02 10. the stuck row names B\'s session and the idle times; --json carries the whole verdict', (t) => {
+  const { view } = stalledSetup(t);
+  const v = view(A.id);
+  const text = formatSlotsView(v);
+  const row = text.split('\n').find((l) => l.startsWith('  slot1'));
+  assert.match(row, /^ {2}slot1 {2}old script \(bbbbbbbb "B session"\) {2}bash -c 'gen_api\.sh && dart pub run build_runner build' +1h01m {2}pid 4242 {2}\.\.\.\/aodex\/flutter {2}STUCK no CPU 59m, no output 61m$/);
+  const json = JSON.parse(JSON.stringify(v)).heavy.holders[0];
+  assert.deepEqual(json.stuck, {
+    stuck: true,
+    cpu_idle_ms: 59 * 60000,
+    output_idle_ms: 61 * 60000,
+    output: 'idle',
+    session_id: B.id,
+    session_name: 'B session',
+    source: 'process-tree',
+    worktree: '/tmp/src/aodex/flutter',
+  });
+});
+
+test('95-02 11. isolation: (you) follows the attributed session: B\'s stuck holder is B\'s, never A\'s; no session is nobody\'s', (t) => {
+  const { h, view } = stalledSetup(t);
+  // slot2: an old script with no Claude ancestor (pid 9100 is not in the process table): no session at all.
+  fx.writeSlotDir(h.heavyDir, 2, { pid: 9100, cwd: '/tmp/src/other', command: 'go test ./...' });
+  const asA = view(A.id);
+  assert.deepEqual(asA.heavy.holders.map((x) => [x.slot, x.you]), [[1, false], [2, false]]);
+  assert.equal(asA.heavy.holders[0].stuck.session_id, B.id);
+  assert.doesNotMatch(formatSlotsView(asA), /\(you\)/);
+  const asB = view(B.id);
+  assert.deepEqual(asB.heavy.holders.map((x) => [x.slot, x.you]), [[1, true], [2, false]]);
+  assert.match(formatSlotsView(asB), /^ {2}slot1 {2}old script \(bbbbbbbb "B session"\) \(you\) {2}/m);
+  const asNobody = view(null);
+  assert.deepEqual(asNobody.heavy.holders.map((x) => x.you), [false, false]);
+  assert.match(formatSlotsView(asNobody), /^ {2}slot2 {2}old script +go test/m);
+});
+
+test('95-02 13. a dead holder is reclaimable with no mark; ps exiting 1 leaves rows unmarked and says why once', (t) => {
+  const { view } = stalledSetup(t, { dead: [4242] });
+  const dead = formatSlotsView(view(A.id));
+  assert.match(dead, /^ {2}slot1 {2}dead \(reclaimable\) +bash -c/m);
+  assert.doesNotMatch(dead, /STUCK|stuck check/);
+
+  const failing = setup(t, { exec: () => ({ status: 1, stdout: '', stderr: 'ps: boom', timedOut: false }), isAlive: () => true });
+  fx.stalledOldScript(failing.h, { now: failing.now });
+  const v = failing.view(A.id);
+  assert.equal(v.heavy.holders[0].stuck, null);
+  const lines = formatSlotsView(v).split('\n');
+  assert.doesNotMatch(lines.join('\n'), /STUCK/);
+  assert.match(lines.find((l) => l.startsWith('  slot1')), /^ {2}slot1 {2}old script {2}bash -c/);
+  const at = lines.findIndex((l) => l.startsWith('stuck check unavailable'));
+  assert.equal(lines[at], 'stuck check unavailable: ps exited 1: ps: boom');
+  assert.ok(lines[at + 1].startsWith('Light slots:'), 'right after the heavy block');
+  assert.equal(lines.filter((l) => l.startsWith('stuck check unavailable')).length, 1);
+});
+
+test('95-04 6. one count: limit 1 with A in slot1 and an old script in slot2 reads "2 of 1 held"; slot2 stays under over the limit', (t) => {
+  const { h, now, view } = setup(t, { limits: { heavy_slots: 1, light_slots: 1 } });
+  pluginSlot(h, 1, { now, minutes: 3 });
+  fx.writeSlotDir(h.heavyDir, 2, { pid: process.pid, hhmm: localHHMM(now - 9 * 60000), cwd: '/Users/x/wt/app', command: 'npm test' });
+  const v = view(A.id);
+  assert.equal(v.heavy.held, 2);
+  const text = formatSlotsView(v);
+  assert.match(text, /^Heavy slots: 2 of 1 held \(limit 1; /m);
+  assert.match(text, /^Over the limit \(the old script uses its own count\): 1\n {2}slot2 {2}old script {2}npm test/m);
+});
+
+// Keep this case last (TRD 95-02).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });

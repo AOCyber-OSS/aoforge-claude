@@ -50,6 +50,8 @@ function writeDockerSettings(home, memoryMiB = 10240) {
 function lightScenario(extra = {}) {
   return makeScenario({
     sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }],
+    // TRD 95-06: readLight also asks vm_stat for the swap-out counter.
+    vm_stat: [{ argv: [], stdout: fx.vmStatText() }],
     docker: [
       {
         argv: fx.DOCKER_PS_ARGV,
@@ -231,17 +233,65 @@ test('13. readLight returns a complete schema-1 light reading when every source 
   assert.deepEqual(Object.keys(r.docker).sort(), Object.keys(fx.reading().docker).sort());
 });
 
-test('14. readLight never runs docker system df, du or vm_stat', (t) => {
+// RES-24 (TRD 95-06 case 4): readLight needs the swap-out counter and sysctl has no documented one, so it runs vm_stat
+// exactly once; readMemory (the per-job reading) still makes one sysctl call.
+test('14 / 95-06 4. readMemory makes one exec call (sysctl); readLight never runs docker system df or du, and runs vm_stat exactly once', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const mem = fakeExec(lightScenario());
+  probe.readMemory(baseOpts(h, mem));
+  assert.deepEqual(mem.calls.map((c) => c.tool), ['sysctl']);
+  const exec = fakeExec(lightScenario());
+  probe.readLight(baseOpts(h, exec));
+  assert.ok(exec.calls.length <= 4, JSON.stringify(exec.calls));
+  assert.equal(exec.calls.filter((c) => c.tool === 'vm_stat').length, 1);
+  for (const c of exec.calls) {
+    assert.notEqual(c.tool, 'du');
+    assert.ok(!(c.tool === 'docker' && c.argv[0] === 'system'), JSON.stringify(c));
+  }
+});
+
+test('95-06 1. darwin readLight runs vm_stat once and sets swapouts_bytes and swapins_bytes from the pages and page size', (t) => {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   const exec = fakeExec(lightScenario());
-  probe.readLight(baseOpts(h, exec));
-  assert.ok(exec.calls.length <= 3, JSON.stringify(exec.calls));
-  for (const c of exec.calls) {
-    assert.notEqual(c.tool, 'du');
-    assert.notEqual(c.tool, 'vm_stat');
-    assert.ok(!(c.tool === 'docker' && c.argv[0] === 'system'), JSON.stringify(c));
-  }
+  const r = probe.readLight(baseOpts(h, exec));
+  assert.deepEqual(exec.calls.filter((c) => c.tool === 'vm_stat').map((c) => c.argv), [probe.VM_STAT_ARGV]);
+  assert.equal(r.swap.swapouts_bytes, 190277902 * 16384);
+  assert.equal(r.swap.swapins_bytes, 181003761 * 16384);
+  assert.ok(Number.isFinite(r.swap.used_bytes) && Number.isFinite(r.swap.total_bytes), 'swap usage still from sysctl');
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(probe.parseVmStat(fx.vmStatText()), { page_size: 16384, swapins: 181003761, swapouts: 190277902 });
+  assert.equal(probe.parseVmStat('no counters here\n'), null);
+});
+
+test('95-06 2. vm_stat exits 1: counters null, one vm_stat error, memory, swap usage and cpu intact', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const exec = fakeExec(lightScenario({ vm_stat: [{ argv: [], code: 1, stderr: 'vm_stat: broken' }] }));
+  const r = probe.readLight(baseOpts(h, exec));
+  assert.equal(r.swap.swapouts_bytes, null);
+  assert.equal(r.swap.swapins_bytes, null);
+  assert.deepEqual(r.errors.map((e) => e.source), ['vm_stat']);
+  assert.match(r.errors[0].message, /vm_stat exited 1/);
+  assert.equal(r.memory.pressure, 'warn');
+  assert.equal(r.memory.available_pct, 40);
+  assert.ok(r.swap.used_bytes > 0);
+  assert.equal(r.cpu.load15, 8.06);
+});
+
+test('95-06 3. linux readLight reads pswpout and pswpin from <procRoot>/vmstat: pages x 4096', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const root = fx.writeProcRoot(path.join(h.home, 'proc'), fx.procFiles());
+  const exec = fakeExec(makeScenario({ docker: [{ argv: fx.DOCKER_PS_ARGV, stdout: '' }] }));
+  const r = probe.readLight(baseOpts(h, exec, { platform: 'linux', procRoot: root }));
+  assert.equal(r.swap.swapouts_bytes, 3400 * 4096);
+  assert.equal(r.swap.swapins_bytes, 1200 * 4096);
+  assert.equal(exec.calls.filter((c) => c.tool === 'vm_stat').length, 0);
+  assert.equal(r.errors.filter((e) => e.source === 'vmstat').length, 0);
+  const big = probe.readLight(baseOpts(h, exec, { platform: 'linux', procRoot: root, pageSize: 65536 }));
+  assert.equal(big.swap.swapouts_bytes, 3400 * 65536, 'the pageSize seam');
 });
 
 test('15. Docker not installed: available false, no containers, the reading still completes', (t) => {

@@ -3,11 +3,13 @@
 /**
  * Who holds, who waits (TRD 93-08, RES-08): every slot of each kind with its holder (a session's job or the old
  * `~/.local/bin/heavy` script), every plugin waiter in queue order with its reason, and the caller's own session
- * marked `(you)` (from CLAUDE_CODE_SESSION_ID). Read-only: nothing here claims, releases or prunes.
+ * marked `(you)` when a holder's attributed session (meta, else the process tree) is CLAUDE_CODE_SESSION_ID.
+ * Each holder carries the stuck check's verdict (TRD 95-02). Read-only: nothing here claims, releases, prunes or
+ * signals.
  *
- *   slotsView({home, env, now, fs, isAlive}) -> {heavy, light, capacity, you}
- *     heavy|light: {limit, held, holders (slots 1..limit, dead ones too), over_limit (slots above the limit),
- *                   waiters (live, queue order, with position), dead (dead waiters)}
+ *   slotsView({home, env, now, fs, isAlive, exec, platform, procRoot}) -> {heavy, light, capacity, you, stuck_error}
+ *     heavy|light: {limit, held, holders (slots 1..limit, dead ones too; each with `stuck`), over_limit (slots above
+ *                   the limit), waiters (live, queue order, with position), dead (dead waiters)}
  *   formatSlotsView(view) -> text; commands are cut to 60 characters there, kept whole in the view (`--json`)
  */
 
@@ -15,7 +17,8 @@ const nodeFs = require('fs');
 const { resourcePaths } = require('./paths.cjs');
 const slotDirs = require('./slot-dirs.cjs');
 const { readCapacity } = require('./capacity.cjs');
-const { ageText, holderAgeMs } = require('./runner.cjs');
+const { ageText, holderAgeMs, stuckIdle } = require('./runner.cjs');
+const stuck = require('./stuck.cjs');
 
 const COMMAND_MAX = 60;
 const REASON_MAX = 100;
@@ -38,9 +41,20 @@ function shortCwd(cwd) {
   return parts.length > 2 ? `.../${parts.slice(-2).join('/')}` : cwd;
 }
 
-function kindView(kind, limit, paths, you, s) {
+/** The session a holder is attributed to: the stuck check's (meta or process tree), else a plugin holder's meta. */
+function attributedSession(h) {
+  if (h.stuck && h.stuck.session_id) return h.stuck.session_id;
+  return h.plugin ? h.session_id || null : null;
+}
+
+function kindView(kind, limit, paths, you, s, verdicts) {
   const all = slotDirs.listHolders(paths.slotsDir(kind), { fs: s.fs, isAlive: s.isAlive });
-  const mark = (h) => ({ ...h, you: Boolean(you && h.plugin && h.session_id === you), dead: !h.alive });
+  const mark = (h) => {
+    const stuck = verdicts.get(`${kind}/${h.slot}:${h.pid}`) || null;
+    const marked = { ...h, stuck };
+    // (you) follows the attributed session only (RES-27), never the viewer's guess.
+    return { ...marked, you: Boolean(you && attributedSession(marked) === you), dead: !h.alive };
+  };
   const holders = all.filter((h) => h.slot >= 1 && h.slot <= limit).map(mark);
   const overLimit = all.filter((h) => h.slot > limit).map(mark);
   const waitersAll = slotDirs.listWaiters(paths.queueDir(kind), { fs: s.fs, isAlive: s.isAlive });
@@ -49,7 +63,8 @@ function kindView(kind, limit, paths, you, s) {
     .map((w, i) => ({ ...w, position: i + 1, you: Boolean(you && w.session_id === you) }));
   return {
     limit,
-    held: holders.filter((h) => h.alive).length,
+    // One count (RES-23): a live holder above the limit takes a place too; its row stays under "Over the limit".
+    held: [...holders, ...overLimit].filter((h) => h.alive).length,
     holders,
     over_limit: overLimit,
     waiters,
@@ -63,22 +78,38 @@ function slotsView(opts = {}) {
   const paths = resourcePaths({ home: opts.home, env });
   const rc = readCapacity({ home: opts.home, env, fs: s.fs, now: s.now });
   const you = env.CLAUDE_CODE_SESSION_ID || null;
+  // One stuck check over every holder of both kinds (TRD 95-02); it never throws, never signals.
+  const verdicts = new Map();
+  let stuckError = null;
+  try {
+    const res = stuck.observe({ home: opts.home, env, fs: s.fs, exec: opts.exec, now: s.now, platform: opts.platform, procRoot: opts.procRoot, isAlive: s.isAlive });
+    stuckError = res.error || null;
+    for (const h of res.holders) if (h.stuck) verdicts.set(`${h.kind || 'heavy'}/${h.slot}:${h.pid}`, h.stuck);
+  } catch (err) {
+    stuckError = err.message;
+  }
   return {
     you,
     at: new Date(s.now()).toISOString(),
     capacity: rc.capacity
       ? { checked_at: rc.capacity.checked_at, state: rc.capacity.state || null, stale: rc.stale, missing: rc.missing }
       : null,
-    heavy: kindView('heavy', rc.limits.heavy_slots, paths, you, s),
-    light: kindView('light', rc.limits.light_slots, paths, you, s),
+    stuck_error: stuckError,
+    heavy: kindView('heavy', rc.limits.heavy_slots, paths, you, s, verdicts),
+    light: kindView('light', rc.limits.light_slots, paths, you, s, verdicts),
   };
 }
 
 function who(h) {
   if (h.dead) return 'dead (reclaimable)';
   if (h.pid === null && !h.owner_line) return 'starting';
-  if (!h.plugin) return 'old script';
-  return `${String(h.session_id || '?').slice(0, 8)}${h.you ? ' (you)' : ''}`;
+  const you = h.you ? ' (you)' : '';
+  if (!h.plugin) {
+    const v = h.stuck;
+    if (!v || !v.session_id) return 'old script';
+    return `old script (${String(v.session_id).slice(0, 8)}${v.session_name ? ` "${v.session_name}"` : ''})${you}`;
+  }
+  return `${String(h.session_id || '?').slice(0, 8)}${you}`;
 }
 
 function holderRows(list, nowMs) {
@@ -89,10 +120,12 @@ function holderRows(list, nowMs) {
     age: ageText(holderAgeMs(h, nowMs)),
     pid: `pid ${h.pid === null ? '?' : h.pid}`,
     cwd: shortCwd(h.cwd),
+    stuck: !h.dead && h.stuck && h.stuck.stuck ? `  STUCK ${stuckIdle(h.stuck)}` : '',
   }));
   const w = (k) => Math.max(0, ...rows.map((r) => r[k].length));
   const [ws, ww, wl, wa] = [w('slot'), w('who'), w('label'), w('age')];
-  return rows.map((r) => `  ${r.slot.padEnd(ws)}  ${r.who.padEnd(ww)}  ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.pid}  ${r.cwd}`);
+  // The stuck text goes last, unpadded: rows without it keep the columns they always had.
+  return rows.map((r) => `  ${r.slot.padEnd(ws)}  ${r.who.padEnd(ww)}  ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.pid}  ${r.cwd}${r.stuck}`);
 }
 
 function waiterRows(list, nowMs) {
@@ -124,6 +157,7 @@ function formatKind(kind, k, view, nowMs) {
     lines.push(`Waiting: ${k.waiters.length} (old-script callers that wait are not listed)`);
     lines.push(...waiterRows(k.waiters, nowMs));
   }
+  if (kind === 'heavy' && view.stuck_error) lines.push(`stuck check unavailable: ${view.stuck_error}`);
   return lines;
 }
 

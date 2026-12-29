@@ -1,10 +1,10 @@
 {
-  "current_objective": "93",
+  "current_objective": "95",
   "current_job": 9,
   "total_jobs": 9,
   "progress_pct": 97,
   "status": "ready_for_verification",
-  "last_activity": "2026-12-28",
+  "last_activity": "2026-12-29",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -2754,6 +2754,146 @@
     {
       "objective": "93",
       "summary": "The doctor e2e sets AOFORGE_PLATFORM=linux so check 40 never asks the real launchctl; its converged state now lists the two new report-only warns",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "observe takes the full holder set (default both slot dirs, each tagged with its kind) and prunes progress entries not in it, so a partial list would drop other entries",
+      "rationale": "callers pass all holders or none"
+    },
+    {
+      "objective": "95",
+      "summary": "A failed ps keeps the previous entries and is remembered for 60 s, so a failing ps still runs at most once a minute and a transient failure does not restart every CPU window",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Session attribution is computed at sample time and stored per entry; observers between samples answer from progress.json without ps",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "outputFiles accepts lsof's stdout when it exits 1 with output (a pid that left since ps); exit 1 with no output is not visible",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "lsof runs for entries whose CPU mark is not this sample (cpu_mark_at !== now), which includes a first-sight back-dated mark",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "observe trusts a plugin holder's own heartbeat only while it is under 3 minutes old; older, the holder is sampled from child_pid like any other",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "A write to the job's output file within 2 s after the runner's own notice is the notice, not job output",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Three failed heartbeat samples in a row stop the heartbeat with one stderr line; the job keeps running",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "(you) in resources slots follows the attributed session (meta, else the process tree), never the viewer's env alone",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "runJob's own first readCapacity is poll 1's read; readLimits runs at the top of polls 2..n, so readCapacity runs exactly once per poll",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "A failed limits read prints once per distinct error and keeps the previous limits until a read succeeds",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The count-change line names the override only when the override sets this kind's slots; otherwise the capacity check time, or defaults",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "An empty owner older than the 60 s grace is free in freeSlots too, matching the rule claimSlot reclaims by; otherwise the new free-place check would refuse a slot claimSlot could take over",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The stale claim lock is re-checked (same mtime) just before it is removed, like the slot reclaim",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The shim's fallback keeps HEAVY_SLOTS; with the runner reachable HEAVY_SLOTS changes nothing",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Backup names use UTC (heavy-YYYYMMDD-HHMMSS), with -1, -2 when a name is taken, so a second backup in the same second never overwrites the first",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Doctor has no info severity",
+      "rationale": "an unknown ~/.local/bin/heavy is shown in the finding text with details.findings severity info, and the check stays ok"
+    },
+    {
+      "objective": "95",
+      "summary": "--restore refuses a symlink at the target too, the same rule as --apply",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Without a swap-out counter (93 readings, or a reboot) the rate uses the used-bytes growth and the reason keeps 93's words (swap grew X GiB in Nm (R GiB/h)), so 93's case 7 passes unchanged",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Unknown pressure (null) still makes the machine busy, as in 93; only a warn needs corroboration now",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The rate needs the window reading in deriveLimits too",
+      "rationale": "a previous under 10 min old gives swap_growth but no rate"
+    },
+    {
+      "objective": "95",
+      "summary": "An unterminated heredoc is found from the parsed words (a <<WORD opener with no listed heredoc at its offset); every job after it gets the note, since to the shell the rest is its body",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "Extra not-routed notes follow the lane sentence after '. ' in the hook note",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The broken-gate mutation went into agents.cjs admit (count < limit to count <= limit), where the comparison really lives; gate-agents.js only passes the limit",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "A second mutation set (M2) covered the cases M1 cannot reach",
+      "rationale": "the agent_id and escape skips, the override, SubagentStop and the Stop trim"
+    },
+    {
+      "objective": "95",
+      "summary": "The settings had no list in RESOURCES.md; one paragraph under Limits now lists every resources key the doc uses, with its default",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged",
       "rationale": null
     }
   ],

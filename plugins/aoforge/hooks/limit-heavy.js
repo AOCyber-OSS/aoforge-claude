@@ -97,9 +97,10 @@ function buildRewrite(payload, opts = {}) {
   const agent = typeof payload.agent_id === 'string' && AGENT_ID_RE.test(payload.agent_id) ? ` --agent ${payload.agent_id}` : '';
   const prefixFor = (job) => `node ${runner} --kind ${job.kind} --wait ${waitS}${agent} -- `;
   const rewritten = (opts.rewrite || cc.applyRewrites)(command, jobs, prefixFor);
-  const labels = [...new Set(jobs.map((j) => j.label))];
-  let context = `[aoforge] ${labels.join(', ')} routed through the heavy-job limiter (exit 75 = gave up waiting; ${SLOTS_HINT})`;
-  if (extra.length) context += `; ${extra.join('; ')}`;
+  // RES-25 (TRD 95-07): name each job's lane, so a light job never reads as the heavy queue.
+  const lanes = [...new Set(jobs.map((j) => `${j.label} -> ${j.kind} lane${j.kind === 'light' && j.from_heavy_script ? ' (explicit heavy --light)' : ''}`))];
+  let context = `[aoforge] limiter: ${lanes.join('; ')}. Exit 75 = gave up waiting; see ${SLOTS_HINT}`;
+  if (extra.length) context += `. ${extra.join('; ')}`;
   return {
     output: {
       hookSpecificOutput: {

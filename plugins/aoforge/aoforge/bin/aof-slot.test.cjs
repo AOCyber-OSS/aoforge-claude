@@ -134,3 +134,26 @@ test('20b. a real runner process forwards SIGTERM to its job, releases the slot 
   assert.equal(res.code, 143, res.stderr);
   assert.deepEqual(fs.readdirSync(path.join(s.home, '.cache', 'heavy-slots')), []);
 });
+
+test('95-04 8. --status prints every slot owner line, heavy then light, in slot-number order; an empty owner prints empty', (t) => {
+  const s = setup(t);
+  const heavy = path.join(s.home, '.cache', 'heavy-slots');
+  const light = path.join(s.home, '.cache', 'heavy-light-slots');
+  fx.writeSlotDir(heavy, 10, { pid: 4244, hhmm: '09:10', cwd: '/tmp/wt3', command: 'go vet ./...' });
+  fx.writeSlotDir(heavy, 1, { pid: 4242, hhmm: '08:55', cwd: '/tmp/wt', command: 'go test ./...' });
+  fx.writeSlotDir(heavy, 2, { pid: 4243, hhmm: '09:01', cwd: '/tmp/wt2', command: 'npm test' });
+  fx.writeSlotDir(light, 1, { pid: 1, emptyOwner: true });
+  const r = spawnSync(process.execPath, [AOF_SLOT, '--status'], { cwd: s.home, env: s.env(), encoding: 'utf-8', timeout: 30000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(
+    r.stdout,
+    [
+      'heavy slot1: pid 4242 08:55 /tmp/wt :: go test ./...',
+      'heavy slot2: pid 4243 09:01 /tmp/wt2 :: npm test',
+      'heavy slot10: pid 4244 09:10 /tmp/wt3 :: go vet ./...',
+      'light slot1: ',
+      '',
+    ].join('\n'),
+  );
+  assert.equal(r.stderr, '');
+});

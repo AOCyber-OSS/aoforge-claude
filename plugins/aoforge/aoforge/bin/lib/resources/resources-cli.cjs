@@ -1,14 +1,16 @@
 'use strict';
 
 /**
- * `aof-tools resources <check|limits|slots|schedule>` (TRD 93-04, 93-08). Parses its own flags: an unknown flag or subcommand
+ * `aof-tools resources <check|limits|slots|schedule|install-heavy>` (TRD 93-04, 93-08, 95-05). Parses its own flags: an unknown flag or subcommand
  * exits 1 with usage before anything is read or written. Pure front end: `runResourcesCli(...)` returns
  * `{code, stdout, stderr}` and the aof-tools arm prints them. A bare `resources` prints the limits summary, then the
  * slots view.
  */
 
 const nodeFs = require('fs');
+const path = require('path');
 const { resourcePaths } = require('./paths.cjs');
+const installHeavy = require('./install-heavy.cjs');
 const { readHistory, jobStats } = require('./history.cjs');
 const capacity = require('./capacity.cjs');
 const { slotsView, formatSlotsView } = require('./slots-view.cjs');
@@ -16,10 +18,10 @@ const schedule = require('./schedule.cjs');
 const { releaseCheckLock } = require('./refresh.cjs');
 
 const GIB = 1073741824;
-const SUBCOMMANDS = ['check', 'limits', 'slots', 'schedule'];
+const SUBCOMMANDS = ['check', 'limits', 'slots', 'schedule', 'install-heavy'];
 const SCHEDULE_ACTIONS = ['install', 'uninstall', 'status'];
 const USAGE =
-  'usage: aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json] | schedule install|uninstall|status [--json]]';
+  'usage: aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json] | schedule install|uninstall|status [--json] | install-heavy [--apply | --restore] [--force] [--json]]';
 
 class UsageError extends Error {}
 
@@ -56,7 +58,7 @@ function parseArgs(argv) {
   if (args.length === 0) return { sub: 'overview', flags: { json: false } };
   const sub = args[0].startsWith('-') ? 'limits' : args.shift();
   if (!SUBCOMMANDS.includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
-  const flags = { json: false, full: false, set: [], hours: null, reason: null, clear: false, action: null };
+  const flags = { json: false, full: false, set: [], hours: null, reason: null, clear: false, action: null, apply: false, restore: false, force: false };
   if (sub === 'schedule') {
     const action = args.shift();
     if (!action || action.startsWith('-')) throw new UsageError('schedule needs an action: install, uninstall or status');
@@ -75,8 +77,13 @@ function parseArgs(argv) {
     else if (a === '--hours' && sub === 'limits') flags.hours = value(i++, '--hours');
     else if (a === '--reason' && sub === 'limits') flags.reason = value(i++, '--reason');
     else if (a === '--clear' && sub === 'limits') flags.clear = true;
+    else if (a === '--apply' && sub === 'install-heavy') flags.apply = true;
+    else if (a === '--restore' && sub === 'install-heavy') flags.restore = true;
+    else if (a === '--force' && sub === 'install-heavy') flags.force = true;
     else throw new UsageError(`unknown flag "${a}" for resources ${sub}`);
   }
+  if (flags.apply && flags.restore) throw new UsageError('--apply and --restore cannot be combined');
+  if (flags.force && !flags.apply) throw new UsageError('--force goes with --apply');
   if (flags.clear && flags.set.length) throw new UsageError('--clear and --set cannot be combined');
   if ((flags.hours !== null || flags.reason !== null) && !flags.set.length) throw new UsageError('--hours and --reason go with --set');
   return { sub, flags };
@@ -159,7 +166,16 @@ function summaryLines(rc) {
 }
 
 function runSlotsCommand(ctx, flags) {
-  const view = slotsView({ home: ctx.home, env: ctx.env, now: ctx.now, fs: ctx.fs });
+  const view = slotsView({
+    home: ctx.home,
+    env: ctx.env,
+    now: ctx.now,
+    fs: ctx.fs,
+    exec: ctx.exec,
+    platform: ctx.platform,
+    procRoot: ctx.procRoot,
+    isAlive: ctx.isAlive,
+  });
   if (flags.json) return { code: 0, stdout: JSON.stringify(view, null, 2) + '\n', stderr: '' };
   return { code: 0, stdout: formatSlotsView(view), stderr: '' };
 }
@@ -188,17 +204,72 @@ function runScheduleCommand(ctx, flags) {
   return r.ok ? { code: 0, stdout: `${r.message}\n`, stderr: '' } : { code: 1, stdout: '', stderr: `resources schedule: ${r.message}\n` };
 }
 
+/** `<home>/x` as `~/x` for people; other paths as they are. */
+function tilde(home, p) {
+  return home && p && (p === home || p.startsWith(home + path.sep)) ? `~${p.slice(home.length)}` : p;
+}
+
+const STATE_TEXT = {
+  missing: () => 'not there yet',
+  'old-script': (p) => p.reason,
+  shim: (p) => (p.action === 'update' ? p.reason : `the AOForge shim (v${p.version})`),
+  unknown: () => 'not the known old script or the AOForge shim',
+  symlink: (p) => `a symlink to ${p.link}`,
+};
+
+/** The dry run's lines: what the file is, what --apply would do, and (macOS) whether the schedule is installed. */
+function installPlanLines(ctx, plan) {
+  const t = (p) => tilde(ctx.home, p);
+  const lines = [`${t(plan.target)}: ${STATE_TEXT[plan.state](plan)}`];
+  const shim = `the AOForge shim (v${plan.shim_version})`;
+  if (plan.action === 'none') lines.push('nothing to do: already installed');
+  else if (plan.action === 'refuse') lines.push(`would refuse: ${plan.reason}`);
+  else {
+    lines.push(plan.backup ? `would back it up to ${t(plan.backup)} and install ${shim}` : `would install ${shim}`);
+    lines.push('run again with --apply to do it');
+  }
+  if ((ctx.platform || process.platform) === 'darwin') {
+    let st = null;
+    try {
+      st = schedule.scheduleStatus({ home: ctx.home, env: ctx.env, platform: 'darwin', fs: ctx.fs, now: ctx.now });
+    } catch {
+      st = null;
+    }
+    // The install never installs the schedule; it says when the capacity check has none (soak finding 6).
+    if (st && st.hourly.installed && st.daily.installed) lines.push('schedule: installed');
+    else lines.push('schedule: not installed (node ~/.claude/aoforge/bin/aof-tools.cjs resources schedule install)');
+  }
+  return lines;
+}
+
+/** `resources install-heavy [--apply | --restore] [--force] [--json]` (TRD 95-05): a dry run unless --apply/--restore. */
+function runInstallHeavyCommand(ctx, flags) {
+  const o = { home: ctx.home, fs: ctx.fs, now: ctx.now, shimPath: ctx.shimPath, force: flags.force };
+  const t = (s) => String(s).split(ctx.home).join('~');
+  if (!flags.apply && !flags.restore) {
+    const plan = installHeavy.planInstall(o);
+    if (flags.json) return { code: 0, stdout: JSON.stringify(plan, null, 2) + '\n', stderr: '' };
+    return { code: 0, stdout: installPlanLines(ctx, plan).join('\n') + '\n', stderr: '' };
+  }
+  const r = flags.apply ? installHeavy.applyInstall(o) : installHeavy.restoreHeavy(o);
+  if (flags.json) return { code: r.ok ? 0 : 1, stdout: JSON.stringify(r, null, 2) + '\n', stderr: '' };
+  return r.ok ? { code: 0, stdout: `${t(r.message)}\n`, stderr: '' } : { code: 1, stdout: '', stderr: `resources install-heavy: ${t(r.message)}\n` };
+}
+
 function runOverview(ctx) {
   const summary = summaryLines(capacity.readCapacity(ctx)).join('\n');
   const slots = runSlotsCommand(ctx, { json: false }).stdout;
   return { code: 0, stdout: `${summary}\n\n${slots}`, stderr: '' };
 }
 
+// TRD 95-03: a waiting job re-reads the limits every poll (2 s), so a change reaches it without a restart.
+const WAITERS_HINT = ' (jobs already waiting apply it on their next poll)';
+
 function runLimitsCommand(ctx, flags) {
   const { env } = ctx;
   if (flags.clear) {
     const removed = capacity.clearOverride(ctx);
-    return { code: 0, stdout: removed ? 'override cleared\n' : 'no override to clear\n', stderr: '' };
+    return { code: 0, stdout: removed ? `override cleared${WAITERS_HINT}\n` : 'no override to clear\n', stderr: '' };
   }
   if (flags.set.length) {
     if (!flags.reason) throw new UsageError('--set needs --reason <text>');
@@ -215,7 +286,7 @@ function runLimitsCommand(ctx, flags) {
     } catch (err) {
       throw new UsageError(err.message);
     }
-    return { code: 0, stdout: `${overrideLine(o).replace(/^override: /, 'override set: ')} (expires ${o.expires_at})\n`, stderr: '' };
+    return { code: 0, stdout: `${overrideLine(o).replace(/^override: /, 'override set: ')} (expires ${o.expires_at})${WAITERS_HINT}\n`, stderr: '' };
   }
 
   const rc = capacity.readCapacity(ctx);
@@ -274,7 +345,7 @@ function runLimitsCommand(ctx, flags) {
 
 /**
  * @param {{argv: string[], home: string, env?: object, exec?: Function, fs?: object, now?: () => number,
- *          platform?: string, procRoot?: string, cpus?: () => number}} opts
+ *          platform?: string, procRoot?: string, cpus?: () => number, isAlive?: (pid) => boolean}} opts
  * @returns {{code: number, stdout: string, stderr: string}}
  */
 function runResourcesCli(opts = {}) {
@@ -287,6 +358,8 @@ function runResourcesCli(opts = {}) {
     platform: opts.platform,
     procRoot: opts.procRoot,
     cpus: opts.cpus,
+    isAlive: opts.isAlive,
+    shimPath: opts.shimPath,
   };
   let parsed;
   try {
@@ -295,6 +368,7 @@ function runResourcesCli(opts = {}) {
     if (parsed.sub === 'check') return runCheckCommand(ctx, parsed.flags);
     if (parsed.sub === 'slots') return runSlotsCommand(ctx, parsed.flags);
     if (parsed.sub === 'schedule') return runScheduleCommand(ctx, parsed.flags);
+    if (parsed.sub === 'install-heavy') return runInstallHeavyCommand(ctx, parsed.flags);
     return runLimitsCommand(ctx, parsed.flags);
   } catch (err) {
     if (err instanceof UsageError) return { code: 1, stdout: '', stderr: `resources: ${err.message}\n${USAGE}\n` };

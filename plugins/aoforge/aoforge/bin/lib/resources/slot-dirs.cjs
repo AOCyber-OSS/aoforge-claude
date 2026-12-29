@@ -85,6 +85,9 @@ function listHolders(dir, { fs = nodeFs, isAlive: alive = isAlive } = {}) {
       agent_id: meta && meta.agent_id !== undefined ? meta.agent_id : null,
       started_at: meta && meta.started_at !== undefined ? meta.started_at : null,
       admit_bytes: meta && meta.admit_bytes !== undefined ? meta.admit_bytes : null,
+      claude_pid: meta && meta.claude_pid !== undefined ? meta.claude_pid : null,
+      child_pid: meta && meta.child_pid !== undefined ? meta.child_pid : null,
+      progress: meta && meta.progress !== undefined ? meta.progress : null,
     });
   }
   return holders.sort((a, b) => a.slot - b.slot);

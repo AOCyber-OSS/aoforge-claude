@@ -16,9 +16,13 @@
  * Never a job: long-running commands (`go run`, `flutter run`, `docker compose up` without -d/--detach/--wait,
  * `npm start`), anything already limited (`node .../aof-slot.cjs ...`), a non-literal command word, and a second
  * heavy command running alongside another in the same pipeline.
+ *
+ * TRD 95-07 (RES-25): narrow runs are light (`go test -run` of one package, `node --test` of one to five files); a
+ * command after a terminated heredoc is a job, its offsets mapped back through shell-words `originalOffset`; nothing
+ * after an unterminated heredoc is routed (to the shell it is the heredoc's body).
  */
 
-const { parseCommand, unquoteWord } = require('../shell-words.cjs');
+const { parseCommand, unquoteWord, originalOffset } = require('../shell-words.cjs');
 
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const RESERVED = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '}', 'fi', 'done', 'esac']);
@@ -50,9 +54,17 @@ const GO_TEST_VALUE_FLAGS = new Set([
   'gcflags', 'skip', 'cpu', 'covermode', 'coverpkg', 'mod', 'modfile',
 ]);
 
-/** Light: at most one package, none recursive (`...`), no -race, no -bench, -count absent or <= 3 (P-7). */
+/**
+ * Read every flag first, then decide (TRD 95-07, RES-25): `-bench` -> heavy; more than one package or a `...`
+ * pattern -> heavy; `-run` (one package) -> light; else 93's rule (P-7): `-race` or `-count` over 3 -> heavy.
+ */
 function goTestKind(args) {
   let positional = 0;
+  let recursive = false;
+  let bench = false;
+  let run = false;
+  let race = false;
+  let manyRuns = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '-args' || a === '--args') break;
@@ -65,14 +77,50 @@ function goTestKind(args) {
         value = i + 1 < args.length ? args[i + 1] : '';
         i++;
       }
-      if (name === 'race' || name === 'bench') return 'heavy';
-      if (name === 'count' && !(Number(value) <= 3)) return 'heavy';
+      if (name === 'bench') bench = true;
+      else if (name === 'run') run = true;
+      else if (name === 'race') race = true;
+      else if (name === 'count' && !(Number(value) <= 3)) manyRuns = true;
       continue;
     }
     positional++;
-    if (a.endsWith('...')) return 'heavy';
+    if (a.endsWith('...')) recursive = true;
   }
-  return positional <= 1 ? 'light' : 'heavy';
+  if (bench || recursive || positional > 1) return 'heavy';
+  if (run) return 'light';
+  return race || manyRuns ? 'heavy' : 'light';
+}
+
+// node's own options that take a value (TRD 95-07): skipped before the first positional of `node --test`.
+const NODE_VALUE_FLAGS = new Set([
+  '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern', '--test-concurrency',
+  '--test-timeout', '--test-shard', '--import', '--require', '-r', '--loader', '--experimental-loader', '--env-file',
+  '--conditions', '-C',
+]);
+const NODE_TEST_FILE_RE = /\.(?:js|cjs|mjs|ts|cts|mts|jsx|tsx)$/;
+
+/**
+ * `node --test ...` from argv after `node` (TRD 95-07): light for one to five explicit test files (a script
+ * extension, no glob character), heavy otherwise (no file means node's whole default set). Null without `--test`.
+ */
+function classifyNodeTest(rest) {
+  let test = false;
+  const files = [];
+  let i = 0;
+  for (; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === '--') {
+      i++;
+      break;
+    }
+    if (!a.startsWith('-') || a === '-') break;
+    if (a === '--test') test = true;
+    else if (NODE_VALUE_FLAGS.has(a)) i++;
+  }
+  if (!test) return null;
+  files.push(...rest.slice(i));
+  const narrow = files.length >= 1 && files.length <= 5 && files.every((f) => NODE_TEST_FILE_RE.test(f) && !/[*?[{]/.test(f));
+  return job('node --test', narrow ? 'light' : 'heavy', false);
 }
 
 const DART_TEST_VALUE_FLAGS = new Set([
@@ -208,11 +256,26 @@ const HEAVY_TABLE = Object.freeze({
   swift: Object.freeze({ subcommands: Object.freeze(['build', 'test']), classify: classifySwift }),
 });
 
+/**
+ * `argv` without its leading assignments and program prefixes (`env` with its options and assignments, `nice`,
+ * `nohup`, `timeout <dur>`, `stdbuf`): the argv twin of skipPrefixOptions (TRD 95-07), so `env TMPDIR=... npm test`
+ * is `npm test`.
+ */
+function stripProgramPrefixes(argv) {
+  const list = (Array.isArray(argv) ? argv : []).map(String);
+  const words = list.map((a) => ({ masked: a }));
+  let i = 0;
+  while (i < words.length && ASSIGNMENT_RE.test(words[i].masked)) i++;
+  while (i < words.length && PROGRAM_PREFIXES.has(basename(words[i].masked))) i = skipPrefixOptions(basename(words[i].masked), words, i + 1);
+  return list.slice(i);
+}
+
 /** `{label, kind, creates_containers}` for an argv of unquoted words, or null when it is not a heavy job. */
 function classifyArgv(argv) {
-  if (!Array.isArray(argv) || !argv.length) return null;
-  const entry = Object.prototype.hasOwnProperty.call(HEAVY_TABLE, basename(argv[0])) ? HEAVY_TABLE[basename(argv[0])] : null;
-  return entry ? entry.classify(argv.slice(1).map(String)) : null;
+  const bare = stripProgramPrefixes(argv);
+  if (!bare.length) return null;
+  const entry = Object.prototype.hasOwnProperty.call(HEAVY_TABLE, basename(bare[0])) ? HEAVY_TABLE[basename(bare[0])] : null;
+  return entry ? entry.classify(bare.slice(1)) : null;
 }
 
 // ─── one simple command ───
@@ -356,23 +419,25 @@ function classifySegment(seg, depth) {
     const argv = argvFrom(words, j);
     if (!argv.length) return NONE;
     const cls = classifyArgv(argv);
+    const bare = stripProgramPrefixes(argv);
     return {
       type: 'job',
       at: cmdWord.start,
       kind,
-      label: cls ? cls.label : argv.slice(0, 2).join(' '),
+      label: cls ? cls.label : (bare.length ? bare : argv).slice(0, 2).join(' '),
       creates_containers: cls ? cls.creates_containers : false,
       replace: { start: cmdWord.start, end: words[j].start },
       from_heavy_script: true,
     };
   }
 
-  // Already running through the plugin runner.
+  // Already running through the plugin runner; this check stays ahead of `node --test` (the runner is node too).
   if (base === 'node' || base === 'nodejs') {
     let j = i + 1;
     while (words[j] && /^-/.test(words[j].masked)) j++;
     if (words[j] && basename(unq(words[j])) === RUNNER_SCRIPT) return { type: 'limited' };
-    return NONE;
+    const nodeTest = classifyNodeTest(argvFrom(words, i + 1));
+    return nodeTest ? { type: 'job', at: insertAt, ...nodeTest } : NONE;
   }
 
   // `bash -c '<heavy>'`: one job for the outer shell (depth 1 only).
@@ -449,13 +514,26 @@ function classifySegment(seg, depth) {
 
 // ─── the whole command ───
 
-/** Offset in `text` of the end of the line holding the first heredoc opener, or null without heredocs. */
-function heredocLimit(parsed) {
+// A heredoc opener word (`<<EOF`, `<<-'EOF'`, `2<<EOF`, or a bare `<<` before its word), never a `<<<` here-string.
+const HEREDOC_OPENER_RE = /^(\d*)<<-?(?:[ \t]*['"]?[A-Za-z_]|$)/;
+
+/**
+ * Offset in `parsed.text` of the first heredoc opener that has no terminator (TRD 95-07), or null. shell-words lists
+ * only terminated heredocs; to the shell everything after an unterminated one is its body, so it is data.
+ */
+function unterminatedHeredoc(parsed) {
+  const listed = new Set();
+  for (const seg of parsed.segments) for (const h of seg.heredocs) listed.add(h.opener);
   let first = null;
-  for (const seg of parsed.segments) for (const h of seg.heredocs) if (first === null || h.opener < first) first = h.opener;
-  if (first === null) return null;
-  const nl = parsed.text.indexOf('\n', first);
-  return nl === -1 ? parsed.text.length : nl;
+  for (const seg of parsed.segments) {
+    for (const w of seg.words) {
+      const m = HEREDOC_OPENER_RE.exec(w.masked);
+      if (!m) continue;
+      const at = w.start + m[1].length;
+      if (!listed.has(at) && (first === null || at < first)) first = at;
+    }
+  }
+  return first;
 }
 
 /** Segments joined by a single `|`, `|&` or `&` run at the same time. */
@@ -481,7 +559,8 @@ function classifyCommand(command, { toolName = 'Bash', depth = 0 } = {}) {
     result.notes.push({ label: null, text: 'unterminated quote; not routed' });
     return result;
   }
-  const limit = heredocLimit(parsed);
+  // RES-25 (TRD 95-07): a job after a heredoc is routed; its offsets are mapped back to `command` below.
+  const unterminated = unterminatedHeredoc(parsed);
 
   // Pipeline groups: a new group starts unless the separator before a segment runs it concurrently.
   const groupOf = new Map();
@@ -505,9 +584,12 @@ function classifyCommand(command, { toolName = 'Bash', depth = 0 } = {}) {
 
   for (const { seg, r } of found) {
     const g = groupOf.get(seg.index);
-    const end = r.replace ? r.replace.end : r.at;
-    if (limit !== null && (r.at >= limit || end > limit)) {
-      result.notes.push({ label: r.label, text: `${r.label} after a heredoc; not routed` });
+    if (unterminated !== null && r.at > unterminated) {
+      result.notes.push({ label: r.label, text: `${r.label} after an unterminated heredoc; not routed` });
+      continue;
+    }
+    if (r.replace && (parsed.removals || []).some((rm) => rm.at > r.replace.start && rm.at < r.replace.end)) {
+      result.notes.push({ label: r.label, text: `${r.label} spans a heredoc; not routed` });
       continue;
     }
     if (taken.has(g)) {
@@ -515,9 +597,10 @@ function classifyCommand(command, { toolName = 'Bash', depth = 0 } = {}) {
       continue;
     }
     taken.add(g);
-    const out = { segment: seg.index, at: r.at, kind: r.kind, label: r.label, creates_containers: r.creates_containers };
+    // Offsets index `command`, never the heredoc-free text: applyRewrites edits the original.
+    const out = { segment: seg.index, at: originalOffset(parsed, r.at), kind: r.kind, label: r.label, creates_containers: r.creates_containers };
     if (r.replace) {
-      out.replace = r.replace;
+      out.replace = { start: originalOffset(parsed, r.replace.start), end: originalOffset(parsed, r.replace.end) };
       out.from_heavy_script = true;
     }
     result.jobs.push(out);
@@ -538,4 +621,4 @@ function applyRewrites(command, jobs, prefixFor) {
   return out;
 }
 
-module.exports = { HEAVY_TABLE, classifyArgv, classifyCommand, applyRewrites };
+module.exports = { HEAVY_TABLE, classifyArgv, classifyCommand, applyRewrites, stripProgramPrefixes };

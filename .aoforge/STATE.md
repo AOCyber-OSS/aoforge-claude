@@ -72,8 +72,8 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Objectives 85 and 86 complete and verified; objective 93 executed (9/9 TRDs), PR #176
-Last activity: 2026-12-29 - Completed quick task 58: the changelog tag gate judges the repository being tagged
+**Status:** Objective 95 executed (9/9 TRDs), merged with main after v3.3.0; ready for verification and PR
+Last activity: 2026-12-29 - Merged main (v3.3.0, quick 58) into feat/resource-stalemates (objective 95)
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -178,6 +178,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-28T19:52:45.313Z
+Last session: 2026-12-29T20:15:11.002Z
 Resume file: `None`
-Stopped at: Completed 93-09-doctor-and-docs-TRD.md
+Stopped at: Completed 95-09-docs-TRD.md

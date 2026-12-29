@@ -22,11 +22,16 @@ const GIB = 1073741824;
 const NOW = Date.parse('2026-12-28T12:00:00.000Z');
 const AOF_TOOLS = path.join(__dirname, '..', '..', 'aof-tools.cjs');
 
+// TRD 95-02: `resources slots` samples holders through `ps`/`lsof`; a case that forgets its exec seam fails here.
+const realExecGuard = fx.forbidRealExec();
+
 function scenario() {
-  return makeScenario({
+  const s = makeScenario({
     sysctl: [{ argv: fx.SYSCTL_ARGV, stdout: fx.sysctlText() }],
     docker: [{ argv: fx.DOCKER_PS_ARGV, stdout: '' }],
   });
+  // ps and lsof answer an empty machine, so a slots view or a sampled holder never reaches a real tool.
+  return { tools: { ...s.tools, ...fx.quietCpuScenario().tools } };
 }
 
 function run(h, argv, more = {}) {
@@ -50,13 +55,30 @@ test('15. resources check prints each limit with its reason; --json prints the r
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^heavy slots 1 {2}heavy_slots 1: budget /m);
   assert.match(r.stdout, /^light slots 1 {2}light_slots 1/m);
-  assert.match(r.stdout, /^agents per session 1 {2}agents_per_session 1/m);
-  assert.match(r.stdout, /^state busy/m);
+  // RES-24 (TRD 95-06 case 15): the default sysctl shim's warn at 40 % free with no window reading no longer counts,
+  // so the machine is normal and agents per session 2; heavy stays 1 (the budget alone gives 1).
+  assert.match(r.stdout, /^agents per session 2 {2}agents_per_session 2/m);
+  assert.match(r.stdout, /^state normal/m);
+  assert.match(r.stdout, /memory pressure warn ignored \(no reading 10 min to 3 h old; 40% free\)/);
   const j = run(h, ['check', '--json']);
   assert.equal(j.code, 0);
   const rec = JSON.parse(j.stdout);
   assert.equal(rec.limits.heavy_slots, 1);
-  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule']);
+  // RES-23 (TRD 95-05): install-heavy joins the subcommands.
+  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule', 'install-heavy']);
+});
+
+test('95-05 CLI. resources install-heavy with no shimPath uses the plugin\'s own bin/heavy; the usage names it', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.installOldHeavy(h.home);
+  const r = cli.runResourcesCli({ argv: ['install-heavy', '--json'], home: h.home, env: {}, platform: 'linux' });
+  assert.equal(r.code, 0, r.stderr);
+  const plan = JSON.parse(r.stdout);
+  assert.equal(plan.shim_path, fx.REPO_HEAVY_SHIM);
+  assert.deepEqual([plan.state, plan.action, plan.shim_version], ['old-script', 'install', 1]);
+  assert.match(cli.USAGE, /\| install-heavy \[--apply \| --restore\] \[--force\] \[--json\]\]$/);
+  assert.equal(require('fs').readFileSync(fx.installOldHeavy(h.home), 'utf-8'), fx.OLD_HEAVY_SCRIPT, 'the dry run wrote nothing');
 });
 
 test('16. resources limits: the defaults sentence without a check; the 24 h summary and job lines with history', (t) => {
@@ -191,4 +213,38 @@ test('11 (93-08). resources schedule: a bad action exits 1 with usage; Linux say
   assert.equal(s.hourly.installed, false);
   const text = run(h, ['schedule', 'status'], { platform: 'linux' });
   assert.match(text.stdout, /macOS-only/);
+});
+
+test('95-02 12. two resources slots runs 10 s apart sample ps once; the second answers from the stored sample', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const stalled = fx.stalledOldScript(h, { now: NOW });
+  const calls = [];
+  const exec = (cmd, args, o) => {
+    calls.push([cmd, ...(args || [])].join(' '));
+    return stalled.exec(cmd, args, o);
+  };
+  const first = run(h, ['slots'], { exec, isAlive: stalled.isAlive });
+  assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stdout, /STUCK no CPU 59m, no output 61m$/m);
+  const second = run(h, ['slots', '--json'], { exec, isAlive: stalled.isAlive, now: () => NOW + 10000 });
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout).heavy.holders[0].stuck.stuck, true);
+  assert.deepEqual(calls.filter((c) => c === `ps ${fx.PS_CPU_ARGV.join(' ')}`).length, 1, calls.join('\n'));
+});
+
+test('95-03 hint. limits --set says jobs already waiting apply it on their next poll; --clear does too', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const set = run(h, ['limits', '--set', 'heavy_slots=2', '--reason', 'x'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } });
+  assert.equal(set.code, 0, set.stderr);
+  assert.match(set.stdout, / \(jobs already waiting apply it on their next poll\)$/m);
+  const clear = run(h, ['limits', '--clear']);
+  assert.equal(clear.code, 0, clear.stderr);
+  assert.match(clear.stdout, / \(jobs already waiting apply it on their next poll\)$/m);
+});
+
+// Keep this case last (TRD 95-02).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });

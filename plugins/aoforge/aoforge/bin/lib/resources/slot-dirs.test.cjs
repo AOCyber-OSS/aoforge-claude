@@ -51,6 +51,19 @@ test('4. listHolders reads old-script and plugin slots; an empty owner is held a
   assert.equal(holders[2].alive, true, 'an empty owner is the instant between mkdir and echo: held');
   assert.equal(holders[2].owner_line, '');
 
+  assert.equal(holders[0].claude_pid, null, 'an old-script slot has no meta');
+  assert.equal(holders[0].child_pid, null);
+  assert.equal(holders[0].progress, null);
+  assert.equal(holders[1].claude_pid, null, 'absent in meta reads as null');
+  fs.writeFileSync(
+    path.join(h.heavyDir, 'slot2', 'meta.json'),
+    JSON.stringify({ label: 'npm test', kind: 'heavy', session_id: fx.SESSION_A.id, claude_pid: 7001, child_pid: 7010, progress: { at: '2026-12-29T14:47:00.000Z' } }),
+  );
+  const withJob = slots.listHolders(h.heavyDir)[1];
+  assert.equal(withJob.claude_pid, 7001);
+  assert.equal(withJob.child_pid, 7010);
+  assert.deepEqual(withJob.progress, { at: '2026-12-29T14:47:00.000Z' });
+
   fs.writeFileSync(path.join(h.heavyDir, 'slot2', 'meta.json'), '{broken');
   assert.equal(slots.listHolders(h.heavyDir)[1].plugin, false, 'malformed meta is an old-script slot');
   assert.deepEqual(slots.listHolders(path.join(h.home, 'missing')), []);
