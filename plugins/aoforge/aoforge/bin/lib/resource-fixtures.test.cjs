@@ -711,3 +711,29 @@ test('96-02 F1. SAMPLE_TREE_A sums to 2678 MiB from the Claude pid (holder inclu
   assert.equal(file, path.join(h.stateDir, 'agents', `${fx.SESSION_A.id}.json`));
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf-8')), reg);
 });
+
+test('96-03 F1. sessionsWithAgents writes literal registries; SESSION_C; lockFile bytes; lockRaceScript names its paths; reading().agents', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const now = Date.parse('2026-12-28T12:30:00.000Z');
+  assert.deepEqual(fx.SESSION_C, { id: 'cccccccc-0000-4000-8000-00000000000c' });
+  assert.ok(Object.isFrozen(fx.SESSION_C));
+  const { files } = fx.sessionsWithAgents(h.stateDir, [{ sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3, pending: 1, stale: 2 }], { now });
+  const reg = JSON.parse(fs.readFileSync(files[fx.SESSION_B.id], 'utf-8'));
+  assert.equal(files[fx.SESSION_B.id], path.join(h.stateDir, 'agents', `${fx.SESSION_B.id}.json`));
+  assert.equal(reg.claude_pid, fx.SESSION_B.claudePid);
+  assert.equal(Object.keys(reg.agents).length, 5);
+  const starts = Object.values(reg.agents).map((a) => a.started_at).sort();
+  assert.deepEqual(starts, ['2026-12-27T11:30:00.000Z', '2026-12-27T11:30:00.000Z', '2026-12-28T12:25:00.000Z', '2026-12-28T12:25:00.000Z', '2026-12-28T12:25:00.000Z']);
+  assert.deepEqual(reg.pending.map((p) => p.at), ['2026-12-28T12:29:30.000Z']);
+
+  const lock = path.join(h.stateDir, 'agents', 'machine.lock');
+  const bytes = fx.lockFile(lock, { pid: 4242, token: 'abcdef0123456789', at: '2026-12-28T12:30:00.000Z' });
+  assert.equal(bytes, '{"pid":4242,"token":"abcdef0123456789","at":"2026-12-28T12:30:00.000Z"}');
+  assert.equal(fs.readFileSync(lock, 'utf-8'), bytes);
+
+  const src = fx.lockRaceScript({ lockFile: lock, logFile: '/private/tmp/x.log' });
+  assert.ok(src.includes(JSON.stringify(lock)) && src.includes(JSON.stringify('/private/tmp/x.log')));
+  assert.ok(src.includes(JSON.stringify(path.join(__dirname, 'resources', 'owned-lock.cjs'))));
+  assert.deepEqual(fx.reading().agents, { running: 0, by_session: {}, sessions: 0, dead: [] });
+});
