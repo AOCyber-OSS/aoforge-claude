@@ -1,6 +1,6 @@
 {
   "current_objective": "96",
-  "current_job": 1,
+  "current_job": 2,
   "total_jobs": 6,
   "progress_pct": 97,
   "status": "executing",
@@ -2909,6 +2909,21 @@
     {
       "objective": "96",
       "summary": "An override is applied as given unless a max_heavy_slots ceiling is configured",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "The tracker samples only from CLAUDE_PID and only when the pid's session file, if any, names the same session (P-35)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "claude_pid is recorded in the registry only from a successful sample, so another session's pid is never stored",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "A stop is sampled only for an agent the registry knows (agents.hasAgent, read only), so internal and unseen agents cost no ps",
       "rationale": null
     }
   ],

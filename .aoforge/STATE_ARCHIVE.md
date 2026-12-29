@@ -31582,6 +31582,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 96]: Heavy slots are bounded by the CPU count only; max_heavy_slots is null by default and counts only as an integer >= 1 (P-30)
 - [Objective 96]: Light slots take the budget left after the final heavy count and, under a counted warn or swapping, one heavy job's memory held back (P-31, P-32)
 - [Objective 96]: An override is applied as given unless a max_heavy_slots ceiling is configured
+- [Objective 96]: The tracker samples only from CLAUDE_PID and only when the pid's session file, if any, names the same session (P-35)
+- [Objective 96]: claude_pid is recorded in the registry only from a successful sample, so another session's pid is never stored
+- [Objective 96]: A stop is sampled only for an agent the registry knows (agents.hasAgent, read only), so internal and unseen agents cost no ps
 
 ## Performance Metrics
 
@@ -31892,3 +31895,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P08 | 13min | 2 tasks | 2 files |
 | Objective 95 P09 | 11min | 3 tasks | 5 files |
 | Objective 96 P01 | 18min | 3 tasks | 7 files |
+| Objective 96 P02 | 12min | 3 tasks | 10 files |
