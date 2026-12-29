@@ -449,7 +449,7 @@ TRDs:
 **TRDs**: 6 plans (6 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, ps trees, registries and samples, with wrong-session isolation cases)
 
 TRDs:
-- [ ] 96-01-machine-slots-TRD.md — (W1) heavy bounded by cpus, `max_heavy_slots` an opt-in ceiling; light from the budget left
+- [x] 96-01-machine-slots-TRD.md — (W1) heavy bounded by cpus, `max_heavy_slots` an opt-in ceiling; light from the budget left
 - [ ] 96-02-agent-cost-samples-TRD.md — (W2) per-agent cost from Claude-tree RSS samples at agent start/stop; `agents` history
 - [ ] 96-03-machine-agent-admission-TRD.md — (W3) the gate admits against the machine total across every session's registry
 - [ ] 96-04-machine-agent-budget-TRD.md — (W4) the check derives `agents_total` and the share; state a label; agents E2E

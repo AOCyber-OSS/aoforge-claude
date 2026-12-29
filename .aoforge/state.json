@@ -1,9 +1,9 @@
 {
-  "current_objective": "95",
-  "current_job": 9,
-  "total_jobs": 9,
+  "current_objective": "96",
+  "current_job": 1,
+  "total_jobs": 6,
   "progress_pct": 97,
-  "status": "ready_for_verification",
+  "status": "executing",
   "last_activity": "2026-12-29",
   "metrics": {
     "jobs_completed": 0,
@@ -2894,6 +2894,21 @@
     {
       "objective": "95",
       "summary": "The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "Heavy slots are bounded by the CPU count only; max_heavy_slots is null by default and counts only as an integer >= 1 (P-30)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "Light slots take the budget left after the final heavy count and, under a counted warn or swapping, one heavy job's memory held back (P-31, P-32)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "An override is applied as given unless a max_heavy_slots ceiling is configured",
       "rationale": null
     }
   ],

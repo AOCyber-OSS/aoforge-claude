@@ -31579,6 +31579,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: A second mutation set (M2) covered the cases M1 cannot reach — the agent_id and escape skips, the override, SubagentStop and the Stop trim
 - [Objective 95]: The settings had no list in RESOURCES.md; one paragraph under Limits now lists every resources key the doc uses, with its default
 - [Objective 95]: The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged
+- [Objective 96]: Heavy slots are bounded by the CPU count only; max_heavy_slots is null by default and counts only as an integer >= 1 (P-30)
+- [Objective 96]: Light slots take the budget left after the final heavy count and, under a counted warn or swapping, one heavy job's memory held back (P-31, P-32)
+- [Objective 96]: An override is applied as given unless a max_heavy_slots ceiling is configured
 
 ## Performance Metrics
 
@@ -31888,3 +31891,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P07 | 15min | 3 tasks | 10 files |
 | Objective 95 P08 | 13min | 2 tasks | 2 files |
 | Objective 95 P09 | 11min | 3 tasks | 5 files |
+| Objective 96 P01 | 18min | 3 tasks | 7 files |

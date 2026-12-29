@@ -72,9 +72,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Objective 95 executed (9/9 TRDs), merged with main after v3.3.0; ready for verification and PR
+**Status:** Executing objective 96 — 1/6 TRDs complete
 Last activity: 2026-12-29 - Merged main (v3.3.0, quick 58) into feat/resource-stalemates (objective 95)
-**Progress:** [██████████] 98%
+**Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
 
@@ -178,6 +178,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-29T20:15:11.002Z
+Last session: 2026-12-29T23:26:23.365Z
 Resume file: `None`
-Stopped at: Completed 95-09-docs-TRD.md
+Stopped at: Completed 96-01-machine-slots-TRD.md
