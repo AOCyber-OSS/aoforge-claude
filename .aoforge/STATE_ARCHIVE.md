@@ -31577,6 +31577,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: The old script's fallback label also skips program prefixes (heavy env X=1 make daemon is make daemon)
 - [Objective 95]: The broken-gate mutation went into agents.cjs admit (count < limit to count <= limit), where the comparison really lives; gate-agents.js only passes the limit
 - [Objective 95]: A second mutation set (M2) covered the cases M1 cannot reach — the agent_id and escape skips, the override, SubagentStop and the Stop trim
+- [Objective 95]: The settings had no list in RESOURCES.md; one paragraph under Limits now lists every resources key the doc uses, with its default
+- [Objective 95]: The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged
 
 ## Performance Metrics
 
@@ -31885,3 +31887,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P06 | 19min | 3 tasks | 9 files |
 | Objective 95 P07 | 15min | 3 tasks | 10 files |
 | Objective 95 P08 | 13min | 2 tasks | 2 files |
+| Objective 95 P09 | 11min | 3 tasks | 5 files |

@@ -1,9 +1,9 @@
 {
   "current_objective": "95",
-  "current_job": 8,
+  "current_job": 9,
   "total_jobs": 9,
   "progress_pct": 97,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-29",
   "metrics": {
     "jobs_completed": 0,
@@ -2885,6 +2885,16 @@
       "objective": "95",
       "summary": "A second mutation set (M2) covered the cases M1 cannot reach",
       "rationale": "the agent_id and escape skips, the override, SubagentStop and the Stop trim"
+    },
+    {
+      "objective": "95",
+      "summary": "The settings had no list in RESOURCES.md; one paragraph under Limits now lists every resources key the doc uses, with its default",
+      "rationale": null
+    },
+    {
+      "objective": "95",
+      "summary": "The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged",
+      "rationale": null
     }
   ],
   "blockers": [
