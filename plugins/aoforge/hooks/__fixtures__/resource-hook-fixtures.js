@@ -232,6 +232,33 @@ function tightMachineScenario() {
   return machineScenario(rfx.sysctlText({ levelPct: 25, pressure: 1, load: [1.0, 1.2, 1.5], swapUsedMiB: 2048 }));
 }
 
+/** TRD 98-02: a loaded Mac, 70 % free, pressure normal, load1 12.40 on 10 cpus (the load signal fails). */
+function loadedMachineScenario() {
+  return machineScenario(rfx.sysctlText({ levelPct: 70, pressure: 1, load: [12.4, 9.0, 8.0], swapUsedMiB: 2048 }));
+}
+
+/** TRD 98-02: the loaded Mac at critical memory pressure (level 4). */
+function criticalMachineScenario() {
+  return machineScenario(rfx.sysctlText({ levelPct: 70, pressure: 4, load: [12.4, 9.0, 8.0], swapUsedMiB: 2048 }));
+}
+
+/**
+ * TRD 98-02: `n` (1 or 2) live waiters of `sessionId` in `<stateDir>/queue/<kind>`, for pids alive in any process a
+ * test spawns: the test runner (`process.pid`), then its parent (`process.ppid`). Returns the files so a case can
+ * remove them.
+ */
+function liveWaiters(stateDir, kind, sessionId, n) {
+  return rfx.writeWaiters(
+    stateDir,
+    kind,
+    [process.pid, process.ppid].slice(0, n).map((pid) => ({ pid, session_id: sessionId })),
+  );
+}
+
+// TRD 98-02: spawned gates must never take a pulse of the real machine (sysctl, vm_stat), so every spawned hook gets
+// the reading switched off; the record a test wrote is used whatever its age.
+const HOOK_ENV = Object.freeze({ AOFORGE_RESOURCES_NO_REFRESH: '1' });
+
 /**
  * Run the real capacity check on a fake machine into `home` and return the record. The real clock on purpose: the
  * spawned gate-agents.js ages capacity.json with Date.now(). No `kind`, so the light reading (no du, no system df).
@@ -253,5 +280,9 @@ module.exports = {
   idleMachineScenario,
   busyMachineScenario,
   tightMachineScenario,
+  loadedMachineScenario,
+  criticalMachineScenario,
+  liveWaiters,
+  HOOK_ENV,
   capacityFromScenario,
 };
