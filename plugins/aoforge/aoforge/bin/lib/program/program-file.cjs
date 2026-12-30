@@ -11,7 +11,7 @@
 //       objectives: [61, 62, "4.10"]
 //   external:                      # optional: blockers outside every member
 //     - title: Outside approval
-//       blocks: [delta:6, epsilon-app:5]
+//       blocks: [alpha:61, alpha:62]
 //       cleared: false             # optional, default false
 //   steps:                         # optional: a hand-written step table to compare
 //     file: ../PLAN.md             # relative to this file
@@ -26,6 +26,23 @@ const isMapping = (v) => v !== null && typeof v === 'object' && !Array.isArray(v
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 const isGiven = (v) => v !== undefined && v !== null;
 const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+
+/**
+ * yaml-lite reads a `#` that starts a value as text, so that `color: #fff` stays a colour; here that would turn
+ * `steps:   # optional` into a value and refuse the block under it. A key with a block under it has no value of its own,
+ * so a `#` after its colon starts a comment, which is dropped. Line numbers do not change.
+ */
+function dropBlockComments(text) {
+  const lines = text.split('\n');
+  const significant = (line) => !/^\s*(?:#|$)/.test(line);
+  return lines.map((line, i) => {
+    const key = /^(\s*(?:-\s+)?)[^\s#'"-][^#'"]*?:(?=\s+#)/.exec(line);
+    const next = key && lines.slice(i + 1).find(significant);
+    if (!next) return line;
+    const [column, depth] = [key[1].length, next.search(/\S/)];
+    return depth > column || (depth === column && /^\s*- /.test(next)) ? key[0] : line;
+  }).join('\n');
+}
 
 /** Report every key of `map` that is not in `known`. */
 function unknownKeys(map, known, prefix, add) {
@@ -153,7 +170,7 @@ function parseProgram(text) {
   if (typeof text !== 'string') { add('file', 'is not text'); return result(null); }
   let doc;
   try {
-    doc = parseYamlLite(text);
+    doc = parseYamlLite(dropBlockComments(text));
   } catch (e) {
     add(e.line ? `line ${e.line}` : 'file', e.message.replace(/ \(line \d+\)$/, ''));
     return result(null);
