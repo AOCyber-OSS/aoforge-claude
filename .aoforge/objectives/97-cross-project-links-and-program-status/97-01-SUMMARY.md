@@ -27,6 +27,6 @@ completed: 2026-12-29
 # Objective 97 TRD 01: Refuse files of another checkout; resolve absolute paths Summary
 
 ## Progress
-- [x] Task 1: Multi-repository fixture builders and the ownership module — (this commit)
-- [ ] Task 2: The commit command refuses before it stages
+- [x] Task 1: Multi-repository fixture builders and the ownership module — 29fee54d (RED), b669bf7b
+- [ ] Task 2: The commit command refuses before it stages — next step: call foreignFiles in cmdCommit (misc.cjs) right after `requested` until misc-commit-foreign.test.cjs passes
 - [ ] Task 3: Absolute paths in the verify verbs
