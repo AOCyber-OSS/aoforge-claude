@@ -78,6 +78,8 @@ const COMMANDS = {
       '              changes are not swept in.',
       '              Omitted, the command falls back to staging and committing',
       '              .aoforge/ only — never the rest of the working tree.',
+      '              A file of another checkout is refused: exit 1, nothing staged, and the',
+      '              --cwd command that commits it there is printed.',
       '  --amend     Amend the previous commit. With <message> it is reworded; without, its',
       '              message is kept.',
       '  --merge     Finish the merge in progress (MERGE_HEAD) with a whole-index commit.',
@@ -301,6 +303,11 @@ const COMMANDS = {
     summary: 'The projects on this machine, by name and path; sibling scans read them. Bare `projects` lists them.',
     mutates: true,
     details: 'The registry is ~/.claude/aoforge/projects.json (AOFORGE_PROJECTS_FILE moves it). It is per machine: the paths are absolute and are never written into a project or shared. add stores the main checkout, also when it is given a linked worktree, under the directory name unless a name is given; adding a name again updates its path.',
+  },
+  'program': {
+    usage: 'aof-tools program check|status <file> [--json]',
+    summary: 'The links between the projects of a program file: `check` lists what is wrong with them, `status` what is done, ready, blocked (by what) or unknown (why), and the longest chain.',
+    details: 'Both commands only read: the program file, its step document, and each member project on GitHub main, never a local checkout. They need gh signed in with access to every member. An item is ready only when everything it needs is known to be delivered (a passed VERIFICATION and a finished SUMMARY for every TRD on main, and the tag when the link names one; an issue closed as completed) and its whole dependency text was read; whatever cannot be read is unknown, with the reason. A link comes from needs: in the frontmatter of OBJECTIVE.md, or else is proposed from the "Depends on" text of the roadmap and marked so. check exits 1 when it finds a problem; status exits 1 only when no member could be read.',
   },
   'telemetry': {
     usage: 'aof-tools telemetry [--scan [--limit N] [--since YYYY-MM-DD] [--root <dir>]] [--raw]',

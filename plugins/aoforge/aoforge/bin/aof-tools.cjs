@@ -1010,6 +1010,17 @@ async function main() {
       break;
     }
 
+    case 'program': {
+      // aof-tools program check|status <file> — TRD 97-04. The links between the projects of a program and what they leave
+      // ready. It reads the program file, its step document and GitHub main, and writes nothing.
+      const { runProgramCli } = require('./lib/program/program-cli.cjs');
+      const r = runProgramCli({ argv: args.slice(1), cwd });
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      process.exitCode = r.code;
+      break;
+    }
+
     case 'context': {
       // aof-tools context [--limit N] [--root <dir>] [--raw] — TRD 29-04 module, wired in TRD 39-01
       const { output: outputAudit } = require('./lib/helpers.cjs');

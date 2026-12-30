@@ -9,5 +9,5 @@ tags: [graph, github, cross-project, cli]
 
 ## Progress
 - [x] Task 1: Delivery facts and the graph — de0e399d
-- [x] Task 2: The remote reader — (this commit)
-- [ ] Task 3: The program command and the acceptance test
+- [x] Task 2: The remote reader — 26b40df3
+- [x] Task 3: The program command and the acceptance test — (this commit)
