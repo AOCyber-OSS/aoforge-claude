@@ -6,8 +6,9 @@
  *
  *   deriveLimits  pure: reading, previous, stats, config, override, now in; limits, state, reasons, inputs out.
  *   runCheck      take a light or full reading, derive, write capacity.json atomically, append a history line.
- *   readCapacity  the current limits for the limiter and the agent gate: Mark's defaults (heavy 2, light 1,
- *                 agents 1) when the file is missing, corrupt or over 24 h old; the live override applied.
+ *   readCapacity  the current limits for the limiter and the agent gate; with `inline` (TRD 96-05) a light reading
+ *                 on the spot when the file is missing, corrupt or over 24 h old; the fixed fallback (heavy 2,
+ *                 light 1, 1 agent per session) only when that reading is off or fails; the live override applied.
  *   overrides     one machine-wide override with an expiry (`aof-tools resources limits --set`).
  *
  * The arithmetic is 93-CONTEXT "How the limits are derived", implemented exactly; nothing is rounded except in the
@@ -159,7 +160,7 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   const mem = (reading && reading.memory) || {};
 
   if (!Number.isFinite(mem.total_bytes) || !Number.isFinite(mem.available_bytes)) {
-    reasons.push('memory reading unavailable; defaults');
+    reasons.push('memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session');
     const derived = { ...DEFAULT_LIMITS, admit_bytes: admit };
     const o = applyOverride(derived, reasons, override, cfg, nowMs);
     return {
@@ -349,9 +350,18 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
 
 function writeJsonAtomic(fs, file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  // TRD 96-05: one temp name per process, so two sessions reading inline at once never rename each other's file.
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+  } finally {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // renamed (the normal case) or never written
+    }
+  }
 }
 
 function readJson(fs, file) {
@@ -497,17 +507,44 @@ function defaultAdmit(config) {
 
 /**
  * The limits in force now. Never throws.
- * @returns {{capacity: object|null, limits, ageMs: number|null, stale: boolean, missing: boolean, override: object|null}}
- *   missing = no usable file or one over 24 h old (limits are DEFAULT_LIMITS); stale = missing or over 90 min old
+ *
+ * TRD 96-05 (RES-35): with `inline: true` (the runner and the agent gate) and no usable check (no file, a corrupt
+ * one or one over 24 h old), a light reading is taken on the spot with the caller's seams (`exec`, `platform`,
+ * `procRoot`, `cpus`), written as the capacity check, and its limits are used. The fixed fallback (DEFAULT_LIMITS:
+ * heavy 2, light 1, 1 agent per session, no agents_total) is left for a reading that is switched off
+ * (AOFORGE_RESOURCES_NO_REFRESH=1), that throws, or that is not asked for (doctor, the slots view, the refresh).
+ * A stale check (90 min to 24 h) is never re-read inline: the lazy refresh replaces it in the background.
+ *
+ * @returns {{capacity: object|null, limits, ageMs: number|null, stale: boolean, missing: boolean, override: object|null,
+ *            inline: {taken: boolean, why: string, took_ms?: number, error?: string}}}
+ *   missing = no usable check after any inline reading (limits are the fixed fallback); stale = missing or over 90 min
  */
 function readCapacity(opts = {}) {
   const c = ctxOf(opts);
   let capacity = readJson(c.fs, c.paths.capacityFile);
   if (!capacity || capacity.schema !== 1 || !capacity.limits || !Number.isFinite(Date.parse(capacity.checked_at))) capacity = null;
   const nowMs = c.now();
-  const ageMs = capacity ? nowMs - Date.parse(capacity.checked_at) : null;
-  const missing = capacity === null || ageMs > MISSING_MS;
-  const stale = missing || ageMs > STALE_MS;
+  let ageMs = capacity ? nowMs - Date.parse(capacity.checked_at) : null;
+  let missing = capacity === null || ageMs > MISSING_MS;
+  let stale = missing || ageMs > STALE_MS;
+  let inline = { taken: false, why: missing ? 'not asked' : stale ? 'stale' : 'fresh' };
+  if (missing && opts.inline) {
+    const why = capacity === null ? 'no capacity check' : `capacity check ${Math.floor(ageMs / HOUR_MS)}h old`;
+    if (c.env.AOFORGE_RESOURCES_NO_REFRESH === '1') {
+      inline = { taken: false, why: 'off' };
+    } else {
+      try {
+        const rec = runCheck({ ...opts, kind: 'light' });
+        capacity = rec;
+        ageMs = c.now() - Date.parse(rec.checked_at);
+        missing = false;
+        stale = false;
+        inline = { taken: true, why, took_ms: rec.reading && rec.reading.took_ms };
+      } catch (err) {
+        inline = { taken: false, why: 'failed', error: String((err && err.message) || err).split('\n')[0] };
+      }
+    }
+  }
   let config;
   try {
     config = resourceConfig({ home: c.home, fs: c.fs, env: c.env });
@@ -523,7 +560,7 @@ function readCapacity(opts = {}) {
   }
   const override = readOverride(c);
   const limits = applyOverride(base, [], override, config, nowMs).limits;
-  return { capacity, limits, ageMs, stale, missing, override };
+  return { capacity, limits, ageMs, stale, missing, override, inline };
 }
 
 module.exports = {
