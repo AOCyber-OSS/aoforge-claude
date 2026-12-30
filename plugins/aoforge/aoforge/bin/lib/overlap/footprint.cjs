@@ -360,6 +360,32 @@ function parseMap(text, source) {
   return { ok: true, map };
 }
 
+/**
+ * The map of the repository at `repoRoot` (map.go Load): `mapPath` when set (relative to repoRoot), else
+ * `<repoRoot>/.aoforge/footprint.yml` when it exists, else the default map. A present file that does not parse is
+ * `{ok: false, error}`, never a silent default. The only function here that reads a file, through `opts.fs`.
+ */
+function loadMap(repoRoot, opts = {}) {
+  const fsi = opts.fs || fsDefault;
+  let source;
+  let file;
+  if (opts.mapPath) {
+    source = opts.mapPath;
+    file = path.resolve(repoRoot || '.', opts.mapPath);
+  } else {
+    source = MAP_FILE;
+    file = path.join(repoRoot || '.', '.aoforge', 'footprint.yml');
+    if (!fsi.existsSync(file)) return { ok: true, map: defaultMap() };
+  }
+  let text;
+  try {
+    text = fsi.readFileSync(file, 'utf8');
+  } catch (err) {
+    return { ok: false, error: `reading footprint map ${source}: ${err && err.message}` };
+  }
+  return parseMap(text, source);
+}
+
 /** Whether the map says anything about data values (core's ValueMapped). */
 function valueMapped(map) {
   return map.values.length > 0 || map.subsystems.some((s) => s.writes.length > 0 || s.reads.length > 0);
@@ -393,4 +419,4 @@ function compute(map, input = {}) {
   };
 }
 
-module.exports = { MAP_FILE, match, defaultMap, parseMap, subsystemsOf, compute, valueMapped };
+module.exports = { MAP_FILE, match, defaultMap, parseMap, loadMap, subsystemsOf, compute, valueMapped };
