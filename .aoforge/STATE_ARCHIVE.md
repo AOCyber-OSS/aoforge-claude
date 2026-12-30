@@ -31681,6 +31681,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: parseMap refuses lookaround and backreferences so a map the plugin accepts is one core's RE2 accepts
 - [Objective 99]: yaml-lite already refuses duplicate keys, so no separate duplicate-key line scan; a key-path line scan only finds error lines
 - [Objective 99]: coreFootprint refuses anything that is not a github.com pull URL before any spawn
+- [Objective 99]: Line-level diffs use plumbing git diff-index against the merge base
+- [Objective 99]: because porcelain git diff against the working tree refreshes and rewrites another session's index even with --no-optional-locks; the runner refuses a diff without a ... range
+- [Objective 99]: Repo discovery is its own (main checkout via --git-common-dir)
+- [Objective 99]: not org-awareness._discoverSiblings
+- [Objective 99]: which is private and keeps AOForge projects only
 
 ## Performance Metrics
 
@@ -32020,3 +32025,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 98 P03 | 19min | 3 tasks | 7 files |
 | Objective 98 P04 | 24min | 3 tasks | 17 files |
 | Objective 99 P01 | 23min | 3 tasks | 7 files |
+| Objective 99 P02 | 60min | 3 tasks | 6 files |

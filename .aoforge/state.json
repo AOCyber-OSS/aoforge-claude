@@ -1,6 +1,6 @@
 {
   "current_objective": "99",
-  "current_job": 1,
+  "current_job": 2,
   "total_jobs": 10,
   "progress_pct": 96,
   "status": "executing",
@@ -3404,6 +3404,31 @@
     {
       "objective": "99",
       "summary": "coreFootprint refuses anything that is not a github.com pull URL before any spawn",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Line-level diffs use plumbing git diff-index against the merge base",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "because porcelain git diff against the working tree refreshes and rewrites another session's index even with --no-optional-locks; the runner refuses a diff without a ... range",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Repo discovery is its own (main checkout via --git-common-dir)",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "not org-awareness._discoverSiblings",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "which is private and keeps AOForge projects only",
       "rationale": null
     }
   ],
