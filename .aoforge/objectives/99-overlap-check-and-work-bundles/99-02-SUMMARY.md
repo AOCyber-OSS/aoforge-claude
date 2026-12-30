@@ -27,6 +27,6 @@ completed: 2026-12-30
 # Objective 99 TRD 02: Local worktrees and branches Summary
 
 ## Progress
-- [x] Task 1: Git world fixtures (temp repos, worktrees, session files) — (this commit)
-- [ ] Task 2: local-reader.cjs, repos, worktrees and pushed branches (test list 1-9)
+- [x] Task 1: Git world fixtures (temp repos, worktrees, session files) — e0fbbcbb
+- [x] Task 2: local-reader.cjs, repos, worktrees and pushed branches (test list 1-9) — (this commit)
 - [ ] Task 3: owners.cjs, which session a worktree belongs to (test list 10-15)
