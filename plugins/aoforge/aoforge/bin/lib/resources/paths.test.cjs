@@ -46,8 +46,11 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
   const none = paths.resourceConfig({ home: h.home });
   assert.deepEqual(none, { ...paths.RESOURCE_DEFAULTS, default_job_mem_gib: { heavy: 4, light: 1.5 }, worktree_roots: [] });
   assert.equal(none.warning, undefined);
-  assert.equal(paths.RESOURCE_DEFAULTS.max_heavy_slots, 4);
-  assert.equal(paths.RESOURCE_DEFAULTS.max_agents_per_session, 3);
+  // TRD 96-01 (RES-30): no built-in heavy cap; max_heavy_slots is an opt-in ceiling, unset by default.
+  assert.equal(paths.RESOURCE_DEFAULTS.max_heavy_slots, null);
+  assert.equal(paths.RESOURCE_DEFAULTS.default_agent_mem_gib, 1);
+  // TRD 96-04 (named change, was 3): max_agents_per_session is an opt-in per-session ceiling, unset by default.
+  assert.equal(paths.RESOURCE_DEFAULTS.max_agents_per_session, null);
   assert.equal(paths.RESOURCE_DEFAULTS.docker_disk_image, null);
   assert.ok(Object.isFrozen(paths.RESOURCE_DEFAULTS));
 
@@ -55,14 +58,14 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
   fs.writeFileSync(cfgFile, JSON.stringify({ other: 1, resources: { max_heavy_slots: 3, default_job_mem_gib: { heavy: 6 }, future_key: 'kept' } }));
   const one = paths.resourceConfig({ home: h.home });
   assert.equal(one.max_heavy_slots, 3);
-  assert.equal(one.max_agents_per_session, 3);
+  assert.equal(one.max_agents_per_session, null, 'TRD 96-04 (named change, was 3): the unset default');
   assert.deepEqual(one.default_job_mem_gib, { heavy: 6, light: 1.5 });
   assert.equal(one.future_key, 'kept');
   assert.equal(one.other, undefined, 'only the resources object is taken');
 
   fs.writeFileSync(cfgFile, '{not json');
   const bad = paths.resourceConfig({ home: h.home });
-  assert.equal(bad.max_heavy_slots, 4);
+  assert.equal(bad.max_heavy_slots, null);
   assert.match(bad.warning, /global-config/);
 
   fs.writeFileSync(cfgFile, JSON.stringify({ resources: { stuck_minutes: 5 } }));
@@ -70,7 +73,7 @@ test('2. resourceConfig: defaults without a file, one key overridden by the file
 
   fs.writeFileSync(cfgFile, JSON.stringify({ resources: 'yes' }));
   const notObject = paths.resourceConfig({ home: h.home });
-  assert.equal(notObject.max_heavy_slots, 4);
+  assert.equal(notObject.max_heavy_slots, null);
   assert.match(notObject.warning, /resources/);
 });
 
@@ -84,4 +87,14 @@ test('95-06. RESOURCE_DEFAULTS has pressure_free_pct 25 and swap_growth_gib_per_
   fs.writeFileSync(file, JSON.stringify({ resources: { pressure_free_pct: 30, swap_growth_gib_per_hour: 2 } }));
   const c = paths.resourceConfig({ home: h.home });
   assert.deepEqual([c.pressure_free_pct, c.swap_growth_gib_per_hour], [30, 2]);
+});
+
+test('96-04. max_agents_per_session is null by default and 3 when global-config sets 3', (t) => {
+  assert.equal(paths.RESOURCE_DEFAULTS.max_agents_per_session, null);
+  const h = makeResourceHome();
+  t.after(h.cleanup);
+  const file = paths.resourcePaths({ home: h.home }).globalConfigFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ resources: { max_agents_per_session: 3 } }));
+  assert.equal(paths.resourceConfig({ home: h.home }).max_agents_per_session, 3);
 });

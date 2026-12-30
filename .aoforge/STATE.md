@@ -73,8 +73,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
 **Objective complete:** 95 — Resource stalemates and soak fixes (9/9 TRDs, verified; released in v3.4.0 on main, 2026-12-29)
-**Status:** Executing objective 83 — 14/29 TRDs complete; main (v3.4.0) merged into feat/ledger-client-83
-Last activity: 2026-12-29 - Merged main (v3.4.0, objectives 93 and 95) into feat/ledger-client-83 (objective 83)
+**Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
+**Status:** Executing objective 83 — 14/29 TRDs complete; main (objective 96, PR #184) merged into feat/ledger-client-83
+Last activity: 2026-12-29 - Merged main (objective 96, PR #184) into feat/ledger-client-83 (objective 83)
 **Progress:** [██████████] 98%
 
 ## Branch State (post-merge)
@@ -179,6 +180,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-29T15:09:51.554Z
+Last session: 2026-12-30T01:32:11.590Z
 Resume file: `None`
-Stopped at: Completed 83-22-attention-hook-wiring-TRD.md
+Stopped at: Completed 83-22-attention-hook-wiring-TRD.md; merged main (objective 96) into feat/ledger-client-83

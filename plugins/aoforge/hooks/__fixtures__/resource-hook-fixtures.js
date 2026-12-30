@@ -225,6 +225,14 @@ function busyMachineScenario() {
 }
 
 /**
+ * TRD 96-04: a tight Mac, 25 % free (8.0 GiB of 32), pressure normal, load 1.0 1.2 1.5 on 10 cpus: a budget of
+ * 3.2 GiB, so `agents_total` 3 with the 1 GiB default per agent.
+ */
+function tightMachineScenario() {
+  return machineScenario(rfx.sysctlText({ levelPct: 25, pressure: 1, load: [1.0, 1.2, 1.5], swapUsedMiB: 2048 }));
+}
+
+/**
  * Run the real capacity check on a fake machine into `home` and return the record. The real clock on purpose: the
  * spawned gate-agents.js ages capacity.json with Date.now(). No `kind`, so the light reading (no du, no system df).
  */
@@ -244,5 +252,6 @@ module.exports = {
   runHookProcess,
   idleMachineScenario,
   busyMachineScenario,
+  tightMachineScenario,
   capacityFromScenario,
 };

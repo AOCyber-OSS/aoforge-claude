@@ -19,6 +19,8 @@
  *                 system_df: null | [ { Type, TotalCount, Active, Size, Reclaimable } ] },
  *       slots: { heavy: [holder], light: [holder], held_rss_bytes },
  *       queue: { heavy: <live waiters>, light: <live waiters> },
+ *       agents: { running: <live agents + reservations, every session>, by_session: { <id>: n },
+ *                 sessions: <live Claude sessions>, dead: [<id>] }   (TRD 96-03; the light reading only)
  *       worktrees: null | { roots, total_bytes, top: [{ path, bytes }] },
  *       errors: [{ source, message }] }
  *
@@ -315,6 +317,7 @@ const READING_DEFAULT = Object.freeze({
   },
   slots: { heavy: [], light: [], held_rss_bytes: 0 },
   queue: { heavy: 0, light: 0 },
+  agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
   worktrees: null,
   errors: [],
 });
@@ -339,6 +342,176 @@ const STICKY_SWAP_READING = Object.freeze(
     queue: { heavy: 2, light: 0 },
   }),
 );
+
+/**
+ * A reading of a machine of a given size (TRD 96-01): `totalGib` of memory with `freePct` free, `cpus` cores,
+ * `heldGib` held by the slot holders `holders`. Every default is a literal; nothing is generated.
+ */
+function machineReading({
+  totalGib,
+  freePct,
+  cpus,
+  heldGib = 0,
+  holders = [],
+  pressure = 'normal',
+  load = [1, 1, 2],
+  at = '2026-12-28T12:00:00.000Z',
+  swap = { total_bytes: 8 * GIB, used_bytes: 2 * GIB },
+} = {}) {
+  const total = totalGib * GIB;
+  return reading({
+    at,
+    memory: { total_bytes: total, available_bytes: Math.round((total * freePct) / 100), available_pct: freePct, pressure },
+    swap,
+    cpu: { count: cpus, load1: load[0], load5: load[1], load15: load[2] },
+    slots: { heavy: holders, light: [], held_rss_bytes: heldGib * GIB },
+  });
+}
+
+/** An idle 32 GiB Mac: 70 % free, 10 cpus, pressure normal, load15 2. Memory alone sets heavy 4. */
+const IDLE_32_READING = Object.freeze(machineReading({ totalGib: 32, freePct: 70, cpus: 10 }));
+/** A 128 GiB, 16 cpu box at 80 % free, load15 4: memory allows 20 heavy jobs, the CPU count bounds it at 16. */
+const BIG_BOX_READING = Object.freeze(machineReading({ totalGib: 128, freePct: 80, cpus: 16, load: [2, 3, 4] }));
+/** A 16 GiB, 8 cpu Mac at 60 % free, load15 2: a 5.6 GiB budget, one heavy job. */
+const SMALL_MAC_READING = Object.freeze(machineReading({ totalGib: 16, freePct: 60, cpus: 8 }));
+
+// ─── Claude process trees, agent samples and registries (TRD 96-02) ───
+
+/**
+ * `ps -axo pid=,ppid=,rss=` text for a Claude process tree: the Claude row (ppid 1, `claudeMiB`), `rows`
+ * (`{pid, ppid, mib}`), and two unrelated 5000 MiB rows (pids 900 and 901 under ppid 1) that must never count.
+ */
+function claudeTreePs({ claudePid, claudeMiB = 450, rows = [] } = {}) {
+  return psText([
+    { pid: claudePid, ppid: 1, rssKiB: claudeMiB * 1024 },
+    ...rows.map((r) => ({ pid: r.pid, ppid: r.ppid, rssKiB: r.mib * 1024 })),
+    { pid: 900, ppid: 1, rssKiB: 5000 * 1024 },
+    { pid: 901, ppid: 1, rssKiB: 5000 * 1024 },
+  ]);
+}
+
+/**
+ * Session A's Claude tree: Claude 450 MiB; an MCP server 50 MiB and two tools 60 + 40 MiB under it; a slot holder
+ * (aof-slot pid 7101, 30 MiB) under the first tool, running its job pid 7102 at 2048 MiB. 2678 MiB in all, 600
+ * without the holder's subtree.
+ */
+const SAMPLE_TREE_A = claudeTreePs({
+  claudePid: SESSION_A.claudePid,
+  rows: [
+    { pid: 7001, ppid: SESSION_A.claudePid, mib: 50 },
+    { pid: 7002, ppid: SESSION_A.claudePid, mib: 60 },
+    { pid: 7003, ppid: SESSION_A.claudePid, mib: 40 },
+    { pid: 7101, ppid: 7002, mib: 30 },
+    { pid: 7102, ppid: 7101, mib: 2048 },
+  ],
+});
+
+/** One `agents` history line (a stop sample of session A: 1300 MiB tree, 500 MiB base, two running). */
+function agentSample(overrides = {}) {
+  return deepMerge(
+    {
+      schema: 1,
+      at: '2026-12-28T12:40:00.000Z',
+      event: 'stop',
+      session_id: SESSION_A.id,
+      agent_id: 'a1',
+      agent_type: 'general-purpose',
+      claude_pid: SESSION_A.claudePid,
+      tree_rss_bytes: 1300 * MIB,
+      excluded_rss_bytes: 0,
+      running: 2,
+      base_bytes: 500 * MIB,
+      per_agent_bytes: 400 * MIB,
+    },
+    overrides,
+  );
+}
+
+/** Per-agent costs in MiB: five of session A, three of session B. */
+const AGENT_SAMPLES_A = Object.freeze([317, 430, 563, 389, 625]);
+const AGENT_SAMPLES_B = Object.freeze([702, 455, 288]);
+
+/** Stop lines of `sessionId`, one per MiB value, the first at `at` and each next one a minute later. */
+function agentSampleLines(sessionId, mibList, { at = '2026-12-28T12:40:00.000Z' } = {}) {
+  const claudePid = sessionId === SESSION_A.id ? SESSION_A.claudePid : sessionId === SESSION_B.id ? SESSION_B.claudePid : null;
+  const start = Date.parse(at);
+  return mibList.map((mib, i) =>
+    agentSample({
+      at: new Date(start + i * 60000).toISOString(),
+      session_id: sessionId,
+      agent_id: `${sessionId.slice(0, 1)}${i + 1}`,
+      claude_pid: claudePid,
+      per_agent_bytes: mib * MIB,
+    }),
+  );
+}
+
+/** A session's agent registry as agents.cjs writes it, with the 96-02 fields `claude_pid` and `rss_base`. */
+function agentRegistry({ sessionId, agents = {}, pending = [], claude_pid = null, rss_base = null, transcript_dir = null } = {}) {
+  return { schema: 1, session_id: sessionId, transcript_dir, agents, pending, claude_pid, rss_base };
+}
+
+/** Write `<stateDir>/agents/<session_id>.json`; returns the path. */
+function writeAgentRegistry(stateDir, reg) {
+  const dir = path.join(stateDir, 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${reg.session_id}.json`);
+  fs.writeFileSync(file, JSON.stringify(reg) + '\n');
+  return file;
+}
+
+// ─── Several sessions' registries, lock files and a lock race (TRD 96-03) ───
+
+/** A third session for the machine-wide count; each test takes its (dead) pid from `deadPid()`. */
+const SESSION_C = Object.freeze({ id: 'cccccccc-0000-4000-8000-00000000000c' });
+
+/**
+ * One registry per spec `{sessionId, claudePid, agents, pending, stale}`: `agents` agents started 5 minutes before
+ * `now`, `pending` reservations 30 s old, `stale` agents started 25 h ago (dropped by the 24 h rule), and the
+ * `claude_pid` given (null when absent). -> {files: {<sessionId>: path}}
+ */
+function sessionsWithAgents(stateDir, specs, { now = Date.parse('2026-12-28T12:30:00.000Z') } = {}) {
+  const files = {};
+  const recent = new Date(now - 5 * 60000).toISOString();
+  const old = new Date(now - 25 * 3600000).toISOString();
+  for (const spec of specs) {
+    const tag = spec.sessionId.slice(0, 1);
+    const agents = {};
+    for (let i = 1; i <= (spec.agents || 0); i++) agents[`${tag}${i}`] = { type: 'general-purpose', started_at: recent, last_event_at: recent };
+    for (let i = 1; i <= (spec.stale || 0); i++) agents[`${tag}old${i}`] = { type: 'general-purpose', started_at: old, last_event_at: old };
+    const pending = [];
+    for (let i = 1; i <= (spec.pending || 0); i++) pending.push({ tool_use_id: `toolu_${tag}${i}`, at: new Date(now - 30000).toISOString() });
+    const reg = agentRegistry({ sessionId: spec.sessionId, agents, pending, claude_pid: spec.claudePid === undefined ? null : spec.claudePid });
+    files[spec.sessionId] = writeAgentRegistry(stateDir, reg);
+  }
+  return { files };
+}
+
+/** Write a lock body exactly as owned-lock.cjs does (`{"pid","token","at"}`, no newline); returns its bytes. */
+function lockFile(file, { pid, token, at }) {
+  const bytes = JSON.stringify({ pid, token, at });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, bytes);
+  return bytes;
+}
+
+/**
+ * The source of a `node -e` child for the real-process lock race: it acquires `lockFile` with owned-lock.cjs (by
+ * absolute path, the real isAlive), appends `enter <pid>`, holds `holdMs`, appends `exit <pid>` to `logFile`, then
+ * releases. Run it with env `{PATH}` only.
+ */
+function lockRaceScript({ lockFile: file, logFile, holdMs = 20 }) {
+  const lib = path.join(__dirname, '..', 'resources', 'owned-lock.cjs');
+  return [
+    `const lock = require(${JSON.stringify(lib)});`,
+    `const fs = require('fs');`,
+    `const held = lock.acquire(${JSON.stringify(file)}, { giveUpMs: 10000 });`,
+    `fs.appendFileSync(${JSON.stringify(logFile)}, 'enter ' + process.pid + '\\n');`,
+    `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${Number(holdMs)});`,
+    `fs.appendFileSync(${JSON.stringify(logFile)}, 'exit ' + process.pid + '\\n');`,
+    `held.release();`,
+  ].join('\n');
+}
 
 /** The job statistics behind the 14:47 reading's job_mem: heavy p90 3.3 GiB, light p90 1.1 GiB. */
 const STICKY_STATS = Object.freeze({
@@ -405,12 +578,51 @@ function capacityFile(overrides = {}) {
       },
       state: 'busy',
       reasons: [
-        'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn; cap 4',
-        'light_slots 1: heavy 2 < 3',
+        'heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn with swap growing 2.0 GiB/h; at most 10 cpus',
+        'light_slots 1: budget 14.0 GiB - 4.0 held back for memory pressure - 2 x 4.0 per heavy job = 2.0 / 1.5 per light job = 1; at most 8 (10 cpus - 2 heavy)',
         'agents_per_session 1: state busy (memory pressure warn)',
       ],
       override: null,
       reading_at: '2026-12-28T12:00:00.000Z',
+    },
+    overrides,
+  );
+}
+
+/**
+ * TRD 96-04: a capacity file of the 96 shape (schema 1 with added fields): `agents_total`, `agent_bytes` and the share
+ * `agents_per_session`, the five reasons in deriveLimits' exact formats, `inputs.agents` and `inputs.agent_cost`.
+ * Literal values of the sticky 12-29 reading (`STICKY_SWAP_READING` with `STICKY_STATS`, default 1 GiB per agent).
+ * `capacityFile()` stays the 3.4.0 shape on purpose: it is the per-session fallback path.
+ */
+function machineCapacityFile(overrides = {}) {
+  return deepMerge(
+    {
+      schema: 1,
+      checked_at: '2026-12-29T14:47:00.000Z',
+      kind: 'light',
+      limits: {
+        heavy_slots: 2,
+        light_slots: 2,
+        agents_total: 8,
+        agents_per_session: 8,
+        agent_bytes: 1073741824,
+        admit_bytes: { '*heavy': 4591894528, '*light': 2235170816 },
+      },
+      state: 'normal',
+      reasons: [
+        'heavy_slots 2: budget 9.3 GiB (32.0 total - 17.9 baseline - 4.8 reserve) - 1.1 light = 8.3 / 3.3 per heavy job = 2; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); at most 10 cpus',
+        'light_slots 2: budget 9.3 GiB - 2 x 3.3 per heavy job = 2.8 / 1.1 per light job = 2; at most 8 (10 cpus - 2 heavy)',
+        'agents_total 8: free 9.0 GiB (budget 9.3 - 0.4 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 8 more + 0 running',
+        'agents_per_session 8: share of 8 across 1 session(s) (at least 1)',
+        'state normal: 2 waiting (a label; no limit depends on it)',
+      ],
+      override: null,
+      inputs: {
+        agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
+        agent_cost: { bytes: 1073741824, source: 'default', n: 0, needed: 5 },
+      },
+      reading_at: '2026-12-29T14:47:00.000Z',
     },
     overrides,
   );
@@ -503,6 +715,37 @@ function pluginMeta({
 // ─── CPU scenarios and the real-exec guard (TRD 95-02) ───
 
 const { makeScenario, fakeExec } = require('./resource-shims.cjs');
+
+/**
+ * TRD 96-05: the seams of a fake Mac for an inline reading (`readCapacity({inline: true, ...machineSeams()})`):
+ * sysctl from `sysctlText` with the given level, pressure, load and cpus (2 GiB of swap used), vm_stat, Docker down,
+ * an empty ps. `exec` records each call as `{cmd, args}` in `calls`. `procRoot` points nowhere, so a Linux branch
+ * reached by mistake reads nothing real.
+ */
+function machineSeams({ levelPct = 70, pressure = 1, load = [1.0, 1.2, 1.5], cpus = 10 } = {}, { sysctlCode = 0 } = {}) {
+  const sysctl = sysctlCode === 0
+    ? { argv: SYSCTL_ARGV, stdout: sysctlText({ levelPct, pressure, load, cpus, swapUsedMiB: 2048 }) }
+    : { argv: SYSCTL_ARGV, code: sysctlCode, stderr: 'sysctl: unknown oid\n' };
+  const inner = fakeExec(
+    makeScenario({
+      sysctl: [sysctl],
+      vm_stat: [{ argv: [], stdout: vmStatText() }],
+      docker: [{ argv: null, code: 1, stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n' }],
+      ps: [{ argv: null, stdout: '' }],
+    }),
+  );
+  const calls = [];
+  const exec = (cmd, args = [], opts = {}) => {
+    calls.push({ cmd: path.basename(String(cmd)), args: (args || []).map(String) });
+    return inner(cmd, args, opts);
+  };
+  return { exec, platform: 'darwin', cpus: () => cpus, procRoot: '/nonexistent-proc', calls };
+}
+
+/** TRD 96-05: `machineSeams()` whose sysctl exits 1, so the reading's memory source fails. */
+function failingMachineSeams() {
+  return machineSeams({}, { sysctlCode: 1 });
+}
 
 const PS_CPU_ARGV = Object.freeze(['-axo', 'pid=,ppid=,etime=,time=']);
 const LSOF_PREFIX = Object.freeze(['-a', '-b', '-w', '-p']);
@@ -728,6 +971,7 @@ module.exports = {
   holder,
   jobRecord,
   capacityFile,
+  machineCapacityFile,
   tmpBase,
   makeResourceHome,
   writeSlotDir,
@@ -751,6 +995,24 @@ module.exports = {
   vmStatText,
   STICKY_SWAP_READING,
   STICKY_STATS,
+  machineReading,
+  IDLE_32_READING,
+  BIG_BOX_READING,
+  SMALL_MAC_READING,
+  claudeTreePs,
+  SAMPLE_TREE_A,
+  agentSample,
+  AGENT_SAMPLES_A,
+  AGENT_SAMPLES_B,
+  agentSampleLines,
+  agentRegistry,
+  writeAgentRegistry,
+  SESSION_C,
+  sessionsWithAgents,
+  lockFile,
+  lockRaceScript,
+  machineSeams,
+  failingMachineSeams,
   fakeExec,
   forbidRealExec,
 };

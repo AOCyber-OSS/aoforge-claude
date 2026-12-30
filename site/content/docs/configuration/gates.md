@@ -51,7 +51,7 @@ These are hooks. Full detail on [the hooks page](/docs/architecture/hooks/).
 |---|---|---|
 | `gate-edits` | `Edit`/`Write`/`MultiEdit` in ambient mode | skill marker, override phrase, `AOFORGE_SKIP_EDIT_GATE=1`, or `gates.editGate` |
 | `gate-bash-writes` | Bash writes to tracked source files in ambient mode | same as `gate-edits`, or `gates.bashEditGate` |
-| `gate-agents` | a subagent over the session's limit | `AOFORGE_SKIP_AGENT_GATE=1`, or [turn resource limits off](/docs/guides/machine-resources/) |
+| `gate-agents` | a subagent over the machine limit (every session keeps at least 1) | `AOFORGE_SKIP_AGENT_GATE=1`, or [turn resource limits off](/docs/guides/machine-resources/) |
 | `gate-commits` | raw `git commit` | `AOFORGE_ALLOW_RAW_COMMIT=1` |
 | `changelog-on-tag` | `git tag -a vX.Y.Z` without a changelog entry or with mismatched versions | `AOFORGE_SKIP_CHANGELOG_GATE=1` |
 | `gate-interactive` | TTY-requiring commands | `AOFORGE_SKIP_INTERACTIVE_GATE=1` |

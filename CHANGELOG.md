@@ -6,6 +6,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Heavy slots have no fixed cap** (objective 96): heavy is what the memory budget allows, bounded by the CPU
+  count (a heavy job keeps a core busy). The cap of 4 and `floor(cpus / 2)` are gone; `resources.max_heavy_slots`
+  is now an opt-in ceiling, unset by default. The heavy reason ends `at most <cpus> cpus`.
+- **Light slots come from the budget the heavy slots leave**, bounded by the cores they leave, in place of
+  `heavy >= 3 ? 2 : 1`. When the memory rule counts, one heavy job's memory is held back first.
+- **Agents are a machine-wide budget**: `agents_total` is the free budget after the running jobs (at their admit
+  size) divided by the measured cost of one agent, plus the agents already running. `gate-agents.js` counts every
+  live session's registry and refuses an Agent call at that limit; every session keeps at least one, and a session
+  whose Claude process has exited counts nothing. `agents_per_session` is now an informational share,
+  `max(1, floor(agents_total / live sessions))`; `resources.max_agents_per_session` is an opt-in ceiling, unset.
+  The state (busy, normal, idle) is a label only: no limit depends on it.
+- **A light reading on the spot instead of fixed limits**: with no capacity check, or one over 24 h old, the runner,
+  the agent gate, `resources limits` and bare `resources` take the light reading (about 0.3 s) and write it as the
+  check. The fixed fallback (heavy 2, light 1 and 1 agent per session) applies only when that reading fails or
+  `AOFORGE_RESOURCES_NO_REFRESH=1` turns it off, and each says so and why. The agent gate refreshes a check 90 min
+  to 24 h old in the background. Doctor check 40 says the next heavy job or Agent call takes a light reading.
+
+### Added
+
+- **`agents_total` in `capacity.json`** (schema 1, fields only added), with `agent_bytes` and the inputs `jobs`,
+  `free_for_agents`, `agents` and `agent_cost`. A reader that enforces limits must admit against `agents_total`
+  and must not assume `heavy_slots <= 4` (`docs/RESOURCES.md`, Other readers of capacity.json).
+- **Agent memory samples**: `track-agents.js` samples the session's Claude process tree (`CLAUDE_PID`, slot holders
+  left out) at SubagentStart and SubagentStop into the `agents` history stream; the capacity check prices one more
+  agent at the p90 of 14 days once there are 5 samples, else `resources.default_agent_mem_gib` (1).
+- **New `resources limits` lines**: `agents (machine)` and `state` limit lines with their reasons, `agents now:
+  <n> running across <s> session(s), <own> in this session`, `agent cost: ...` and `Agent samples, 14 days: ...`;
+  `--json` adds `agents_now`, `agent_cost`, `agent_samples` and `inline`. `limits --set` takes `agents_total`.
+
 ## [3.4.0] - 2026-12-29
 
 ### Added

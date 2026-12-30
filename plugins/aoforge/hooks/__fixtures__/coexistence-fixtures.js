@@ -219,6 +219,9 @@ function disposeWorld(world) {
  * mask a behaviour. Two skips ARE set, on purpose: upgrade-project's detached
  * transcript export and backup prune are side jobs with nothing to compose, and
  * they would outlive the test. No other AOFORGE_SKIP_* is ever set.
+ * AOFORGE_RESOURCES_NO_REFRESH=1 (TRD 96-05) keeps gate-agents.js from taking a light reading of the real machine
+ * (sysctl, vm_stat, ps) when the world has no capacity check: the gate then decides on the fixed fallback, 1 per
+ * session, as it did before 96-05.
  */
 function hookEnv(world) {
   return {
@@ -234,6 +237,7 @@ function hookEnv(world) {
     AOFORGE_OUTBOX_DIR: path.join(world.home, 'outbox'),
     AOFORGE_SKIP_TRANSCRIPT_EXPORT: '1',
     AOFORGE_SKIP_PRUNE: '1',
+    AOFORGE_RESOURCES_NO_REFRESH: '1',
   };
 }
 

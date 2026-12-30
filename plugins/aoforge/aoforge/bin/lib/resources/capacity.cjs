@@ -6,8 +6,9 @@
  *
  *   deriveLimits  pure: reading, previous, stats, config, override, now in; limits, state, reasons, inputs out.
  *   runCheck      take a light or full reading, derive, write capacity.json atomically, append a history line.
- *   readCapacity  the current limits for the limiter and the agent gate: Mark's defaults (heavy 2, light 1,
- *                 agents 1) when the file is missing, corrupt or over 24 h old; the live override applied.
+ *   readCapacity  the current limits for the limiter and the agent gate; with `inline` (TRD 96-05) a light reading
+ *                 on the spot when the file is missing, corrupt or over 24 h old; the fixed fallback (heavy 2,
+ *                 light 1, 1 agent per session) only when that reading is off or fails; the live override applied.
  *   overrides     one machine-wide override with an expiry (`aof-tools resources limits --set`).
  *
  * The arithmetic is 93-CONTEXT "How the limits are derived", implemented exactly; nothing is rounded except in the
@@ -21,6 +22,7 @@ const path = require('path');
 const { resourcePaths, resourceConfig, RESOURCE_DEFAULTS } = require('./paths.cjs');
 const { readLight, readFull } = require('./probe.cjs');
 const { appendHistory, readHistory, pruneHistory, jobStats } = require('./history.cjs');
+const { agentCostStats, agentCost } = require('./agent-cost.cjs');
 
 const GIB = 1073741824;
 const HOUR_MS = 3600000;
@@ -36,11 +38,16 @@ const MIN_SAMPLES = 5;
 // Guards a floor against float noise (13.999999999 GiB of budget is 14), never a rounding of the inputs.
 const FLOOR_EPSILON = 1e-9;
 
+// The fallback with no memory reading: no agents_total key at all (absent, not 0), so the gate admits per session,
+// 1 each (TRD 96-03's per-session path).
 const DEFAULT_LIMITS = Object.freeze({ heavy_slots: 2, light_slots: 1, agents_per_session: 1 });
-const LIMIT_KEYS = Object.freeze(Object.keys(DEFAULT_LIMITS));
+// TRD 96-04: explicit, so agents_total is an override key though the fallback carries none.
+const LIMIT_KEYS = Object.freeze(['heavy_slots', 'light_slots', 'agents_per_session', 'agents_total']);
 
 function gib(bytes) {
-  return (bytes / GIB).toFixed(1);
+  const text = (bytes / GIB).toFixed(1);
+  // Float noise just below zero (14.0 - 4.0 - 10.0 = -1e-9) prints as 0.0, never -0.0.
+  return text === '-0.0' ? '0.0' : text;
 }
 
 function hhmm(ms) {
@@ -107,16 +114,31 @@ function admitBytes(stats, config, jobMem) {
   return admit;
 }
 
-/** Replace the limits an unexpired override names (heavy clamped to [1, max_heavy_slots]); returns the applied override. */
+/**
+ * TRD 96-01 (RES-30): the opt-in heavy ceiling. `{value: n}` for an integer >= 1; `{ignored: <JSON text>}` for any
+ * other configured value (global-config can hold anything); `{}` when none is configured (null or undefined).
+ */
+function ceilingOf(cfg) {
+  const v = cfg ? cfg.max_heavy_slots : undefined;
+  if (v === null || v === undefined) return {};
+  if (Number.isInteger(v) && v >= 1) return { value: v };
+  return { ignored: JSON.stringify(v) };
+}
+
+/**
+ * Replace the limits an unexpired override names; returns the applied override. An override is a human's explicit
+ * choice (TRD 96-01): heavy is clamped only to a configured max_heavy_slots ceiling, never to a built-in number.
+ */
 function applyOverride(limits, reasons, override, config, nowMs) {
   const out = { ...limits };
   if (!override || !(Date.parse(override.expires_at) > nowMs)) return { limits: out, applied: null };
+  const ceiling = ceilingOf(config);
   for (const key of LIMIT_KEYS) {
     if (!Number.isInteger(override[key]) || override[key] < 1) continue;
     let value = override[key];
-    if (key === 'heavy_slots' && value > config.max_heavy_slots) {
-      reasons.push(`override heavy_slots ${value} clamped to ${config.max_heavy_slots} (max_heavy_slots)`);
-      value = config.max_heavy_slots;
+    if (key === 'heavy_slots' && ceiling.value !== undefined && value > ceiling.value) {
+      reasons.push(`override heavy_slots ${value} clamped to ${ceiling.value} (max_heavy_slots)`);
+      value = ceiling.value;
     }
     out[key] = value;
   }
@@ -129,7 +151,7 @@ function applyOverride(limits, reasons, override, config, nowMs) {
  * @returns {{limits, derived, state, reasons: string[], inputs, override}}
  *   derived = the limits before any override (readCapacity re-applies the live override on top of it)
  */
-function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind: {} }, config, override = null, now } = {}) {
+function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind: {} }, agentStats = null, config, override = null, now } = {}) {
   const cfg = config || RESOURCE_DEFAULTS;
   const nowMs = Number.isFinite(now) ? now : Date.parse(reading && reading.at);
   const jobMem = jobMemory(stats, cfg);
@@ -138,7 +160,7 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   const mem = (reading && reading.memory) || {};
 
   if (!Number.isFinite(mem.total_bytes) || !Number.isFinite(mem.available_bytes)) {
-    reasons.push('memory reading unavailable; defaults');
+    reasons.push('memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session');
     const derived = { ...DEFAULT_LIMITS, admit_bytes: admit };
     const o = applyOverride(derived, reasons, override, cfg, nowMs);
     return {
@@ -186,9 +208,10 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   const swapping = sw.swapping;
   const warnCounts = pressure === 'warn' && (swapping || lowFree);
   const penalty = warnCounts || swapping ? 1 : 0;
-  const cap = Math.min(cfg.max_heavy_slots, Math.max(1, Math.floor(cpus / 2)));
-  let heavy = clamp(heavyRaw - penalty, 1, cap);
+  const ceiling = ceilingOf(cfg);
+  let heavy = clamp(heavyRaw - penalty, 1, cpus);
   if (pressure === 'critical') heavy = 1;
+  if (ceiling.value !== undefined) heavy = Math.min(heavy, ceiling.value);
 
   const pctText = freePct === null ? 'free memory unknown' : `${freePct}% free`;
   const warnWith = [swapping ? sw.text : null, lowFree ? pctText : null].filter(Boolean).join(' and ');
@@ -201,11 +224,29 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   else if (pressure === 'warn') heavyParts.push(`memory pressure warn ignored (${sw.ignoredWhy}; ${pctText})`);
   if (pressure === 'critical') heavyParts.push('critical memory pressure forces 1');
   else if (heavyRaw - penalty < 1) heavyParts.push('at least 1');
-  heavyParts.push(`cap ${cap}`);
+  heavyParts.push(`at most ${cpus} cpus`);
+  if (ceiling.value !== undefined) heavyParts.push(`ceiling ${ceiling.value} (max_heavy_slots)`);
+  else if (ceiling.ignored !== undefined) heavyParts.push(`ceiling ignored (max_heavy_slots ${ceiling.ignored} is not an integer >= 1)`);
   reasons.push(heavyParts.join('; '));
 
-  const light = heavy >= 3 ? 2 : 1;
-  reasons.push(`light_slots ${light}: heavy ${heavy} ${heavy >= 3 ? '>=' : '<'} 3`);
+  // TRD 96-01 (RES-31): light gets what the budget holds after the heavy slots and, under a counted warn or swapping,
+  // the memory of one heavy job held back (P-32), so light does not grow when heavy loses a slot.
+  const heldBack = penalty * jobMem.heavy;
+  const left = budget - heldBack - heavy * jobMem.heavy;
+  const lightRaw = Math.floor(left / jobMem.light + FLOOR_EPSILON);
+  const lightBound = Math.max(1, cpus - heavy);
+  const light = pressure === 'critical' ? 1 : clamp(lightRaw, 1, lightBound);
+  const lightParts = [
+    `light_slots ${light}: budget ${gib(budget)} GiB${heldBack ? ` - ${gib(heldBack)} held back for memory pressure` : ''}` +
+      ` - ${heavy} x ${gib(jobMem.heavy)} per heavy job = ${gib(left)} / ${gib(jobMem.light)} per light job = ${lightRaw}`,
+  ];
+  if (pressure === 'critical') {
+    lightParts.push('critical memory pressure forces 1');
+  } else {
+    if (lightRaw < 1) lightParts.push('at least 1');
+    lightParts.push(`at most ${lightBound} (${cpus} cpus - ${heavy} heavy)`);
+  }
+  reasons.push(lightParts.join('; '));
 
   const waiting = ((reading.queue && reading.queue.heavy) || 0) + ((reading.queue && reading.queue.light) || 0);
   const busy = [];
@@ -228,10 +269,54 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     if (waiting) parts.push(`${waiting} waiting`);
     why = parts.join(', ');
   }
-  const agents = state === 'busy' ? 1 : state === 'normal' ? 2 : cfg.max_agents_per_session;
-  reasons.push(`agents_per_session ${agents}: state ${state} (${why})`);
+  // TRD 96-04 (RES-34): the machine's agent budget. Agents and jobs draw on one budget: the memory held back for
+  // pressure and the running jobs at their admit size come off it (P-33, never the heavy slots' memory), the rest is
+  // divided by the per-agent cost, and the agents already running are added back, because their memory is inside
+  // the baseline (P-34). The share per live session stays in agents_per_session for compatibility (P-36).
+  const cost = agentCost(agentStats, cfg);
+  const slotList = [...((reading.slots && reading.slots.heavy) || []), ...((reading.slots && reading.slots.light) || [])];
+  const atAdmit = slotList
+    .filter((h) => h && h.alive !== false)
+    .reduce((sum, h) => {
+      const kindAdmit = admit[h.kind === 'light' ? '*light' : '*heavy'];
+      return sum + Math.max(Number(h.rss_bytes) || 0, Number(h.admit_bytes) || kindAdmit || 0);
+    }, 0);
+  const jobs = Math.max(held, atAdmit);
+  const freeForAgents = budget - heldBack - jobs;
+  const rawMore = Math.floor(freeForAgents / cost.bytes + FLOOR_EPSILON);
+  const more = pressure === 'critical' ? Math.min(rawMore, 0) : rawMore;
+  const readingAgents = reading.agents || null;
+  const running = readingAgents && Number.isFinite(readingAgents.running) ? readingAgents.running : 0;
+  const sessions = Math.max(1, (readingAgents && readingAgents.sessions) || 0);
+  const agentsTotal = Math.max(0, running + more);
+  const agentCeiling = Number.isInteger(cfg.max_agents_per_session) && cfg.max_agents_per_session >= 1 ? cfg.max_agents_per_session : null;
+  let share = Math.max(1, Math.floor(agentsTotal / sessions + FLOOR_EPSILON));
+  if (agentCeiling !== null) share = Math.min(share, agentCeiling);
+  const costText = cost.source === 'samples' ? `p90 of ${cost.n} samples` : `default ${cost.bytes / GIB} GiB; ${cost.n} of ${cost.needed} samples`;
+  const totalHead =
+    `agents_total ${agentsTotal}: free ${gib(freeForAgents)} GiB (budget ${gib(budget)}` +
+    `${heldBack ? ` - ${gib(heldBack)} held back for memory pressure` : ''} - ${gib(jobs)} running jobs at admit size)` +
+    ` / ${gib(cost.bytes)} per agent (${costText}) = `;
+  let totalReason =
+    pressure === 'critical'
+      ? `${totalHead}${rawMore} more; critical memory pressure allows ${more} more + ${running} running`
+      : `${totalHead}${more} more + ${running} running`;
+  if (cost.ignored) totalReason += `; default_agent_mem_gib ignored (${cost.ignored})`;
+  reasons.push(totalReason);
+  reasons.push(
+    `agents_per_session ${share}: share of ${agentsTotal} across ${sessions} session(s) (at least 1)` +
+      (agentCeiling !== null ? `; ceiling ${agentCeiling} (max_agents_per_session)` : ''),
+  );
+  reasons.push(`state ${state}: ${why} (a label; no limit depends on it)`);
 
-  const derived = { heavy_slots: heavy, light_slots: light, agents_per_session: agents, admit_bytes: admit };
+  const derived = {
+    heavy_slots: heavy,
+    light_slots: light,
+    agents_total: agentsTotal,
+    agents_per_session: share,
+    agent_bytes: cost.bytes,
+    admit_bytes: admit,
+  };
   const o = applyOverride(derived, reasons, override, cfg, nowMs);
   return {
     limits: o.limits,
@@ -245,6 +330,12 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
       baseline,
       reserve,
       budget,
+      held_back: heldBack,
+      left,
+      jobs,
+      free_for_agents: freeForAgents,
+      agents: readingAgents,
+      agent_cost: cost,
       job_mem: jobMem,
       swap_growth: swapGrowth,
       swap_rate: sw.rate,
@@ -259,9 +350,18 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
 
 function writeJsonAtomic(fs, file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  // TRD 96-05: one temp name per process, so two sessions reading inline at once never rename each other's file.
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+  } finally {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // renamed (the normal case) or never written
+    }
+  }
 }
 
 function readJson(fs, file) {
@@ -364,6 +464,8 @@ function runCheck(opts = {}) {
     env: c.env,
     now: c.now,
     cpus: opts.cpus,
+    // TRD 96-05: an inline reading from the runner or the gate passes its liveness seam through.
+    isAlive: opts.isAlive,
     config,
   };
   const reading = kind === 'full' ? readFull(probeOpts) : readLight(probeOpts);
@@ -377,9 +479,11 @@ function runCheck(opts = {}) {
   });
   const previous = inWindow.length ? inWindow[inWindow.length - 1] : null;
   const stats = jobStats(readHistory('jobs', { ...hctx, sinceMs: STATS_WINDOW_MS }), { now: c.now() });
+  // TRD 96-04: the per-agent cost from the last 14 days of agents samples (96-02), every session's alike.
+  const agentStats = agentCostStats(readHistory('agents', { ...hctx, sinceMs: STATS_WINDOW_MS }), { now: c.now() });
   const override = readOverride(c);
   const nowMs = c.now();
-  const d = deriveLimits({ reading, previous, stats, config, override, now: nowMs });
+  const d = deriveLimits({ reading, previous, stats, agentStats, config, override, now: nowMs });
   const record = {
     schema: 1,
     checked_at: new Date(nowMs).toISOString(),
@@ -405,17 +509,44 @@ function defaultAdmit(config) {
 
 /**
  * The limits in force now. Never throws.
- * @returns {{capacity: object|null, limits, ageMs: number|null, stale: boolean, missing: boolean, override: object|null}}
- *   missing = no usable file or one over 24 h old (limits are DEFAULT_LIMITS); stale = missing or over 90 min old
+ *
+ * TRD 96-05 (RES-35): with `inline: true` (the runner and the agent gate) and no usable check (no file, a corrupt
+ * one or one over 24 h old), a light reading is taken on the spot with the caller's seams (`exec`, `platform`,
+ * `procRoot`, `cpus`), written as the capacity check, and its limits are used. The fixed fallback (DEFAULT_LIMITS:
+ * heavy 2, light 1, 1 agent per session, no agents_total) is left for a reading that is switched off
+ * (AOFORGE_RESOURCES_NO_REFRESH=1), that throws, or that is not asked for (doctor, the slots view, the refresh).
+ * A stale check (90 min to 24 h) is never re-read inline: the lazy refresh replaces it in the background.
+ *
+ * @returns {{capacity: object|null, limits, ageMs: number|null, stale: boolean, missing: boolean, override: object|null,
+ *            inline: {taken: boolean, why: string, took_ms?: number, error?: string}}}
+ *   missing = no usable check after any inline reading (limits are the fixed fallback); stale = missing or over 90 min
  */
 function readCapacity(opts = {}) {
   const c = ctxOf(opts);
   let capacity = readJson(c.fs, c.paths.capacityFile);
   if (!capacity || capacity.schema !== 1 || !capacity.limits || !Number.isFinite(Date.parse(capacity.checked_at))) capacity = null;
   const nowMs = c.now();
-  const ageMs = capacity ? nowMs - Date.parse(capacity.checked_at) : null;
-  const missing = capacity === null || ageMs > MISSING_MS;
-  const stale = missing || ageMs > STALE_MS;
+  let ageMs = capacity ? nowMs - Date.parse(capacity.checked_at) : null;
+  let missing = capacity === null || ageMs > MISSING_MS;
+  let stale = missing || ageMs > STALE_MS;
+  let inline = { taken: false, why: missing ? 'not asked' : stale ? 'stale' : 'fresh' };
+  if (missing && opts.inline) {
+    const why = capacity === null ? 'no capacity check' : `capacity check ${Math.floor(ageMs / HOUR_MS)}h old`;
+    if (c.env.AOFORGE_RESOURCES_NO_REFRESH === '1') {
+      inline = { taken: false, why: 'off' };
+    } else {
+      try {
+        const rec = runCheck({ ...opts, kind: 'light' });
+        capacity = rec;
+        ageMs = c.now() - Date.parse(rec.checked_at);
+        missing = false;
+        stale = false;
+        inline = { taken: true, why, took_ms: rec.reading && rec.reading.took_ms };
+      } catch (err) {
+        inline = { taken: false, why: 'failed', error: String((err && err.message) || err).split('\n')[0] };
+      }
+    }
+  }
   let config;
   try {
     config = resourceConfig({ home: c.home, fs: c.fs, env: c.env });
@@ -431,7 +562,7 @@ function readCapacity(opts = {}) {
   }
   const override = readOverride(c);
   const limits = applyOverride(base, [], override, config, nowMs).limits;
-  return { capacity, limits, ageMs, stale, missing, override };
+  return { capacity, limits, ageMs, stale, missing, override, inline };
 }
 
 module.exports = {

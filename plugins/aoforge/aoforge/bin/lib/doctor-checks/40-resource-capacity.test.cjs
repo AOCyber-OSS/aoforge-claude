@@ -21,14 +21,14 @@ const NOW = Date.parse('2026-12-28T15:00:00.000Z');
 
 afterEach(() => schedule._setRunExec(null));
 
-function setup(t, { platform = 'linux', checkedAgoMs } = {}) {
+function setup(t, { platform = 'linux', checkedAgoMs, record = fx.capacityFile } = {}) {
   const home = makeDoctorHome();
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = { AOFORGE_PLATFORM: platform };
   if (checkedAgoMs !== undefined) {
     const paths = resourcePaths({ home });
     fs.mkdirSync(paths.stateDir, { recursive: true });
-    fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(NOW - checkedAgoMs).toISOString() })));
+    fs.writeFileSync(paths.capacityFile, JSON.stringify(record({ checked_at: new Date(NOW - checkedAgoMs).toISOString() })));
   }
   const ctx = doctor.buildContext({ userHome: home, env, now: new Date(NOW) });
   return { home, ctx };
@@ -39,11 +39,13 @@ function hhmm(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-test('1. no capacity file: warn naming the defaults and the check command', (t) => {
+// TRD 96-05 (named change, was `limits are the defaults (heavy 2, light 1, agents 1)`): with no check, the next heavy
+// job or Agent call takes a light reading; the fixed numbers are only for a reading that fails.
+test('1. no capacity file: warn that the next heavy job or Agent call takes a light reading, with the check command', (t) => {
   const { ctx } = setup(t);
   const r = check.run(ctx);
   assert.equal(r.severity, 'warn');
-  assert.match(r.finding, /no capacity check yet; limits are the defaults \(heavy 2, light 1, agents 1\)/);
+  assert.equal(r.finding, 'no capacity check yet; the next heavy job or Agent call takes a light reading');
   assert.equal(r.fix_command, 'node ~/.claude/aoforge/bin/aof-tools.cjs resources check');
   assert.equal(r.fixable, false);
 });
@@ -52,7 +54,8 @@ test('2. a check 26 hours old warns with its age; one an hour old is ok and list
   const old = setup(t, { checkedAgoMs: 26 * 3600000 });
   const r = check.run(old.ctx);
   assert.equal(r.severity, 'warn');
-  assert.match(r.finding, /capacity check is 26h old/);
+  // TRD 96-05 (named change): the whole text, which no longer promises fixed defaults.
+  assert.equal(r.finding, 'capacity check is 26h old; the next heavy job or Agent call takes a light reading');
   assert.equal(r.fix_command, 'node ~/.claude/aoforge/bin/aof-tools.cjs resources check');
   const fresh = setup(t, { checkedAgoMs: 3600000 });
   const ok = check.run(fresh.ctx);
@@ -102,4 +105,13 @@ test('9. the engine loads the check with no contract error and never touches the
   assert.ok(mine, JSON.stringify(report));
   assert.doesNotMatch(mine.finding, /invalid doctor check/);
   assert.equal(path.isAbsolute(home), true);
+});
+
+test('96-05 12. the ok line of a 96 record names the machine-wide agents and the share; a 3.4.0 record keeps today\'s line', (t) => {
+  const m = setup(t, { checkedAgoMs: 3600000, record: fx.machineCapacityFile });
+  const ok = check.run(m.ctx);
+  assert.equal(ok.severity, 'ok');
+  assert.equal(ok.finding, `heavy 2, light 2, agents 8 machine-wide (8 per session) (normal, checked ${hhmm(NOW - 3600000)})`);
+  const old = setup(t, { checkedAgoMs: 3600000 });
+  assert.equal(check.run(old.ctx).finding, `heavy 2, light 1, agents 1 (busy, checked ${hhmm(NOW - 3600000)})`);
 });

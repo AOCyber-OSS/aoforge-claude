@@ -617,3 +617,167 @@ test('95-06 F3. STICKY_SWAP_READING is the 14:47 reading: warn at 43% free, swap
   assert.deepEqual(r.queue, { heavy: 2, light: 0 });
   assert.deepEqual(fx.STICKY_STATS.byKind, { heavy: { n: 12, p90_rss: 3518152704 }, light: { n: 30, p90_rss: 1161428992 } });
 });
+
+test('96-01 F1. machineReading builds memory, cpu, swap and slots from literal sizes; the three machine readings are frozen', () => {
+  const GIB = 1073741824;
+  const r = fx.machineReading({ totalGib: 32, freePct: 70, cpus: 10 });
+  assert.deepEqual(r.memory, { total_bytes: 34359738368, available_bytes: 24051816858, available_pct: 70, pressure: 'normal' });
+  assert.deepEqual(r.cpu, { count: 10, load1: 1, load5: 1, load15: 2 });
+  assert.deepEqual(r.swap, { total_bytes: 8 * GIB, used_bytes: 2 * GIB });
+  assert.deepEqual(r.slots, { heavy: [], light: [], held_rss_bytes: 0 });
+  assert.equal(r.at, '2026-12-28T12:00:00.000Z');
+  assert.equal(r.schema, 1);
+  const busy = fx.machineReading({
+    totalGib: 16,
+    freePct: 25,
+    cpus: 4,
+    heldGib: 3,
+    holders: [fx.holder()],
+    pressure: 'warn',
+    load: [5, 6, 7],
+    at: '2026-12-29T09:00:00.000Z',
+    swap: { total_bytes: GIB, used_bytes: 0 },
+  });
+  assert.equal(busy.memory.available_bytes, 4 * GIB);
+  assert.equal(busy.memory.pressure, 'warn');
+  assert.deepEqual(busy.cpu, { count: 4, load1: 5, load5: 6, load15: 7 });
+  assert.equal(busy.slots.held_rss_bytes, 3 * GIB);
+  assert.equal(busy.slots.heavy.length, 1);
+  assert.deepEqual(busy.swap, { total_bytes: GIB, used_bytes: 0 });
+  assert.equal(busy.at, '2026-12-29T09:00:00.000Z');
+
+  const cases = [
+    [fx.IDLE_32_READING, 32, 70, 10, 2],
+    [fx.BIG_BOX_READING, 128, 80, 16, 4],
+    [fx.SMALL_MAC_READING, 16, 60, 8, 2],
+  ];
+  for (const [rd, total, pct, cpus, load15] of cases) {
+    assert.ok(Object.isFrozen(rd));
+    assert.equal(rd.memory.total_bytes, total * GIB);
+    assert.equal(rd.memory.available_pct, pct);
+    assert.equal(rd.memory.pressure, 'normal');
+    assert.deepEqual([rd.cpu.count, rd.cpu.load15], [cpus, load15]);
+  }
+});
+
+test('96-02 F1. SAMPLE_TREE_A sums to 2678 MiB from the Claude pid (holder included); sample lines and registries are literal', (t) => {
+  const probe = require('./resources/probe.cjs');
+  const MIB = 1048576;
+  assert.equal(probe.treeRss(fx.SAMPLE_TREE_A, fx.SESSION_A.claudePid), 2678 * MIB);
+  assert.equal(probe.treeRss(fx.SAMPLE_TREE_A, 7101), 2078 * MIB, 'the slot holder and its job');
+  assert.equal(probe.treeRss(fx.SAMPLE_TREE_A, 900), 5000 * MIB, 'an unrelated row is its own tree');
+  assert.equal(probe.treeRss(fx.claudeTreePs({ claudePid: 4242 }), 4242), 450 * MIB);
+
+  assert.deepEqual(fx.agentSample(), {
+    schema: 1,
+    at: '2026-12-28T12:40:00.000Z',
+    event: 'stop',
+    session_id: fx.SESSION_A.id,
+    agent_id: 'a1',
+    agent_type: 'general-purpose',
+    claude_pid: fx.SESSION_A.claudePid,
+    tree_rss_bytes: 1300 * MIB,
+    excluded_rss_bytes: 0,
+    running: 2,
+    base_bytes: 500 * MIB,
+    per_agent_bytes: 400 * MIB,
+  });
+  assert.deepEqual(fx.AGENT_SAMPLES_A, [317, 430, 563, 389, 625]);
+  assert.deepEqual(fx.AGENT_SAMPLES_B, [702, 455, 288]);
+  assert.ok(Object.isFrozen(fx.AGENT_SAMPLES_A) && Object.isFrozen(fx.AGENT_SAMPLES_B));
+  const lines = fx.agentSampleLines(fx.SESSION_B.id, fx.AGENT_SAMPLES_B);
+  assert.deepEqual(
+    lines.map((l) => [l.session_id, l.claude_pid, l.event, l.per_agent_bytes, l.at]),
+    [
+      [fx.SESSION_B.id, fx.SESSION_B.claudePid, 'stop', 702 * MIB, '2026-12-28T12:40:00.000Z'],
+      [fx.SESSION_B.id, fx.SESSION_B.claudePid, 'stop', 455 * MIB, '2026-12-28T12:41:00.000Z'],
+      [fx.SESSION_B.id, fx.SESSION_B.claudePid, 'stop', 288 * MIB, '2026-12-28T12:42:00.000Z'],
+    ],
+  );
+
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const reg = fx.agentRegistry({ sessionId: fx.SESSION_A.id, claude_pid: fx.SESSION_A.claudePid, rss_base: { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' } });
+  assert.deepEqual(reg, {
+    schema: 1,
+    session_id: fx.SESSION_A.id,
+    transcript_dir: null,
+    agents: {},
+    pending: [],
+    claude_pid: fx.SESSION_A.claudePid,
+    rss_base: { bytes: 500 * MIB, at: '2026-12-28T12:30:00.000Z' },
+  });
+  const file = fx.writeAgentRegistry(h.stateDir, reg);
+  assert.equal(file, path.join(h.stateDir, 'agents', `${fx.SESSION_A.id}.json`));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf-8')), reg);
+});
+
+test('96-03 F1. sessionsWithAgents writes literal registries; SESSION_C; lockFile bytes; lockRaceScript names its paths; reading().agents', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const now = Date.parse('2026-12-28T12:30:00.000Z');
+  assert.deepEqual(fx.SESSION_C, { id: 'cccccccc-0000-4000-8000-00000000000c' });
+  assert.ok(Object.isFrozen(fx.SESSION_C));
+  const { files } = fx.sessionsWithAgents(h.stateDir, [{ sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3, pending: 1, stale: 2 }], { now });
+  const reg = JSON.parse(fs.readFileSync(files[fx.SESSION_B.id], 'utf-8'));
+  assert.equal(files[fx.SESSION_B.id], path.join(h.stateDir, 'agents', `${fx.SESSION_B.id}.json`));
+  assert.equal(reg.claude_pid, fx.SESSION_B.claudePid);
+  assert.equal(Object.keys(reg.agents).length, 5);
+  const starts = Object.values(reg.agents).map((a) => a.started_at).sort();
+  assert.deepEqual(starts, ['2026-12-27T11:30:00.000Z', '2026-12-27T11:30:00.000Z', '2026-12-28T12:25:00.000Z', '2026-12-28T12:25:00.000Z', '2026-12-28T12:25:00.000Z']);
+  assert.deepEqual(reg.pending.map((p) => p.at), ['2026-12-28T12:29:30.000Z']);
+
+  const lock = path.join(h.stateDir, 'agents', 'machine.lock');
+  const bytes = fx.lockFile(lock, { pid: 4242, token: 'abcdef0123456789', at: '2026-12-28T12:30:00.000Z' });
+  assert.equal(bytes, '{"pid":4242,"token":"abcdef0123456789","at":"2026-12-28T12:30:00.000Z"}');
+  assert.equal(fs.readFileSync(lock, 'utf-8'), bytes);
+
+  const src = fx.lockRaceScript({ lockFile: lock, logFile: '/private/tmp/x.log' });
+  assert.ok(src.includes(JSON.stringify(lock)) && src.includes(JSON.stringify('/private/tmp/x.log')));
+  assert.ok(src.includes(JSON.stringify(path.join(__dirname, 'resources', 'owned-lock.cjs'))));
+  assert.deepEqual(fx.reading().agents, { running: 0, by_session: {}, sessions: 0, dead: [] });
+});
+
+test('96-04 F1. machineCapacityFile is the 96 shape (agents_total, the share, agent_bytes, five reasons); capacityFile keeps the 3.4.0 shape; tightMachineScenario is 25% free', () => {
+  const m = fx.machineCapacityFile();
+  assert.equal(m.schema, 1);
+  assert.deepEqual(
+    { ...m.limits, admit_bytes: undefined },
+    { heavy_slots: 2, light_slots: 2, agents_total: 8, agents_per_session: 8, agent_bytes: 1073741824, admit_bytes: undefined },
+  );
+  assert.equal(m.state, 'normal');
+  assert.deepEqual(
+    m.reasons.map((r) => r.split(' ')[0]),
+    ['heavy_slots', 'light_slots', 'agents_total', 'agents_per_session', 'state'],
+  );
+  assert.equal(m.reasons[2], 'agents_total 8: free 9.0 GiB (budget 9.3 - 0.4 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 8 more + 0 running');
+  assert.deepEqual(m.inputs.agents, { running: 0, by_session: {}, sessions: 0, dead: [] });
+  assert.deepEqual(m.inputs.agent_cost, { bytes: 1073741824, source: 'default', n: 0, needed: 5 });
+  assert.equal(fx.machineCapacityFile({ limits: { agents_total: 3 } }).limits.agents_total, 3);
+  assert.equal('agents_total' in fx.capacityFile().limits, false, 'the 3.4.0 shape has no agents_total');
+  const tight = hfx.tightMachineScenario();
+  assert.equal(tight.tools.sysctl[0].stdout, fx.sysctlText({ levelPct: 25, pressure: 1, load: [1.0, 1.2, 1.5], swapUsedMiB: 2048 }));
+  assert.equal(tight.tools.sysctl[0].stdout.split('\n')[2], '25');
+});
+
+test('96-05 F1. machineSeams answers sysctl, vm_stat, docker (down) and ps, recording each call; failingMachineSeams makes sysctl exit 1', () => {
+  const m = fx.machineSeams({ levelPct: 25 });
+  assert.equal(m.platform, 'darwin');
+  assert.equal(m.cpus(), 10);
+  assert.equal(m.procRoot, '/nonexistent-proc');
+  const r = m.exec('sysctl', fx.SYSCTL_ARGV, {});
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, fx.sysctlText({ levelPct: 25, pressure: 1, load: [1.0, 1.2, 1.5], cpus: 10, swapUsedMiB: 2048 }));
+  assert.equal(m.exec('vm_stat', [], {}).stdout, fx.vmStatText());
+  assert.equal(m.exec('docker', ['ps'], {}).status, 1);
+  assert.equal(m.exec('ps', ['-axo', 'pid=,ppid=,rss='], {}).stdout, '');
+  assert.deepEqual(
+    m.calls.map((c) => c.cmd),
+    ['sysctl', 'vm_stat', 'docker', 'ps'],
+  );
+  assert.deepEqual(m.calls[0].args, fx.SYSCTL_ARGV);
+  assert.equal(fx.machineSeams({ cpus: 4 }).cpus(), 4);
+  const bad = fx.failingMachineSeams();
+  assert.equal(bad.exec('sysctl', fx.SYSCTL_ARGV, {}).status, 1);
+  assert.equal(bad.exec('vm_stat', [], {}).status, 0);
+});

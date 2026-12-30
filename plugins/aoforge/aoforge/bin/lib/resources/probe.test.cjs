@@ -227,10 +227,46 @@ test('13. readLight returns a complete schema-1 light reading when every source 
   assert.equal(r.docker.system_df, null);
   assert.deepEqual(r.slots, { heavy: [], light: [], held_rss_bytes: 0 });
   assert.deepEqual(r.queue, { heavy: 0, light: 0 });
+  // TRD 96-03 (named change): the light reading gains `agents`, the machine-wide count, here an empty machine.
+  assert.deepEqual(r.agents, { running: 0, by_session: {}, sessions: 0, dead: [] });
   assert.equal(r.worktrees, null);
   // Same keys as the canonical 93-01 shape.
   assert.deepEqual(Object.keys(r).sort(), Object.keys(fx.reading()).sort());
   assert.deepEqual(Object.keys(r.docker).sort(), Object.keys(fx.reading().docker).sort());
+});
+
+test('96-03 14. readLight carries the machine\'s agents: 6 running in A and B, 2 live Claude sessions, C dead; an unreadable agents dir is one error', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeDockerSettings(h.home);
+  const A = fx.SESSION_A.id;
+  const B = fx.SESSION_B.id;
+  const C = fx.SESSION_C.id;
+  const deadPid = fx.deadPid();
+  fx.sessionsWithAgents(
+    h.stateDir,
+    [
+      { sessionId: A, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: B, claudePid: fx.SESSION_B.claudePid, agents: 3, pending: 1, stale: 2 },
+      { sessionId: C, claudePid: deadPid, agents: 4 },
+    ],
+    { now: NOW },
+  );
+  fx.writeClaudeSession(h.home, { pid: fx.SESSION_A.claudePid, sessionId: A });
+  fx.writeClaudeSession(h.home, { pid: fx.SESSION_B.claudePid, sessionId: B });
+  fx.writeClaudeSession(h.home, { pid: deadPid, sessionId: C });
+  fx.writeClaudeSession(h.home, { pid: 1, sessionId: 'reused', fields: { pid: 2 } });
+  const r = probe.readLight(baseOpts(h, fakeExec(lightScenario())));
+  assert.deepEqual(r.agents, { running: 6, by_session: { [A]: 2, [B]: 4 }, sessions: 2, dead: [C] });
+  assert.deepEqual(r.errors, []);
+
+  const agentsDir = path.join(h.stateDir, 'agents');
+  fs.rmSync(agentsDir, { recursive: true, force: true });
+  fs.writeFileSync(agentsDir, 'not a dir');
+  const bad = probe.readLight(baseOpts(h, fakeExec(lightScenario())));
+  assert.deepEqual(bad.agents, { running: 0, by_session: {}, sessions: 0, dead: [] });
+  assert.deepEqual(bad.errors.map((e) => e.source), ['agents']);
+  assert.equal(bad.memory.pressure, 'warn', 'the reading completes');
 });
 
 // RES-24 (TRD 95-06 case 4): readLight needs the swap-out counter and sysctl has no documented one, so it runs vm_stat
