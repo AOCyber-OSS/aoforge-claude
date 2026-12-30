@@ -4,7 +4,9 @@
  * `aof-tools resources <check|limits|slots|schedule|install-heavy>` (TRD 93-04, 93-08, 95-05). Parses its own flags: an unknown flag or subcommand
  * exits 1 with usage before anything is read or written. Pure front end: `runResourcesCli(...)` returns
  * `{code, stdout, stderr}` and the aof-tools arm prints them. A bare `resources` prints the limits summary, then the
- * slots view.
+ * slots view. TRD 96-06: `limits` and bare `resources` read like the limiter (`inline: true`): with no check, or one
+ * over 24 h old, they take the light reading on the spot. Every limit line carries the record's own reason; the CLI
+ * only adds what it counts now (the agents running, the 14-day agent samples), never a limit of its own.
  */
 
 const nodeFs = require('fs');
@@ -16,6 +18,8 @@ const capacity = require('./capacity.cjs');
 const { slotsView, formatSlotsView } = require('./slots-view.cjs');
 const schedule = require('./schedule.cjs');
 const { releaseCheckLock } = require('./refresh.cjs');
+const agents = require('./agents.cjs');
+const { agentCostStats } = require('./agent-cost.cjs');
 
 const GIB = 1073741824;
 const SUBCOMMANDS = ['check', 'limits', 'slots', 'schedule', 'install-heavy'];
@@ -93,13 +97,25 @@ function reasonFor(reasons, key) {
   return (reasons || []).find((r) => r.startsWith(`${key} `)) || '';
 }
 
-function limitLines(limits, reasons, override) {
+/** A record from 96 on carries the machine's agents (`agents_total`); a 3.4.0 record or the fixed fallback does not. */
+function hasMachineAgents(limits) {
+  return Number.isFinite(limits && limits.agents_total);
+}
+
+/**
+ * One line per limit with its reason: heavy, light, (96 on) the machine's agents, agents per session and the state as
+ * a label. A record without `agents_total` keeps the three 3.4.0 lines.
+ */
+function limitLines(limits, reasons, override, state) {
   const mark = (key) => (override && Number.isInteger(override[key]) ? ' (override)' : '');
-  return [
+  const lines = [
     `heavy slots ${limits.heavy_slots}${mark('heavy_slots')}  ${reasonFor(reasons, 'heavy_slots')}`,
     `light slots ${limits.light_slots}${mark('light_slots')}  ${reasonFor(reasons, 'light_slots')}`,
-    `agents per session ${limits.agents_per_session}${mark('agents_per_session')}  ${reasonFor(reasons, 'agents_per_session')}`,
   ];
+  if (hasMachineAgents(limits)) lines.push(`agents (machine) ${limits.agents_total}${mark('agents_total')}  ${reasonFor(reasons, 'agents_total')}`);
+  lines.push(`agents per session ${limits.agents_per_session}${mark('agents_per_session')}  ${reasonFor(reasons, 'agents_per_session')}`);
+  if (hasMachineAgents(limits)) lines.push(`state ${state}  ${reasonFor(reasons, 'state')}`);
+  return lines;
 }
 
 function overrideLine(o) {
@@ -124,8 +140,9 @@ function runCheckCommand(ctx, flags) {
 function checkOutput(ctx, flags) {
   const rec = capacity.runCheck({ ...ctx, kind: flags.full ? 'full' : 'light' });
   if (flags.json) return { code: 0, stdout: JSON.stringify(rec, null, 2) + '\n', stderr: '' };
-  const lines = limitLines(rec.limits, rec.reasons, rec.override);
-  lines.push(`state ${rec.state}`);
+  const lines = limitLines(rec.limits, rec.reasons, rec.override, rec.state);
+  // The state is a limit line from 96 on; a reading with no agents_total (no memory reading) still says it.
+  if (!hasMachineAgents(rec.limits)) lines.push(`state ${rec.state}`);
   for (const r of rec.reasons.filter((x) => x.startsWith('override'))) lines.push(r);
   lines.push(`took ${rec.reading.took_ms} ms (${rec.kind} reading)`);
   if (rec.reading.errors.length) for (const e of rec.reading.errors) lines.push(`error: ${e.source}: ${e.message}`);
@@ -147,22 +164,50 @@ function last24(records) {
   return { checks: records.length, available: range(avail), swap_used: range(swap), heavy_slots: range(heavy), pressure };
 }
 
-/** The status line and one line per limit (the first lines of `resources limits`). */
+/**
+ * The status line and one line per limit (the first lines of `resources limits`). The status line says whether the
+ * reading was just taken (TRD 96-05's inline read), the fixed fallback applies and why, or when the check ran.
+ */
 function summaryLines(rc) {
   if (rc.missing) {
+    const why = (rc.inline && rc.inline.why) || 'not asked';
     return [
-      rc.capacity
-        ? `capacity check is over 24 h old (checked ${ago(rc.ageMs)} ago); using defaults heavy 2, light 1, agents 1`
-        : 'no capacity check yet; using defaults heavy 2, light 1, agents 1',
+      `no capacity check and no reading (${why}); fixed fallback heavy 2, light 1, 1 agent per session`,
       `heavy slots ${rc.limits.heavy_slots}`,
       `light slots ${rc.limits.light_slots}`,
       `agents per session ${rc.limits.agents_per_session}`,
     ];
   }
-  return [
-    `checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`,
-    ...limitLines(rc.limits, rc.capacity.reasons, rc.override),
-  ];
+  const first =
+    rc.inline && rc.inline.taken
+      ? `no capacity check (or one over 24 h old); took a light reading now (${rc.inline.took_ms} ms)`
+      : `checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`;
+  return [first, ...limitLines(rc.limits, rc.capacity.reasons, rc.override, rc.capacity.state)];
+}
+
+/** The agents running now on the whole machine (every live session's registry), read at view time. */
+function agentsNow(ctx, paths) {
+  const count = agents.machineCount({ paths, fs: ctx.fs, now: ctx.now, isAlive: ctx.isAlive });
+  return { running: count.total, by_session: count.by_session, sessions: count.sessions.length };
+}
+
+function agentsNowLine(now, sessionId) {
+  const own = sessionId ? `, ${now.by_session[sessionId] || 0} in this session` : '';
+  return `agents now: ${now.running} running across ${now.sessions} session(s)${own}`;
+}
+
+/** What the check priced one more agent at (`inputs.agent_cost`), or null for a record without it. */
+function agentCostLine(c) {
+  if (!c || !Number.isFinite(c.bytes)) return null;
+  const how = c.source === 'samples' ? `p90 of ${c.n} samples` : `default 1 GiB; ${c.n} of ${c.needed} samples`;
+  return `agent cost: ${gib(c.bytes)} GiB per agent (${how})`;
+}
+
+function agentSamplesLine(st) {
+  if (!st || !st.n) return 'Agent samples, 14 days: none recorded';
+  const sessions = Object.keys(st.sessions || {}).length;
+  const pct = st.p90 === null ? 'too few for percentiles' : `p50 ${gib(st.p50)} GiB, p90 ${gib(st.p90)} GiB`;
+  return `Agent samples, 14 days: n ${st.n} (${sessions} sessions), ${pct}`;
 }
 
 function runSlotsCommand(ctx, flags) {
@@ -257,7 +302,7 @@ function runInstallHeavyCommand(ctx, flags) {
 }
 
 function runOverview(ctx) {
-  const summary = summaryLines(capacity.readCapacity(ctx)).join('\n');
+  const summary = summaryLines(capacity.readCapacity({ ...ctx, inline: true })).join('\n');
   const slots = runSlotsCommand(ctx, { json: false }).stdout;
   return { code: 0, stdout: `${summary}\n\n${slots}`, stderr: '' };
 }
@@ -289,12 +334,15 @@ function runLimitsCommand(ctx, flags) {
     return { code: 0, stdout: `${overrideLine(o).replace(/^override: /, 'override set: ')} (expires ${o.expires_at})${WAITERS_HINT}\n`, stderr: '' };
   }
 
-  const rc = capacity.readCapacity(ctx);
+  const rc = capacity.readCapacity({ ...ctx, inline: true });
   const paths = resourcePaths({ home: ctx.home, env });
   const hctx = { paths, fs: ctx.fs, now: ctx.now };
   const history24 = readHistory('capacity', { ...hctx, sinceMs: 86400000 });
   const stats = jobStats(readHistory('jobs', { ...hctx, sinceMs: 14 * 86400000 }), { now: ctx.now() });
   const summary = last24(history24);
+  const now = agentsNow(ctx, paths);
+  const agentCost = rc.capacity && !rc.missing && rc.capacity.inputs ? rc.capacity.inputs.agent_cost || null : null;
+  const agentSamples = agentCostStats(readHistory('agents', { ...hctx, sinceMs: 14 * 86400000 }), { now: ctx.now() });
   if (flags.json) {
     const out = {
       checked_at: rc.capacity ? rc.capacity.checked_at : null,
@@ -307,11 +355,18 @@ function runLimitsCommand(ctx, flags) {
       override: rc.override,
       last_24h: summary,
       stats,
+      agents_now: { running: now.running, by_session: now.by_session },
+      agent_cost: agentCost,
+      agent_samples: agentSamples,
+      inline: rc.inline || null,
     };
     return { code: 0, stdout: JSON.stringify(out, null, 2) + '\n', stderr: '' };
   }
 
   const lines = summaryLines(rc);
+  lines.push(agentsNowLine(now, env.CLAUDE_CODE_SESSION_ID));
+  const costLine = agentCostLine(agentCost);
+  if (costLine) lines.push(costLine);
   const admit = Object.entries(rc.limits.admit_bytes || {})
     .map(([label, bytes]) => `${label} ${gib(bytes)} GiB`)
     .join(', ');
@@ -340,6 +395,7 @@ function runLimitsCommand(ctx, flags) {
       );
     }
   }
+  lines.push(agentSamplesLine(agentSamples));
   return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
 }
 
