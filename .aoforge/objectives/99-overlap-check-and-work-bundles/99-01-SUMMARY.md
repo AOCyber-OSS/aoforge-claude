@@ -27,6 +27,6 @@ completed: 2026-12-30
 # Objective 99 TRD 01: Footprint model Summary
 
 ## Progress
-- [x] Task 1: Map fixtures (hand-built) — (this commit)
-- [ ] Task 2: footprint.cjs, the ported map rules (test list 1-10)
+- [x] Task 1: Map fixtures (hand-built) — dd493c24
+- [x] Task 2: footprint.cjs, the ported map rules (test list 1-10) — (this commit)
 - [ ] Task 3: core-footprint.cjs, core's footprint when installed (test list 11-15)

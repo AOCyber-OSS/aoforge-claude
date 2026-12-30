@@ -432,4 +432,40 @@ function compute(map, input = {}) {
   };
 }
 
-module.exports = { MAP_FILE, match, defaultMap, parseMap, loadMap, subsystemsOf, compute, valueMapped };
+// ─── compare (overlap.go, plus files) ────────────────────────────────────────
+
+function intersect(x, y) {
+  const inY = new Set(y || []);
+  return sortedUnique((x || []).filter((it) => inY.has(it)));
+}
+
+/** A repo key: GitHub slugs compare case-insensitively; a missing repo is null. */
+function repoKey(f) {
+  return f && f.repo ? String(f.repo).toLowerCase() : null;
+}
+
+/**
+ * What footprints a and b share: subsystems, data values ((a.writes ∩ b.reads) ∪ (a.reads ∩ b.writes) ∪
+ * (a.writes ∩ b.writes); two readers do not overlap), barrier classes and exact files. `overlap` when any list is
+ * non-empty. Footprints of two different repos share nothing: a relative path or a subsystem name means something
+ * else in another repo (cross-repo duplicates are the plans pass's, TRD 99-04). Symmetric.
+ */
+function compare(a, b) {
+  const none = { subsystems: [], values: [], barriers: [], files: [], overlap: false };
+  if (!a || !b || repoKey(a) !== repoKey(b)) return none;
+  const values = sortedUnique([
+    ...intersect(a.writes, b.reads),
+    ...intersect(a.reads, b.writes),
+    ...intersect(a.writes, b.writes),
+  ]);
+  const out = {
+    subsystems: intersect(a.subsystems, b.subsystems),
+    values,
+    barriers: intersect(a.barriers, b.barriers),
+    files: intersect(a.files, b.files),
+  };
+  out.overlap = out.subsystems.length + out.values.length + out.barriers.length + out.files.length > 0;
+  return out;
+}
+
+module.exports = { MAP_FILE, match, defaultMap, parseMap, loadMap, subsystemsOf, compute, compare, valueMapped };
