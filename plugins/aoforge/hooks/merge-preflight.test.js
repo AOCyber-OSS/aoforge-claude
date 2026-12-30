@@ -17,8 +17,9 @@
  *     split by backslash-newline, and one on a command's second line, are denied too (never missed by the pre-check).
  *  3. BEHIND, DIRTY, BLOCKED → deny each; with --auto, BLOCKED → ask naming auto-merge.
  *  4. UNSTABLE, UNKNOWN → ask `not safe`; a draft → ask.
- *  5. Facts that cannot be read → ask `could not check Stage A: ...`, never allow, never silent: no gh on PATH; gh
- *     exit 1; gh slower than the bound; no PR number; no origin remote.
+ *  5. Facts that cannot be read → ask `could not check Stage A: ...`, never allow, never silent: no gh on PATH (a PATH
+ *     of links to node and git only, never the system dirs); gh exit 1; gh slower than the bound; no PR number; no
+ *     origin remote.
  *  6. Ledger not configured → ask with `no work ledger on this machine`; ledger offline → `work ledger unavailable:
  *     offline`; footprint exit 1 → `footprint unknown: <error>`; still ask.
  *  7. Read-only: across rows 1-6 the fake ledger logged only version, footprint and list; gh only the two reads.
@@ -44,10 +45,12 @@
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('node:child_process');
 
 const { installGhShim } = require('../aoforge/bin/lib/__fixtures__/gh-shim.cjs');
+const { toolDir } = require('../aoforge/bin/lib/__fixtures__/tool-path-fixtures.cjs');
 const lf = require('../aoforge/bin/lib/__fixtures__/work-ledger-fixtures.cjs');
 const mf = require('./__fixtures__/merge-preflight-fixtures.js');
 
@@ -243,9 +246,13 @@ describe('merge-preflight: spawned before gh pr merge', () => {
       return d;
     };
 
+    // No gh: a PATH built from nothing (node and git linked in, gh not), never /usr/bin or /bin, which hold a real
+    // gh on the Ubuntu runner.
     const box = sandbox();
-    for (const dir of ['/usr/bin', '/bin']) assert.ok(!fs.existsSync(path.join(dir, 'gh')), `no gh in ${dir}`);
-    const noGh = { ...box.fake.envWithoutBinary(), PATH: ['/usr/bin', '/bin'].join(path.delimiter) };
+    const tools = toolDir(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-tools-')), ['node', 'git']);
+    cleanups.push(() => fs.rmSync(tools, { recursive: true, force: true }));
+    const noGh = { ...box.fake.envWithoutBinary(), PATH: tools };
+    assert.equal(spawnSync('gh', ['--version'], { env: noGh }).error.code, 'ENOENT', 'no gh on the hook\'s PATH');
     expectAsk(runHook(payload(MERGE, box.dir), noGh, box.dir), 'gh is not installed or not on PATH');
 
     const failing = sandbox({ table: mf.ghTable({ view: {
