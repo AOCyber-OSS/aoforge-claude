@@ -10,6 +10,6 @@ tags: [parser, roadmap, cross-project]
 **In progress.** Tests are committed before the code of each task.
 
 ## Progress
-- [x] Task 1: Fixtures, the shared roadmap parser and the Depends on grammar — (this commit)
-- [ ] Task 2: References, needs: and the program file
+- [x] Task 1: Fixtures, the shared roadmap parser and the Depends on grammar — 400c2d30
+- [x] Task 2: References, needs: and the program file — (this commit)
 - [ ] Task 3: The step table

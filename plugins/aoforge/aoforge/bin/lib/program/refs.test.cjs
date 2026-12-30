@@ -141,6 +141,8 @@ describe('parseNeeds: what cannot be read is malformed, never lost', () => {
     ['brackets that are not closed', 'needs: [alpha:62,\n  beta:33]', [], ['[alpha:62,', 'beta:33]']],
     ['a line without a dash inside the list', 'needs:\n  - alpha:62\n  beta:33', ['alpha:62'], ['beta:33']],
     ['another bullet inside the list', 'needs:\n  - alpha:62\n  * beta:33', ['alpha:62'], ['* beta:33']],
+    ['a tab after the dash', 'needs:\n  - alpha:62\n  -\tbeta:33', ['alpha:62'], ['-\tbeta:33']],
+    ['an item that is not indented, and the ones it hides', 'needs: [\n- gamma:24\n  - alpha:61', [], ['- gamma:24', '- alpha:61']],
     ['an empty item', 'needs:\n  - alpha:62\n  -', ['alpha:62'], ['-']],
     ['a list under a value on the line', 'needs: alpha:62\n  - beta:33', ['alpha:62'], ['- beta:33']],
     ['a list under brackets', 'needs: [alpha:62]\n  - beta:33', ['alpha:62'], ['- beta:33']],
