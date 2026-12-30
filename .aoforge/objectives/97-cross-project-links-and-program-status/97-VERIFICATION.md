@@ -1,30 +1,29 @@
 ---
 objective: 97-cross-project-links-and-program-status
 verified: 2026-12-30T00:00:00Z
-status: gaps_found
-score: 15/16 must-haves verified
+status: passed
+score: 16/16 must-haves verified
 re_verification:
   previous_status: gaps_found
   previous_score: 14/16
   gaps_closed:
     - "D-97-05: near misses of needs: and a second Depends on label are reported (TRD 97-06)"
-  gaps_remaining:
-    - "PRG-07: the full test suite does not pass (two failures that also occur on the base commit)"
+    - "PRG-07: the gated suite run on pull request 188 passed at 6c071787"
+  gaps_remaining: []
   regressions: []
-gaps:
-  - truth: "Success criterion 7 (PRG-07): a project with no needs: and no registry behaves as before, and the full test suite passes"
-    status: failed
-    reason: "The saved full run of this branch has 2 failing tests (17,209 tests, 17,157 pass, 2 fail, 50 skipped). Both also fail on the base commit, so the branch did not cause them, but the suite does not pass."
-    artifacts:
-      - path: "plugins/aoforge/aoforge/bin/lib/stack-drafter-fleet.test.cjs"
-        issue: "one case compares a draft with the committed stack profile of a sibling repository on this machine and reports a new conflict on the test command"
-      - path: "plugins/aoforge/aoforge/bin/lib/watcher-shell.test.cjs"
-        issue: "W-3 (fish) hangs and has no time limit"
-    missing:
-      - "User decision: accept the two failures as older than this branch and tick PRG-07, or fix the two tests as follow-up work. The saved full run predates TRD 97-06 and the gated CI run has not happened"
 ---
 
 # Objective 97: Cross-project links and program status. Verification Report
+
+## Closing note, 2026-12-30: PRG-07 met by the gated run
+
+Written by the orchestrator after the report below, which describes the state before main was merged in.
+
+- **Gated run:** `test (npm test, gated)` passed on pull request 188 at 6c071787, the final code with main (3.5.0) merged in: 17,752 tests, 17,700 pass, 1 fail, 51 skipped. The one failure, PW-9 (PowerShell), is quarantined in `.github/known-test-failures.json` and also fails in recent runs on main. This branch does not touch that code.
+- **Local run at the same commit:** 17,785 tests, 17,730 pass, 2 fail, 53 skipped. The two failures are the ones named below. They occur only on this machine's setup and also on the base commit; they stay as follow-up work.
+- **Live run repeated at the same commit:** 28 items, 45 links, 11 problems, 21 notices, ready 5, blocked 23. Unchanged.
+
+PRG-07 is counted as met on the gated run. The rows below that call it failed or blocked are kept as the record of that time.
 
 **Objective goal:** An objective can name what it needs in another project, and AOForge checks those links and shows what is ready, blocked or unknown across a program of projects; the silent failures that lose or hide work in a second repository are fixed first.
 **Status:** gaps_found

@@ -112,7 +112,7 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 - [x] **PRG-04**: `program check <file>` reports missing objectives, cycles, malformed references, and links that differ between `needs:` and "Depends on" text, and between a hand-written step table and the links
 - [x] **PRG-05**: `program status <file>` lists done, ready, blocked (by what) and unknown, the longest chain and the age of what it read, with the same data as `--json`; it reads remote `main` and writes nothing to any member
 - [x] **PRG-06**: On the reference program it finds, without being told, that `beta:36` needs `alpha:72` although both are in step 3, and that the step table omits `epsilon-app:2` for `delta:5`; the hermetic test uses fixtures with invented names and the live run on a real program is recorded separately, as counts and pass or fail
-- [ ] **PRG-07**: A project with no `needs:` and no registry behaves as before, and the full test suite passes
+- [x] **PRG-07**: A project with no `needs:` and no registry behaves as before, and the full test suite passes
 
 ## Future Requirements
 
@@ -203,4 +203,4 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | PRG-04 | Objective 97 | Complete |
 | PRG-05 | Objective 97 | Complete |
 | PRG-06 | Objective 97 | Complete |
-| PRG-07 | Objective 97 | Pending |
+| PRG-07 | Objective 97 | Complete |

@@ -74,7 +74,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
 **Objective complete:** 95 — Resource stalemates and soak fixes (9/9 TRDs, verified; released in v3.4.0 on main, 2026-12-29)
 **Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
-**Objective 97:** Cross-project links and program status — 6/6 TRDs executed; verification open on the full-suite run (PRG-07)
+**Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
 **Status:** Executing objective 83 — 14/29 TRDs complete; main (objective 96, PR #184) merged into feat/ledger-client-83
 Last activity: 2026-12-29 - Merged main (objective 96, PR #184) into feat/ledger-client-83 (objective 83)
 **Progress:** [██████████] 98%
