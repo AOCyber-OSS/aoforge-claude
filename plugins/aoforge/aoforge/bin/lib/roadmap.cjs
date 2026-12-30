@@ -23,6 +23,9 @@ const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/;
 const TABLE_ROW_RE = /^\s*\|/;
 // A list item that is itself a labelled field (`- **Requirements**: ...`). A label with a digit can name a need instead.
 const FIELD_ITEM_RE = /^\*\*[^*\d]+(?::\*\*|\*\*:|\*\*\s*\([^()]*\)\s*:\s*$)/;
+// A line with a "Depends on" label in any form: the words with a colon after them, or at the start of the line with no word
+// after them (`**Depends on (alpha):**`, `- **Depends on** 61`, `#### Depends on`). "It depends on the format" is no label.
+const DEPENDS_LIKE_RE = /[*_`]{0,3}depends[\s-]+on[\s*_`]*:|^[^\p{L}\p{N}]*depends[\s-]+on(?!\s*[\p{L}\p{N}])/iu;
 
 // TRD 48-13 (D-19): in store mode ROADMAP.md is a view rendered from GitHub by
 // `gh pull --all`, so the commands that write it no-op (exit 0) with this
@@ -231,24 +234,30 @@ function cmdRoadmapGetObjective(cwd, objectiveNum, raw) {
 }
 
 /**
- * The "Depends on" value of one section, as `{ depends_text, depends_list, depends_table }`, each null when there is none:
+ * The "Depends on" value of one section, as `{ depends_text, depends_list, depends_table, depends_other }`, each null when
+ * there is none:
  *   depends_text   the paragraph, its wrapped lines joined by spaces
  *   depends_list   a list that follows it with nothing between, as written
  *   depends_table  a table that follows it, or its list, with nothing between, and all that hangs on the table
- * A list and a table belong to the value and are not read as part of the text, so a caller has to report them. Checkbox
+ *   depends_other  every other line of the section with a "Depends on" label in any form, from the label on
+ * The value is read from the first `**Depends on:**` or `**Depends on**:` of the objective's own section, which ends at the
+ * next heading of its level or above. A list and a table belong to the value and are not read as part of the text, so a caller has to report them. Checkbox
  * lines (plans) and labelled fields are not part of either.
  */
 function dependsValue(section) {
-  const label = DEPENDS_LABEL_RE.exec(section);
-  if (!label) return { depends_text: null, depends_list: null, depends_table: null };
-  const [first, ...rest] = section.slice(label.index + label[0].length).split(/\r?\n/);
+  const level = /^#+/.exec(section)[0].length;
+  const [own] = section.split(new RegExp(`\\n(?=#{2,${level}}\\s)`)); // what follows is another section, with labels of its own
+  const label = DEPENDS_LABEL_RE.exec(own);
+  const [first, ...rest] = label ? own.slice(label.index + label[0].length).split(/\r?\n/) : [''];
   const end = rest.findIndex((line) => DEPENDS_END_RE.test(line));
   const text = [first, ...(end === -1 ? rest : rest.slice(0, end))];
 
   const list = [];
   const table = [];
   let isPlan = false;
-  for (const line of end === -1 ? [] : rest.slice(end)) {
+  let at = text.length - 1; // the line of `rest` after the value
+  for (; at < rest.length; at++) {
+    const line = rest[at];
     const item = LIST_ITEM_RE.exec(line);
     const isRow = !isPlan && TABLE_ROW_RE.test(line); // a table under the plans belongs to them, not to the value
     if (item ? FIELD_ITEM_RE.test(item[1]) : !isRow && DEPENDS_END_RE.test(line)) break;
@@ -256,15 +265,18 @@ function dependsValue(section) {
     if (!isPlan) (isRow || table.length ? table : list).push(line);
   }
   const join = (lines) => lines.map((line) => line.trim()).filter(Boolean).join(' ') || null;
-  return { depends_text: join(text), depends_list: join(list), depends_table: join(table) };
+  const outside = [...own.slice(0, label ? label.index : own.length).split(/\r?\n/), ...rest.slice(at)];
+  const other = outside.map((line) => [line, DEPENDS_LIKE_RE.exec(line)]).filter(([, m]) => m).map(([line, m]) => line.slice(m.index));
+  return { depends_text: join(text), depends_list: join(list), depends_table: join(table), depends_other: join(other) };
 }
 
 /**
  * The objectives of a ROADMAP.md given as text, in document order: `[{ number, name, goal, depends_on, depends_text,
- * depends_list, depends_table, roadmap_complete }]`. No file is read, so a local roadmap and one read from another
- * repository share this parser. `number` is as written. `depends_on` is the first line of the value only (what
+ * depends_list, depends_table, depends_other, roadmap_complete }]`. No file is read, so a local roadmap and one read from
+ * another repository share this parser. `number` is as written. `depends_on` is the first line of the value only (what
  * `roadmap analyze` prints); `depends_text` is the whole paragraph, the one to read links from; `depends_list` and
- * `depends_table` are a list and a table that directly follow it.
+ * `depends_table` are a list and a table that directly follow it; `depends_other` is every other "Depends on" label of the
+ * section, which no link is read from.
  */
 function roadmapObjectives(content) {
   // Extract all objective headings: ## Objective N: Name or ### Objective N: Name
