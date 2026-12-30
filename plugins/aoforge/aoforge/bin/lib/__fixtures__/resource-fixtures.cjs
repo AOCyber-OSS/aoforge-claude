@@ -589,6 +589,45 @@ function capacityFile(overrides = {}) {
   );
 }
 
+/**
+ * TRD 96-04: a capacity file of the 96 shape (schema 1 with added fields): `agents_total`, `agent_bytes` and the share
+ * `agents_per_session`, the five reasons in deriveLimits' exact formats, `inputs.agents` and `inputs.agent_cost`.
+ * Literal values of the sticky 12-29 reading (`STICKY_SWAP_READING` with `STICKY_STATS`, default 1 GiB per agent).
+ * `capacityFile()` stays the 3.4.0 shape on purpose: it is the per-session fallback path.
+ */
+function machineCapacityFile(overrides = {}) {
+  return deepMerge(
+    {
+      schema: 1,
+      checked_at: '2026-12-29T14:47:00.000Z',
+      kind: 'light',
+      limits: {
+        heavy_slots: 2,
+        light_slots: 2,
+        agents_total: 8,
+        agents_per_session: 8,
+        agent_bytes: 1073741824,
+        admit_bytes: { '*heavy': 4591894528, '*light': 2235170816 },
+      },
+      state: 'normal',
+      reasons: [
+        'heavy_slots 2: budget 9.3 GiB (32.0 total - 17.9 baseline - 4.8 reserve) - 1.1 light = 8.3 / 3.3 per heavy job = 2; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); at most 10 cpus',
+        'light_slots 2: budget 9.3 GiB - 2 x 3.3 per heavy job = 2.8 / 1.1 per light job = 2; at most 8 (10 cpus - 2 heavy)',
+        'agents_total 8: free 9.0 GiB (budget 9.3 - 0.4 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 8 more + 0 running',
+        'agents_per_session 8: share of 8 across 1 session(s) (at least 1)',
+        'state normal: 2 waiting (a label; no limit depends on it)',
+      ],
+      override: null,
+      inputs: {
+        agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
+        agent_cost: { bytes: 1073741824, source: 'default', n: 0, needed: 5 },
+      },
+      reading_at: '2026-12-29T14:47:00.000Z',
+    },
+    overrides,
+  );
+}
+
 // ─── Fake home, slot dirs and queue entries ───
 
 /**
@@ -901,6 +940,7 @@ module.exports = {
   holder,
   jobRecord,
   capacityFile,
+  machineCapacityFile,
   tmpBase,
   makeResourceHome,
   writeSlotDir,
