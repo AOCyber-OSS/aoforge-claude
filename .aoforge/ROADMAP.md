@@ -451,7 +451,7 @@ TRDs:
 TRDs:
 - [x] 96-01-machine-slots-TRD.md — (W1) heavy bounded by cpus, `max_heavy_slots` an opt-in ceiling; light from the budget left
 - [x] 96-02-agent-cost-samples-TRD.md — (W2) per-agent cost from Claude-tree RSS samples at agent start/stop; `agents` history
-- [ ] 96-03-machine-agent-admission-TRD.md — (W3) the gate admits against the machine total across every session's registry
+- [x] 96-03-machine-agent-admission-TRD.md — (W3) the gate admits against the machine total across every session's registry
 - [ ] 96-04-machine-agent-budget-TRD.md — (W4) the check derives `agents_total` and the share; state a label; agents E2E
 - [ ] 96-05-inline-reading-TRD.md — (W5) a light reading on the spot instead of fixed fallback limits
 - [ ] 96-06-explanations-and-docs-TRD.md — (W6) `resources limits` arithmetic; docs, site guide, help, CHANGELOG, CLAUDE.md

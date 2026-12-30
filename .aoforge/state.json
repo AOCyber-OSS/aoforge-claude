@@ -1,6 +1,6 @@
 {
   "current_objective": "96",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 6,
   "progress_pct": 97,
   "status": "executing",
@@ -2925,6 +2925,21 @@
       "objective": "96",
       "summary": "A stop is sampled only for an agent the registry knows (agents.hasAgent, read only), so internal and unseen agents cost no ps",
       "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "The machine rule is chosen by the capacity record alone",
+      "rationale": "agents_total finite gives the machine rule; without it the per-session path runs and never takes the machine lock"
+    },
+    {
+      "objective": "96",
+      "summary": "agents/machine.lock is an owned lock (pid + token, wx create)",
+      "rationale": "a dead owner is taken over at once, a live one only after 60 s with the same token on two reads; removals move aside and check the token"
+    },
+    {
+      "objective": "96",
+      "summary": "A busy machine lock (500 ms) admits the call with the session's own reservation and one stderr line",
+      "rationale": "one more fail-open path"
     }
   ],
   "blockers": [

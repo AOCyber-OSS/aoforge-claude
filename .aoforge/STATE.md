@@ -72,7 +72,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 74 — Operations decisions (completed 2026-10-21, 9/9 TRDs)
 **Objective complete:** 84 — Review foundations (completed 2026-12-22, 9/9 TRDs)
 **Objective complete:** 85 — Model gateway (9/9 TRDs) and 86 — GitHub review posting (6/6 TRDs), both completed and verified 2026-12-23
-**Status:** Executing objective 96 — 2/6 TRDs complete
+**Status:** Executing objective 96 — 3/6 TRDs complete
 Last activity: 2026-12-29 - Merged main (v3.3.0, quick 58) into feat/resource-stalemates (objective 95)
 **Progress:** [██████████] 97%
 
@@ -178,6 +178,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-29T23:44:58.884Z
+Last session: 2026-12-30T00:39:33.049Z
 Resume file: `None`
-Stopped at: Completed 96-02-agent-cost-samples-TRD.md
+Stopped at: Completed 96-03-machine-agent-admission-TRD.md

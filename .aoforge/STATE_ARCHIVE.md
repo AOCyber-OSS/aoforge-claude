@@ -31585,6 +31585,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 96]: The tracker samples only from CLAUDE_PID and only when the pid's session file, if any, names the same session (P-35)
 - [Objective 96]: claude_pid is recorded in the registry only from a successful sample, so another session's pid is never stored
 - [Objective 96]: A stop is sampled only for an agent the registry knows (agents.hasAgent, read only), so internal and unseen agents cost no ps
+- [Objective 96]: The machine rule is chosen by the capacity record alone — agents_total finite gives the machine rule; without it the per-session path runs and never takes the machine lock
+- [Objective 96]: agents/machine.lock is an owned lock (pid + token, wx create) — a dead owner is taken over at once, a live one only after 60 s with the same token on two reads; removals move aside and check the token
+- [Objective 96]: A busy machine lock (500 ms) admits the call with the session's own reservation and one stderr line — one more fail-open path
 
 ## Performance Metrics
 
@@ -31896,3 +31899,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P09 | 11min | 3 tasks | 5 files |
 | Objective 96 P01 | 18min | 3 tasks | 7 files |
 | Objective 96 P02 | 12min | 3 tasks | 10 files |
+| Objective 96 P03 | 33min | 4 tasks | 6 files |
