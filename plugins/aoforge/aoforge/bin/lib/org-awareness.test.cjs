@@ -9,6 +9,10 @@ const os = require('os');
 const oa = require('./org-awareness.cjs');
 const fix = require('./__fixtures__/awareness-fixtures.cjs');
 
+/** The warning of a sibling scan that has neither a registry nor configured paths (TRD 97-02). */
+const NOT_CONFIGURED =
+  'no sibling repos configured: register one with "aof-tools projects add <path>" or set awareness.sibling_repos';
+
 // ─── Group T — tokenize helper (pure logic) ───────────────────────────────────
 
 test('T1 — tokenize empty string returns empty Set', () => {
@@ -96,53 +100,35 @@ test('SC5 — empty sibling set scores 0', () => {
 
 // ─── Group D — sibling discovery (discoverSiblings via _setRunFs) ─────────────
 
-test('D1 — default glob includes only repos with .git + .aoforge', () => {
-  // Three dirs: one with .git+.aoforge, one with .git only, one with .aoforge only
-  const sourceRoot = path.join(os.homedir(), 'Source');
-  const repoA = path.join(sourceRoot, 'repo-a'); // .git + .aoforge → included
-  const repoB = path.join(sourceRoot, 'repo-b'); // .git only → excluded
-  const repoC = path.join(sourceRoot, 'repo-c'); // .aoforge only → excluded
+test('D1 — registered projects: only those with .git + .aoforge are scanned (97-02: was the default directory walk)', () => {
+  const alpha = '/fake/alpha'; // .git + .aoforge → included
+  const beta = '/fake/beta';   // .git only → excluded
+  const gamma = '/fake/gamma'; // .aoforge only → excluded
 
-  const mock = fix.buildMockRunFs({
+  oa._setRunFs(fix.buildMockRunFs({
     dirs: {
-      [sourceRoot]: ['repo-a', 'repo-b', 'repo-c'],
-      [repoA]: ['.git', '.aoforge'],
-      [repoB]: ['.git'],
-      [repoC]: ['.aoforge'],
+      [alpha]: ['.git', '.aoforge'],
+      [path.join(alpha, '.git')]: [],
+      [path.join(alpha, '.aoforge')]: ['PROJECT.md'],
+      [beta]: ['.git'],
+      [path.join(beta, '.git')]: [],
+      [gamma]: ['.aoforge'],
+      [path.join(gamma, '.aoforge')]: ['PROJECT.md'],
     },
     files: {
-      [path.join(repoA, '.aoforge', 'PROJECT.md')]: `---\norg: AO-Cyber-Systems\nkind: api\n---\n# repo-a\n`,
+      [path.join(alpha, '.aoforge', 'PROJECT.md')]: '---\nkind: api\n---\n# alpha\n',
+      [path.join(gamma, '.aoforge', 'PROJECT.md')]: '---\nkind: api\n---\n# gamma\n',
     },
-  });
-
-  const currentCwd = '/non-existent-cwd';
-  oa._setRunFs({
-    ...mock,
-    statSync(p) {
-      // dirs are always directories
-      const dirs = [sourceRoot, repoA, repoB, repoC];
-      if (dirs.includes(p)) return { isDirectory: () => true, isFile: () => false, mtimeMs: Date.now() };
-      return mock.statSync(p);
-    },
-    existsSync(p) {
-      if (p === path.join(repoA, '.git')) return true;
-      if (p === path.join(repoA, '.aoforge')) return true;
-      if (p === path.join(repoB, '.git')) return true;
-      if (p === path.join(repoB, '.aoforge')) return false;
-      if (p === path.join(repoC, '.git')) return false;
-      if (p === path.join(repoC, '.aoforge')) return true;
-      if (p === sourceRoot) return true;
-      return mock.existsSync(p);
-    },
-  });
+  }));
 
   try {
-    const result = oa.scanSiblings({ objective_id: '03', cwd: currentCwd });
-    // repoA should be included (has both), B and C excluded
-    const repos = result.matches.map(m => m.repo);
-    assert.ok(repos.includes('repo-a'), `expected repo-a in matches, got: ${JSON.stringify(repos)}`);
-    assert.ok(!repos.includes('repo-b'), 'repo-b should be excluded (no .aoforge)');
-    assert.ok(!repos.includes('repo-c'), 'repo-c should be excluded (no .git)');
+    const result = oa.scanSiblings({
+      objective_id: '03',
+      cwd: '/non-existent-cwd',
+      registry_paths: [{ name: 'alpha', path: alpha }, { name: 'beta', path: beta }, { name: 'gamma', path: gamma }],
+    });
+    assert.deepStrictEqual(result.matches.map((m) => m.repo), ['alpha']);
+    assert.strictEqual(result.configured, true);
   } finally {
     oa._resetFsMock();
   }
@@ -437,6 +423,67 @@ test('D8 — sibling without org, current HAS org → EXCLUDED', () => {
   }
 });
 
+// ─── Group SR — sibling sources: the registry, then the configured paths (TRD 97-02, PRG-03) ───
+
+/** A temp dir holding sibling fixtures; `name` in, absolute root out. Removed after the test. */
+function siblingTree(t) {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sr-')));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  return { tmp, sibling: (name) => fix.buildSiblingRepoTree({ tmpdir: tmp, name, org: 'example' }).root };
+}
+
+const discovered = (opts) => oa.scanSiblingTrds({ objective_id: '18', cwd: '/non-existent-cwd', ...opts });
+
+test('SR1 — registered projects come first, then configured paths, each project once', (t) => {
+  const { sibling } = siblingTree(t);
+  const [alpha, beta, gamma] = ['alpha', 'beta', 'gamma'].map(sibling);
+  const r = discovered({
+    registry_paths: [{ name: 'beta', path: beta }, { name: 'gamma', path: gamma }],
+    config_paths: [alpha, gamma, alpha],
+  });
+  assert.deepStrictEqual(r.siblings, [beta, gamma, alpha]);
+  assert.deepStrictEqual(r.warnings, []);
+});
+
+test('SR2 — a configured symlink to a registered project is the same project', (t) => {
+  const { tmp, sibling } = siblingTree(t);
+  const alpha = sibling('alpha');
+  const link = path.join(tmp, 'link-to-alpha');
+  fs.symlinkSync(alpha, link);
+  const r = discovered({ registry_paths: [{ name: 'alpha', path: alpha }], config_paths: [link] });
+  assert.deepStrictEqual(r.siblings, [alpha]);
+});
+
+test('SR3 — the current project is skipped by cwd and by self_root, from either source and through a symlink', (t) => {
+  const { tmp, sibling } = siblingTree(t);
+  const alpha = sibling('alpha');
+  const beta = sibling('beta');
+  const link = path.join(tmp, 'link-to-alpha');
+  fs.symlinkSync(alpha, link);
+  const sources = { registry_paths: [{ name: 'alpha', path: alpha }, { name: 'beta', path: beta }], config_paths: [link] };
+  assert.deepStrictEqual(discovered({ ...sources, cwd: alpha }).siblings, [beta]);
+  const worktree = path.join(alpha, '.claude', 'worktrees', 'feature-x');
+  assert.deepStrictEqual(discovered({ ...sources, cwd: worktree, self_root: alpha }).siblings, [beta]);
+});
+
+test('SR4 — a registered path that is gone warns with the project name, and the rest is scanned', (t) => {
+  const { tmp, sibling } = siblingTree(t);
+  const beta = sibling('beta');
+  const gone = path.join(tmp, 'gone');
+  const r = discovered({ registry_paths: [{ name: 'alpha', path: gone }, { name: 'beta', path: beta }] });
+  assert.deepStrictEqual(r.siblings, [beta]);
+  assert.deepStrictEqual(r.warnings, [`registered project not found: alpha (${gone})`]);
+});
+
+test('SR5 — only the current project registered: the source is configured, and nothing is discovered', (t) => {
+  const { sibling } = siblingTree(t);
+  const alpha = sibling('alpha');
+  const r = oa.scanSiblings({ objective_id: '18', cwd: alpha, registry_paths: [{ name: 'alpha', path: alpha }] });
+  assert.strictEqual(r.configured, true);
+  assert.deepStrictEqual(r.matches, []);
+  assert.deepStrictEqual(r.warnings, ['no sibling repos discovered']);
+});
+
 // ─── Group S — scanSiblings end-to-end ────────────────────────────────────────
 
 test('S1 — happy path: 2 siblings sorted by score descending', () => {
@@ -512,29 +559,14 @@ test('S2 — top-N truncation: 5 siblings with non-zero scores returns top 3', (
   }
 });
 
-test('S3 — empty siblings list returns empty matches with warning', () => {
-  const cwd = '/fake/cwd';
-
-  const mock = fix.buildMockRunFs({
-    missing: [path.join(cwd, '.aoforge', 'PROJECT.md')],
-  });
-
-  oa._setRunFs({
-    ...mock,
-    existsSync(p) {
-      if (p === path.join(os.homedir(), 'Source')) return false;
-      return mock.existsSync(p);
-    },
-    statSync(p) { return mock.statSync(p); },
-    readdirSync(p) { return mock.readdirSync(p); },
-    readFileSync(p, enc) { return mock.readFileSync(p, enc); },
-  });
-
+test('S3 — no registry and no configured paths: empty, not configured, and the one warning names both ways (97-02)', () => {
+  // The mock throws on any directory it was not told about, so a guessed walk fails here.
+  oa._setRunFs(fix.buildMockRunFs());
   try {
-    const result = oa.scanSiblings({ objective_id: '03', cwd });
-    assert.strictEqual(result.matches.length, 0);
-    assert.strictEqual(result.scanned_repos, 0);
-    assert.ok(result.warnings.length > 0, 'should have at least one warning about no repos');
+    for (const config_paths of [undefined, null, []]) {
+      const result = oa.scanSiblings({ objective_id: '03', cwd: '/fake/cwd', registry_paths: [], config_paths });
+      assert.deepStrictEqual(result, { matches: [], warnings: [NOT_CONFIGURED], scanned_repos: 0, configured: false });
+    }
   } finally {
     oa._resetFsMock();
   }
@@ -819,12 +851,12 @@ test('F4 — buildMockRunFs throws for unconfigured path (catches missing fixtur
 
 // ─── Group I — FS_INTEGRATION=1 gated tests ──────────────────────────────────
 
-test('I1 — real ~/Source/*/ walk completes without throw', { skip: !process.env.FS_INTEGRATION }, async () => {
+test('I1 — real fs, neither source: nothing is walked (97-02: was the default directory walk)', { skip: !process.env.FS_INTEGRATION }, async () => {
   oa._resetFsMock(); // ensure real fs
   const result = oa.scanSiblings({ objective_id: '03', cwd: process.cwd() });
-  assert.ok(typeof result.scanned_repos === 'number', 'scanned_repos should be a number');
-  assert.ok(result.scanned_repos >= 0, 'scanned_repos should be non-negative');
-  assert.ok(Array.isArray(result.matches), 'matches should be an array');
+  assert.strictEqual(result.scanned_repos, 0);
+  assert.deepStrictEqual(result.matches, []);
+  assert.strictEqual(result.configured, false);
 });
 
 test('I2 — real current-repo PROJECT.md parsed successfully', { skip: !process.env.FS_INTEGRATION }, async () => {
@@ -972,6 +1004,34 @@ test('RP3 — default DEFAULT_EDEN_LIBS_PATH used when neither opts.path nor con
   } finally {
     oa._resetFsMock();
   }
+});
+
+test('RP5 — a registered project named like the default path wins over the default, and the config key over both (97-02)', () => {
+  const cwd = '/fake/cwd-rp5';
+  const config = path.join(cwd, '.aoforge', 'config.json');
+  const name = path.basename(oa.DEFAULT_EDEN_LIBS_PATH);
+  const registry_paths = [{ name: 'alpha', path: '/p/alpha' }, { name: name.toUpperCase(), path: '/p/library' }];
+  try {
+    oa._setRunFs(fix.buildMockRunFs({ missing: [config] }));
+    assert.strictEqual(oa._resolveEdenLibsPath({ registry_paths }, cwd), '/p/library');
+    assert.strictEqual(oa._resolveEdenLibsPath({ registry_paths: [registry_paths[0]] }, cwd), oa._resolveEdenLibsPath({}, cwd));
+    oa._setRunFs(fix.buildMockRunFs({ files: { [config]: JSON.stringify({ awareness: { eden_libs_path: '/p/configured' } }) } }));
+    assert.strictEqual(oa._resolveEdenLibsPath({ registry_paths }, cwd), '/p/configured');
+  } finally {
+    oa._resetFsMock();
+  }
+});
+
+test('RP6 — scanLibs reads the registered library (97-02)', (t) => {
+  const { tmp } = siblingTree(t);
+  const { root } = fix.buildEdenLibsTree({ tmpdir: tmp, name: 'library', exports: ['parseLogin'] });
+  const r = oa.scanLibs({
+    current_tokens: new Set(['login']),
+    cwd: tmp,
+    registry_paths: [{ name: path.basename(oa.DEFAULT_EDEN_LIBS_PATH), path: root }],
+  });
+  assert.strictEqual(r.path, root);
+  assert.deepStrictEqual(r.candidates.map((c) => c.symbol), ['parseLogin']);
 });
 
 test('RP4 — ~/Source/eden-libs is home-expanded correctly', () => {
@@ -1686,6 +1746,13 @@ test('RS1 — empty matches renders sentinel', () => {
   assert.match(out, /_\(no matches\)_/);
 });
 
+test('RS1b — no source configured says so and names the command; configured with no match keeps the sentinel (97-02)', () => {
+  const none = oa._renderSiblingsSection({ siblings: { matches: [], configured: false } });
+  assert.strictEqual(none, '### Sibling repos\n_(no sibling projects configured: aof-tools projects add <path>)_');
+  const some = oa._renderSiblingsSection({ siblings: { matches: [], configured: true } });
+  assert.strictEqual(some, '### Sibling repos\n_(no matches)_');
+});
+
 test('RS2 — 2 matches render 2 bullets with repo, objective, score, summary_count', () => {
   const out = oa._renderSiblingsSection({
     siblings: {
@@ -2017,9 +2084,9 @@ test('CLI4-4 — under mocked GhAuthError on scanOrg, considerations CLI returns
 // ─── TRD 03-07 tests ──────────────────────────────────────────────────────────
 
 // Group EX — export lock
-test('EX1 — module.exports surface is locked at 23 entries', () => {
+test('EX1 — module.exports surface is locked at 22 entries (97-02 deleted the unused default sibling glob)', () => {
   const expected = [
-    'DEFAULT_EDEN_LIBS_PATH', 'DEFAULT_SIBLING_GLOB', 'SUMMARY_RECENCY_DAYS', 'TOP_N',
+    'DEFAULT_EDEN_LIBS_PATH', 'SUMMARY_RECENCY_DAYS', 'TOP_N',
     '_camelSplit', '_detectMisfiling', '_extractRepoFromRef', '_normalizeObjNum',
     '_parseExports',
     '_renderLibsSection', '_renderOrgSection', '_renderSiblingsSection',
@@ -2033,12 +2100,9 @@ test('EX1 — module.exports surface is locked at 23 entries', () => {
 });
 
 // Group I — FS_INTEGRATION gated
-test('I1 — real ~/Source/*/ walk completes', { skip: !process.env.FS_INTEGRATION }, () => {
+test('I1 — real fs, neither source: the scan completes and says so (97-02: was the default directory walk)', { skip: !process.env.FS_INTEGRATION }, () => {
   const r = oa.scanSiblings({ objective_id: '03', cwd: process.cwd() });
-  assert.ok(typeof r.scanned_repos === 'number', 'scanned_repos must be a number');
-  assert.ok(Array.isArray(r.matches), 'matches must be an array');
-  // On author's machine siblings > 0; on CI with no ~/Source/ siblings may be 0 — both acceptable
-  assert.ok(r.scanned_repos >= 0, 'scanned_repos must be >= 0');
+  assert.deepStrictEqual(r.warnings, [NOT_CONFIGURED]);
 });
 
 test('I2 — real eden-libs scan handles missing/present', { skip: !process.env.FS_INTEGRATION }, () => {
@@ -2136,14 +2200,14 @@ function _stScaffoldSibling(root, trds) {
 }
 
 test('ST1 — no siblings configured returns documented empty shape with warning', () => {
-  // No filesystem state needed — the function short-circuits on empty config_paths.
+  // No filesystem state needed — the function short-circuits when both sources are empty.
   const r1 = oa.scanSiblingTrds({ objective_id: '18', cwd: '/non-existent', config_paths: null });
   assert.deepStrictEqual(r1, {
     ok: true,
     scanned: 0,
     siblings: [],
     matches: [],
-    warnings: ['no sibling repos configured'],
+    warnings: [NOT_CONFIGURED],
   });
 
   const r2 = oa.scanSiblingTrds({ objective_id: '18', cwd: '/non-existent', config_paths: [] });
@@ -2152,7 +2216,7 @@ test('ST1 — no siblings configured returns documented empty shape with warning
     scanned: 0,
     siblings: [],
     matches: [],
-    warnings: ['no sibling repos configured'],
+    warnings: [NOT_CONFIGURED],
   });
 });
 
