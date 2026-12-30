@@ -10,8 +10,9 @@
  */
 
 const nodeFs = require('fs');
+const os = require('os');
 const path = require('path');
-const { resourcePaths } = require('./paths.cjs');
+const { resourcePaths, resourceConfig } = require('./paths.cjs');
 const installHeavy = require('./install-heavy.cjs');
 const { readHistory, jobStats } = require('./history.cjs');
 const capacity = require('./capacity.cjs');
@@ -185,10 +186,13 @@ function summaryLines(rc) {
   return [first, ...limitLines(rc.limits, rc.capacity.reasons, rc.override, rc.capacity.state)];
 }
 
-/** The agents running now on the whole machine (every live session's registry), read at view time. */
+/**
+ * The agents running now on the whole machine (every live session's registry), read at view time; TRD 98-04: with
+ * `recent`, the admissions of every live session in the last 120 s (the 98-02 burst count).
+ */
 function agentsNow(ctx, paths) {
-  const count = agents.machineCount({ paths, fs: ctx.fs, now: ctx.now, isAlive: ctx.isAlive });
-  return { running: count.total, by_session: count.by_session, sessions: count.sessions.length };
+  const count = agents.machineCount({ paths, fs: ctx.fs, now: ctx.now, isAlive: ctx.isAlive, withRecent: true });
+  return { running: count.total, by_session: count.by_session, sessions: count.sessions.length, recent: count.recent_total };
 }
 
 function agentsNowLine(now, sessionId) {
@@ -196,11 +200,78 @@ function agentsNowLine(now, sessionId) {
   return `agents now: ${now.running} running across ${now.sessions} session(s)${own}`;
 }
 
-/** What the check priced one more agent at (`inputs.agent_cost`), or null for a record without it. */
+/**
+ * TRD 98-04: whether a new subagent would be admitted now, computed with the gate's own three calls (backpressure.cjs
+ * readLiveSlots, machineSignals, evaluate): the queue and holders read live, the record's reading when it is at most
+ * 120 s old, else one pulse (sysctl and vm_stat; none with AOFORGE_RESOURCES_NO_REFRESH=1). Null for the fixed
+ * fallback (no check and no reading), which has no signals.
+ */
+function backpressureNow(ctx, paths, rc, config) {
+  if (rc.missing || !rc.capacity) return null;
+  const bp = require('./backpressure.cjs');
+  const live = bp.readLiveSlots({ paths, fs: ctx.fs, isAlive: ctx.isAlive });
+  const pulse = () =>
+    require('./probe.cjs').readPulse({ exec: ctx.exec, platform: ctx.platform, procRoot: ctx.procRoot, cpus: ctx.cpus, now: ctx.now, fs: ctx.fs });
+  const sig = bp.machineSignals({ record: rc.capacity, nowMs: ctx.now(), env: ctx.env, config, pulse });
+  const ev = bp.evaluate({
+    queue: live.queue,
+    held: live.held,
+    heavySlots: rc.limits.heavy_slots,
+    pressure: sig.pressure,
+    swap: sig.swap,
+    load1: sig.load1,
+    cpus: sig.cpus,
+    config,
+  });
+  return {
+    clear: ev.clear,
+    failed: ev.failed,
+    failed_text: ev.failed_text,
+    signals: ev.signals,
+    light: ev.light,
+    source: sig.source,
+    source_text: sig.source_text,
+  };
+}
+
+/** The ceilings in force: an override's agents_total and agents_per_session, a configured max_agents_per_session. */
+function ceilingsText(rc, config) {
+  const o = rc.override || {};
+  const list = [];
+  if (Number.isInteger(o.agents_total)) list.push(`agents_total ${o.agents_total} (override)`);
+  if (Number.isInteger(o.agents_per_session)) list.push(`agents_per_session ${o.agents_per_session} (override)`);
+  if (Number.isInteger(config.max_agents_per_session) && config.max_agents_per_session >= 1) {
+    list.push(`max_agents_per_session ${config.max_agents_per_session}`);
+  }
+  return list.length ? list.join(', ') : 'none';
+}
+
+/** TRD 98-04: the lines after `agents now:`: the burst count, the verdict, each signal, the light queue, the ceilings. */
+function backpressureLines(bpNow, rc, config, recent) {
+  const lines = [`recent admissions: ${recent.recent} of ${recent.cap}`];
+  if (!bpNow) {
+    lines.push(`new agents now: 1 per session (no capacity check and no reading (${(rc.inline && rc.inline.why) || 'not asked'}))`);
+    return lines;
+  }
+  lines.push(
+    bpNow.clear
+      ? `new agents now: admitted (every signal clear; queue read now; ${bpNow.source_text})`
+      : `new agents now: held back (${bpNow.failed_text}; queue read now; ${bpNow.source_text})`,
+  );
+  for (const s of bpNow.signals) lines.push(`  ${s.text}: ${!s.ok ? 'holds back' : s.unknown ? 'clear (unknown)' : 'clear'}`);
+  lines.push(`  ${bpNow.light.text}`);
+  lines.push(`  every session can always start 1; ceilings: ${ceilingsText(rc, config)}`);
+  return lines;
+}
+
+/**
+ * What the check recorded as one agent's memory (`inputs.agent_cost`), or null for a record without it. TRD 98-04:
+ * information only; no limit uses it.
+ */
 function agentCostLine(c) {
   if (!c || !Number.isFinite(c.bytes)) return null;
   const how = c.source === 'samples' ? `p90 of ${c.n} samples` : `default ${Number((c.bytes / 1073741824).toFixed(1))} GiB; ${c.n} of ${c.needed} samples`;
-  return `agent cost: ${gib(c.bytes)} GiB per agent (${how})`;
+  return `agent memory: ${gib(c.bytes)} GiB per agent (${how}; information only, no limit uses it)`;
 }
 
 function agentSamplesLine(st) {
@@ -343,6 +414,10 @@ function runLimitsCommand(ctx, flags) {
   const now = agentsNow(ctx, paths);
   const agentCost = rc.capacity && !rc.missing && rc.capacity.inputs ? rc.capacity.inputs.agent_cost || null : null;
   const agentSamples = agentCostStats(readHistory('agents', { ...hctx, sinceMs: 14 * 86400000 }), { now: ctx.now() });
+  // TRD 98-04: the gate's verdict now, and the burst count against this machine's cores (the gate's own cap).
+  const config = resourceConfig({ home: ctx.home, fs: ctx.fs, env });
+  const bpNow = backpressureNow(ctx, paths, rc, config);
+  const recent = { recent: now.recent, cap: ctx.cpus ? ctx.cpus() : os.cpus().length };
   if (flags.json) {
     const out = {
       checked_at: rc.capacity ? rc.capacity.checked_at : null,
@@ -359,12 +434,15 @@ function runLimitsCommand(ctx, flags) {
       agent_cost: agentCost,
       agent_samples: agentSamples,
       inline: rc.inline || null,
+      backpressure_now: bpNow,
+      recent_admissions: recent,
     };
     return { code: 0, stdout: JSON.stringify(out, null, 2) + '\n', stderr: '' };
   }
 
   const lines = summaryLines(rc);
   lines.push(agentsNowLine(now, env.CLAUDE_CODE_SESSION_ID));
+  lines.push(...backpressureLines(bpNow, rc, config, recent));
   const costLine = agentCostLine(agentCost);
   if (costLine) lines.push(costLine);
   const admit = Object.entries(rc.limits.admit_bytes || {})
