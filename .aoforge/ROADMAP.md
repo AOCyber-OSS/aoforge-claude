@@ -494,6 +494,7 @@ TRDs:
 ### Objective 99: Overlap check and work bundles
 
 **Goal:** AOForge finds work that overlaps before it conflicts, across claimed GitHub issues, open PRs and pushed branches, local worktrees and planned objectives, and finds opportunities in the planned work itself (plans that touch the same subsystems, duplicate or near-duplicate tasks, plans that should be sequenced or merged), and proposes bundles (one owner, one PR or one ledger batch) that Mark approves; it runs daily into the digest, on claim and submit, before planning, and on demand (issue aoforge-claude#193, Mark 2026-12-30).
+**Requirements**: OVL-01, OVL-02, OVL-03, OVL-04, OVL-05
 **Depends on:** Objective 98
 **Success criteria:**
 1. One footprint model (the core ledger's subsystem map rules) is computed for every source: claimed issues (claim comment or assignee, matched through linked PRs, branch names, labels and titles, with its confidence stated), open and draft PRs and pushed branches (real diffs), local worktrees (read only: status and diff, never a write), and TRD `files_modified` from every repo's .aoforge.
@@ -501,7 +502,15 @@ TRDs:
 3. Each overlap comes with a proposed bundle (who owns it, which PR or ledger batch) and nothing is created until Mark approves; on approval the ledger batch is created (when a ledger is set up) and the sessions involved are told.
 4. It runs as `aof-tools overlap` and a skill a session invokes now and then, before planning (plan-objective checks the new TRDs), on claim and submit, and in a daily sweep that lands in the waiting-on-Mark digest.
 5. With no ledger set up it still reports from GitHub and local reads; every GitHub and git read is bounded in time and cost, and tests never read real repos or the network.
-**Jobs:** 0 jobs
+**TRDs**: 9 plans (9 waves in a straight line; tests first for every task, on temp repos and worktrees, recorded-shape GitHub cassettes and fake TRD trees)
 
-Jobs:
-- [ ] TBD (run /aoforge:plan-objective 99 to break down)
+TRDs:
+- [ ] 99-01-footprint-model-TRD.md — (W1) the core ledger's map rules ported (globs, default map, footprint.yml, compare); core's `footprint` when installed
+- [ ] 99-02-local-worktrees-and-branches-TRD.md — (W2) every known repo's worktrees and pushed branches, read only and bounded; owners from session name files
+- [ ] 99-03-github-claims-and-prs-TRD.md — (W3) claimed issues (comment, Owner line, assignee) and open/draft PRs with files, one GraphQL request per repo
+- [ ] 99-04-planned-work-and-streamline-TRD.md — (W4) planned TRDs across repos and the streamline pass (duplicate, merge, sequence, one owner, with savings)
+- [ ] 99-05-units-scoring-and-bundles-TRD.md — (W5) units of work, claim matching with confidence, scoring, conflicts apart from opportunities, bundle proposals
+- [ ] 99-06-overlap-command-and-report-TRD.md — (W6) `aof-tools overlap` (report, --for, --plan, show) and its wiring
+- [ ] 99-07-approve-and-claim-submit-check-TRD.md — (W7) `overlap approve <id> --yes` (ledger batch and waits, or comments) and the check on claim and submit
+- [ ] 99-08-daily-sweep-and-digest-TRD.md — (W8) the daily sweep into the waiting-on-Mark digest and its LaunchAgent
+- [ ] 99-09-skill-plan-check-and-docs-TRD.md — (W9) /aoforge:overlap, plan-objective step 13.4, build, docs, full suite, read-only live run

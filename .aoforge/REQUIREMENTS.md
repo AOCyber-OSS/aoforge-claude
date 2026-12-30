@@ -114,6 +114,14 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 - [x] **PRG-06**: On the reference program it finds, without being told, that `beta:36` needs `alpha:72` although both are in step 3, and that the step table omits `epsilon-app:2` for `delta:5`; the hermetic test uses fixtures with invented names and the live run on a real program is recorded separately, as counts and pass or fail
 - [x] **PRG-07**: A project with no `needs:` and no registry behaves as before, and the full test suite passes
 
+### Overlap check and work bundles (OVL)
+
+- [ ] **OVL-01**: One footprint model (the core ledger's subsystem map rules) is computed for every source: claimed issues (claim comment or assignee, matched through linked PRs, branch names, labels and titles, with its confidence stated), open and draft PRs and pushed branches (real diffs), local worktrees (read only), and TRD `files_modified` from every repo's `.aoforge`
+- [ ] **OVL-02**: Overlaps are scored by what they share (files, subsystems, barriers) and by source confidence; planned work gets its own pass (same subsystems, duplicate or near-duplicate tasks, plans to merge, sequence or give one owner), shown as streamline opportunities with the saving stated, apart from conflicts in active work
+- [ ] **OVL-03**: Each overlap comes with a proposed bundle (owner, PR or ledger batch); nothing is created until Mark approves; on approval the ledger batch is created (when a ledger is set up) and the sessions involved are told
+- [ ] **OVL-04**: It runs as `aof-tools overlap` and a skill, before planning (plan-objective checks the new TRDs), on claim and submit, and in a daily sweep that lands in the waiting-on-Mark digest
+- [ ] **OVL-05**: With no ledger it still reports from GitHub and local reads; every GitHub and git read is bounded in time and cost; tests never read real repos or the network
+
 ## Future Requirements
 
 - GitHub App as trigger plane with a polling daemon, `requested_action` buttons and JIT scale sets via `actions/scaleset` (proposal Phase 6).
@@ -204,3 +212,8 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | PRG-05 | Objective 97 | Complete |
 | PRG-06 | Objective 97 | Complete |
 | PRG-07 | Objective 97 | Complete |
+| OVL-01 | Objective 99 | Pending |
+| OVL-02 | Objective 99 | Pending |
+| OVL-03 | Objective 99 | Pending |
+| OVL-04 | Objective 99 | Pending |
+| OVL-05 | Objective 99 | Pending |
