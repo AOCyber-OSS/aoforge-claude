@@ -1,6 +1,6 @@
 {
   "current_objective": "98",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 4,
   "progress_pct": 97,
   "status": "executing",
@@ -3359,6 +3359,21 @@
     {
       "objective": "98",
       "summary": "A busy machine lock admits with this session's reservation and skips every rule under the lock, the burst cap included (the 96-03 fail-open path kept)",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "The heavy-queue signal in the record uses the heavy slots in force",
+      "rationale": "an unexpired override's heavy_slots clamped to max_heavy_slots, else the derived heavy (heavyInForce)"
+    },
+    {
+      "objective": "98",
+      "summary": "applyOverride takes min(derived, override) for agents_total only when a derived agents_total exists; on the fixed fallback (no agents_total key) the override is the value, as before",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored",
       "rationale": null
     }
   ],

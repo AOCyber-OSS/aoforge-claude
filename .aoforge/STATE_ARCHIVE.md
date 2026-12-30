@@ -31672,6 +31672,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 98]: Recent admissions count live reservations plus agents started at most 120 s ago — SubagentStart drops the reservation it replaces, so a used reservation counts once, as the started agent
 - [Objective 98]: The gate's backpressure path runs for any usable record (3.4.0, 96 or 98 shape); only rc.missing keeps the per-session fixed fallback, so no old record can bring back a memory-derived number
 - [Objective 98]: A busy machine lock admits with this session's reservation and skips every rule under the lock, the burst cap included (the 96-03 fail-open path kept)
+- [Objective 98]: The heavy-queue signal in the record uses the heavy slots in force — an unexpired override's heavy_slots clamped to max_heavy_slots, else the derived heavy (heavyInForce)
+- [Objective 98]: applyOverride takes min(derived, override) for agents_total only when a derived agents_total exists; on the fixed fallback (no agents_total key) the override is the value, as before
+- [Objective 98]: The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored
 
 ## Performance Metrics
 
@@ -32008,3 +32011,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 97 P06 | 9min | 2 tasks | 10 files |
 | Objective 98 P01 | 29min | 3 tasks | 7 files |
 | Objective 98 P02 | 44min | 3 tasks | 6 files |
+| Objective 98 P03 | 19min | 3 tasks | 7 files |

@@ -507,7 +507,7 @@ TRDs:
 TRDs:
 - [x] 98-01-backpressure-signals-TRD.md — (W1) the four signals (pure), the pulse reading, the live queue and holders
 - [x] 98-02-gate-admits-by-backpressure-TRD.md — (W2) the gate admits by backpressure: floor, ceilings, burst cap, freshness, lock, refusal; agents E2E
-- [ ] 98-03-capacity-reports-backpressure-TRD.md — (W3) `agents_total = running + room` in the check; the per-agent division removed
+- [x] 98-03-capacity-reports-backpressure-TRD.md — (W3) `agents_total = running + room` in the check; the per-agent division removed
 - [ ] 98-04-explanations-and-docs-TRD.md — (W4) `resources limits` and doctor 40 explain the signals; docs, site, help, CHANGELOG, CLAUDE.md
 
 ### Objective 99: Overlap check and work bundles
