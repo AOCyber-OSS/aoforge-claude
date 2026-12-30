@@ -4,6 +4,14 @@ All notable changes to the aoforge-stack-flutter stack pack. Released with tags 
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop testing standard** (`references/flutter-desktop-testing.md`): the five layers for a macOS app, the framework
+  for each (`flutter_test`, `integration_test -d macos`, Appium Mac2, a release check), the isolation rules and the known
+  traps, with AODex Studio as the worked example.
+- **`platform: [macos]`** in the planner, executor and verifier rules. A desktop screen was planned as `[mobile, web]` and
+  asked for a Maestro flow, which cannot drive a desktop app. The bootstrap check still asks for a `.maestro/` folder.
+
 ## [1.1.1] - 2026-12-26
 
 ### Fixed

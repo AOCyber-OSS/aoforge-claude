@@ -20,6 +20,7 @@ If `DETECTED == "true"`:
    - Set `type: ui` (third valid type alongside `standard` and `tdd`)
    - Set `stack: flutter`
    - Set `platform: [mobile, web]` — **DEFAULT for Flutter UI TRDs.** BOTH platforms are required coverage. Narrow only with explicit user-locked decision in OBJECTIVE.md.
+   - **A desktop app or a desktop-only screen is `platform: [macos]`** (`windows`, `linux`), not `[mobile, web]`: what the project ships decides, for example a desktop edition or flavor. Read `<runtime>/stacks/flutter/references/flutter-desktop-testing.md` before planning its tests. It names the framework of each layer; extend the suites the project has, and never propose a new framework without checking for them.
    - Extract `state_management:` from the detector output: `<riverpod|bloc|setState|other>`
 
 2. **Semantic field requirement for each type=ui artifact:**
@@ -27,7 +28,7 @@ If `DETECTED == "true"`:
    - `states:` — non-empty list of state names (e.g., `[loading, data, error, empty]`)
    - `tests.widget:` — path to widget test file
    - `tests.integration:` — path to integration_test file. **Used by BOTH platforms** — mobile runs `flutter test <path>`, web runs `flutter drive --driver=test_driver/integration_test.dart --target=<path> -d chrome`.
-   - `tests.maestro:` — path to Maestro flow YAML. **Mobile-only by design** — Maestro on Flutter web is blocked upstream (mobile-dev-inc/maestro#2591). The web verifier is `flutter drive`, not Maestro.
+   - `tests.maestro:` — path to Maestro flow YAML. **Mobile-only by design** — Maestro on Flutter web is blocked upstream (mobile-dev-inc/maestro#2591). The web verifier is `flutter drive`, not Maestro. A `[macos]` artifact has no `tests.maestro` either; its `tests.integration` runs in the real app.
 
    `tests.widget`/`tests.integration` paths are package-relative (relative to the resolved Flutter `packageDir`), never prefixed with `flutter/`.
 
@@ -134,7 +135,7 @@ type: ui
 # The validator schema (FRONTMATTER_SCHEMAS.trd) does NOT enforce them — non-UI TRDs are unaffected.
 stack: flutter                 # currently only 'flutter' is meaningful for type: ui
 platform: [mobile, web]        # DEFAULT for Flutter UI TRDs: BOTH platforms are required coverage.
-                               # Allowed: [mobile, web], [mobile], [web]. Default if planner detects Flutter UI scope: [mobile, web].
+                               # Allowed: [mobile, web], [mobile], [web], [macos] (a desktop app). Default if planner detects Flutter UI scope: [mobile, web].
 state_management: riverpod     # one of: riverpod | bloc | setState | provider | other
 # The per-artifact `states:` and `tests:` sub-fields live under must_haves.artifacts:
 # must_haves:
@@ -152,12 +153,12 @@ state_management: riverpod     # one of: riverpod | bloc | setState | provider |
 | Field | Required when `type: ui` | Purpose |
 |---|---|---|
 | `stack` | Yes | Stack family. Currently only `flutter` is meaningful. |
-| `platform` | Yes | Array of `mobile`, `web`. **Default `[mobile, web]`**: both platforms are required coverage. Narrow only if a TRD genuinely targets a single platform. |
+| `platform` | Yes | Array of `mobile`, `web`, `macos`. **Default `[mobile, web]`**: both platforms are required coverage. Narrow only if a TRD genuinely targets a single platform. |
 | `state_management` | Yes | `riverpod`, `bloc`, `setState` or `other`: what `detect flutter-ui-scope` returns. `provider` is accepted but has no catalogue in `flutter-state-patterns.md`, so state coverage scores it like `other`. Selects the state-coverage regex set. |
 | `must_haves.artifacts[*].states` | Yes (per artifact) | Non-empty list of state names this artifact must render and test. |
 | `must_haves.artifacts[*].tests.widget` | Yes (per artifact) | Path to the widget test file. |
 | `must_haves.artifacts[*].tests.integration` | Yes (per artifact) | Path to the integration_test file: one path, both platforms (step 2). The executor's bootstrap setup task scaffolds the `test_driver/integration_test.dart` driver. |
-| `must_haves.artifacts[*].tests.maestro` | Yes (per artifact) | Path to the Maestro flow YAML, mobile-only (step 2). There is no web opt-in flag: web coverage flows entirely through `tests.integration`. |
+| `must_haves.artifacts[*].tests.maestro` | Yes (per artifact), except for `[macos]` | Path to the Maestro flow YAML, mobile-only (step 2). There is no web opt-in flag: web coverage flows entirely through `tests.integration`. |
 
 A TRD outside this scope omits every field above and still validates. The executor runs
 `tests.integration` twice, once per platform with a different driver: `flutter test` on mobile,
