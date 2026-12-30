@@ -58,7 +58,9 @@ test('15. resources check prints each limit with its reason; --json prints the r
   assert.match(r.stdout, /^light slots 2 {2}light_slots 2: budget 8.0 GiB - 1 x 4.0 per heavy job = 4.0 \/ 1.5 per light job = 2/m);
   // RES-24 (TRD 95-06 case 15): the default sysctl shim's warn at 40 % free with no window reading no longer counts,
   // so the machine is normal and agents per session 2; heavy stays 1 (the budget alone gives 1).
-  assert.match(r.stdout, /^agents per session 2 {2}agents_per_session 2/m);
+  // TRD 96-04 (named change, was `agents per session 2  agents_per_session 2`): the share of agents_total 8 (budget
+  // 8.0 GiB, no penalty, 1 session); 96-06 rewrites the CLI's lines.
+  assert.match(r.stdout, /^agents per session 8 {2}agents_per_session 8: share of 8 across 1 session\(s\) \(at least 1\)/m);
   assert.match(r.stdout, /^state normal/m);
   assert.match(r.stdout, /memory pressure warn ignored \(no reading 10 min to 3 h old; 40% free\)/);
   const j = run(h, ['check', '--json']);
