@@ -66,7 +66,7 @@
     {
       "name": "monorepo-standards",
       "description": "Enforce monorepo standards: block compiled binaries from git via pre-commit hook, validate layout against root CLAUDE.md, scaffold new product monorepos (go/, flutter/, admin/, proto/) with per-area CLAUDE.md and path-filtered CI.",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": {
         "name": "AO Cyber Systems",
         "email": "dev@aocodex.ai"

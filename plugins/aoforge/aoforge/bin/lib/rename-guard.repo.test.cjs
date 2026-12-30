@@ -41,6 +41,8 @@
 //    release, ALLOW holds no such entry, so a synthetic one is passed in: its spans are masked and
 //    another legacy word on another line is still found; the same text under another path yields
 //    every finding. Masking keeps line numbers.
+// 11. Text files hold no NUL byte (quick 61): readText treats such a file as binary, so tests 2 and 10 never
+//    see it. One plugin hook kept its old names that way. In source, write the escape.
 // 10. Install-prefixed agent and skill names (quick 40): the `installName` token is LEGACY.installPrefix
 //    followed by one of the tree's agent names (plugins/aoforge/agents/*.md) or skill directories
 //    (plugins/aoforge/skills/*/), read lazily, as a whole word not followed by `-`. It applies only to
@@ -738,6 +740,30 @@ describe('rename-guard.repo.test.cjs', { skip: IS_AOFORGE_CHECKOUT ? false : 'no
       const t = TOKENS.find((x) => x.id === 'installName');
       assert.ok(t && typeof t.scope === 'function', 'a scoped installName token');
       assert.ok(t.re.source.startsWith(`(?<![A-Za-z0-9_])${esc(LEGACY.installPrefix)}`), t.re.source);
+    });
+  });
+
+  describe('11: no tracked text file is hidden from the scan by a NUL byte (quick 61)', () => {
+    const TEXT_EXT = /\.(?:c?js|mjs|md|json|ya?ml|sh|toml|html|css)$/;
+    const withNul = (root) =>
+      trackedFiles(root).filter((rel) => TEXT_EXT.test(rel) && fs.readFileSync(path.join(root, rel)).includes(0));
+
+    test('11a: the tree has none', () => {
+      assert.deepEqual(withNul(REPO_ROOT), [], 'write the NUL as an escape in the source text');
+    });
+
+    test('11b: a file with one is found, and its escape is not', () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rename-guard-nul-'));
+      try {
+        fs.writeFileSync(path.join(tmp, 'raw.js'), "x.split('\0');\n");
+        fs.writeFileSync(path.join(tmp, 'escaped.js'), "x.split('\\0');\n");
+        for (const args of [['init', '-q'], ['add', '-A']]) {
+          assert.equal(spawnSync('git', args, { cwd: tmp }).status, 0);
+        }
+        assert.deepEqual(withNul(tmp), ['raw.js']);
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
     });
   });
 });
