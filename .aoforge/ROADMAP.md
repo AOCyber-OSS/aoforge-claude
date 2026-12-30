@@ -494,6 +494,7 @@ TRDs:
 ### Objective 98: Agent backpressure
 
 **Goal:** A new subagent is admitted while the machine keeps up with the work already running, and refused with a stated reason when work is piling up, instead of dividing free memory by a per-agent cost. A subagent runs inside its session's Claude process and adds a few MB (measured 12-30: 2.5 MB); its real load is the jobs it runs, which the heavy and light slots govern (issue aoforge-claude#187, Mark 2026-12-30: backpressure).
+**Requirements**: RES-40, RES-41, RES-42, RES-43, RES-44, RES-45, RES-46
 **Depends on:** Objective 96
 **Success criteria:**
 1. The agent gate admits a new subagent when every backpressure signal is clear: no backlog in the heavy queue (waiters not above the heavy slots), memory pressure not critical, no swap being written out over the window, and the 1-minute load under the core count. It refuses with the signal that failed and its numbers when one is not.
@@ -501,7 +502,10 @@ TRDs:
 3. The admission uses the freshest readings: the queue and the slot holders read live at the gate, memory and load from a light reading no older than the gate's freshness window (taken on the spot when older).
 4. Per-agent memory samples stay recorded as information only; no limit divides by them. `agents_total` in capacity.json reports what the backpressure rule would admit now, with its reasons, and the schema only gains fields.
 5. `resources limits` and the gate's refusal explain the signals in plain words, and the docs, CHANGELOG and CLAUDE.md describe the rule.
-**Jobs:** 0 jobs
+**TRDs**: 4 plans (4 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, registries and a fake exec, with wrong-session isolation cases)
 
-Jobs:
-- [ ] TBD (run /aoforge:plan-objective 98 to break down)
+TRDs:
+- [ ] 98-01-backpressure-signals-TRD.md — (W1) the four signals (pure), the pulse reading, the live queue and holders
+- [ ] 98-02-gate-admits-by-backpressure-TRD.md — (W2) the gate admits by backpressure: floor, ceilings, freshness, lock, refusal; agents E2E
+- [ ] 98-03-capacity-reports-backpressure-TRD.md — (W3) `agents_total = running + room` in the check; the per-agent division removed
+- [ ] 98-04-explanations-and-docs-TRD.md — (W4) `resources limits` and doctor 40 explain the signals; docs, site, help, CHANGELOG, CLAUDE.md
