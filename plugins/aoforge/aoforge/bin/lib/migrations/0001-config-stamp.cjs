@@ -46,7 +46,8 @@ const NEVER_FILL = new Set(['workflow.verifier_checkpoints', 'workflow.decision_
 // not worth an upgrade commit (quick 49). `missingSections` ignores them and `buildConfig(existing)` does not fill
 // them in, and a section the user wrote is left exactly as written. `buildConfig(null)` still returns the whole
 // template, so a new project carries them. `review` (objective 84, PR review) is the second such section.
-const OPTIONAL_SECTIONS = new Set(['decision', 'review']);
+// `work_ledger` (TRD 83-08) is optional too: the hook applies the same release tag patterns when the section is absent.
+const OPTIONAL_SECTIONS = new Set(['decision', 'review', 'work_ledger']);
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);

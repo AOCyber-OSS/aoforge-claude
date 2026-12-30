@@ -221,10 +221,11 @@ test('16. isolation: identity travels in the environment; the rewritten text is 
   assert.deepEqual(jobs().map((j) => j.session_id), [fx.SESSION_B.id]);
 });
 
-test('17. CLAUDE.md lists limit-heavy.js and says six Bash hooks', () => {
+test('17. CLAUDE.md lists limit-heavy.js and says seven Bash hooks (merge-preflight.js is the seventh, TRD 83-16)', () => {
   const md = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'CLAUDE.md'), 'utf-8');
   assert.ok(/^- `limit-heavy\.js` — PreToolUse\(Bash\) via pre-bash;/m.test(md), 'CLAUDE.md has a limit-heavy.js bullet');
-  assert.ok(/Runs the six Bash hooks below/.test(md), 'the pre-bash bullet says six Bash hooks');
+  assert.ok(/Runs the seven Bash hooks below/.test(md), 'the pre-bash bullet says seven Bash hooks');
+  assert.equal(require('./pre-bash.js').DISPATCHED_HOOKS.length, 7, 'the count matches the dispatcher');
 });
 
 const HINT = 'Exit 75 = gave up waiting; see node ~/.claude/aoforge/bin/aof-tools.cjs resources slots';

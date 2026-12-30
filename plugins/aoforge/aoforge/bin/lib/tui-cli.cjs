@@ -81,7 +81,20 @@ function _loadData(cwd) {
     inits = [];
   }
 
-  return { awareness, initiatives: inits, orgChain, todos: null, warnings };
+  const data = { awareness, initiatives: inits, orgChain, todos: null, warnings };
+
+  // Work ledger (TRD 83-06): this session's items and claims, only when the ledger is set up on this machine (no key
+  // otherwise, so the frame is unchanged). readSnapshot never throws; a throw here is still a reason, never a list.
+  try {
+    const client = require('./work-ledger-client.cjs');
+    const env = process.env;
+    if (client.isConfigured({ env, home: env.HOME })) {
+      data.ledger = client.readSnapshot({ env, home: env.HOME, timeoutMs: 8000 });
+    }
+  } catch (e) {
+    data.ledger = { configured: true, available: false, session: null, reason: e.message || String(e) };
+  }
+  return data;
 }
 
 // ─── Current repo (read PROJECT.md frontmatter) ──────────────────────────────

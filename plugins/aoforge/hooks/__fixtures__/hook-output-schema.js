@@ -27,6 +27,7 @@
  *   stopFamilyProblems(event, json) -> string[]   (empty means the output is valid)
  *   sessionStartProblems(json)      -> string[]   (SessionStart, TRD 72-14; see below)
  *   postToolUseProblems(json)       -> string[]   (PostToolUse, TRD 73-06; checked 2026-10-09, see below)
+ *   userPromptSubmitProblems(json)  -> string[]   (UserPromptSubmit, TRD 83-22; 2.1.358, see below)
  *
  * Not a test file: no `*.test.js` glob picks it up.
  */
@@ -277,13 +278,69 @@ function postToolUseProblems(json) {
   return problems;
 }
 
+/**
+ * "UserPromptSubmit decision control" (TRD 83-22; hooks reference for Claude Code 2.1.358, read 2026-12-28, 83-CONTEXT
+ * "Revision 4" research): besides the universal fields, a top-level `decision` ("block" is the only value: the prompt
+ * is not processed) and `reason`; inside `hookSpecificOutput`, `additionalContext` (a string added to the context)
+ * and `sessionTitle` (a string: the session title, as `/rename` sets it). "UserPromptSubmit, UserPromptExpansion,
+ * PostToolUse, ... Top-level decision | decision: "block", reason" (the decision-pattern table). Like the PostToolUse
+ * model, `reason` is not made required: the page does not require it.
+ */
+const USER_PROMPT_SUBMIT_FIELDS = {
+  additionalContext: 'string',
+  sessionTitle: 'string',
+};
+
+/**
+ * Check one UserPromptSubmit hook's parsed JSON output.
+ *
+ * @param {*} json the parsed stdout of the hook
+ * @returns {string[]} one message per problem; [] when the output is valid
+ */
+function userPromptSubmitProblems(json) {
+  if (!isPlainObject(json)) return ['output is not a JSON object'];
+
+  const problems = [];
+  for (const key of Object.keys(json)) {
+    if (!(key in UNIVERSAL_FIELDS) && key !== 'decision' && key !== 'reason' && key !== 'hookSpecificOutput') {
+      problems.push(`unknown top-level key "${key}"`);
+    }
+  }
+  for (const [key, type] of Object.entries(UNIVERSAL_FIELDS)) {
+    if (key in json && typeof json[key] !== type) problems.push(`${key} must be a ${type}`);
+  }
+  if ('decision' in json && json.decision !== 'block') {
+    problems.push(`decision must be "block" (got ${JSON.stringify(json.decision)})`);
+  }
+  if ('reason' in json && typeof json.reason !== 'string') problems.push('reason must be a string');
+
+  if ('hookSpecificOutput' in json) {
+    const hso = json.hookSpecificOutput;
+    if (!isPlainObject(hso)) {
+      problems.push('hookSpecificOutput must be an object');
+    } else {
+      if (hso.hookEventName !== 'UserPromptSubmit') problems.push('hookSpecificOutput.hookEventName must be "UserPromptSubmit"');
+      for (const [key, value] of Object.entries(hso)) {
+        if (key === 'hookEventName') continue;
+        const type = USER_PROMPT_SUBMIT_FIELDS[key];
+        if (!type) problems.push(`hookSpecificOutput.${key} is not a UserPromptSubmit field`);
+        else if (typeof value !== type) problems.push(`hookSpecificOutput.${key} must be a ${type}`);
+      }
+    }
+  }
+
+  return problems;
+}
+
 module.exports = {
   STOP_FAMILY_EVENTS,
   UNIVERSAL_FIELDS,
   STOP_FIELDS,
   SESSION_START_FIELDS,
   POST_TOOL_USE_FIELDS,
+  USER_PROMPT_SUBMIT_FIELDS,
   stopFamilyProblems,
   sessionStartProblems,
   postToolUseProblems,
+  userPromptSubmitProblems,
 };

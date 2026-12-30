@@ -83,6 +83,8 @@ const NOT_UNDER_PLANNING = {
   '.aoforge-handoff': 'the handoff queue at the PROJECT ROOT, not inside .aoforge/',
   '.plugin-version': 'runtime-mirror marker under ~/.claude/aoforge',
   '.plugin-digest': 'runtime-mirror content digest marker under ~/.claude/aoforge (45-03)',
+  '.object.sha': 'a gh --jq expression, not a file: merge-preflight reads the base branch tip with it (83-16)',
+  '.mergeCommit.oid': 'a gh --jq expression, not a file: work-ledger-hook reads a PR\'s merge commit with it (83-08)',
 };
 
 /** Bare file-name suffixes, not dotfiles. */
@@ -501,6 +503,46 @@ const RUNS = {
     },
     { label: 'session stop', payload: stop() },
   ],
+  // work-ledger-hook.js (TRD 83-08): with no aoforge-ledger in the world (PATH without one, no state dir under HOME) the
+  // merge trigger returns before any ledger call; its own state (version.json) lives under HOME, never `.aoforge/`.
+  'work-ledger-hook.js': [
+    {
+      label: 'gh pr merge 12, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: postTool('Bash', { command: 'gh pr merge 12 --repo AOCyberAI/aodex' }),
+    },
+    // TRD 83-09: the Stop throttle stamp lives in the state dir under HOME (`stop-<session>.json`), never `.aoforge/`;
+    // with no binary in the world neither event writes anything.
+    {
+      label: 'session stop, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: stop(),
+    },
+    {
+      label: 'session start, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: sessionStart,
+    },
+  ],
+  // work-ledger-attention.js (TRD 83-22): its journal, marker and the session's name file live in the work-ledger state
+  // dir under HOME, never `.aoforge/`; with no binary in the world it writes nothing at all.
+  'work-ledger-attention.js': [
+    {
+      label: 'a permission dialog, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: (ctx) =>
+        envelope('PermissionRequest', ctx, {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr merge 12 --repo AOCyberAI/aodex' },
+          permission_suggestions: [],
+        }),
+    },
+    {
+      label: 'a typed prompt, no work-ledger binary in the world',
+      env: () => ({ PATH: ['/usr/bin', '/bin'].join(path.delimiter) }),
+      payload: prompt('the first one'),
+    },
+  ],
   // todo-sync.js (TRD 63-03): at Stop it merges the session's todos into `.aoforge/todos/` through the todo verbs, so
   // this run DOES write files under `.aoforge/`: todo files (`pending/<stem>.md`, then `completed/<stem>.md`), never a
   // dotfile. It keeps no state of its own, which is what this entry pins; there is deliberately no `expectChanged`.
@@ -618,7 +660,7 @@ function runHookOnce(script, run, cwdRel) {
       result = spawnSync(process.execPath, [path.join(HOOKS_DIR, script)], {
         cwd,
         input: JSON.stringify(payload),
-        env: hookEnv(world),
+        env: { ...hookEnv(world), ...(run.env ? run.env(world) : {}) },
         encoding: 'utf8',
         timeout: 60000,
       });

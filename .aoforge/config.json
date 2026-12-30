@@ -75,7 +75,7 @@
     "status_line": false
   },
   "aoforge": {
-    "version": "3.1.0",
+    "version": "3.1.1",
     "migrations_applied": [
       "0001",
       "0004",
@@ -84,7 +84,7 @@
       "0012",
       "0013"
     ],
-    "upgraded_at": "2026-10-21T18:04:35.694Z"
+    "upgraded_at": "2026-12-23T16:11:08.630Z"
   },
   "decision": {
     "enabled": true

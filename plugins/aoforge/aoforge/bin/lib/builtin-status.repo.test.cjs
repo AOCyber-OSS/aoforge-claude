@@ -44,7 +44,8 @@ const DOC_REL = 'docs/built-in-integration-status.md';
 //
 // Taken from the Claude Code 2.1.292 tools reference (https://code.claude.com/docs/en/tools-reference)
 // and hooks reference (https://code.claude.com/docs/en/hooks), both fetched 2026-10-06. A review
-// updates these lists together with the document, never one without the other.
+// updates these lists together with the document, never one without the other. TRD 83-22 added
+// `Interrupt` (hooks reference for 2.1.358, read 2026-12-28; 83-CONTEXT "Revision 3" research).
 
 const REQUIRED_TOOLS = [
   'Agent', 'Artifact', 'AskUserQuestion', 'Bash', 'CronCreate', 'CronDelete', 'CronList', 'Edit',
@@ -62,7 +63,7 @@ const REQUIRED_EVENTS = [
   'PostToolBatch', 'PermissionDenied', 'Notification', 'SubagentStart', 'SubagentStop', 'TaskCreated',
   'TaskCompleted', 'Stop', 'StopFailure', 'TeammateIdle', 'ConfigChange', 'CwdChanged',
   'DirectoryAdded', 'FileChanged', 'WorktreeCreate', 'WorktreeRemove', 'PreCompact', 'PostCompact',
-  'PreModelSwitch', 'PostModelSwitch', 'SessionEnd', 'Elicitation', 'ElicitationResult',
+  'PreModelSwitch', 'PostModelSwitch', 'SessionEnd', 'Elicitation', 'ElicitationResult', 'Interrupt',
 ];
 
 /** Legacy names AOForge frontmatter still declares, mapped to the built-in they became. */
@@ -416,7 +417,7 @@ describe(
       assert.equal(new Set(REQUIRED_TOOLS).size, REQUIRED_TOOLS.length, 'duplicate in REQUIRED_TOOLS');
       assert.equal(new Set(REQUIRED_EVENTS).size, REQUIRED_EVENTS.length, 'duplicate in REQUIRED_EVENTS');
       assert.equal(REQUIRED_TOOLS.length, 46);
-      assert.equal(REQUIRED_EVENTS.length, 33);
+      assert.equal(REQUIRED_EVENTS.length, 34);
       for (const v of Object.values(ALIASES)) assert.ok(REQUIRED_TOOLS.includes(v), `alias target ${v} is not pinned`);
     });
   },

@@ -267,11 +267,11 @@ describe('hooks.json registration', () => {
     assert.doesNotThrow(() => { hookData = JSON.parse(raw); }, 'hooks.json must be valid JSON');
   });
 
-  test('case 14: SessionStart array has 5 entries (classify-session, upgrade-project in 36-05, coexistence-guard in 72-10)', () => {
+  test('case 14: SessionStart array has 6 entries (classify-session, upgrade-project in 36-05, coexistence-guard in 72-10, work-ledger-hook in 83-09)', () => {
     const raw = fs.readFileSync(HOOKS_JSON_PATH, 'utf-8');
     hookData = JSON.parse(raw);
     const ss = hookData.hooks.SessionStart;
-    assert.equal(ss.length, 5, `SessionStart should have 5 entries, got ${ss.length}`);
+    assert.equal(ss.length, 6, `SessionStart should have 6 entries, got ${ss.length}`);
   });
 
   test('case 14b: upgrade-project.js is registered right after sync-runtime', () => {

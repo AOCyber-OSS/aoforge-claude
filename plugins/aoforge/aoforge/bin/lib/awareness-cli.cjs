@@ -12,6 +12,8 @@ const { output, error } = require('./helpers.cjs');
 const { hasHelpFlag } = require('./help.cjs');
 const aw = require('./awareness.cjs');
 const { planningRoot } = require('./compat.cjs');
+// Pure; the client module it loads does no I/O at load (TRD 83-06).
+const { renderSnapshotLines } = require('./work-ledger-render.cjs');
 
 // ─── Flag parsing (pure) ──────────────────────────────────────────────────────
 
@@ -74,6 +76,21 @@ function parseShowFlags(args) {
 }
 
 // ─── Markdown renderer (pure) ─────────────────────────────────────────────────
+
+/**
+ * The Work ledger section's body (TRD 83-06), from work-ledger-client readSnapshot's result: none when it is absent
+ * or not configured; the one `work ledger unavailable: <reason>` line (never an empty list); `no claims`; else this
+ * session's items then claims as bullets, at most 8 (renderSnapshotLines; its header line is the heading here).
+ * @param {object|undefined} snapshot
+ * @returns {string[]}
+ */
+function workLedgerLines(snapshot) {
+  const out = renderSnapshotLines(snapshot, { max: 8 });
+  if (out.length === 0) return [];
+  if (snapshot.available !== true) return [out[0]];
+  if (out.length === 1) return ['no claims'];
+  return out.slice(1).map((l) => `- ${l.trim()}`);
+}
 
 /**
  * Render { peer, org } cache sections as markdown.
@@ -173,6 +190,12 @@ function renderMarkdown(sections, opts = {}) {
         }
       }
     }
+  }
+
+  // ── Work ledger section (TRD 83-06) ────────────────────────────────────────
+  const ledgerLines = workLedgerLines(sections.work_ledger);
+  if (ledgerLines.length > 0) {
+    lines.push('## Work ledger', '', ...ledgerLines, '');
   }
 
   // ── Warnings ─────────────────────────────────────────────────────────────────
@@ -302,11 +325,33 @@ function cmdAwarenessShow(cwd, args, raw) {
     }
   }
 
+  // Work ledger (TRD 83-06): this session's items and claims, when the ledger is set up here and neither
+  // --peer-only nor --org-only narrows the view. Never cached; `--raw` carries it as `work_ledger`.
+  if (wantPeer && wantOrg) {
+    const ledger = readWorkLedger();
+    if (ledger) sections.work_ledger = ledger;
+  }
+
   if (raw) {
     output(sections, true);
     return;
   }
   process.stdout.write(renderMarkdown(sections, flags) + '\n');
+}
+
+/**
+ * This session's work-ledger snapshot (one `list --mine`, 8 s), or null when the ledger is not set up on this
+ * machine. A throw is still a reason, never an empty list.
+ */
+function readWorkLedger() {
+  try {
+    const client = require('./work-ledger-client.cjs');
+    const env = process.env;
+    if (!client.isConfigured({ env, home: env.HOME })) return null;
+    return client.readSnapshot({ env, home: env.HOME, timeoutMs: 8000 });
+  } catch (e) {
+    return { configured: true, available: false, session: null, reason: (e && e.message) || String(e) };
+  }
 }
 
 // ─── Subcommand router ────────────────────────────────────────────────────────

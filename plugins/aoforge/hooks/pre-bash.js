@@ -5,11 +5,12 @@
  * pre-bash.js — the PreToolUse(Bash) hooks in one process.
  *
  * Claude Code spawns one `node` per command hook and runs the hooks of an event in parallel, so every
- * Bash tool call would start six processes (gate-commits, changelog-on-tag, gate-interactive,
- * gate-bash-writes, guard-no-progress, limit-heavy), each ~50 ms of node startup on Linux and two to
- * four times that on macOS and Windows. The hooks themselves run in a few milliseconds. This dispatcher
- * is the one registration for the event: it reads stdin once and runs each hook's `main()` in this
- * process with the same stdin, then merges their outputs the way Claude Code merges parallel hooks:
+ * Bash tool call would start seven processes (gate-commits, changelog-on-tag, gate-interactive,
+ * gate-bash-writes, guard-no-progress, merge-preflight, limit-heavy), each ~50 ms of node startup on
+ * Linux and two to four times that on macOS and Windows. The hooks themselves run in a few
+ * milliseconds. This dispatcher is the one registration for the event: it reads stdin once and runs
+ * each hook's `main()` in this process with the same stdin, then merges their outputs the way Claude
+ * Code merges parallel hooks:
  *
  *   exit 2 from any hook           -> exit 2, that hook's stderr (a block)
  *   permissionDecision deny > ask  -> one hookSpecificOutput carrying the strongest decision and
@@ -37,7 +38,8 @@ const DISPATCHED_HOOKS = [
   'gate-interactive.js',
   'gate-bash-writes.js',
   'guard-no-progress.js',
-  'limit-heavy.js',
+  'merge-preflight.js',
+  'limit-heavy.js', // last: its updatedInput is the one rewrite (pre-bash.test.js 13b)
 ];
 
 const DECISION_RANK = { deny: 3, ask: 2, allow: 1 };

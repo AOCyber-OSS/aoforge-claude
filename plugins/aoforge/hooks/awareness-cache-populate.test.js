@@ -18,8 +18,10 @@
  * H9 (45-01 #14): a missing store entry spawns 'show --refresh --raw'
  * H10 (45-01 #14): a fresh legacy in-tree file with no store entry still spawns (legacy ignored)
  * H11 (45-01 #15): after _main runs, .aoforge/ contains no new file
- * H12 (45-01): the spawn env is passed through unchanged, so AOFORGE_AWARENESS_DIR reaches the scan
+ * H12 (45-01): the spawn env is passed through, so AOFORGE_AWARENESS_DIR reaches the scan; 83-09 adds only
+ *     AOFORGE_WORK_LEDGER=off, and the caller's env is not changed
  * H13 (45-01): _readCache strips store bookkeeping and returns {peer, org} only
+ * H14 (83-09): every background spawn carries AOFORGE_WORK_LEDGER=off: the refresh never reads the work ledger
  * R1: hooks.json registers awareness-cache-populate as SessionStart hook
  * R2: hooks.json sync-runtime entry preserved
  * R3: hooks.json is valid JSON
@@ -274,20 +276,50 @@ test('H11: after _main runs, .aoforge/ contains no new file', () => {
   } finally { t.cleanup(); }
 });
 
-test('H12: the env is passed to the child spawn unchanged (the override reaches the scan)', () => {
+test('H12: the env is passed to the child spawn (the override reaches the scan), with only the ledger off added', () => {
   const t = tempCwd();
   fs.mkdirSync(path.join(t.cwd, '.aoforge'), { recursive: true });
   try {
     const env = t.env({ CLAUDE_PLUGIN_ROOT: '/fake' });
+    const before = { ...env };
     let seen;
     hookModule._main({
       cwd: t.cwd,
       env,
       _spawn: (cmd, args, opts) => { seen = opts; return { unref: () => {} }; },
     });
-    assert.strictEqual(seen.env, env);
+    assert.deepStrictEqual(seen.env, { ...before, AOFORGE_WORK_LEDGER: 'off' });
     assert.strictEqual(seen.env.AOFORGE_AWARENESS_DIR, t.awDir);
+    assert.deepStrictEqual(env, before, 'the caller\'s env is not changed');
   } finally { t.cleanup(); }
+});
+
+test('H14 (83-09): the background refresh never asks the work ledger; work-ledger-hook.js is SessionStart\'s one read', () => {
+  // `awareness show --refresh --raw` reads the ledger snapshot since 83-06, and this child's output is discarded:
+  // only peer and org are cached. Every spawn turns the ledger off, so a session start makes one `list --mine`.
+  const oldTs = new Date(Date.now() - 60 * 60_000).toISOString();
+  const now = new Date().toISOString();
+  const cases = [
+    [{}, 'show'],
+    [{ peer: { fetched_at: oldTs, branches: [] }, org: { fetched_at: now, items: [] } }, 'scan-peer'],
+    [{ peer: { fetched_at: now, branches: [] }, org: { fetched_at: oldTs, items: [] } }, 'scan-org'],
+  ];
+  for (const [sections, sub] of cases) {
+    const t = tempCwd();
+    fs.mkdirSync(path.join(t.cwd, '.aoforge'), { recursive: true });
+    if (Object.keys(sections).length) t.seed(sections);
+    try {
+      const seen = [];
+      hookModule._main({
+        cwd: t.cwd,
+        env: t.env({ CLAUDE_PLUGIN_ROOT: '/fake', AOFORGE_WORK_LEDGER: 'on' }),
+        _spawn: (cmd, args, opts) => { seen.push({ args, env: opts.env }); return { unref: () => {} }; },
+      });
+      assert.strictEqual(seen.length, 1, sub);
+      assert.strictEqual(seen[0].args[2], sub);
+      assert.strictEqual(seen[0].env.AOFORGE_WORK_LEDGER, 'off', `${sub}: the child never reads the ledger`);
+    } finally { t.cleanup(); }
+  }
 });
 
 test('H13: _readCache reads the store and returns {peer, org} only (project/updated stripped)', () => {

@@ -237,3 +237,27 @@ describe('milestoneHeadingPattern', () => {
     assert.ok(!heading('1.0').test('## v1.0.1 X'));
   });
 });
+
+// Review fix 7 (TRD 83-16 follow-up, 2026-12-22): text another session wrote reaches the model's context.
+describe('untrustedText', () => {
+  const { untrustedText, FIELD_MAX } = require('./text-escape.cjs');
+
+  test('C0, DEL and C1 controls become ?, line breaks a space, bidi and invisible format characters go', () => {
+    assert.equal(untrustedText('a\x00b\x07c\x1b[2Jd\x7fe\x9bf'), 'a?b?c?[2Jd?e?f');
+    assert.equal(untrustedText('one\r\ntwo\nthree\u2028four\u2029five\u0085six\tseven'), 'one two three four five six seven');
+    const hidden = 'ok\u202Egnp.exe\u202C \u2066x\u2069 \u200Bzero\u200F\uFEFFbom\u061C\u2060';
+    assert.equal(untrustedText(hidden), 'okgnp.exe x zerobom');
+    assert.equal(untrustedText(null), '');
+    assert.equal(untrustedText(42), '42');
+  });
+
+  test('a cap keeps at most max characters, the last an ellipsis; FIELD_MAX is 120', () => {
+    assert.equal(FIELD_MAX, 120);
+    assert.equal(untrustedText('x'.repeat(120), FIELD_MAX), 'x'.repeat(120), 'exactly the cap is kept');
+    const long = untrustedText('y'.repeat(500), FIELD_MAX);
+    assert.equal([...long].length, 120);
+    assert.ok(long.endsWith('…'));
+    assert.equal([...untrustedText('😀'.repeat(200), 10)].length, 10, 'counted in code points, never a split surrogate');
+    assert.equal(untrustedText('short', 0), 'short', 'no cap without a positive max');
+  });
+});

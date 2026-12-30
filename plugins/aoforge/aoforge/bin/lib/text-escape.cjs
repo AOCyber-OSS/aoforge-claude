@@ -47,4 +47,27 @@ function milestoneHeadingPattern(version) {
   return `^## +v?${escapeRegExp(String(version).replace(/^v/i, ''))}(?=\\s|$)`;
 }
 
-module.exports = { escapeRegExp, objectiveNumPattern, boldLabelPattern, mdCell, milestoneHeadingPattern };
+/** A field from another session (a title, a name, a key) is at most this many characters where it reaches a model. */
+const FIELD_MAX = 120;
+/** Line breaks: CR, LF, tab, NEL, LINE SEPARATOR, PARAGRAPH SEPARATOR. */
+const BREAKS_RE = /[\r\n\t\u0085\u2028\u2029]+/g;
+/** C0 controls, DEL and the C1 controls (an ESC or a CSI can never start a terminal sequence). */
+const CONTROLS_RE = /[\x00-\x1f\x7f-\x9f]/g;
+/** Bidi controls and invisible format characters: they reorder or hide text a reader sees. */
+const FORMAT_RE = /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+/**
+ * Text someone else wrote, as one safe line (review fix 7, TRD 83-16 follow-up): line breaks become a space, C0, DEL
+ * and C1 controls `?`, bidi and invisible format characters are removed, and with a positive `max` the result is at
+ * most `max` code points, the last an ellipsis when it was cut.
+ */
+function untrustedText(s, max) {
+  let t = String(s == null ? '' : s).replace(BREAKS_RE, ' ').replace(CONTROLS_RE, '?').replace(FORMAT_RE, '');
+  if (Number.isInteger(max) && max > 0) {
+    const points = Array.from(t);
+    if (points.length > max) t = `${points.slice(0, max - 1).join('')}…`;
+  }
+  return t;
+}
+
+module.exports = { escapeRegExp, objectiveNumPattern, boldLabelPattern, mdCell, milestoneHeadingPattern, untrustedText, FIELD_MAX };

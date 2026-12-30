@@ -63,28 +63,28 @@ Statuses: adopted (a shipped flow, agent or hook uses it; Where says where) · p
 
 ## Hook events
 
-33 events in the reviewed hooks reference. AOForge registers seven in `plugins/aoforge/hooks/hooks.json`; the test requires each of them to be adopted here and each adopted row to be registered.
+34 events in the reviewed hooks reference (`Interrupt` added from the 2.1.358 reference by TRD 83-22). AOForge registers thirteen in `plugins/aoforge/hooks/hooks.json`; the test requires each of them to be adopted here and each adopted row to be registered.
 
 | Event | Status | Where | Since | Notes |
 |---|---|---|---|---|
 | `SessionStart` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/sync-runtime.js`, `plugins/aoforge/hooks/upgrade-project.js`, `plugins/aoforge/hooks/awareness-cache-populate.js`, `plugins/aoforge/hooks/classify-session.js` | pre-62 | Runtime mirror, project upgrade, awareness cache, session classification. |
 | `Setup` | not adopted | | | The mirror and the upgrade run on SessionStart. |
 | `InstructionsLoaded` | not adopted | | | |
-| `UserPromptSubmit` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/route-intent.js`, `plugins/aoforge/hooks/route-results.js` | pre-62 | Skill routing reminders and queued handoff results. |
+| `UserPromptSubmit` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/route-intent.js`, `plugins/aoforge/hooks/route-results.js`, `plugins/aoforge/hooks/work-ledger-attention.js` | pre-62, 83 | Skill routing reminders and queued handoff results. work-ledger-attention.js (83-22) resolves the session's automatic waits on its person, follows a new `session_title` in the session's name file, sets `sessionTitle` to a name the person chose, and reminds the session of its open explicit waits. |
 | `UserPromptExpansion` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/gate-skill-requires.js` | pre-62 | Refuses a typed skill whose `requires:` tool is missing. |
 | `MessageDisplay` | n/a | | | |
-| `PreToolUse` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/gate-commits.js`, `plugins/aoforge/hooks/gate-edits.js`, `plugins/aoforge/hooks/gate-bash-writes.js`, `plugins/aoforge/hooks/changelog-on-tag.js`, `plugins/aoforge/hooks/gate-interactive.js`, `plugins/aoforge/hooks/guard-no-progress.js`, `plugins/aoforge/hooks/gate-agents.js` | pre-62, 93 | The gates, the changelog-on-tag check, the interactive-command check and the no-progress guard. gate-agents.js (matcher Agent or Task, TRD 93-06) denies a subagent above the session's capacity-derived limit. |
-| `PermissionRequest` | not adopted | | | |
-| `PostToolUse` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/gh-flush.js`, `plugins/aoforge/hooks/inject-handoff-results.js`, `plugins/aoforge/hooks/track-agents.js` | pre-62, 73, 93 | Store mode: flushes the outbox after `aof-tools commit`. inject-handoff-results.js (objective 73, matcher `*`) delivers a finished handoff result as `additionalContext` after Claude's next tool call. track-agents.js (matcher Agent or Task, TRD 93-06) counts a launched or completed subagent. |
-| `PostToolUseFailure` | not adopted | | | guard-no-progress deliberately ignores tool errors (TRD 28-04). |
+| `PreToolUse` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/gate-commits.js`, `plugins/aoforge/hooks/gate-edits.js`, `plugins/aoforge/hooks/gate-bash-writes.js`, `plugins/aoforge/hooks/changelog-on-tag.js`, `plugins/aoforge/hooks/gate-interactive.js`, `plugins/aoforge/hooks/guard-no-progress.js`, `plugins/aoforge/hooks/gate-agents.js`, `plugins/aoforge/hooks/work-ledger-attention.js` | pre-62, 83, 93 | The gates, the changelog-on-tag check, the interactive-command check and the no-progress guard. gate-agents.js (matcher Agent or Task, TRD 93-06) denies a subagent above the session's capacity-derived limit. work-ledger-attention.js (83-22, matcher `AskUserQuestion`) records the question as a wait on the session's person; it never decides. |
+| `PermissionRequest` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/work-ledger-attention.js` | 83 | work-ledger-attention.js (83-22) records an open permission dialog as a wait on the session's person (none in a session the AOCore Node runs); it never answers the dialog. |
+| `PostToolUse` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/gh-flush.js`, `plugins/aoforge/hooks/inject-handoff-results.js`, `plugins/aoforge/hooks/track-agents.js`, `plugins/aoforge/hooks/work-ledger-attention.js` | pre-62, 73, 83, 93 | Store mode: flushes the outbox after `aof-tools commit`. inject-handoff-results.js (objective 73, matcher `*`) delivers a finished handoff result as `additionalContext` after Claude's next tool call. track-agents.js (matcher Agent or Task, TRD 93-06) counts a launched or completed subagent. work-ledger-attention.js (83-22, matcher `*`) resolves an answered AskUserQuestion or permission dialog; with no dialog open it costs one stat. |
+| `PostToolUseFailure` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/work-ledger-attention.js` | 83 | work-ledger-attention.js (83-22) resolves a dismissed AskUserQuestion or an answered permission dialog. guard-no-progress deliberately ignores tool errors (TRD 28-04). |
 | `PostToolBatch` | not adopted | | | |
-| `PermissionDenied` | not adopted | | | |
-| `Notification` | not adopted | | | |
+| `PermissionDenied` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/work-ledger-attention.js` | 83 | work-ledger-attention.js (83-22) resolves the session's permission wait (dismissed). |
+| `Notification` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/work-ledger-attention.js` | 83 | Matcher `permission_prompt\|elicitation_dialog`: work-ledger-attention.js (83-22) records a permission prompt PermissionRequest did not, and an MCP elicitation. No desktop notification is sent. |
 | `SubagentStart` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/track-agents.js` | 93 | track-agents.js adds the subagent to its session's registry for gate-agents.js (TRD 93-06); it never blocks. |
 | `SubagentStop` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/verify-commits.js`, `plugins/aoforge/hooks/gate-executor-stop.js`, `plugins/aoforge/hooks/track-agents.js` | pre-62, 93 | verify-commits.js and gate-executor-stop.js block with a top-level `decision`/`reason`; verify-commits.js nested them in `hookSpecificOutput` until objective 70 (63-05 finding, closed). track-agents.js (TRD 93-06) removes the ended subagent from its session's registry and never blocks. |
 | `TaskCreated` | candidate | | | Instant todo capture in sessions with the Task tools. See Candidates. |
 | `TaskCompleted` | candidate | | | Instant todo completion; todo-sync runs at Stop today. See Candidates. |
-| `Stop` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/verify-completion.js`, `plugins/aoforge/hooks/auto-continue.js`, `plugins/aoforge/hooks/gh-flush.js`, `plugins/aoforge/hooks/todo-sync.js`, `plugins/aoforge/hooks/track-agents.js`, `plugins/aoforge/hooks/inject-handoff-results.js` | 63, 73, 93 | todo-sync.js (63-03) merges the session's todos into the archive; track-agents.js (93-06) trims the session's subagent registry to the running background subagents; inject-handoff-results.js (objective 73, `"timeout": 150`) blocks the stop with a finished handoff result, waiting up to 120 s for a command the user is still answering; the other three predate 62. |
+| `Stop` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/verify-completion.js`, `plugins/aoforge/hooks/auto-continue.js`, `plugins/aoforge/hooks/gh-flush.js`, `plugins/aoforge/hooks/todo-sync.js`, `plugins/aoforge/hooks/track-agents.js`, `plugins/aoforge/hooks/inject-handoff-results.js`, `plugins/aoforge/hooks/work-ledger-attention.js` | 63, 73, 83, 93 | todo-sync.js (63-03) merges the session's todos into the archive; track-agents.js (93-06) trims the session's subagent registry to the running background subagents; inject-handoff-results.js (objective 73, `"timeout": 150`) blocks the stop with a finished handoff result, waiting up to 120 s for a command the user is still answering; work-ledger-attention.js (83-22) records a turn that ends on a question as a wait on the session's person; the other three predate 62. |
 | `StopFailure` | not adopted | | | |
 | `TeammateIdle` | n/a | | | Agent teams are not used. |
 | `ConfigChange` | not adopted | | | |
@@ -97,9 +97,10 @@ Statuses: adopted (a shipped flow, agent or hook uses it; Where says where) · p
 | `PostCompact` | not adopted | | | |
 | `PreModelSwitch` | not adopted | | | |
 | `PostModelSwitch` | not adopted | | | |
-| `SessionEnd` | not adopted | | | Its default hook timeout is 1.5 s and a plugin hook's timeout does not raise it, which is why todo-sync is on Stop (see the header of `todo-sync.js`). |
+| `SessionEnd` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/work-ledger-attention.js` | 83 | work-ledger-attention.js (83-22) appends one withdraw line and starts the detached worker, which outlives the hook. Its default hook timeout is 1.5 s and a plugin hook's timeout does not raise it, which is why todo-sync is on Stop (see the header of `todo-sync.js`). |
 | `Elicitation` | n/a | | | |
 | `ElicitationResult` | n/a | | | |
+| `Interrupt` | adopted | `plugins/aoforge/hooks/hooks.json`, `plugins/aoforge/hooks/work-ledger-attention.js` | 83 | Added from the 2.1.358 reference. work-ledger-attention.js (83-22) resolves the session's automatic waits (dismissed). |
 
 ## Other surfaces
 
