@@ -26,7 +26,9 @@ const RESOURCE_DEFAULTS = deepFreeze({
   // TRD 96-01 (RES-30): an opt-in ceiling on heavy slots, unset by default. The memory budget and the CPU count set
   // the heavy slots; an integer >= 1 here caps them (and an override), anything else is ignored with a reason.
   max_heavy_slots: null,
-  max_agents_per_session: 3,
+  // TRD 96-04 (RES-34): an opt-in per-session ceiling, unset by default. The machine's agents_total sets the agents;
+  // an integer >= 1 here caps each session (the gate and the share both respect it).
+  max_agents_per_session: null,
   default_job_mem_gib: { heavy: 4, light: 1.5 },
   // TRD 96-01: the stated per-agent memory until 96-02 has 5 samples (Claude session trees measured 300-500 MiB).
   default_agent_mem_gib: 1,

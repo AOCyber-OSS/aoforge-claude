@@ -29,6 +29,6 @@ completed: 2026-12-29
 # Objective 96 TRD 04: The machine's agent budget, derived by the capacity check Summary
 
 ## Progress
-- [x] Task 1: Fixtures: the new capacity file shape and a tight machine — (this commit)
-- [ ] Task 2: agents_total, the share and the state label in deriveLimits and runCheck — next step: add capacity.test.cjs 96-04 case 1 (the 12-28 two-holder reading's agents_total 0 reason), run it RED, then the agent arithmetic in deriveLimits; cases 2-10 and 4b in turn, then the named changes
-- [ ] Task 3: The configured ceiling and the end-to-end machine refusal
+- [x] Task 1: Fixtures: the new capacity file shape and a tight machine — 0606a16d
+- [x] Task 2: agents_total, the share and the state label in deriveLimits and runCheck — (this commit)
+- [ ] Task 3: The configured ceiling and the end-to-end machine refusal — next step: gate-agents.test.js 96-04 case 11 (max_agents_per_session 1 in the temp global-config), run it RED, then the config ceiling in gate-agents.js; case 12; then rewrite agents-cap.e2e.test.js for the tight machine (cases 13-20)

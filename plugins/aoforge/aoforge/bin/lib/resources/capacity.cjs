@@ -21,6 +21,7 @@ const path = require('path');
 const { resourcePaths, resourceConfig, RESOURCE_DEFAULTS } = require('./paths.cjs');
 const { readLight, readFull } = require('./probe.cjs');
 const { appendHistory, readHistory, pruneHistory, jobStats } = require('./history.cjs');
+const { agentCostStats, agentCost } = require('./agent-cost.cjs');
 
 const GIB = 1073741824;
 const HOUR_MS = 3600000;
@@ -36,11 +37,16 @@ const MIN_SAMPLES = 5;
 // Guards a floor against float noise (13.999999999 GiB of budget is 14), never a rounding of the inputs.
 const FLOOR_EPSILON = 1e-9;
 
+// The fallback with no memory reading: no agents_total key at all (absent, not 0), so the gate admits per session,
+// 1 each (TRD 96-03's per-session path).
 const DEFAULT_LIMITS = Object.freeze({ heavy_slots: 2, light_slots: 1, agents_per_session: 1 });
-const LIMIT_KEYS = Object.freeze(Object.keys(DEFAULT_LIMITS));
+// TRD 96-04: explicit, so agents_total is an override key though the fallback carries none.
+const LIMIT_KEYS = Object.freeze(['heavy_slots', 'light_slots', 'agents_per_session', 'agents_total']);
 
 function gib(bytes) {
-  return (bytes / GIB).toFixed(1);
+  const text = (bytes / GIB).toFixed(1);
+  // Float noise just below zero (14.0 - 4.0 - 10.0 = -1e-9) prints as 0.0, never -0.0.
+  return text === '-0.0' ? '0.0' : text;
 }
 
 function hhmm(ms) {
@@ -144,7 +150,7 @@ function applyOverride(limits, reasons, override, config, nowMs) {
  * @returns {{limits, derived, state, reasons: string[], inputs, override}}
  *   derived = the limits before any override (readCapacity re-applies the live override on top of it)
  */
-function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind: {} }, config, override = null, now } = {}) {
+function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind: {} }, agentStats = null, config, override = null, now } = {}) {
   const cfg = config || RESOURCE_DEFAULTS;
   const nowMs = Number.isFinite(now) ? now : Date.parse(reading && reading.at);
   const jobMem = jobMemory(stats, cfg);
@@ -262,10 +268,54 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     if (waiting) parts.push(`${waiting} waiting`);
     why = parts.join(', ');
   }
-  const agents = state === 'busy' ? 1 : state === 'normal' ? 2 : cfg.max_agents_per_session;
-  reasons.push(`agents_per_session ${agents}: state ${state} (${why})`);
+  // TRD 96-04 (RES-34): the machine's agent budget. Agents and jobs draw on one budget: the memory held back for
+  // pressure and the running jobs at their admit size come off it (P-33, never the heavy slots' memory), the rest is
+  // divided by the per-agent cost, and the agents already running are added back, because their memory is inside
+  // the baseline (P-34). The share per live session stays in agents_per_session for compatibility (P-36).
+  const cost = agentCost(agentStats, cfg);
+  const slotList = [...((reading.slots && reading.slots.heavy) || []), ...((reading.slots && reading.slots.light) || [])];
+  const atAdmit = slotList
+    .filter((h) => h && h.alive !== false)
+    .reduce((sum, h) => {
+      const kindAdmit = admit[h.kind === 'light' ? '*light' : '*heavy'];
+      return sum + Math.max(Number(h.rss_bytes) || 0, Number(h.admit_bytes) || kindAdmit || 0);
+    }, 0);
+  const jobs = Math.max(held, atAdmit);
+  const freeForAgents = budget - heldBack - jobs;
+  const rawMore = Math.floor(freeForAgents / cost.bytes + FLOOR_EPSILON);
+  const more = pressure === 'critical' ? Math.min(rawMore, 0) : rawMore;
+  const readingAgents = reading.agents || null;
+  const running = readingAgents && Number.isFinite(readingAgents.running) ? readingAgents.running : 0;
+  const sessions = Math.max(1, (readingAgents && readingAgents.sessions) || 0);
+  const agentsTotal = Math.max(0, running + more);
+  const agentCeiling = Number.isInteger(cfg.max_agents_per_session) && cfg.max_agents_per_session >= 1 ? cfg.max_agents_per_session : null;
+  let share = Math.max(1, Math.floor(agentsTotal / sessions + FLOOR_EPSILON));
+  if (agentCeiling !== null) share = Math.min(share, agentCeiling);
+  const costText = cost.source === 'samples' ? `p90 of ${cost.n} samples` : `default ${cost.bytes / GIB} GiB; ${cost.n} of ${cost.needed} samples`;
+  const totalHead =
+    `agents_total ${agentsTotal}: free ${gib(freeForAgents)} GiB (budget ${gib(budget)}` +
+    `${heldBack ? ` - ${gib(heldBack)} held back for memory pressure` : ''} - ${gib(jobs)} running jobs at admit size)` +
+    ` / ${gib(cost.bytes)} per agent (${costText}) = `;
+  let totalReason =
+    pressure === 'critical'
+      ? `${totalHead}${rawMore} more; critical memory pressure allows ${more} more + ${running} running`
+      : `${totalHead}${more} more + ${running} running`;
+  if (cost.ignored) totalReason += `; default_agent_mem_gib ignored (${cost.ignored})`;
+  reasons.push(totalReason);
+  reasons.push(
+    `agents_per_session ${share}: share of ${agentsTotal} across ${sessions} session(s) (at least 1)` +
+      (agentCeiling !== null ? `; ceiling ${agentCeiling} (max_agents_per_session)` : ''),
+  );
+  reasons.push(`state ${state}: ${why} (a label; no limit depends on it)`);
 
-  const derived = { heavy_slots: heavy, light_slots: light, agents_per_session: agents, admit_bytes: admit };
+  const derived = {
+    heavy_slots: heavy,
+    light_slots: light,
+    agents_total: agentsTotal,
+    agents_per_session: share,
+    agent_bytes: cost.bytes,
+    admit_bytes: admit,
+  };
   const o = applyOverride(derived, reasons, override, cfg, nowMs);
   return {
     limits: o.limits,
@@ -281,6 +331,10 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
       budget,
       held_back: heldBack,
       left,
+      jobs,
+      free_for_agents: freeForAgents,
+      agents: readingAgents,
+      agent_cost: cost,
       job_mem: jobMem,
       swap_growth: swapGrowth,
       swap_rate: sw.rate,
@@ -413,9 +467,11 @@ function runCheck(opts = {}) {
   });
   const previous = inWindow.length ? inWindow[inWindow.length - 1] : null;
   const stats = jobStats(readHistory('jobs', { ...hctx, sinceMs: STATS_WINDOW_MS }), { now: c.now() });
+  // TRD 96-04: the per-agent cost from the last 14 days of agents samples (96-02), every session's alike.
+  const agentStats = agentCostStats(readHistory('agents', { ...hctx, sinceMs: STATS_WINDOW_MS }), { now: c.now() });
   const override = readOverride(c);
   const nowMs = c.now();
-  const d = deriveLimits({ reading, previous, stats, config, override, now: nowMs });
+  const d = deriveLimits({ reading, previous, stats, agentStats, config, override, now: nowMs });
   const record = {
     schema: 1,
     checked_at: new Date(nowMs).toISOString(),
