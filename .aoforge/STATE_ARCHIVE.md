@@ -31669,6 +31669,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 98]: readPulse landed in Task 2, not Task 3 — machineSignals cases 10 and 12 need a real pulse over fx.pulseSeams (the 1000 ms timeout text), so the pulse cases 13-15 ran before them
 - [Objective 98]: A heavy_queue with no finite slot count is unknown and clear (P-42), text `heavy queue <w> waiting (slots unknown)`; the gate always passes a number
 - [Objective 98]: A throwing pulse is recorded in machineSignals' errors as {source — 'pulse', message}, beside why 'failed'
+- [Objective 98]: Recent admissions count live reservations plus agents started at most 120 s ago — SubagentStart drops the reservation it replaces, so a used reservation counts once, as the started agent
+- [Objective 98]: The gate's backpressure path runs for any usable record (3.4.0, 96 or 98 shape); only rc.missing keeps the per-session fixed fallback, so no old record can bring back a memory-derived number
+- [Objective 98]: A busy machine lock admits with this session's reservation and skips every rule under the lock, the burst cap included (the 96-03 fail-open path kept)
 
 ## Performance Metrics
 
@@ -32004,3 +32007,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 97 P05 | 33min | 2 tasks | 15 files |
 | Objective 97 P06 | 9min | 2 tasks | 10 files |
 | Objective 98 P01 | 29min | 3 tasks | 7 files |
+| Objective 98 P02 | 44min | 3 tasks | 6 files |

@@ -1,6 +1,6 @@
 {
   "current_objective": "98",
-  "current_job": 1,
+  "current_job": 2,
   "total_jobs": 4,
   "progress_pct": 97,
   "status": "executing",
@@ -3345,6 +3345,21 @@
       "objective": "98",
       "summary": "A throwing pulse is recorded in machineSignals' errors as {source",
       "rationale": "'pulse', message}, beside why 'failed'"
+    },
+    {
+      "objective": "98",
+      "summary": "Recent admissions count live reservations plus agents started at most 120 s ago",
+      "rationale": "SubagentStart drops the reservation it replaces, so a used reservation counts once, as the started agent"
+    },
+    {
+      "objective": "98",
+      "summary": "The gate's backpressure path runs for any usable record (3.4.0, 96 or 98 shape); only rc.missing keeps the per-session fixed fallback, so no old record can bring back a memory-derived number",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "A busy machine lock admits with this session's reservation and skips every rule under the lock, the burst cap included (the 96-03 fail-open path kept)",
+      "rationale": null
     }
   ],
   "blockers": [
