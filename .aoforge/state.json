@@ -1,9 +1,9 @@
 {
   "current_objective": "98",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 4,
   "progress_pct": 97,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-30",
   "metrics": {
     "jobs_completed": 0,
@@ -3375,6 +3375,16 @@
       "objective": "98",
       "summary": "The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored",
       "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "resources limits takes the gate's pulse for a record over 120 s old or with no reading of its own (a 96 record), so 96-06 9's 'no sysctl call' became 'sysctl and vm_stat only, capacity.json byte-identical'",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old)",
+      "rationale": "clear (unknown)`, rather than a shorter label"
     }
   ],
   "blockers": [

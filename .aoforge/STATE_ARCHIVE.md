@@ -31675,6 +31675,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 98]: The heavy-queue signal in the record uses the heavy slots in force — an unexpired override's heavy_slots clamped to max_heavy_slots, else the derived heavy (heavyInForce)
 - [Objective 98]: applyOverride takes min(derived, override) for agents_total only when a derived agents_total exists; on the fixed fallback (no agents_total key) the override is the value, as before
 - [Objective 98]: The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored
+- [Objective 98]: resources limits takes the gate's pulse for a record over 120 s old or with no reading of its own (a 96 record), so 96-06 9's 'no sysctl call' became 'sysctl and vm_stat only, capacity.json byte-identical'
+- [Objective 98]: The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old) — clear (unknown)`, rather than a shorter label
 
 ## Performance Metrics
 
@@ -32012,3 +32014,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 98 P01 | 29min | 3 tasks | 7 files |
 | Objective 98 P02 | 44min | 3 tasks | 6 files |
 | Objective 98 P03 | 19min | 3 tasks | 7 files |
+| Objective 98 P04 | 24min | 3 tasks | 17 files |
