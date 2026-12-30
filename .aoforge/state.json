@@ -1,6 +1,6 @@
 {
   "current_objective": "96",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 6,
   "progress_pct": 97,
   "status": "executing",
@@ -2940,6 +2940,21 @@
       "objective": "96",
       "summary": "A busy machine lock (500 ms) admits the call with the session's own reservation and one stderr line",
       "rationale": "one more fail-open path"
+    },
+    {
+      "objective": "96",
+      "summary": "agents_total = max(0, running + floor((budget - held back - running jobs at admit size) / per-agent cost)); running agents are added, never subtracted (P-34); the heavy slots' memory is not subtracted (P-33)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "agents_per_session stays in capacity.json as the share max(1, floor(agents_total / live sessions)); the state is a label with its own reason line",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "max_agents_per_session is unset by default (was 3); configured, it is a per-session ceiling for the gate and the share",
+      "rationale": null
     }
   ],
   "blockers": [
