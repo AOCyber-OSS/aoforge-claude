@@ -432,6 +432,35 @@ function compute(map, input = {}) {
   };
 }
 
+/**
+ * The footprint of work that names subsystems but has no files yet (a claim matched by label or title, TRD 99-05; a
+ * `claim --touches A,B`, TRD 99-08): `{footprint, unknown}`. The footprint holds the named subsystems the map declares
+ * with their declared writes and reads, and no files, barriers or risk classes (`intent: true`). `unknown` lists the
+ * names the map does not declare. Under the default map a name is a top-level directory and is taken as given.
+ */
+function intentFootprint(map, { repo = null, subsystems = [] } = {}) {
+  const names = sortedUnique((subsystems || []).map((s) => String(s).trim()).filter(Boolean));
+  const declared = map.topLevel ? names : names.filter((n) => map.subsystems.some((s) => s.name === n));
+  const touched = map.subsystems.filter((s) => declared.includes(s.name));
+  return {
+    footprint: {
+      repo,
+      subsystems: declared,
+      barriers: [],
+      risk: [],
+      writes: sortedUnique(touched.flatMap((s) => s.writes)),
+      reads: sortedUnique(touched.flatMap((s) => s.reads)),
+      files: [],
+      size: { files: 0 },
+      map: map.source,
+      value_map: valueMapped(map),
+      engine: 'plugin',
+      intent: true,
+    },
+    unknown: names.filter((n) => !declared.includes(n)),
+  };
+}
+
 // ─── compare (overlap.go, plus files) ────────────────────────────────────────
 
 function intersect(x, y) {
@@ -468,4 +497,4 @@ function compare(a, b) {
   return out;
 }
 
-module.exports = { MAP_FILE, match, defaultMap, parseMap, loadMap, subsystemsOf, compute, compare, valueMapped };
+module.exports = { MAP_FILE, match, defaultMap, parseMap, loadMap, subsystemsOf, compute, intentFootprint, compare, valueMapped };
