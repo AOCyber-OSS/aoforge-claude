@@ -781,3 +781,118 @@ test('96-05 F1. machineSeams answers sysctl, vm_stat, docker (down) and ps, reco
   assert.equal(bad.exec('sysctl', fx.SYSCTL_ARGV, {}).status, 1);
   assert.equal(bad.exec('vm_stat', [], {}).status, 0);
 });
+
+test('98-01 F1. writeWaiters writes literal queue entries; writeHolders writes slot owner and meta with the session id; aliveOnly answers only its pids', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const files = fx.writeWaiters(h.stateDir, 'heavy', [
+    { pid: 7001, session_id: fx.SESSION_A.id, since: '2026-12-30T11:58:00.000Z' },
+    { pid: 7002, session_id: fx.SESSION_B.id },
+  ]);
+  assert.deepEqual(files, [path.join(h.stateDir, 'queue', 'heavy', '7001.json'), path.join(h.stateDir, 'queue', 'heavy', '7002.json')]);
+  assert.equal(
+    fs.readFileSync(files[0], 'utf-8'),
+    JSON.stringify({ pid: 7001, session_id: fx.SESSION_A.id, label: 'go test', since: '2026-12-30T11:58:00.000Z', reason: 'no free heavy slot' }) + '\n',
+  );
+  assert.equal(JSON.parse(fs.readFileSync(files[1], 'utf-8')).since, '2026-12-28T12:30:00.000Z', 'writeQueueEntry keeps its default since');
+  assert.deepEqual(fs.readdirSync(path.join(h.stateDir, 'queue', 'light')), []);
+
+  const slots = fx.writeHolders(h, 'heavy', [{ pid: 7101, session_id: fx.SESSION_A.id }]);
+  assert.deepEqual(slots, [path.join(h.heavyDir, 'slot1')]);
+  assert.equal(fs.readFileSync(path.join(h.heavyDir, 'slot1', 'owner'), 'utf-8'), 'pid 7101 12:30 /tmp/wt :: go test ./...\n');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(h.heavyDir, 'slot1', 'meta.json'), 'utf-8')), {
+    schema: 1,
+    pid: 7101,
+    session_id: fx.SESSION_A.id,
+    agent_id: null,
+    claude_pid: null,
+    kind: 'heavy',
+    label: 'go test',
+    started_at: '2026-12-30T12:00:00.000Z',
+    admit_bytes: null,
+    cwd: null,
+  });
+  fx.writeHolders(h, 'light', [{ pid: 7201, session_id: fx.SESSION_B.id }]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.lightDir, 'slot1', 'meta.json'), 'utf-8')).kind, 'light');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.lightDir, 'slot1', 'meta.json'), 'utf-8')).session_id, fx.SESSION_B.id);
+
+  const alive = fx.aliveOnly([7001]);
+  assert.equal(alive(7001), true);
+  assert.equal(alive(7002), false);
+});
+
+test('98-01 F2. pulseSeams answers sysctl and vm_stat byte for byte, records cmd, args and timeout, advances now by stepMs; timeout, fail and an unexpected command', () => {
+  const start = Date.parse('2026-12-30T12:00:00.000Z');
+  const p = fx.pulseSeams({ stepMs: 400 });
+  assert.equal(p.platform, 'darwin');
+  assert.equal(p.cpus(), 10);
+  assert.equal(p.procRoot, '/nonexistent-proc');
+  assert.equal(p.now(), start);
+  const s = p.exec('/usr/sbin/sysctl', fx.SYSCTL_ARGV, { timeout: 1000 });
+  assert.equal(s.status, 0);
+  assert.equal(s.stdout, fx.sysctlText({ levelPct: 70, pressure: 1, load: [1.0, 1.2, 1.5], cpus: 10, swapUsedMiB: 2048 }));
+  assert.equal(p.now(), start + 400);
+  const v = p.exec('vm_stat', [], { timeout: 1000 });
+  assert.equal(v.status, 0);
+  assert.equal(v.stdout, fx.vmStatText({ swapouts: 190277902 }));
+  assert.equal(p.now(), start + 800);
+  assert.deepEqual(p.calls, [
+    { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+    { cmd: 'vm_stat', args: [], timeout: 1000 },
+  ]);
+  assert.equal(fx.pulseSeams({ swapouts: 190408974 }).exec('vm_stat', [], {}).stdout, fx.vmStatText({ swapouts: 190408974 }));
+  assert.equal(
+    fx.pulseSeams({ pressure: 4, levelPct: 20, load: [12, 11, 10], cpus: 8 }).exec('sysctl', fx.SYSCTL_ARGV, {}).stdout,
+    fx.sysctlText({ levelPct: 20, pressure: 4, load: [12, 11, 10], cpus: 8, swapUsedMiB: 2048 }),
+  );
+
+  const slow = fx.pulseSeams({ sysctl: 'timeout', vmStat: 'fail' });
+  assert.deepEqual(slow.exec('sysctl', fx.SYSCTL_ARGV, { timeout: 1000 }), { status: null, stdout: '', stderr: '', timedOut: true });
+  const failed = slow.exec('vm_stat', [], { timeout: 1000 });
+  assert.equal(failed.status, 1);
+  assert.equal(failed.timedOut, false);
+  assert.equal(fx.pulseSeams({ start: 5000 }).now(), 5000);
+  assert.throws(() => p.exec('docker', ['ps'], { timeout: 3000 }), /^Error: unexpected command in a pulse: docker$/);
+  assert.equal(p.calls.length, 3, 'the refused command is still recorded');
+});
+
+test('98-01 F3. signalsCapacityFile is a schema-1 record whose reading is ageSec old, heavy 2, swap rate null unless given', () => {
+  const now = Date.parse('2026-12-30T12:00:00.000Z');
+  const r = fx.signalsCapacityFile({ now, ageSec: 40 });
+  assert.equal(r.schema, 1);
+  assert.equal(r.checked_at, '2026-12-30T11:59:20.000Z');
+  assert.equal(r.reading_at, '2026-12-30T11:59:20.000Z');
+  assert.equal(r.reading.at, '2026-12-30T11:59:20.000Z');
+  assert.deepEqual(r.limits, {
+    heavy_slots: 2,
+    light_slots: 1,
+    agents_per_session: 1,
+    admit_bytes: { '*heavy': 5368709120, '*light': 2684354560 },
+  });
+  assert.equal('agents_total' in r.limits, false);
+  assert.deepEqual(r.reading.memory, { total_bytes: 32 * fx.GIB, available_bytes: Math.round((32 * fx.GIB * 70) / 100), available_pct: 70, pressure: 'normal' });
+  assert.deepEqual(r.reading.cpu, { count: 10, load1: 2, load5: 1, load15: 2 });
+  assert.equal(r.reading.swap.swapouts_bytes, 190277902 * 16384);
+  assert.deepEqual(r.reading.queue, { heavy: 0, light: 0 });
+  assert.deepEqual(r.inputs, { swap_rate: null, window_minutes: null });
+
+  const busy = fx.signalsCapacityFile({
+    now,
+    ageSec: 180,
+    heavySlots: 1,
+    queue: { heavy: 3, light: 1 },
+    pressure: 'critical',
+    load1: 12,
+    cpus: 8,
+    swapoutsBytes: 190146830 * 16384,
+    swapRateGibH: 2.1,
+    windowMinutes: 60,
+  });
+  assert.equal(busy.reading.at, '2026-12-30T11:57:00.000Z');
+  assert.equal(busy.limits.heavy_slots, 1);
+  assert.deepEqual(busy.reading.queue, { heavy: 3, light: 1 });
+  assert.equal(busy.reading.memory.pressure, 'critical');
+  assert.deepEqual(busy.reading.cpu, { count: 8, load1: 12, load5: 1, load15: 2 });
+  assert.equal(busy.reading.swap.swapouts_bytes, 190146830 * 16384);
+  assert.deepEqual(busy.inputs, { swap_rate: 2.1 * fx.GIB, window_minutes: 60 });
+});
