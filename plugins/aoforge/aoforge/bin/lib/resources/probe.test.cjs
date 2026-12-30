@@ -12,6 +12,8 @@ const path = require('path');
 
 const fx = require('../__fixtures__/resource-fixtures.cjs');
 const { makeScenario, fakeExec } = require('../__fixtures__/resource-shims.cjs');
+// TRD 98-01: no case here may reach a real sysctl, vm_stat, docker or ps.
+const realExecGuard = fx.forbidRealExec();
 const probe = require('./probe.cjs');
 
 const NOW = Date.parse('2026-12-28T12:00:00.000Z');
@@ -459,4 +461,96 @@ test('19. readFull with docker system df timing out keeps every light field and 
   assert.equal(r.worktrees, null, 'no roots on this fake home');
   assert.equal(r.errors.length, 1);
   assert.equal(r.errors[0].source, 'docker-system-df');
+});
+
+// ─── TRD 98-01: the pulse (memory pressure, swap and load for the agent gate) ───
+
+test('98-01 13. darwin pulse: exactly sysctl and vm_stat, each with a 1000 ms timeout; memory, cpu and swap-outs filled; the other readings keep 2000 ms', (t) => {
+  const s = fx.pulseSeams({ stepMs: 400 });
+  const p = probe.readPulse(s);
+  assert.equal(probe.PULSE_TIMEOUT_MS, 1000);
+  assert.deepEqual(s.calls, [
+    { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+    { cmd: 'vm_stat', args: [], timeout: 1000 },
+  ]);
+  assert.deepEqual(Object.keys(p), ['schema', 'at', 'kind', 'platform', 'took_ms', 'memory', 'swap', 'cpu', 'errors']);
+  assert.equal(p.schema, 1);
+  assert.equal(p.kind, 'pulse');
+  assert.equal(p.platform, 'darwin');
+  assert.equal(p.at, '2026-12-30T12:00:00.000Z');
+  assert.equal(p.took_ms, 800);
+  assert.deepEqual(p.memory, { total_bytes: 34359738368, available_bytes: Math.round((34359738368 * 70) / 100), available_pct: 70, pressure: 'normal' });
+  assert.deepEqual(p.cpu, { count: 10, load1: 1, load5: 1.2, load15: 1.5 });
+  assert.equal(p.swap.swapouts_bytes, 190277902 * 16384);
+  assert.equal(p.swap.swapins_bytes, 181003761 * 16384);
+  assert.equal(p.swap.used_bytes, 2048 * 1048576);
+  assert.deepEqual(p.errors, []);
+
+  // Every existing reading keeps its 2000 ms timeouts: timeoutMs is only the pulse's.
+  const seen = [];
+  const recorder = (cmd, args, o) => {
+    seen.push([cmd, o.timeout]);
+    return { status: 0, stdout: cmd === 'sysctl' ? fx.sysctlText() : cmd === 'vm_stat' ? fx.vmStatText() : '', stderr: '', timedOut: false };
+  };
+  probe.readMemory({ exec: recorder, platform: 'darwin', now: () => NOW });
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  probe.readLight(baseOpts(h, recorder));
+  assert.deepEqual(seen.filter(([cmd]) => cmd === 'sysctl' || cmd === 'vm_stat'), [
+    ['sysctl', 2000],
+    ['sysctl', 2000],
+    ['vm_stat', 2000],
+  ]);
+});
+
+test('98-01 14. linux pulse: memory, pressure, load and pswpout from <procRoot> with zero exec calls', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const root = fx.writeProcRoot(path.join(h.home, 'proc'), fx.procFiles({ psiSomeAvg60: 45, load: [6.5, 5, 4] }));
+  const calls = [];
+  const exec = (cmd) => {
+    calls.push(cmd);
+    throw new Error(`no exec on linux: ${cmd}`);
+  };
+  const p = probe.readPulse({ exec, platform: 'linux', procRoot: root, cpus: () => 8, now: () => NOW });
+  assert.deepEqual(calls, []);
+  assert.equal(p.kind, 'pulse');
+  assert.equal(p.platform, 'linux');
+  assert.equal(p.memory.total_bytes, 32768000 * 1024);
+  assert.equal(p.memory.pressure, 'critical', 'PSI some avg60 45 is critical');
+  assert.deepEqual(p.cpu, { count: 8, load1: 6.5, load5: 5, load15: 4 });
+  assert.equal(p.swap.swapouts_bytes, 3400 * 4096);
+  assert.equal(p.swap.used_bytes, (13631488 - 1330114) * 1024);
+  assert.deepEqual(p.errors, []);
+});
+
+test('98-01 15. failure: sysctl times out and vm_stat exits 1: memory and load null, two errors, no throw', () => {
+  const s = fx.pulseSeams({ sysctl: 'timeout', vmStat: 'fail' });
+  let p;
+  assert.doesNotThrow(() => {
+    p = probe.readPulse(s);
+  });
+  assert.deepEqual(p.memory, { total_bytes: null, available_bytes: null, available_pct: null, pressure: null });
+  assert.equal(p.cpu.load1, null);
+  assert.equal(p.cpu.count, 10, 'the cpu count still comes from the seam');
+  assert.equal(p.swap.swapouts_bytes, null);
+  assert.deepEqual(p.errors, [
+    { source: 'sysctl', message: 'sysctl timed out after 1000 ms' },
+    { source: 'vm_stat', message: 'vm_stat exited 1: vm_stat: failed' },
+  ]);
+  assert.deepEqual(
+    s.calls.map((c) => [c.cmd, c.timeout]),
+    [
+      ['sysctl', 1000],
+      ['vm_stat', 1000],
+    ],
+  );
+  const thrown = probe.readPulse({ ...fx.pulseSeams(), exec: () => { throw new Error('spawn blew up'); } });
+  assert.deepEqual(thrown.errors.map((e) => e.source), ['memory', 'swap-counters']);
+  assert.equal(thrown.memory.pressure, null);
+});
+
+// Keep this case last (TRD 98-01 case 18).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });

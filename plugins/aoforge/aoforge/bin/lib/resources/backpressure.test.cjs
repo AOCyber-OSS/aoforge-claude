@@ -1,0 +1,317 @@
+'use strict';
+
+/**
+ * The backpressure signals (TRD 98-01): evaluate (four signals and their plain-words texts), machineSignals (the
+ * capacity check's reading when at most 120 s old, else a pulse) and readLiveSlots (the queue and the slot holders
+ * from their files). Fake readings, fake pulse seams and temp homes only: nothing reads the real machine.
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const fx = require('../__fixtures__/resource-fixtures.cjs');
+
+const realExecGuard = fx.forbidRealExec();
+
+const bp = require('./backpressure.cjs');
+const probe = require('./probe.cjs');
+const { RESOURCE_DEFAULTS } = require('./paths.cjs');
+
+const GIB = fx.GIB;
+
+function config(over = {}) {
+  return { ...RESOURCE_DEFAULTS, ...over };
+}
+
+/** The evaluate input of case 1 (every signal clear), with `over` replacing any field. */
+function inputs(over = {}) {
+  return {
+    queue: { heavy: 2, light: 0 },
+    held: { heavy: 2, light: 0 },
+    heavySlots: 2,
+    pressure: 'normal',
+    swap: { rate: 0, minutes: 62, ignoredWhy: null },
+    load1: 3.18,
+    cpus: 10,
+    config: config(),
+    ...over,
+  };
+}
+
+// ─── Task 2: evaluate ───
+
+test('98-01 1. all clear: every signal ok, the text names the four signals and the light queue in order', () => {
+  const ev = bp.evaluate(inputs());
+  assert.equal(ev.clear, true);
+  assert.deepEqual(ev.failed, []);
+  assert.equal(ev.failed_text, '');
+  assert.equal(
+    ev.text,
+    'heavy queue 2 waiting for 2 slot(s) (2 held); memory pressure normal; swap written out at 0.0 GiB/h over 62m, under 1 GiB/h; load1 3.18 under 10 cpus; light queue 0 waiting (not a signal)',
+  );
+  assert.deepEqual(
+    ev.signals.map((s) => [s.id, s.ok, s.unknown]),
+    [
+      ['heavy_queue', true, false],
+      ['memory_pressure', true, false],
+      ['swap', true, false],
+      ['load', true, false],
+    ],
+  );
+  assert.deepEqual(ev.light, { waiting: 0, text: 'light queue 0 waiting (not a signal)' });
+});
+
+test('98-01 2. backlog: 3 heavy waiting for 2 slots fails heavy_queue alone, more than the slots', () => {
+  const ev = bp.evaluate(inputs({ queue: { heavy: 3, light: 0 } }));
+  assert.equal(ev.clear, false);
+  assert.deepEqual(ev.failed, ['heavy_queue']);
+  assert.equal(ev.failed_text, 'heavy queue 3 waiting for 2 slot(s) (2 held), more than the slots');
+  assert.deepEqual(
+    { ...ev.signals[0], text: undefined },
+    { id: 'heavy_queue', ok: false, unknown: false, text: undefined, waiting: 3, slots: 2, held: 2 },
+  );
+  assert.ok(ev.text.startsWith('heavy queue 3 waiting for 2 slot(s) (2 held), more than the slots; memory pressure normal; '), ev.text);
+});
+
+test('98-01 3. edge: 2 waiting for 2 slots is clear, an empty queue is clear, 2 waiting for 1 slot fails; unknown slots never fail', () => {
+  assert.equal(bp.evaluate(inputs({ queue: { heavy: 2, light: 0 }, heavySlots: 2 })).clear, true);
+  const empty = bp.evaluate(inputs({ queue: { heavy: 0, light: 0 }, held: { heavy: 0, light: 0 } }));
+  assert.equal(empty.clear, true);
+  assert.equal(empty.signals[0].text, 'heavy queue 0 waiting for 2 slot(s) (0 held)');
+  const one = bp.evaluate(inputs({ queue: { heavy: 2, light: 0 }, heavySlots: 1, held: { heavy: 1, light: 0 } }));
+  assert.deepEqual(one.failed, ['heavy_queue']);
+  assert.equal(one.failed_text, 'heavy queue 2 waiting for 1 slot(s) (1 held), more than the slots');
+  // P-42: a signal that cannot be judged is clear and named as unknown (the gate always passes a number).
+  const unknown = bp.evaluate(inputs({ queue: { heavy: 5, light: 0 }, heavySlots: null }));
+  assert.equal(unknown.clear, true);
+  assert.deepEqual([unknown.signals[0].ok, unknown.signals[0].unknown], [true, true]);
+  assert.equal(unknown.signals[0].text, 'heavy queue 5 waiting (slots unknown)');
+});
+
+test('98-01 4. memory: critical fails, warn is clear (not critical), null is clear and unknown', () => {
+  const critical = bp.evaluate(inputs({ pressure: 'critical' }));
+  assert.deepEqual(critical.failed, ['memory_pressure']);
+  assert.equal(critical.failed_text, 'memory pressure critical');
+  const warn = bp.evaluate(inputs({ pressure: 'warn' }));
+  assert.equal(warn.clear, true);
+  assert.equal(warn.signals[1].text, 'memory pressure warn (not critical)');
+  assert.equal(warn.signals[1].unknown, false);
+  const none = bp.evaluate(inputs({ pressure: null }));
+  assert.equal(none.clear, true);
+  assert.deepEqual(
+    { ...none.signals[1] },
+    { id: 'memory_pressure', ok: true, unknown: true, text: 'memory pressure unknown', pressure: null },
+  );
+  assert.equal(bp.evaluate(inputs({ pressure: undefined })).signals[1].text, 'memory pressure unknown');
+});
+
+test('98-01 5. swap: 2.1 GiB/h fails, exactly 1.0 fails, 0.4 is clear, a limit of 3 clears 2.1; rate null is clear and unknown', () => {
+  const swap = (rate, minutes = 60, ignoredWhy = null) => ({ rate, minutes, ignoredWhy });
+  const fast = bp.evaluate(inputs({ swap: swap(2.1 * GIB) }));
+  assert.deepEqual(fast.failed, ['swap']);
+  assert.equal(fast.failed_text, 'swap written out at 2.1 GiB/h over 60m (limit 1 GiB/h)');
+  assert.deepEqual(
+    { ...fast.signals[2], text: undefined },
+    { id: 'swap', ok: false, unknown: false, text: undefined, rate: 2.1 * GIB, minutes: 60, limit_gib_per_hour: 1 },
+  );
+  assert.deepEqual(bp.evaluate(inputs({ swap: swap(1.0 * GIB) })).failed, ['swap']);
+  const slow = bp.evaluate(inputs({ swap: swap(0.4 * GIB) }));
+  assert.equal(slow.clear, true);
+  assert.equal(slow.signals[2].text, 'swap written out at 0.4 GiB/h over 60m, under 1 GiB/h');
+  const roomy = bp.evaluate(inputs({ swap: swap(2.1 * GIB), config: config({ swap_growth_gib_per_hour: 3 }) }));
+  assert.equal(roomy.clear, true);
+  assert.equal(roomy.signals[2].text, 'swap written out at 2.1 GiB/h over 60m, under 3 GiB/h');
+  const none = bp.evaluate(inputs({ swap: swap(null, null, 'no reading 10 min to 3 h old') }));
+  assert.equal(none.clear, true);
+  assert.deepEqual([none.signals[2].ok, none.signals[2].unknown], [true, true]);
+  assert.equal(none.signals[2].text, 'swap rate unknown (no reading 10 min to 3 h old)');
+  assert.equal(bp.evaluate(inputs({ swap: null })).signals[2].text, 'swap rate unknown');
+});
+
+test('98-01 6. load: 10.00 on 10 cpus fails, 9.99 is clear; load1 null or cpus null is clear and unknown', () => {
+  const full = bp.evaluate(inputs({ load1: 10 }));
+  assert.deepEqual(full.failed, ['load']);
+  assert.equal(full.failed_text, 'load1 10.00 at or above 10 cpus');
+  assert.deepEqual({ ...full.signals[3], text: undefined }, { id: 'load', ok: false, unknown: false, text: undefined, load1: 10, cpus: 10 });
+  const under = bp.evaluate(inputs({ load1: 9.99 }));
+  assert.equal(under.clear, true);
+  assert.equal(under.signals[3].text, 'load1 9.99 under 10 cpus');
+  for (const over of [{ load1: null }, { cpus: null }]) {
+    const ev = bp.evaluate(inputs(over));
+    assert.equal(ev.clear, true, JSON.stringify(over));
+    assert.deepEqual([ev.signals[3].ok, ev.signals[3].unknown, ev.signals[3].text], [true, true, 'load1 unknown']);
+  }
+});
+
+test('98-01 7. several at once: backlog, critical and load fail in signal order and failed_text joins the three', () => {
+  const ev = bp.evaluate(inputs({ queue: { heavy: 4, light: 0 }, pressure: 'critical', load1: 14.5 }));
+  assert.equal(ev.clear, false);
+  assert.deepEqual(ev.failed, ['heavy_queue', 'memory_pressure', 'load']);
+  assert.equal(
+    ev.failed_text,
+    'heavy queue 4 waiting for 2 slot(s) (2 held), more than the slots; memory pressure critical; load1 14.50 at or above 10 cpus',
+  );
+  assert.equal(
+    ev.text,
+    'heavy queue 4 waiting for 2 slot(s) (2 held), more than the slots; memory pressure critical; swap written out at 0.0 GiB/h over 62m, under 1 GiB/h; load1 14.50 at or above 10 cpus; light queue 0 waiting (not a signal)',
+  );
+});
+
+test('98-01 8. light never fails: 9 light waiting is clear and the text ends with the light queue', () => {
+  const ev = bp.evaluate(inputs({ queue: { heavy: 0, light: 9 } }));
+  assert.equal(ev.clear, true);
+  assert.deepEqual(ev.light, { waiting: 9, text: 'light queue 9 waiting (not a signal)' });
+  assert.ok(ev.text.endsWith('; light queue 9 waiting (not a signal)'), ev.text);
+  assert.equal(ev.signals.length, 4, 'the light queue is not a signal');
+});
+
+// ─── Task 2: machineSignals (pulse = a function over fx.pulseSeams) ───
+
+const NOW = Date.parse('2026-12-30T12:00:00.000Z');
+
+/** HH:MM in local time, as gate-agents.js and machineSignals print it. */
+function hhmm(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** A pulse function over `fx.pulseSeams(opts)`; `pulse.seams.calls` records each command it ran. */
+function pulseOver(opts = {}) {
+  const seams = fx.pulseSeams(opts);
+  const pulse = () => probe.readPulse(seams);
+  pulse.seams = seams;
+  return pulse;
+}
+
+test('98-01 9. a reading 40 s old: source record, no pulse, pressure and load from the reading, swap from the record', () => {
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 40, pressure: 'warn', load1: 3.18, swapRateGibH: 2.1, windowMinutes: 60 });
+  const pulse = pulseOver();
+  const sig = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse });
+  assert.deepEqual(pulse.seams.calls, []);
+  assert.deepEqual(sig, {
+    source: 'record',
+    at: '2026-12-30T11:59:20.000Z',
+    age_ms: 40000,
+    took_ms: 0,
+    why: null,
+    pressure: 'warn',
+    load1: 3.18,
+    cpus: 10,
+    swap: { rate: 2.1 * GIB, minutes: 60, ignoredWhy: null },
+    errors: [],
+    source_text: `reading at ${hhmm(NOW - 40000)}, 40 s old`,
+  });
+  // Exactly 120 s is still fresh (and printed `2 min`: under 120 s is seconds); no record rate is unknown.
+  const edge = bp.machineSignals({ record: fx.signalsCapacityFile({ now: NOW, ageSec: 120 }), nowMs: NOW, env: {}, config: config(), pulse });
+  assert.equal(edge.source, 'record');
+  assert.deepEqual(edge.swap, { rate: null, minutes: null, ignoredWhy: 'no reading 10 min to 3 h old' });
+  assert.equal(edge.source_text, `reading at ${hhmm(NOW - 120000)}, 2 min old`);
+  assert.deepEqual(pulse.seams.calls, []);
+});
+
+test('98-01 10. a reading 3 min old: one pulse (sysctl, vm_stat); the record rate under 10 min, the window rate at 30 min', () => {
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 180, pressure: 'warn', load1: 9, swapRateGibH: 2.1, windowMinutes: 60 });
+  const pulse = pulseOver({ stepMs: 400, pressure: 4, levelPct: 12, load: [11.5, 9, 7], cpus: 10 });
+  const sig = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse });
+  assert.deepEqual(
+    pulse.seams.calls.map((c) => c.cmd),
+    ['sysctl', 'vm_stat'],
+  );
+  assert.equal(sig.source, 'pulse');
+  assert.equal(sig.source_text, 'reading taken now in 800 ms');
+  assert.equal(sig.took_ms, 800);
+  assert.equal(sig.at, '2026-12-30T12:00:00.000Z');
+  assert.equal(sig.why, null);
+  assert.deepEqual([sig.pressure, sig.load1, sig.cpus], ['critical', 11.5, 10], 'memory and load from the pulse, not the record');
+  assert.deepEqual(sig.swap, { rate: 2.1 * GIB, minutes: 60, ignoredWhy: null }, 'the pulse is under 10 min after the record: its own rate');
+  assert.deepEqual(sig.errors, []);
+
+  // 2 GiB (131072 pages of 16384 bytes) more swapped out than the record 30 min before: 4.0 GiB/h over 30m.
+  const older = fx.signalsCapacityFile({ now: NOW, ageSec: 1800, swapoutsBytes: 190146830 * 16384, swapRateGibH: 2.1, windowMinutes: 60 });
+  const win = bp.machineSignals({ record: older, nowMs: NOW, env: {}, config: config(), pulse: pulseOver() });
+  assert.equal(win.source, 'pulse');
+  assert.deepEqual(win.swap, { rate: 4 * GIB, minutes: 30, ignoredWhy: null });
+  assert.equal(
+    bp.evaluate({ ...inputs(), swap: win.swap }).signals[2].text,
+    'swap written out at 4.0 GiB/h over 30m (limit 1 GiB/h)',
+  );
+});
+
+test('98-01 11. AOFORGE_RESOURCES_NO_REFRESH=1: a 3 min old record is used as it is, no record is no reading; zero calls', () => {
+  const off = { AOFORGE_RESOURCES_NO_REFRESH: '1' };
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 180, pressure: 'critical', load1: 4 });
+  const pulse = pulseOver();
+  const sig = bp.machineSignals({ record, nowMs: NOW, env: off, config: config(), pulse });
+  assert.deepEqual(pulse.seams.calls, []);
+  assert.equal(sig.source, 'record');
+  assert.equal(sig.why, 'off');
+  assert.equal(sig.age_ms, 180000);
+  assert.deepEqual([sig.pressure, sig.load1, sig.cpus], ['critical', 4, 10]);
+  assert.equal(sig.source_text, `reading at ${hhmm(NOW - 180000)}, 3 min old (no new reading: off)`);
+
+  const none = bp.machineSignals({ record: null, nowMs: NOW, env: off, config: config(), pulse });
+  assert.deepEqual(pulse.seams.calls, []);
+  assert.deepEqual(none, {
+    source: 'none',
+    at: null,
+    age_ms: null,
+    took_ms: 0,
+    why: 'off',
+    pressure: null,
+    load1: null,
+    cpus: null,
+    swap: { rate: null, minutes: null, ignoredWhy: 'no reading 10 min to 3 h old' },
+    errors: [],
+    source_text: 'no reading (off)',
+  });
+  const ev = bp.evaluate({ ...inputs(), pressure: none.pressure, swap: none.swap, load1: none.load1, cpus: none.cpus });
+  assert.equal(ev.clear, true);
+  assert.deepEqual(
+    ev.signals.slice(1).map((s) => [s.id, s.unknown, s.text]),
+    [
+      ['memory_pressure', true, 'memory pressure unknown'],
+      ['swap', true, 'swap rate unknown (no reading 10 min to 3 h old)'],
+      ['load', true, 'load1 unknown'],
+    ],
+  );
+  // Only the exact value '1' switches the pulse off.
+  bp.machineSignals({ record, nowMs: NOW, env: { AOFORGE_RESOURCES_NO_REFRESH: 'true' }, config: config(), pulse });
+  assert.equal(pulse.seams.calls.length, 2);
+});
+
+test('98-01 12. failure: a timed-out sysctl leaves pressure and load unknown; a throwing pulse keeps the record; a 3.4.0 record takes a pulse', () => {
+  const older = fx.signalsCapacityFile({ now: NOW, ageSec: 1800, swapoutsBytes: 190146830 * 16384 });
+  const slow = bp.machineSignals({ record: older, nowMs: NOW, env: {}, config: config(), pulse: pulseOver({ sysctl: 'timeout' }) });
+  assert.equal(slow.source, 'pulse');
+  assert.deepEqual([slow.pressure, slow.load1], [null, null]);
+  assert.deepEqual(slow.swap, { rate: 4 * GIB, minutes: 30, ignoredWhy: null }, 'swap still from vm_stat');
+  assert.deepEqual(slow.errors, [{ source: 'sysctl', message: 'sysctl timed out after 1000 ms' }]);
+  const ev = bp.evaluate({ ...inputs(), pressure: slow.pressure, swap: slow.swap, load1: slow.load1, cpus: slow.cpus });
+  assert.deepEqual(ev.failed, ['swap']);
+  assert.deepEqual([ev.signals[1].text, ev.signals[3].text], ['memory pressure unknown', 'load1 unknown']);
+
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 180, load1: 5 });
+  const boom = () => {
+    throw new Error('pulse blew up');
+  };
+  const failed = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse: boom });
+  assert.equal(failed.source, 'record');
+  assert.equal(failed.why, 'failed');
+  assert.equal(failed.load1, 5);
+  assert.equal(failed.source_text, `reading at ${hhmm(NOW - 180000)}, 3 min old (no new reading: failed)`);
+  const nothing = bp.machineSignals({ record: null, nowMs: NOW, env: {}, config: config(), pulse: boom });
+  assert.deepEqual([nothing.source, nothing.why, nothing.source_text], ['none', 'failed', 'no reading (failed)']);
+
+  // The 3.4.0 capacityFile() has no reading: a pulse is taken, whatever its checked_at.
+  const legacy = pulseOver();
+  const old = bp.machineSignals({ record: fx.capacityFile(), nowMs: NOW, env: {}, config: config(), pulse: legacy });
+  assert.equal(old.source, 'pulse');
+  assert.deepEqual(legacy.seams.calls.map((c) => c.cmd), ['sysctl', 'vm_stat']);
+  assert.deepEqual(old.swap, { rate: null, minutes: null, ignoredWhy: 'no reading 10 min to 3 h old' });
+  assert.equal(old.source_text, 'reading taken now in 0 ms');
+});
+
+// Keep this case last (TRD 95-02).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
+});
