@@ -44,3 +44,30 @@ describe('1. match', () => {
     });
   }
 });
+
+describe('2. defaultMap', () => {
+  const map = fp.defaultMap();
+  const barriersOf = (p) => fp.compute(map, { repo: 'o/r', paths: [p] }).barriers;
+
+  test('is the default source, top-level, with no risk or values', () => {
+    assert.equal(map.source, 'default');
+    assert.equal(map.topLevel, true);
+    assert.deepEqual(map.subsystems, []);
+    assert.deepEqual(map.risk, []);
+    assert.deepEqual(map.values, []);
+    assert.deepEqual(map.barriers.map((b) => b.name), ['ci', 'contracts', 'migrations']);
+  });
+
+  test('a path is in its top-level directory; a root file is in none', () => {
+    assert.deepEqual(fp.subsystemsOf(map, 'internal/billing/x.go'), ['internal']);
+    assert.deepEqual(fp.subsystemsOf(map, 'README.md'), []);
+  });
+
+  test('migrations, ci and contracts are barriers', () => {
+    assert.deepEqual(barriersOf('db/migrations/2_x.sql'), ['migrations']);
+    assert.deepEqual(barriersOf('.github/workflows/ci.yml'), ['ci']);
+    assert.deepEqual(barriersOf('api/v1.proto'), ['contracts']);
+    assert.deepEqual(barriersOf('go.sum'), ['contracts']);
+    assert.deepEqual(barriersOf('internal/billing/x.go'), []);
+  });
+});
