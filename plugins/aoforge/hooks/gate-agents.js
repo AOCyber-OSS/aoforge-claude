@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 
 /**
- * AOForge agent limit (PreToolUse, Agent|Task) — TRD 93-06, RES-07 and RES-09.
+ * AOForge agent limit (PreToolUse, Agent|Task) — TRD 93-06, RES-07 and RES-09; TRD 98-02, RES-40 to RES-46.
  *
  * Two rules, chosen by the capacity record:
- *   - machine (TRD 96-03, RES-33): the record has `agents_total`. The count is every live session's agents and
- *     reservations (each session's registry, read only, under `agents/machine.lock`); a session with none running
- *     is always let through, and an unexpired override `agents_per_session` (else a configured
- *     `max_agents_per_session`, TRD 96-04) is a per-session ceiling.
- *   - per session (TRD 93-06; a record with no `agents_total`, or no record): the session's own count against
- *     `agents_per_session` (the record's value, or 1 when there is no capacity file or no reading).
+ *   - backpressure (TRD 98-02, objective 98): any usable record (3.4.0, 96 or 98 shape). Before the lock the gate reads
+ *     the heavy queue and the slot holders from their files (backpressure.cjs readLiveSlots), takes the machine's
+ *     signals from the record's reading when it is at most 120 s old and otherwise from one pulse (probe.cjs
+ *     readPulse: sysctl and vm_stat, 1000 ms timeout each; none with AOFORGE_RESOURCES_NO_REFRESH=1), and evaluates
+ *     the four signals (heavy queue, memory pressure, swap, load). Then, under `agents/machine.lock`, every live
+ *     session's agents and reservations are counted (each session's registry, read only) and the rule below decides.
+ *   - per session (TRD 93-06, 96-05; no check and no reading, `rc.missing`): the fixed fallback, 1 per session.
  * The counts come from the registries (aoforge/bin/lib/resources/agents.cjs), fed by hooks/track-agents.js; only this
  * session's registry is ever written. When the call is let through, one reservation is written under the same lock as
  * the count, so two Agent calls in one message cannot both pass.
@@ -17,16 +18,24 @@
  * Decision order (first match exits):
  *   1. not an Agent/Task call, or `agent_id` is set (a subagent's own call)       -> allow, nothing written
  *   2. AOFORGE_SKIP_AGENT_GATE=1, or global config `resources.enabled: false`     -> allow, nothing written
- *   3. machine rule, and the machine lock stays busy 500 ms                       -> allow, this session's reservation
- *                                                                                    written, one stderr line
- *   4. machine rule: own > 0 and (own >= ceiling, or machine >= agents_total)     -> deny, with the ceiling or the
- *      per session: count >= limit                                                   machine counts, the limit and
- *                                                                                    the capacity check's reason
- *   5. otherwise                                                                  -> allow, one reservation written
+ *   3. no check and no reading: count >= 1                                        -> deny, the fixed fallback text
+ *   4. the machine lock stays busy 500 ms                                         -> allow, this session's reservation
+ *                                                                                    written, one stderr line (no
+ *                                                                                    ceiling, no burst cap)
+ *   5. the session runs none                                                      -> allow (every session keeps 1)
+ *   6. own >= the per-session ceiling (override agents_per_session, else a        -> deny, the ceiling text
+ *      configured max_agents_per_session)
+ *   7. machine >= an override agents_total (the machine ceiling)                  -> deny, the machine-ceiling text
+ *   8. recent admissions (the last 120 s, every live session) >= the core count   -> deny, the burst text
+ *   9. any backpressure signal failing                                            -> deny, the failing signals'
+ *                                                                                    words and numbers, the queue
+ *                                                                                    read now, the reading's source
+ *  10. otherwise                                                                  -> allow, one reservation written
+ * A signal that cannot be read is clear and named; the light queue is reported, never a signal.
  *
- * Fail open: any error (unreadable or locked registry, bad input, a missing lib) allows the call, with one stderr
- * line `[aoforge] gate-agents skipped: <message>` when the error is the limiter's own; a busy machine lock (step 3)
- * is one more fail-open path. Exit 0 on every path.
+ * Fail open: any error (unreadable or locked registry, bad input, a missing lib, a pulse that fails) allows the call
+ * or leaves its signals unknown, with one stderr line `[aoforge] gate-agents skipped: <message>` when the error is
+ * the limiter's own; a busy machine lock (step 4) is one more fail-open path. Exit 0 on every path.
  *
  * Escape: AOFORGE_SKIP_AGENT_GATE=1 in the environment Claude Code is launched from, or
  * `"resources": {"enabled": false}` in ~/.claude/aoforge/global-config.json.
@@ -48,8 +57,8 @@ function hhmm(ms) {
 
 /**
  * `capacity check at HH:MM: <state>, <agents reason>` or the default sentence; plus a live override of the same limit.
- * `key` is the limit whose reason is quoted: `agents_per_session` (the per-session rule), `agents_total` (the machine
- * rule, TRD 96-03).
+ * `key` is the limit whose reason is quoted (the fixed fallback's refusal quotes `agents_per_session`; TRD 98-02 left
+ * no other caller).
  */
 function capacityLine(rc, key = 'agents_per_session') {
   let line;
@@ -76,13 +85,36 @@ function denyText(count, limit, rc) {
   );
 }
 
-/** TRD 96-03: the machine rule's refusal. */
-function machineDenyText(r, rc) {
+const COUNTS = (r) =>
+  `This session runs ${r.count} subagent(s); the machine runs ${r.machine} across ${r.sessions} session(s). ` +
+  'Every session keeps at least 1. ';
+const WAIT_ONE = `Wait for one to finish (you are notified when it does), or do this work in this session. See why: ${SEE_WHY}`;
+
+/** TRD 98-02: the refusal while a backpressure signal fails. */
+function backpressureDenyText(r, ev, sig) {
+  return (
+    `AOForge agent limit: work is piling up on this machine, so no new subagent now: ${ev.failed_text} ` +
+    `(queue read now; ${sig.source_text}). ${COUNTS(r)}${WAIT_ONE}`
+  );
+}
+
+/** TRD 98-02 (P-47): the refusal at the burst cap, the machine's admissions in the last 120 s against its cores. */
+function burstDenyText(r) {
+  return (
+    `AOForge agent limit: ${r.recent} subagent(s) were admitted on this machine in the last 2 minutes, at the burst cap ` +
+    `of ${r.burstCap} (the core count), so no new subagent now. ${COUNTS(r)}` +
+    `Wait a minute or two for them to start their work, or do this work in this session. See why: ${SEE_WHY}`
+  );
+}
+
+/** TRD 98-02: the refusal at the machine ceiling, an unexpired override of agents_total. */
+function machineCeilingDenyText(r, rc) {
+  const o = rc.override || {};
   return (
     `AOForge agent limit: the machine already runs ${r.machine} subagent(s) across ${r.sessions} session(s), ${r.count} ` +
-    `of them in this session; the machine limit is ${r.machineLimit} (${capacityLine(rc, 'agents_total')}). ` +
-    'Every session keeps at least 1. Wait for one to finish (you are notified when it does), or do this work in this ' +
-    `session. See why: ${SEE_WHY}`
+    `of them in this session; the machine ceiling is ${r.machineCeiling} ` +
+    `(override by ${o.set_by || 'unknown'} until ${hhmm(Date.parse(o.expires_at))}: ${o.reason || ''}). ` +
+    `Every session keeps at least 1. ${WAIT_ONE}`
   );
 }
 
@@ -125,21 +157,21 @@ function run(input, opts = {}) {
     if (config.enabled === false) return null;
     const { readCapacity } = require(path.join(LIB, 'capacity.cjs'));
     const agents = require(path.join(LIB, 'agents.cjs'));
+    // TRD 98-02: one clock for the record, the reading's age and the pulse; the registry keeps its own.
+    const now = opts.now || (() => Date.now());
     // TRD 96-05: with no usable check, a light reading on the spot, written as the machine's check.
-    const rc = readCapacity({ home, env, inline: true, exec: opts.exec, platform: opts.platform, procRoot: opts.procRoot, cpus: opts.cpus, isAlive: opts.isAlive });
+    const rc = readCapacity({ home, env, now, inline: true, exec: opts.exec, platform: opts.platform, procRoot: opts.procRoot, cpus: opts.cpus, isAlive: opts.isAlive });
     if (rc.stale && !rc.missing) {
       // A stale check (90 min to 24 h) is never re-read here: one detached refresh, never awaited, never a reason
       // to deny or to fail.
       try {
-        require(path.join(LIB, 'refresh.cjs')).maybeRefresh({ home, env, spawnDetached: opts.spawnDetached, readCapacity: () => rc });
+        require(path.join(LIB, 'refresh.cjs')).maybeRefresh({ home, env, now, spawnDetached: opts.spawnDetached, readCapacity: () => rc });
       } catch {
         // best effort: the decision uses the limits there are
       }
     }
+    // The fixed fallback's number (no check and no reading): 1, or an unexpired override's agents_per_session.
     const limit = Number.isFinite(rc.limits.agents_per_session) && rc.limits.agents_per_session >= 1 ? rc.limits.agents_per_session : 1;
-    // TRD 96-03: a capacity record with agents_total gates against the machine; the only per-session number left is
-    // an unexpired override's agents_per_session (the ceiling). Without agents_total, per session as before.
-    const machineLimit = Number.isFinite(rc.limits.agents_total) ? rc.limits.agents_total : undefined;
     // The ceiling: an unexpired override's agents_per_session, else a configured max_agents_per_session (TRD 96-04).
     const overrideCeiling = rc.override && Number.isInteger(rc.override.agents_per_session) ? rc.override.agents_per_session : null;
     const configCeiling = Number.isInteger(config.max_agents_per_session) && config.max_agents_per_session >= 1 ? config.max_agents_per_session : null;
@@ -156,9 +188,34 @@ function run(input, opts = {}) {
       staleMinutes: config.stale_agent_minutes,
     };
     if (opts.sleepSync) request.sleepSync = opts.sleepSync;
+    // TRD 98-02: any usable record gates by backpressure. The signals are read and evaluated here, before the machine
+    // lock is taken: the lock's 500 ms give-up is for the count only.
+    let backpressure = null;
+    if (!rc.missing) {
+      const bp = require(path.join(LIB, 'backpressure.cjs'));
+      const live = bp.readLiveSlots({ paths, fs, isAlive: opts.isAlive });
+      const pulse = () =>
+        require(path.join(LIB, 'probe.cjs')).readPulse({ exec: opts.exec, platform: opts.platform, procRoot: opts.procRoot, cpus: opts.cpus, now, fs });
+      const sig = bp.machineSignals({ record: rc.capacity, nowMs: now(), env, config, pulse });
+      const ev = bp.evaluate({
+        queue: live.queue,
+        held: live.held,
+        heavySlots: rc.limits.heavy_slots,
+        pressure: sig.pressure,
+        swap: sig.swap,
+        load1: sig.load1,
+        cpus: sig.cpus,
+        config,
+      });
+      // The machine ceiling is only an unexpired override of agents_total, never the record's own limits.
+      const machineCeiling = rc.override && Number.isInteger(rc.override.agents_total) ? rc.override.agents_total : null;
+      // P-47: the burst cap is this machine's core count, from the gate's own seam.
+      const burstCap = opts.cpus ? opts.cpus() : os.cpus().length;
+      backpressure = { ev, sig, admit: { ...request, backpressure: ev, machineCeiling, burstCap, ceiling, claudePid, isAlive: opts.isAlive } };
+    }
     let r;
     try {
-      r = agents.admit(machineLimit === undefined ? request : { ...request, machineLimit, ceiling, claudePid, isAlive: opts.isAlive });
+      r = agents.admit(backpressure ? backpressure.admit : request);
     } catch (err) {
       if (!err || err.name !== 'LockTimeout') throw err;
       // The machine lock stayed busy: admit without the machine count, keeping this session's own reservation.
@@ -172,7 +229,12 @@ function run(input, opts = {}) {
       return null;
     }
     if (r.allowed) return null;
-    const reason = machineLimit === undefined ? denyText(r.count, limit, rc) : r.why === 'ceiling' ? ceilingDenyText(r, rc, ceilingFrom) : machineDenyText(r, rc);
+    let reason;
+    if (!backpressure) reason = denyText(r.count, limit, rc);
+    else if (r.why === 'ceiling') reason = ceilingDenyText(r, rc, ceilingFrom);
+    else if (r.why === 'machine_ceiling') reason = machineCeilingDenyText(r, rc);
+    else if (r.why === 'burst') reason = burstDenyText(r);
+    else reason = backpressureDenyText(r, backpressure.ev, backpressure.sig);
     return {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
@@ -203,4 +265,13 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { run, main, capacityLine, denyText, machineDenyText, ceilingDenyText };
+module.exports = {
+  run,
+  main,
+  capacityLine,
+  denyText,
+  ceilingDenyText,
+  backpressureDenyText,
+  burstDenyText,
+  machineCeilingDenyText,
+};

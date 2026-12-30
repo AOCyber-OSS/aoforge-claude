@@ -29,6 +29,6 @@ completed: 2026-12-30
 # Objective 98 TRD 02: The agent gate admits by backpressure Summary
 
 ## Progress
-- [x] Task 1: Fixtures: loaded and critical machines, live waiters for spawned hooks, a swap window line — (this commit) (RED f5a41579)
-- [ ] Task 2: admit takes backpressure and ceilings; the gate evaluates the signals and words the refusal — next step: rewrite agents.test.cjs 96-03 5-8 onto machineCeiling and backpressure, run them RED, then change admitMachine and admit in agents.cjs
-- [ ] Task 3: The backpressure refusal end to end
+- [x] Task 1: Fixtures: loaded and critical machines, live waiters for spawned hooks, a swap window line — 39efedcc (RED f5a41579)
+- [x] Task 2: admit takes backpressure and ceilings; the gate evaluates the signals and words the refusal — (this commit) (RED ae5a7d87)
+- [ ] Task 3: The backpressure refusal end to end — next step: rewrite plugins/aoforge/hooks/agents-cap.e2e.test.js for cases 17-21 with session().gate env {...hp.HOOK_ENV, ...env} and a backpressure text matcher, run it against the new gate, then take RED with a scratch break of `!backpressure.clear`
