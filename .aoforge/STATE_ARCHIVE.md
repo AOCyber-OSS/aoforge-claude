@@ -31594,6 +31594,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 96]: An inline reading is taken only when there is no usable check (missing, corrupt or over 24 h); a 90 min to 24 h old check stays stale and the gate starts one detached refresh, never re-read inline
 - [Objective 96]: Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine
 - [Objective 96]: resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count
+- [Objective 97]: The registry stores the main checkout; a repository whose git directory is not <checkout>/.git (a submodule) stores its own checkout, because no main checkout can be derived
+- [Objective 97]: A registry that is not exactly version 1 with absolute paths is refused as a whole by list, add and remove, and is only a warning during a scan
+- [Objective 97]: The current project is excluded by real path of both cwd and its main checkout, so a linked worktree and a symlink are covered
 
 ## Performance Metrics
 
@@ -31909,3 +31912,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 96 P04 | 20min | 3 tasks | 4 files |
 | Objective 96 P05 | 20min | 3 tasks | 7 files |
 | Objective 96 P06 | 12min | 2 tasks | 9 files |
+| Objective 97 P02 | 12min | 3 tasks | 12 files |
