@@ -1,17 +1,17 @@
 {
-  "generatedAt": "2026-12-30T04:18:55.303Z",
-  "version": "3.4.0",
-  "packageVersion": "3.4.0",
+  "generatedAt": "2026-12-30T15:53:38.305Z",
+  "version": "3.6.0",
+  "packageVersion": "3.6.0",
   "repo": "AOCyber-OSS/aoforge-claude",
   "marketplace": "aoforge@aocyber",
   "counts": {
     "skills": 32,
     "agents": 12,
-    "hooks": 27,
+    "hooks": 30,
     "workflows": 39,
     "references": 36,
     "templates": 31,
-    "dfToolsCommands": 88
+    "dfToolsCommands": 89
   },
   "skills": [
     {
@@ -1147,7 +1147,7 @@
       "file": "awareness-cache-populate.js",
       "name": "awareness-cache-populate",
       "group": "Session context",
-      "purpose": "Warms the cross-repo awareness cache in a detached child process. Never blocks session start, even when a scan takes 30s or more.",
+      "purpose": "Warms the cross-repo awareness cache in a detached child process. Never blocks session start, even when a scan takes 30s or more. The scan never reads the work ledger: `work-ledger-hook.js` makes that one read at session start.",
       "escape": null,
       "events": [
         "SessionStart"
@@ -1337,10 +1337,22 @@
       "note": null
     },
     {
+      "file": "merge-preflight.js",
+      "name": "merge-preflight",
+      "group": "Enforcement",
+      "purpose": "Walks the merge runbook before `gh pr merge` or a `gh api` merge (it replaces the user-level `merge-preflight.sh`). Every merge in the command is checked, read as the shell joins it; one it cannot read (sudo, xargs, bash -c, eval, a variable or glob as the command, a gh alias or extension, a GraphQL query from a variable or file, a fork checkout with two GitHub remotes, GIT_DIR without -R) asks. Stage A reads the PR and its base branch tip from GitHub and denies when the PR was built on an old base or GitHub reports it BEHIND, DIRTY or BLOCKED, naming the one remedy: merge the base in, re-run the gates locally, push, let CI re-run. Checks still running or failing, a draft, facts it cannot read (no gh, no PR number, no GitHub remote) and a check that cannot finish within its 30 s deadline ask instead. Every ask adds Stage B: the PR's subsystems and the work ledger's items already on main and not yet in prod, so you judge the composed system, not the diff. It never approves a merge and never writes. Add MERGE_PREFLIGHT_ACK to the command, as a bare word or an assignment (MERGE_PREFLIGHT_ACK=1), after walking the runbook by hand; inside quotes, a comment or a heredoc it does not count.",
+      "escape": "MERGE_PREFLIGHT_ACK (a bare word or an assignment, not in quotes or comments), AOFORGE_SKIP_MERGE_PREFLIGHT=1",
+      "events": [
+        "PreToolUse (Bash via pre-bash.js)"
+      ],
+      "registered": true,
+      "note": null
+    },
+    {
       "file": "pre-bash.js",
       "name": "pre-bash",
       "group": "Enforcement",
-      "purpose": "The PreToolUse(Bash) gates in one process: runs gate-commits, changelog-on-tag, gate-interactive, gate-bash-writes, guard-no-progress and limit-heavy with the same stdin and merges their decisions (deny over ask, every reason kept), so a Bash call starts one `node` process. A hook that throws is skipped, never the event.",
+      "purpose": "The PreToolUse(Bash) gates in one process: runs gate-commits, changelog-on-tag, gate-interactive, gate-bash-writes, guard-no-progress, merge-preflight and limit-heavy with the same stdin and merges their decisions (deny over ask, every reason kept), so a Bash call starts one `node` process. A hook that throws is skipped, never the event.",
       "escape": null,
       "events": [
         "PreToolUse (Bash)"
@@ -1453,6 +1465,41 @@
       "escape": null,
       "events": [
         "Stop"
+      ],
+      "registered": true,
+      "note": null
+    },
+    {
+      "file": "work-ledger-attention.js",
+      "name": "work-ledger-attention",
+      "group": "Other",
+      "purpose": "",
+      "escape": null,
+      "events": [
+        "Stop",
+        "UserPromptSubmit",
+        "PreToolUse (AskUserQuestion)",
+        "PostToolUse (*)",
+        "PostToolUseFailure (*)",
+        "PermissionRequest (*)",
+        "PermissionDenied (*)",
+        "Notification (permission_prompt|elicitation_dialog)",
+        "Interrupt",
+        "SessionEnd"
+      ],
+      "registered": true,
+      "note": null
+    },
+    {
+      "file": "work-ledger-hook.js",
+      "name": "work-ledger-hook",
+      "group": "Observability",
+      "purpose": "With the work ledger configured: after a `gh pr merge` that finished (not interrupted, not in the background), moves this session's ledger items linked to that PR to merged; after a release-tag push (`work_ledger.release_tag_patterns`, default `v*` and `ios-v*`), links the tag to this session's on-main items whose merge commit it contains and names the `aof-tools ledger update` that records where it runs. At Stop it renews this session's leases with one run of the binary's `heartbeat`, at most every 15 minutes, and says when a claim is no longer yours or could not be renewed. At session start it tells Claude in at most 8 lines what this session holds (stale marked), or why the ledger is unavailable. Writes run as this session; a refusal names the owner and is never retried. Never claims, never moves an item past merged, never blocks; stops within 35 s (Stop 21 s, session start 9 s).",
+      "escape": "AOFORGE_SKIP_WORK_LEDGER_HOOKS=1",
+      "events": [
+        "SessionStart",
+        "Stop",
+        "PostToolUse (Bash)"
       ],
       "registered": true,
       "note": null
@@ -1643,6 +1690,10 @@
       "subcommands": [
         "resolve"
       ]
+    },
+    {
+      "command": "ledger",
+      "subcommands": []
     },
     {
       "command": "list-todos",
@@ -2345,6 +2396,12 @@
         ],
         "max_hunks": 5
       }
+    },
+    "work_ledger": {
+      "release_tag_patterns": [
+        "v*",
+        "ios-v*"
+      ]
     }
   }
 }

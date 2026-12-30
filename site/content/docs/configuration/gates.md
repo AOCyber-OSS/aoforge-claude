@@ -54,6 +54,7 @@ These are hooks. Full detail on [the hooks page](/docs/architecture/hooks/).
 | `gate-agents` | a subagent over the machine limit (every session keeps at least 1) | `AOFORGE_SKIP_AGENT_GATE=1`, or [turn resource limits off](/docs/guides/machine-resources/) |
 | `gate-commits` | raw `git commit` | `AOFORGE_ALLOW_RAW_COMMIT=1` |
 | `changelog-on-tag` | `git tag -a vX.Y.Z` without a changelog entry or with mismatched versions | `AOFORGE_SKIP_CHANGELOG_GATE=1` |
+| `merge-preflight` | `gh pr merge` when the pull request is stale, behind, conflicted or blocked; otherwise it asks you | `MERGE_PREFLIGHT_ACK` in the command, or `AOFORGE_SKIP_MERGE_PREFLIGHT=1` |
 | `gate-interactive` | TTY-requiring commands | `AOFORGE_SKIP_INTERACTIVE_GATE=1` |
 | `guard-no-progress` | escalates to `ask` at 5 identical calls | `AOFORGE_SKIP_PROGRESS_GUARD=1` |
 

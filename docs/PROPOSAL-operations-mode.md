@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| **Status** | direction approved 2026-12-28; not planned |
+| **Status** | direction approved 2026-12-28; first objective started 2026-12-30 |
 | **Date** | 2026-12-28 |
 | **Owner** | Justin Donnaruma |
 | **Reviewed against** | `main` @ `a4d21f07` (3.2.2) |
 | **Relates to** | [PROPOSAL-kind-and-work.md](PROPOSAL-kind-and-work.md) (the table this extends) · [PROPOSAL-stack-packs.md](PROPOSAL-stack-packs.md) (the pack contract this extends) · objective 83, shared work ledger (locks) |
-| **Prerequisite** | `checkpoint:live-change` and `workflow.auto_decisions` (separate quick task) |
+| **Prerequisite** | `checkpoint:live-change` and `workflow.auto_decisions`: shipped in 3.3.0 |
 | **Walkthrough** | [interactive page](https://claude.ai/artifact/ABYMtv4WDfLMqWM1nhx5dJ) (private to the owner) |
-| **Next step** | `/aoforge:milestone new` for v1.8, after v1.7 closes: the six objectives of §9 |
+| **Next step** | objective 98, the first of the six in §9. The owner chose on 2026-12-30 to start it before v1.7 closes |
 
 ## 1. Summary
 
@@ -158,7 +158,7 @@ environment; `doctor` reports standing write access where it can detect it.
 | One approval may cover a listed change; destructive steps ask separately | Adopted as recommended; nothing enforces it until objective 2, and per-action rules in a user's CLAUDE.md still win |
 | Production reads are free; probes in customer namespaces ask | Adopted as recommended |
 | Emergencies still need approval, with a shorter record | Adopted as recommended |
-| Milestone v1.8, after v1.7 | Adopted as recommended |
+| Milestone v1.8, after v1.7 | Changed 2026-12-30: the first objective starts while v1.7 is open |
 
 ## 12. Sources
 
