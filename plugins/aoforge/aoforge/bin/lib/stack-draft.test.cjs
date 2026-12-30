@@ -2170,3 +2170,61 @@ describe('assembleDraft lint targets that add linters (DL1-DL7, TRD 71-01)', () 
     assert.ok(d.notes.some((n) => n.key === 'lint' && n.candidate === 'make lint' && n.status === 'binary_missing'), JSON.stringify(d.notes));
   });
 });
+
+// quick 59: a sharded CI step runs one part of the suite. Without its `--shard` flag it is the whole test command; a
+// `${{ }}` expression anywhere else still makes it a line that only runs inside a workflow.
+describe('assembleDraft: a sharded CI test step', () => {
+  const SHARD = '${{ matrix.shard }}';
+  const draftOf = (command, extra = {}) => {
+    const verified = [];
+    const draft = assembleDraft({
+      areas: NO_AREAS,
+      evidence: [ev('test', command, { tool: 'vitest', ...extra })],
+      tierCommands: TIERS,
+      verify: (cmd) => { verified.push(cmd); return { status: 'resolved', detail: 'stub' }; },
+    });
+    return { ...draft, verified };
+  };
+
+  for (const [command, run] of [
+    [`npx vitest --run --shard=${SHARD}/6`, 'npx vitest --run'],
+    [`npx vitest --run --shard ${SHARD}/6`, 'npx vitest --run'],
+    [`npx vitest --run --shard=${SHARD}`, 'npx vitest --run'],
+    [`npx vitest --run --shard=${SHARD}/\${{ strategy.job-total }}`, 'npx vitest --run'],
+    [`npx vitest --run --shard="${SHARD}/6"`, 'npx vitest --run'],
+    [`npx vitest --shard=${SHARD}/6 --reporter=blob`, 'npx vitest --reporter=blob'],
+    [`npm test -- --shard=${SHARD}/4`, 'npm test'],
+  ]) {
+    test(`drafts ${JSON.stringify(command)} as ${JSON.stringify(run)}`, () => {
+      const d = draftOf(command);
+      assert.equal(d.commands.test.run, run, JSON.stringify(d.notes));
+      assert.deepEqual(d.verified, [run]);
+    });
+  }
+
+  for (const command of [
+    `npx vitest --run --shard=${SHARD}/6 --project=\${{ matrix.project }}`,
+    `BASE=\${{ github.sha }} npx vitest --run --shard ${SHARD}/6`,
+    `npx vitest --run --shard-index=${SHARD}`,
+    `npx vitest --run --sharding=${SHARD}/6`,
+    `npx vitest --run --shard=${SHARD}-of-6`,
+    `npx vitest --run \${{ matrix.args }}`,
+  ]) {
+    test(`leaves ${JSON.stringify(command)} unverifiable, as written`, () => {
+      const d = draftOf(command);
+      assert.equal(d.commands.test.run, 'discover');
+      assert.deepEqual(d.verified, []);
+      const note = d.notes.find((n) => n.candidate === command);
+      assert.ok(note && note.status === 'unverifiable' && /GitHub Actions/.test(note.detail), JSON.stringify(d.notes));
+    });
+  }
+
+  test('keeps a literal --shard=1/6, which is not a CI expression', () => {
+    assert.equal(draftOf('npx vitest --run --shard=1/6').commands.test.run, 'npx vitest --run --shard=1/6');
+  });
+
+  test('changes only what a CI step ran: the same text from a doc stays unverifiable', () => {
+    const d = draftOf(`npx vitest --run --shard=${SHARD}/6`, { source: 'docs', sourceFile: '.aoforge/codebase/TESTING.md' });
+    assert.deepEqual([d.commands.test.run, d.verified], ['discover', []]);
+  });
+});
