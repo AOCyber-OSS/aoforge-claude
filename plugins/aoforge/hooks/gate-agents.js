@@ -54,7 +54,8 @@ function hhmm(ms) {
 function capacityLine(rc, key = 'agents_per_session') {
   let line;
   if (rc.missing) {
-    line = rc.capacity ? 'capacity check over 24 h old: default 1' : 'no capacity check yet: default 1';
+    // TRD 96-05: no check and no reading taken (off, failed, not asked): the fixed fallback, 1 per session.
+    line = `no capacity check and no reading (${(rc.inline && rc.inline.why) || 'not asked'}): 1 per session`;
   } else {
     const reasons = Array.isArray(rc.capacity.reasons) ? rc.capacity.reasons : [];
     const why = reasons.find((r) => typeof r === 'string' && r.startsWith(key)) || 'no reason recorded';
@@ -105,7 +106,10 @@ function ceilingDenyText(r, rc, from = 'override') {
 /**
  * Decide one PreToolUse payload. Returns the hook output object, or null to allow silently.
  * @param {object} input
- * @param {{home?: string, env?: object, stderr?: (s: string) => void, isAlive?: (pid) => boolean, sleepSync?: (ms) => void}} [opts]
+ * @param {{home?: string, env?: object, stderr?: (s: string) => void, isAlive?: (pid) => boolean, sleepSync?: (ms) => void,
+ *          exec?, platform?: string, procRoot?: string, cpus?: () => number, spawnDetached?}} [opts]
+ *   exec, platform, procRoot and cpus are the machine seams of an inline reading (TRD 96-05); spawnDetached is the
+ *   lazy refresh's spawn.
  */
 function run(input, opts = {}) {
   if (!input || typeof input !== 'object') return null;
@@ -121,7 +125,17 @@ function run(input, opts = {}) {
     if (config.enabled === false) return null;
     const { readCapacity } = require(path.join(LIB, 'capacity.cjs'));
     const agents = require(path.join(LIB, 'agents.cjs'));
-    const rc = readCapacity({ home, env });
+    // TRD 96-05: with no usable check, a light reading on the spot, written as the machine's check.
+    const rc = readCapacity({ home, env, inline: true, exec: opts.exec, platform: opts.platform, procRoot: opts.procRoot, cpus: opts.cpus, isAlive: opts.isAlive });
+    if (rc.stale && !rc.missing) {
+      // A stale check (90 min to 24 h) is never re-read here: one detached refresh, never awaited, never a reason
+      // to deny or to fail.
+      try {
+        require(path.join(LIB, 'refresh.cjs')).maybeRefresh({ home, env, spawnDetached: opts.spawnDetached, readCapacity: () => rc });
+      } catch {
+        // best effort: the decision uses the limits there are
+      }
+    }
     const limit = Number.isFinite(rc.limits.agents_per_session) && rc.limits.agents_per_session >= 1 ? rc.limits.agents_per_session : 1;
     // TRD 96-03: a capacity record with agents_total gates against the machine; the only per-session number left is
     // an unexpired override's agents_per_session (the ceiling). Without agents_total, per session as before.

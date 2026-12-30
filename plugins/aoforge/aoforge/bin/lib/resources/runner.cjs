@@ -413,6 +413,8 @@ function limitsFor(rc, kind, label) {
     admitBytes,
     override: rc.override || null,
     checked_at: rc.capacity && !rc.missing ? rc.capacity.checked_at : null,
+    // TRD 96-05: why the fixed fallback applies (off, failed, not asked) when there is no check.
+    fallback: rc.missing ? (rc.inline && rc.inline.why) || 'no reading' : null,
   };
 }
 
@@ -421,14 +423,17 @@ function localHHMM(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** Why the count is what it is: `override by bbbbbbbb until 18:47: soak` | `capacity check 14:47` | `defaults`. */
+/**
+ * Why the count is what it is: `override by bbbbbbbb until 18:47: soak` | `capacity check 14:47` |
+ * `fixed fallback (<why>)` (TRD 96-05: no check and no reading, e.g. `off` under AOFORGE_RESOURCES_NO_REFRESH=1).
+ */
 function limitsWhy(l, kind) {
   const o = l.override;
   if (o && Object.prototype.hasOwnProperty.call(o, `${kind}_slots`)) {
     return `override by ${String(o.set_by || 'unknown').slice(0, 8)} until ${localHHMM(Date.parse(o.expires_at))}${o.reason ? `: ${o.reason}` : ''}`;
   }
   if (l.checked_at) return `capacity check ${localHHMM(Date.parse(l.checked_at))}`;
-  return 'defaults';
+  return `fixed fallback (${l.fallback || 'no reading'})`;
 }
 
 function labelOf(argv) {
@@ -463,7 +468,10 @@ async function runJob(o) {
     paths = resourcePaths({ home: o.home, env });
     const ss = seams({ ...o, paths });
     const readCap = o.readCapacity || readCapacity;
-    const rc = readCap({ home: o.home, env, fs: ss.fs, now: ss.now });
+    // TRD 96-05: with no usable check, a light reading on the spot (the caller's machine seams), written as the
+    // check, so later polls and other sessions read it with no second reading.
+    const capOpts = { home: o.home, env, fs: ss.fs, now: ss.now, inline: true, exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus, isAlive: o.isAlive };
+    const rc = readCap(capOpts);
     try {
       refresh.maybeRefresh({ home: o.home, env, fs: ss.fs, now: ss.now, spawnDetached: o.spawnDetached, readCapacity: () => rc });
     } catch {
@@ -479,7 +487,7 @@ async function runJob(o) {
       admitBytes: first.admitBytes,
       limits: first,
       // A limit change, an override or a finished capacity check reaches a waiting job on its next poll (RES-22).
-      readLimits: () => limitsFor(readCap({ home: o.home, env, fs: ss.fs, now: ss.now }), kind, label),
+      readLimits: () => limitsFor(readCap(capOpts), kind, label),
       label,
       pid,
       session_id: env.CLAUDE_CODE_SESSION_ID || null,

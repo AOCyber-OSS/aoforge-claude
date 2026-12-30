@@ -30,5 +30,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Fixture seams for a fake machine to read inline — 48fe67ea
-- [x] Task 2: readCapacity reads inline when there is no usable check — (this commit)
-- [ ] Task 3: The runner, the agent gate and doctor check 40 — next step: runner.test.cjs 96-05 case 9 (runJob, no capacity file, machineSeams), run it RED, then inline: true in runner.cjs; then gate cases 10-11, doctor 40 case 12, isolation case 13
+- [x] Task 2: readCapacity reads inline when there is no usable check — a6290070
+- [x] Task 3: The runner, the agent gate and doctor check 40 — (this commit)
