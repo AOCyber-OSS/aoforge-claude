@@ -7,7 +7,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { parseRef, refKey, parseNeeds } = require('./refs.cjs');
+const { parseRef, refKey, parseNeeds, ignoredDependsOn } = require('./refs.cjs');
 const { objectiveMd } = require('../__fixtures__/program-fixtures.cjs');
 
 describe('parseRef', () => {
@@ -289,6 +289,55 @@ describe('parseNeeds: a near miss of the needs: key is malformed, never lost', (
   ]) {
     test(`reports nothing for ${what}`, () => {
       assert.deepEqual(needs(text), { present: false, refs: [], malformed: [] });
+    });
+  }
+});
+
+// quick 59: `depends_on:` is what people write in an OBJECTIVE.md before they hear of `needs:`. It is not read, so it is said.
+describe('ignoredDependsOn: the value of a depends_on: key, which is not read', () => {
+  const md = (raw) => objectiveMd({ raw });
+  for (const [what, raw, value] of [
+    ['a flow list', 'depends_on: [49, 50]', '[49, 50]'],
+    ['a flow list with quoted items', 'depends_on: ["49-01", \'50\']', '[49-01, 50]'],
+    ['a flow list over several lines', 'depends_on: [\n  49,\n  50,\n]', '[49, 50]'],
+    ['a block list', 'depends_on:\n  - 49\n  - "50"', '[49, 50]'],
+    ['a block list without indentation', 'depends_on:\n- 49\n- 50\nmilestone: v1', '[49, 50]'],
+    ['a block list with a comment and an empty line', 'depends_on:\n  # why\n\n  - 49 # first', '[49]'],
+    ['plain text', 'depends_on: Objective 50', 'Objective 50'],
+    ['quoted text', 'depends_on: "Objective 50 and #51"', 'Objective 50 and #51'],
+    ['text before a comment', 'depends_on: Objective 50   # decided later', 'Objective 50'],
+    ['text on the lines below', 'depends_on:\n  Objective 50,\n  then 51', 'Objective 50, then 51'],
+    ['block text', 'depends_on: |\n  Objective 50\n  and 51', 'Objective 50 and 51'],
+    ['folded text', 'depends_on: >-\n  Objective 50', 'Objective 50'],
+    ['a list that has none beside a number', 'depends_on: [none, 50]', '[50]'],
+  ]) {
+    test(`gives ${what}`, () => {
+      assert.equal(ignoredDependsOn(md(raw)), value);
+      assert.equal(ignoredDependsOn(md(raw).replace(/\n/g, '\r\n')), value);
+    });
+  }
+
+  for (const raw of [
+    'depends_on:', 'depends_on: []', 'depends_on: [ ]', 'depends_on: none', 'depends_on: None', 'depends_on: "none"', 'depends_on: ""',
+    'depends_on: [none]', 'depends_on:\n  - none', 'depends_on: [] # nothing', 'depends_on: null', 'depends_on: ~', 'depends_on: [',
+    'depends_on:\n  - ""',
+  ]) {
+    test(`gives nothing for ${JSON.stringify(raw)}`, () => {
+      assert.equal(ignoredDependsOn(md(raw)), null);
+    });
+  }
+
+  for (const [what, text] of [
+    ['no depends_on: at all', objectiveMd()],
+    ['another key that starts the same', md('depends_on_note: 50')],
+    ['the key under another key', md('overrides:\n  depends_on: [50]')],
+    ['the word inside block text', md('notes: |\n  depends_on: 50')],
+    ['the word in the body', `${objectiveMd()}\ndepends_on: 50\n`],
+    ['a file without frontmatter', '# Item\n\ndepends_on: 50\n'],
+    ['no text', undefined],
+  ]) {
+    test(`gives nothing for ${what}`, () => {
+      assert.equal(ignoredDependsOn(text), null);
     });
   }
 });
