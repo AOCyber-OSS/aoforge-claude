@@ -35,9 +35,12 @@ gate (PreToolUse Agent), first match:
   own == 0                                         -> allow (every session keeps at least 1)
   own >= per-session ceiling                       -> deny  (override agents_per_session, else max_agents_per_session)
   machine >= machine ceiling                       -> deny  (override agents_total)
+  recent admissions >= core count                  -> deny  (burst cap: live reservations + agents started, each
+                                                             at most 120 s old, every live session; gate cpus seam)
   a signal fails                                   -> deny, naming the signal and its numbers
   otherwise                                        -> allow, one reservation
-  machine lock busy 500 ms                         -> allow with this session's reservation, one stderr line (96)
+  machine lock busy 500 ms                         -> allow with this session's reservation, one stderr line (96);
+                                                      the ceilings and the burst cap are skipped (fail open)
   no check and no reading (off or failed)          -> 1 per session (96-05 fixed fallback, unchanged)
 
 freshness:
@@ -59,7 +62,7 @@ capacity.json:
 | ID | Requirement | TRDs |
 |---|---|---|
 | RES-40 | Backpressure signals: heavy-queue backlog (live waiters above the heavy slots in force), critical memory pressure, swap written out at `swap_growth_gib_per_hour` over the 95-06 window, and the 1-minute load at or above the core count; any one failing refuses a session's second or later subagent; light waiters and unknown signals never refuse and are named. | 98-01, 98-02 |
-| RES-41 | Every session can always start its first subagent; an override `agents_per_session` or a configured `max_agents_per_session` caps a session, an override `agents_total` caps the machine. | 98-02 |
+| RES-41 | Every session can always start its first subagent; an override `agents_per_session` or a configured `max_agents_per_session` caps a session, an override `agents_total` caps the machine, and a burst is capped: a session's second or later subagent is refused while the machine's recent admissions (reservations and agent starts at most 120 s old, every live session) reach the core count. | 98-02, 98-04 |
 | RES-42 | The gate reads the queue and the slot holders live, and memory, swap and load from a reading at most 120 s old, taking a pulse (sysctl and vm_stat only, 1 s timeout each) when the check is older; with a fresh check it runs no command. The budget is stated and tested with fakes. | 98-01, 98-02 |
 | RES-43 | The 96 owned machine lock and its fail-open-with-reason path stay; the signals are evaluated before the lock is taken. | 98-02 |
 | RES-44 | The capacity check no longer divides by a per-agent cost: `agents_total` is the running agents plus 1 when every signal is clear (else 0), capped by an override, with its signals in its reason and in `inputs.backpressure`; samples stay recorded as information only; `capacity.json` keeps schema 1 and only gains fields. | 98-03 |
@@ -99,9 +102,15 @@ capacity.json:
   check, a pulse, or (pulse off or failed) the check's own reading with its age named, whatever the record's shape
   (3.4.0, 96 or 98). The per-session path remains only for the fixed fallback (no check and no reading: 1 per
   session). `AOFORGE_RESOURCES_NO_REFRESH=1` also turns the pulse off (the test switch for spawned hooks).
-- **P-47 Bursts.** While every signal is clear, several Agent calls in one message are all admitted; their jobs then
-  queue at the heavy and light slots, and the next call sees the backlog. Alternative: limit reservations not yet
-  started (machine-wide) to the core count as a burst damper.
+- **P-47 Bursts are capped (Mark overruled the planner's "admit the burst", 2026-12-30).** The signals lag a burst:
+  several Agent calls in one message all see a clear queue. So, under the machine lock, after the machine ceiling and
+  before the signals, a session's second or later agent is refused (`why 'burst'`) while the machine's recent
+  admissions reach the core count. Recent admissions = reservations at most 120 s old + agents whose `started_at` is
+  at most 120 s old, across every live session (dead sessions count nothing). Both count because a reservation lasts
+  only until its SubagentStart, which replaces it with the agent, so pending alone would not hold a burst back. The
+  cap is the gate's `cpus` seam (`opts.cpus ? opts.cpus() : os.cpus().length`), not the reading's cpu count.
+  `machineCount` keeps its shape and gains an opt-in `withRecent` (`recent_total`). A busy machine lock skips the cap
+  (fail open). `resources limits` prints `recent admissions: <p> of <c>`.
 - **P-48 What `agents_total` reports.** `agents_total = running + room`, `room` 1 when every signal is clear at the
   reading, else 0, capped by an override `agents_total` (min). So `agents_total - running` is how many more the
   gate admits before it re-reads the signals: 1 or 0, and every session that runs none may still start its first.
@@ -126,7 +135,7 @@ Tests run on fake readings, fake queue and slot states, fake registries and a fa
 | Wave | TRD | Scope |
 |---|---|---|
 | 1 | 98-01 | the signals (pure), the pulse reading, the live queue and holders; fixtures |
-| 2 | 98-02 | the gate admits by backpressure: floor, ceilings, freshness, lock, refusal text; agents E2E |
+| 2 | 98-02 | the gate admits by backpressure: floor, ceilings, burst cap, freshness, lock, refusal text; agents E2E |
 | 3 | 98-03 | the capacity check reports backpressure; the per-agent division removed; named test changes |
 | 4 | 98-04 | `resources limits` and doctor 40 explain the signals; docs, site, help, CHANGELOG, CLAUDE.md |
 

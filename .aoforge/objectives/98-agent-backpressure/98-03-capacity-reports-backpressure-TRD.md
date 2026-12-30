@@ -158,8 +158,12 @@ Reason (exact): clear `agents_total <t>: <running> running + 1 more (every signa
 failed_text}`. `applyOverride`: for `agents_total`, `out.agents_total = Number.isFinite(limits.agents_total) ?
 Math.min(limits.agents_total, override.agents_total) : override.agents_total`. Update the header comment and the
 96-04 comment block to the 98 rule.
+`capacity.test.cjs` has no real-exec guard today: add `const guard = fx.forbidRealExec()` at the top and a closing
+test asserting `guard.calls` is empty (every runCheck and inline case already passes `fakeExec` or `fx.machineSeams`;
+a case that trips the guard gets a fake `exec` and is named in the SUMMARY).
 Named expected changes in capacity.test.cjs (rewrite each, keep its title's subject, note the change in a comment):
-case 6 (idle: `agents_per_session` 17 becomes 1, share of 1); 95-06 5 (share 8 becomes 1); 95-06 7 (share 5 becomes
+case 6 (idle: `agents_per_session` 17 becomes 1, share of 1); case 7 (swap grew 1.5 GiB in 60 min: the share 13
+becomes 1, because the swap signal fails at 1.5 GiB/h, total 0); 95-06 5 (share 8 becomes 1); 95-06 7 (share 5 becomes
 1: the swap signal fails, total 0); 96-04 1-8 and 4b (the old free/cost reasons and totals 0, 8, 20, 25, 17, 2 become
 the cases below); 96-04 9 (override `agents_total=5` on the idle reading: limits 1, derived 1; `agents_per_session=2`:
 `[2, 1]`); 96-04 10 (runCheck: `running + room`); 96-05 1 (`[heavy, agents_total]` `[4, 1]`). Where a case compared
@@ -174,7 +178,7 @@ the cases below); 96-04 9 (override `agents_total=5` on the idle reading: limits
   <name>Task 3: runCheck schema and isolation; the CLI tests' numbers; samples marked information</name>
   <files>plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/agent-cost.cjs, plugins/aoforge/aoforge/bin/lib/resources/paths.cjs</files>
   <action>
-Test list cases 9-10. Then the named expected changes in `resources-cli.test.cjs`, whose fake machines now give
+Test list cases 9-11. Then the named expected changes in `resources-cli.test.cjs`, whose fake machines now give
 `agents_total` 1: case 15 (the share line becomes `agents per session 1  agents_per_session 1: share of 1 across 1
 session(s) (at least 1)`); 96-06 1 (line 3 `/^agents \(machine\) 1 {2}agents_total 1: 0 running \+ 1 more \(every
 signal clear: /`, line 4 the share of 1); 96-06 6 (`limits.agents_total` 1); 96-06 7 (after `--set agents_total=6`,
@@ -183,7 +187,7 @@ Comments only: `agent-cost.cjs` header and `agentCost` doc say the cost is infor
 divides by it); `paths.cjs` `default_agent_mem_gib` comment says the same.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/resources/agent-cost.test.cjs plugins/aoforge/aoforge/bin/lib/doctor-checks/40-resource-capacity.test.cjs plugins/aoforge/hooks/gate-agents.test.js` exits 0; then, when the 5-minute load in `uptime` is under 10, `~/.local/bin/heavy npm test` (run_in_background, once)</verify>
-  <done>Cases 9-10 pass with RED evidence; the CLI changes above are the only ones in resources-cli.test.cjs; doctor 40 and gate-agents tests pass unchanged; the full suite fails only on the known base failures.</done>
+  <done>Cases 9-11 pass with RED evidence; the CLI changes above are the only ones in resources-cli.test.cjs; doctor 40 and gate-agents tests pass unchanged; the full suite fails only on the known base failures.</done>
   <recovery>If doctor 40's ok line breaks, it read a runCheck record rather than `fx.machineCapacityFile()`: name the change in the SUMMARY (98-04 rewrites that line).</recovery>
 </task>
 
@@ -204,7 +208,8 @@ divides by it); `paths.cjs` `default_agent_mem_gib` comment says the same.
 7. Overrides: `agents_total=5` with every signal clear and 2 running: `limits.agents_total` 3 (min of 3 and 5), `derived.agents_total` 3; `agents_total=1` with 2 running: 1; `agents_per_session=2` replaces the share; `max_agents_per_session: 2` with 4 running in 1 session caps the share at 2 with `; ceiling 2 (max_agents_per_session)`.
 8. Null memory: limits exactly `{heavy_slots: 2, light_slots: 1, agents_per_session: 1}` plus `admit_bytes`, no `agents_total` key and no `inputs.backpressure`; `LIMIT_KEYS` and `DEFAULT_LIMITS` unchanged.
 9. Schema, `runCheck` on the idle fake Mac: the record is schema 1 and has every key of `fx.capacityFile()` (3.4.0) and of `fx.machineCapacityFile()` (96) at the top level, in `limits` and in `inputs`, plus `inputs.backpressure`.
-10. Isolation, `runCheck` on the idle fake Mac (heavy 4): A's 2 and B's 3 agents (`fx.sessionsWithAgents`), B's 2 live heavy waiters (`process.pid`, `process.ppid`), 8 samples (5 from A, 3 from B): `inputs.agents.running` 5, `agents_total` 6, `inputs.backpressure.signals[0].text` `heavy queue 2 waiting for 4 slot(s) (0 held)`; the same record whichever session id is in `env.CLAUDE_CODE_SESSION_ID`; `inputs.agent_cost.n` 8 and no effect on the total; A's and B's registries byte-identical.
+10. Isolation, `runCheck` on the idle fake Mac (heavy 4): A's 2 and B's 3 agents (`fx.sessionsWithAgents`), B's 2 live heavy waiters (`process.pid`, `process.ppid`), 8 samples (5 from A, 3 from B): `inputs.agents.running` 5, `agents_total` 6, `inputs.backpressure.signals[0].text` `heavy queue 2 waiting for 4 slot(s) (0 held)`; the same record whichever session id is in `env.CLAUDE_CODE_SESSION_ID`; `inputs.agent_cost.n` 8 and no effect on the total; A's and B's registries byte-identical. A dead session C (registry with `claude_pid` = `fx.deadPid()`, 3 agents, and a queue entry for a dead pid) adds nothing: `running` stays 5, the heavy queue stays 2, C is listed in `inputs.agents.dead`, and C's files are byte-identical.
+11. Guard: capacity.test.cjs's `forbidRealExec` (new in this TRD) recorded no call.
 
 <validation_gates>
 <test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs</test>
@@ -224,7 +229,7 @@ divides by it); `paths.cjs` `default_agent_mem_gib` comment says the same.
 <success_criteria>
 - RES-44: cases 1-9: `agents_total = running + room` with its signals, the division gone, samples information only,
   the override a ceiling, schema 1 with added fields only.
-- RES-46: case 10: every session's agents and waiters counted machine-wide, the record the same whichever session
+- RES-46: cases 10 and 11: every session's agents and waiters counted machine-wide, the record the same whichever session
   runs the check, no registry written.
 </success_criteria>
 

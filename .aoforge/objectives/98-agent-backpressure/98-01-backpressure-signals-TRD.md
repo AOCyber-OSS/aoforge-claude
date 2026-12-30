@@ -222,6 +222,10 @@ and ends with a test that asserts `guard.calls` is empty.
   <files>plugins/aoforge/aoforge/bin/lib/resources/probe.cjs, plugins/aoforge/aoforge/bin/lib/resources/probe.test.cjs, plugins/aoforge/aoforge/bin/lib/resources/backpressure.cjs, plugins/aoforge/aoforge/bin/lib/resources/backpressure.test.cjs</files>
   <action>
 Test list cases 13-18.
+- `probe.test.cjs` has no real-exec guard today: add `const guard = fx.forbidRealExec()` at the top and a closing
+  test asserting `guard.calls` is empty, so neither the new pulse cases nor any existing case can reach a real
+  `sysctl`, `vm_stat`, `docker` or `ps`. If an existing case trips it, that case was reading the machine: give it a
+  fake `exec` and name it in the SUMMARY.
 - `probe.cjs`: `withDefaults` gains `timeoutMs` (undefined by default, so every existing reading keeps its 2000 ms
   constants); `readDarwin` and `readSwapCounters` use `o.timeoutMs || <their constant>` for the exec timeout and the
   failure text. `readPulse(opts)` -> `{schema: 1, at, kind: 'pulse', platform, took_ms, memory, swap, cpu, errors}`:
@@ -271,7 +275,7 @@ readPulse and readLiveSlots:
 15. Failure: sysctl `'timeout'` and vm_stat `'fail'`: memory and load null, two `errors`, no throw.
 16. Isolation, several sessions: heavy waiters A 7001, B 7002 and 7003, C 7004 (dead by `aliveOnly`); heavy holders A 7101, B 7102 and a dead 7103; light waiter B 7201: `queue {heavy: 3, light: 1}`, `held {heavy: 2, light: 0}`, `waiting_by_session.heavy` `{A: 1, B: 2}`; every file byte-identical afterwards and no file added; the result is the same with `CLAUDE_CODE_SESSION_ID` set to A or B in `process.env` (nothing reads it).
 17. Edge: a home with no queue or slot dirs gives zeros.
-18. Guard: the test file's `forbidRealExec` recorded no call.
+18. Guard: the `forbidRealExec` of backpressure.test.cjs and of probe.test.cjs (new in this TRD) each recorded no call.
 
 <validation_gates>
 <test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/backpressure.test.cjs plugins/aoforge/aoforge/bin/lib/resources/probe.test.cjs plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs</test>

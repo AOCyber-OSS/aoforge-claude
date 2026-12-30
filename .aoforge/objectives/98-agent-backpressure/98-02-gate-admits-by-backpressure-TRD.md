@@ -17,6 +17,7 @@ must_haves:
   truths:
     - "With any usable reading, the gate admits a session's second or later subagent only while every backpressure signal is clear, and refuses with the failing signal's words and numbers, the queue read now and the reading's source and age"
     - "A session that runs none is always admitted its first; an override agents_per_session or a configured max_agents_per_session caps a session; an override agents_total caps the machine"
+    - "A burst is capped: under the machine lock, a session's second or later agent is refused while the machine's recent admissions (live reservations and agents started, each at most 120 s old, every live session) reach the core count; a busy lock skips the cap"
     - "The gate reads the heavy queue and the slot holders from their files on every call; with a capacity check whose reading is at most 120 s old it runs no command, otherwise it takes one pulse (sysctl and vm_stat, 1000 ms timeout each)"
     - "The signals are evaluated before the 96 owned machine lock is taken; a lock busy for 500 ms still admits with this session's reservation and one stderr line"
     - "With no check and no reading (off or failed) the gate keeps the 96-05 fixed fallback: 1 per session, unchanged text, no machine lock"
@@ -41,6 +42,10 @@ must_haves:
       to: "admitMachine"
       via: "o.backpressure, under agents/machine.lock"
       pattern: "o\\.backpressure"
+    - from: "agents.cjs admitMachine"
+      to: "machineCount({withRecent: true}).recent_total"
+      via: "the burst cap o.burstCap"
+      pattern: "withRecent"
 ---
 
 # TRD 98-02: The agent gate admits by backpressure
@@ -49,8 +54,9 @@ must_haves:
 Change the agent gate from "machine count below a memory-derived `agents_total`" to backpressure. Before taking the
 machine lock, the gate reads the queue and the slot holders from their files, picks the freshest reading (98-01
 `machineSignals`: the check's when at most 120 s old, else a pulse) and evaluates the four signals. Under the lock,
-`agents.admit` keeps every session's first agent, applies the per-session and machine ceilings, and refuses when a
-signal fails. The refusal says which signal, with its numbers. The 96 owned lock, its fail-open path and the 96-05
+`agents.admit` keeps every session's first agent, applies the per-session and machine ceilings, caps a burst (recent
+admissions machine-wide at the core count; Mark overruled P-47), and refuses when a signal fails. The refusal says
+which rule or signal, with its numbers. The 96 owned lock, its fail-open path and the 96-05
 fixed fallback stay as they are. The gate no longer reads `limits.agents_total` from the record.
 
 Purpose: RES-40 (the gate half), RES-41, RES-42, RES-43, RES-45 (the refusal), RES-46. This goes before the capacity
@@ -121,8 +127,20 @@ and builds the record with `hp.capacityFromScenario(home, scenario)` (real `runC
 <gotchas>
 - Decision rule under the lock, first match: `own === 0` -> allow (`why 'first'`); `ceiling !== null && own >=
   ceiling` -> `'ceiling'`; `machineCeiling !== null && machine >= machineCeiling` -> `'machine_ceiling'`;
-  `!backpressure.clear` -> `'backpressure'`; else allow (`'room'`). `admit(o)` takes this path when `o.backpressure`
-  is an object, else the per-session path; `machineLimit` goes.
+  `burstCap` an integer >= 1 and `recent >= burstCap` -> `'burst'`; `!backpressure.clear` -> `'backpressure'`; else
+  allow (`'room'`). `admit(o)` takes this path when `o.backpressure` is an object, else the per-session path;
+  `machineLimit` goes.
+- Recent admissions (the burst count): live reservations (at most 120 s old, `pendingLive`) plus agents not gone whose
+  `started_at` is at most 120 s old, summed over this session's pruned registry and `machineCount({..., withRecent:
+  true}).recent_total` for the others. Both count because a reservation lasts only until its SubagentStart, which
+  drops it (`dropOldestPending`) and adds the agent: a used reservation is counted once, as the started agent. Dead
+  sessions are skipped as `machineCount` skips them. `machineCount` keeps its shape; `recent_total` is present only
+  with `withRecent`.
+- The cap is the core count from the gate's own seam, `opts.cpus ? opts.cpus() : os.cpus().length`, never
+  `sig.cpus`. `setup().run` in gate-agents.test.js passes `cpus: () => 16` so no in-process case depends on this
+  machine's cores; case 16b passes 4. Spawned hooks use the real core count: every E2E case keeps at most 3
+  admissions within 120 s before a call that must be allowed (CI runs on 4-core `ubuntu-latest`), and the E2E header
+  says so.
 - Which rule: `rc.missing` (no check and no reading) -> the per-session path, as now. Any other record (3.4.0, 96 or
   98 shape) -> backpressure, with `heavySlots = rc.limits.heavy_slots` (the live override already applied).
 - The gate gains a `now` seam (default `Date.now`) for `readCapacity`, `machineSignals` and `readPulse`; the
@@ -157,10 +175,12 @@ Test list case F4 (in agents-cap.e2e.test.js's first test, or a small block in g
   <name>Task 2: admit takes backpressure and ceilings; the gate evaluates the signals and words the refusal</name>
   <files>plugins/aoforge/aoforge/bin/lib/resources/agents.cjs, plugins/aoforge/aoforge/bin/lib/resources/agents.test.cjs, plugins/aoforge/hooks/gate-agents.js, plugins/aoforge/hooks/gate-agents.test.js</files>
   <action>
-Test list cases 1-16, one at a time.
+Test list cases 1-16 with 6b and 16b, one at a time.
 - `agents.cjs`: `admitMachine(o)` takes `o.backpressure` (`{clear, failed}`), `o.machineCeiling` (integer >= 1 or
-  null) and `o.ceiling`, applies the rule in the gotchas, and returns `{allowed, count, machine, sessions, ceiling,
-  machineCeiling, why, failed, agents, pending}`. Lock order and the reservation are unchanged.
+  null), `o.burstCap` (integer >= 1, else no cap) and `o.ceiling`, applies the rule in the gotchas, and returns
+  `{allowed, count, machine, sessions, recent, burstCap, ceiling, machineCeiling, why, failed, agents, pending}`.
+  `machineCount(o)` gains an opt-in `withRecent: true` that adds `recent_total` (the gotchas' definition) to its
+  result; without it the result is exactly today's shape. Lock order and the reservation are unchanged.
 - `gate-agents.js`, after the stale-refresh block, when `!rc.missing`:
   ```
   live = bp.readLiveSlots({paths, fs, isAlive})
@@ -169,9 +189,15 @@ Test list cases 1-16, one at a time.
   ev   = bp.evaluate({queue: live.queue, held: live.held, heavySlots: rc.limits.heavy_slots,
                       pressure: sig.pressure, swap: sig.swap, load1: sig.load1, cpus: sig.cpus, config})
   machineCeiling = Number.isInteger(rc.override && rc.override.agents_total) ? rc.override.agents_total : null
-  r = agents.admit({...request, backpressure: ev, machineCeiling, ceiling, claudePid, isAlive})
+  burstCap = opts.cpus ? opts.cpus() : os.cpus().length
+  r = agents.admit({...request, backpressure: ev, machineCeiling, burstCap, ceiling, claudePid, isAlive})
   ```
   Refusals (exact):
+  - burst: `AOForge agent limit: <r.recent> subagent(s) were admitted on this machine in the last 2 minutes, at the
+    burst cap of <r.burstCap> (the core count), so no new subagent now. This session runs <r.count> subagent(s); the
+    machine runs <r.machine> across <r.sessions> session(s). Every session keeps at least 1. Wait a minute or two for
+    them to start their work, or do this work in this session. See why: node ~/.claude/aoforge/bin/aof-tools.cjs
+    resources limits`
   - backpressure: `AOForge agent limit: work is piling up on this machine, so no new subagent now: <ev.failed_text>
     (queue read now; <sig.source_text>). This session runs <r.count> subagent(s); the machine runs <r.machine> across
     <r.sessions> session(s). Every session keeps at least 1. Wait for one to finish (you are notified when it does),
@@ -180,7 +206,10 @@ Test list cases 1-16, one at a time.
     session(s), <count> of them in this session; the machine ceiling is <c> (override by <set_by> until HH:MM:
     <reason>). Every session keeps at least 1. Wait for one ...` (the same closing sentences).
   - `ceilingDenyText` and the fallback `denyText` unchanged; `machineDenyText` is removed with its export.
-  Update the header's decision order to the rule in OBJECTIVE.md. A LockTimeout keeps today's path and stderr line.
+  Update the header's decision order to the rule in OBJECTIVE.md. A LockTimeout keeps today's path and stderr line,
+  and skips the burst cap with everything else under the lock (the fail-open path).
+  `gate-agents.test.js` `setup()`: `run` passes `cpus: () => 16` and `now` when the case gives one; `spawn` builds its
+  env as `{PATH: process.env.PATH, HOME: h.home, ...hp.HOOK_ENV}`, so no spawned gate takes a pulse.
   Named expected changes in `gate-agents.test.js` (keep each case's meaning, write the new expectation in its comment):
   93-06 9, 11, 12, 15 use `fx.signalsCapacityFile({now: Date.now(), load1: 12})` in place of the 3.4.0
   `fresh({agents_per_session: 1})` (every second call is refused by load, so "limit 1" still holds); 93-06 10 asserts
@@ -188,14 +217,17 @@ Test list cases 1-16, one at a time.
   A's (`This session runs 1 subagent(s); the machine runs 4 across 2 session(s)`); 93-06 14's "idle capacity of 3
   allows a third" becomes "an idle signals record allows a third and a fourth"; 96-03 10 and 12 assert the
   backpressure text; 96-03 11's "without agents_total" half becomes "the fixed fallback keeps the per-session text and
-  leaves no machine.lock"; 96-04 12's override agents_total=4 is now the machine-ceiling text; 96-05 10 (no file:
+  leaves no machine.lock"; 96-04 11 (the configured `max_agents_per_session: 1` ceiling with room left) keeps its
+  meaning but its record becomes `fx.signalsCapacityFile({now: Date.now()})` (every signal clear), or, where it
+  needs no record, no file with `AOFORGE_RESOURCES_NO_REFRESH=1`; 96-04 12's override agents_total=4 is now the
+  machine-ceiling text; 96-05 10 (no file:
   the inline reading, then every call clear; with B's live backlog A's second is refused naming the queue); 96-05 11
   (2 h old check: one refresh plus one pulse, calls `sysctl` and `vm_stat` only). `agents.test.cjs` 96-03 5-8 move
   from `machineLimit` to `machineCeiling` and `backpressure` (5: ceiling 6 with 6 running; 6: room while clear; 7:
   per-session ceiling; 8: backpressure closed lets every first through and refuses each second).
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/agents.test.cjs plugins/aoforge/hooks/gate-agents.test.js plugins/aoforge/hooks/track-agents.test.js plugins/aoforge/hooks/hook-coexistence.test.js plugins/aoforge/hooks/planning-writes.audit.test.js` exits 0</verify>
-  <done>Cases 1-16 pass with RED evidence; gate-agents.test.js ends with its `forbidRealExec` check passing; `rg -n "machineLimit|agents_total" plugins/aoforge/hooks/gate-agents.js` shows only the override ceiling.</done>
+  <done>Cases 1-16, 6b and 16b pass with RED evidence; gate-agents.test.js ends with its `forbidRealExec` check passing; `rg -n "machineLimit|agents_total" plugins/aoforge/hooks/gate-agents.js` shows only the override ceiling; `rg -n "withRecent" plugins/aoforge/aoforge/bin/lib/resources/agents.cjs` finds the option.</done>
   <recovery>If a case written after the code passes on first run, take its RED against the committed gate (put back from HEAD, run, restore), as 96-03 did, and say so in the SUMMARY.</recovery>
 </task>
 
@@ -204,8 +236,11 @@ Test list cases 1-16, one at a time.
   <files>plugins/aoforge/hooks/agents-cap.e2e.test.js</files>
   <action>
 Test list cases 17-21. Rewrite the file for backpressure, keeping its helpers (`machine`, `session`, `assertAllowed`,
-`assertDenied`); `session().gate` passes `env: {...hp.HOOK_ENV, ...env}`. Replace `capacityText` with the expected
-backpressure text built from the record (`reading at HH:MM, <n> s old`). Update the header comment: the named changes
+`assertDenied`); `session().gate` passes `env: {...hp.HOOK_ENV, ...env}`. Replace `capacityText` with a matcher for
+the backpressure text: every fixed part exact, the HH:MM from the record's `reading.at`, and the age matched with a
+regex (`reading at <HH:MM>, \d+ s old`), since the spawned gate's clock is the real one. The header comment also says
+that spawned gates cap bursts at the real core count, so each case keeps at most 3 admissions within 120 s before a
+call that must be allowed. Update the header comment: the named changes
 from 96-04 are cases 13, 16 and 18 (a machine limit of 3 or 0 becomes backpressure: a live backlog, a load over the
 cores); 14, 15, 17, 19 and 20 keep their meaning as cases 18-21 below.
   </action>
@@ -227,13 +262,14 @@ Fixture:
 1. Clear, no ceilings: A at 5 running is allowed (`why 'room'`); the reservation carries `claude_pid`.
 2. Closed (`{clear: false, failed: ['load']}`): A at 1 is refused (`why 'backpressure'`, `failed` ['load']); session C with none is allowed (`why 'first'`); the machine count is then 2.
 3. Machine ceiling 6 with 6 running: A at 2 is refused (`why 'machine_ceiling'`); a session with none is allowed.
-4. Order: per-session ceiling 2 with A at 2, the machine under its ceiling and the signals clear: `why 'ceiling'`; A at 1 with the signals closed: `why 'backpressure'`.
+4. Order, ceiling > burst > backpressure: A at 2 with per-session ceiling 2, `burstCap` 2 reached and the signals closed: `why 'ceiling'`; A at 1 with no ceiling, the burst cap reached and the signals closed: `why 'burst'`; A at 1 under the burst cap with the signals closed: `why 'backpressure'`.
 5. Isolation: B's registry is byte-identical after A's admits; B's agents count in `machine` and never in A's `count`; a dead session's registry counts nothing.
 6. Lock busy: a live holder's fresh `machine.lock` makes `admit` throw `LockTimeout` on the backpressure path too.
+6b. Recent admissions (`now` seam): B holds 2 reservations 30 s old and 1 agent started 60 s old, A 1 agent started 10 s old: `recent` 4, so with `burstCap` 4 A's next is refused (`why 'burst'`) and with 5 it is allowed; a reservation or a start 121 s old does not count and one 120 s old does; a dead session's 3 fresh reservations count nothing; `reserve` then `onStart` for the same call counts 1 (the used reservation is gone, the agent counts once); `machineCount({withRecent: true})` gives `recent_total` 3 for B and `machineCount()` has no `recent_total` key; B's file is byte-identical before and after.
 
 Gate in process (gate-agents.test.js; `fx.signalsCapacityFile({now})`, waiters by `fx.writeWaiters` with `fx.aliveOnly`):
 
-7. Backlog, exact text: a record 40 s old with 2 heavy slots, B's 3 live heavy waiters, A running 1: deny, reason exactly `AOForge agent limit: work is piling up on this machine, so no new subagent now: heavy queue 3 waiting for 2 slot(s) (0 held), more than the slots (queue read now; reading at <HH:MM>, 40 s old). This session runs 1 subagent(s); the machine runs 1 across 1 session(s). Every session keeps at least 1. Wait for one to finish (you are notified when it does), or do this work in this session. See why: node ~/.claude/aoforge/bin/aof-tools.cjs resources limits`.
+7. Backlog, exact text: with a fixed `now` seam passed to the gate (`now: () => NOW`) and the record built with `fx.signalsCapacityFile({now: NOW, ageSec: 40})`, 2 heavy slots, B's 3 live heavy waiters, A running 1: deny, reason exactly `AOForge agent limit: work is piling up on this machine, so no new subagent now: heavy queue 3 waiting for 2 slot(s) (0 held), more than the slots (queue read now; reading at <HH:MM>, 40 s old). This session runs 1 subagent(s); the machine runs 1 across 1 session(s). Every session keeps at least 1. Wait for one to finish (you are notified when it does), or do this work in this session. See why: node ~/.claude/aoforge/bin/aof-tools.cjs resources limits`.
 8. Live, not the record: the record says `queue.heavy` 5 but the queue dir is empty: allowed; the record says 0 but the dir holds 3 live waiters: refused.
 9. Each signal in its words: `memory pressure critical`; `swap written out at 2.1 GiB/h over 60m (limit 1 GiB/h)` (record `swapRateGibH: 2.1, windowMinutes: 60`); `load1 12.00 at or above 10 cpus`; `warn` and `light queue 9 waiting` alone never refuse.
 10. Freshness and the time budget (`fx.pulseSeams`): a record 40 s old: zero exec calls; a record 3 min old: exactly `sysctl` then `vm_stat`, each with `timeout` 1000, and with a backlog the reason says `reading taken now in 800 ms` (`stepMs: 400`, under the 2000 ms budget); `AOFORGE_RESOURCES_NO_REFRESH=1` with a 3 min record: zero calls and `reading at <HH:MM>, 3 min old (no new reading: off)`.
@@ -241,12 +277,13 @@ Gate in process (gate-agents.test.js; `fx.signalsCapacityFile({now})`, waiters b
 12. Floor: every signal failing (critical, load 12, backlog): A's, B's and C's first calls are allowed, each second refused.
 13. Ceilings: an override `agents_per_session=1` set by B refuses A at 1 with today's ceiling text naming B; a configured `max_agents_per_session: 1` gives the config ceiling text; an override `agents_total=2` set by B with 2 running and every signal clear refuses A at 1 with `the machine ceiling is 2 (override by bbbbbbbb-... until <HH:MM>: soak)`; A's first is never refused.
 14. Fallback: no file and `AOFORGE_RESOURCES_NO_REFRESH=1`: the first call allowed, the second refused with `the limit is 1 (no capacity check and no reading (off): 1 per session)`; no `agents/machine.lock` file at any point.
-15. Lock busy (96-03 15 kept): a live process holds a fresh `machine.lock`; the call is admitted with A's reservation and exactly one stderr line, and the pulse calls (record 3 min old) were made before the lock attempt.
+15. Lock busy (96-03 15 kept): a live process holds a fresh `machine.lock`; the call is admitted with A's reservation and exactly one stderr line, and the pulse calls (record 3 min old) were made before the lock attempt. A busy lock skips the burst cap too: with `cpus: () => 1` and B's 3 fresh reservations the call is still admitted on this path.
 16. Isolation: B's live waiters refuse A's second call; B's registry and B's queue files are byte-identical afterwards; A's refusal counts only A's own as `This session runs`; dead session C's 3 agents (`fx.deadPid()`) and C's dead waiter count nothing.
+16b. Burst, exact text: `cpus: () => 4`, a fresh record with every signal clear, B's 3 reservations made just now (`agents.reserve`), A's 1 agent started 30 s ago: A's call is refused with exactly `AOForge agent limit: 4 subagent(s) were admitted on this machine in the last 2 minutes, at the burst cap of 4 (the core count), so no new subagent now. This session runs 1 subagent(s); the machine runs 4 across 2 session(s). Every session keeps at least 1. Wait a minute or two for them to start their work, or do this work in this session. See why: node ~/.claude/aoforge/bin/aof-tools.cjs resources limits`; session C's first is allowed; with `cpus: () => 5` A's call is allowed.
 
 E2E (agents-cap.e2e.test.js; spawned hooks with `hp.HOOK_ENV`, no `CLAUDE_PID`):
 
-17. Clear idle machine (`idleMachineScenario`): A launches 3 and B launches 2, every Agent call allowed; nothing caps them.
+17. Clear idle machine (`idleMachineScenario`): A launches 3 and B launches 1, every Agent call allowed (at most 3 admissions before the last call, under the 4-core CI runner's burst cap); no memory number caps them.
 18. Live backlog on the tight machine (heavy 1): after the check, `liveWaiters(stateDir, 'heavy', B, 2)`; A launches 1, A's second is refused naming `heavy queue 2 waiting for 1 slot(s)`, B's first is allowed; after the waiter files are removed, A's second is allowed.
 19. Loaded machine (`loadedMachineScenario`): A's and B's first calls are allowed and each second is refused naming `load1 12.40 at or above 10 cpus`.
 20. Ceilings: an override `agents_total=2` set by B: A launches 2 on the idle machine, A's third is refused with the machine-ceiling text naming B; C's first is allowed. An override `agents_per_session=1` set by B: A at 1 is refused with the ceiling text; B at 0 is allowed.
@@ -269,7 +306,7 @@ E2E (agents-cap.e2e.test.js; spawned hooks with `hp.HOOK_ENV`, no `CLAUDE_PID`):
 
 <success_criteria>
 - RES-40, RES-45: cases 7, 9 and 18-19 refuse with the failing signal's words and numbers.
-- RES-41: cases 12, 13 and 20, the floor and the three ceilings.
+- RES-41: cases 12, 13 and 20, the floor and the three ceilings; cases 4, 6b and 16b, the burst cap.
 - RES-42: cases 8, 10 and 11, live queue, the 120 s window, the pulse budget.
 - RES-43: cases 6 and 15, the owned lock and its fail-open path.
 - RES-46: cases 5, 16 and 21.
