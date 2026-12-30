@@ -65,13 +65,17 @@ finding kinds and pass or fail.
 `- **Resources** (objective 93, `docs/RESOURCES.md`) — `resources` (the limits, then the slots view), ...`
 
 `CLAUDE.md`, section "Core Tool", has the short version of the same list. It is 19,996 characters of an allowed 20,000
-(`context-budget.repo.test.cjs`, `md.length`), so the new line needs about 250 characters cut first. Cut only what another
-document already says. Candidates, each to be checked against `docs/AOF-TOOLS-REFERENCE.md` before it goes:
+(`context-budget.repo.test.cjs`, `md.length`), so four characters are free. The new line costs 169 with its line break, and
+the three cuts below give 185, so the file ends at 19,980. Cut only what another document already says. The cuts, each to
+be checked against `docs/AOF-TOOLS-REFERENCE.md` and `docs/MIGRATING-TO-AOFORGE.md` before it goes:
 `(the CLI refuses planning writes and `init` in a legacy-only project)` and `(`.aoforge/` only, `aoforge:` agents only, no
 env alias, no fallback home)` in **Rename leftovers**; ` 0015 rotates the STATE.md decision log.` in **Upgrade**.
-The new line, as short as this:
-`- **Programs** (objective 97) — `projects list|add|remove` (per-machine paths); `program check|status <file>`: links
-between projects, read from remote `main`, read-only.`
+The new line, exactly this, on one line:
+```
+- **Programs** (objective 97) — `projects list|add|remove` (per-machine paths); `program check|status <file>`: links between projects, read from remote main, read-only.
+```
+"main" has no backticks: `dispatch-completeness.test.cjs` takes the first word of every backtick span in this list as a
+command and runs it.
 
 `plugins/aoforge/aoforge/templates/objective.md` shows each optional frontmatter field with an aligned comment. Add `needs:`
 after `overrides:`.
@@ -135,7 +139,8 @@ table of contents entry if its siblings have one. In this order:
    link; `needs: []` states that nothing is needed; list this project's own objectives too, because `needs:` replaces the
    "Depends on" text once it exists.
 3. Until then, links are proposed from the roadmap's "Depends on" text and labelled so. What the reader does not
-   understand is shown as unparsed and makes the item unknown.
+   understand is shown as unparsed, and such an item is never ready. Other sentences are shown as notes: read them, because
+   a note such as "Waits for the vendor contract" does not change the state.
 4. The program file: every key of the 97-03 shape. It holds no links and no local paths.
 5. What each state means, and exactly what "delivered" requires for an objective, a tag and an issue.
 6. The findings of `program check`, one line each, and the exit codes of both commands.
@@ -147,7 +152,9 @@ and its `--cwd` command.
 
 **AOF-TOOLS-REFERENCE.md:** bullets for `projects` and `program`, the refusal in **Config & commit**, absolute paths in
 **Mechanical verbs**. **Template:** the `needs:` field, optional, with the same forms.
-**CLAUDE.md:** the trims, then the new line; add "refuses another checkout's files" to the commit entry if it fits.
+**CLAUDE.md:** the three cuts, then the new line, nothing else: about 20 characters stay free, too few for a note on the
+commit refusal, which goes into the reference and the guide. If one cut is not covered elsewhere, move the fact to the
+reference first, or cut at least as many characters in its place.
 **CHANGELOG.md**, Unreleased. Added: program check and status, `needs:`, the registry. Changed: sibling scanning no longer
 walks `~/Source` (say what to run instead). Fixed: the commit refusal (another repository, and a linked worktree's file named from the
 main checkout, which was skipped with exit 0), absolute paths in the verify verbs.

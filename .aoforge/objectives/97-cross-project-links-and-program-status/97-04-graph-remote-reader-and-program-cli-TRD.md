@@ -24,8 +24,9 @@ must_haves:
     - "program check on the reference program fixture finds, without being told, that beta:36 needs alpha:72 although both are in step 3, and that the table omits epsilon-app:2 for delta:5"
     - "program check reports missing objectives, cycles, malformed references, differences between needs: and Depends on text, and every difference between the step table and the links, and exits 1 when it finds a problem"
     - "program status puts every listed item in exactly one of done, ready, blocked (by what) and unknown (why), gives the longest chain and the age of what it read, and --json carries the same data"
-    - "Nothing unreadable is ever ready: a failed read, unparsed text or a missing dependency statement gives unknown with the reason, or blocked when an undelivered need is also known"
-    - "An objective is delivered only when the owner's remote main has a passed VERIFICATION and a SUMMARY for every TRD, and the tag exists when the link names one; an issue only when closed as completed"
+    - "Nothing unreadable is ever ready: a failed read, unparsed text, a missing dependency statement, or a need that is missing or of an unknown member gives unknown with the reason, or blocked when an undelivered need is also known; a cancelled need gives blocked"
+    - "Every note the parser kept is shown in check, in status and in --json, also beside a ready item"
+    - "An objective is delivered only when the owner's remote main has a passed VERIFICATION and a completed SUMMARY for every TRD (a checkpoint or deferred SUMMARY does not count), and the tag exists when the link names one; an issue only when closed as completed"
     - "Every GitHub request either command makes is a read, and no local clone is touched"
   artifacts:
     - path: plugins/aoforge/aoforge/bin/lib/program/facts.cjs
@@ -43,8 +44,12 @@ must_haves:
       pattern: "ghRead\\("
     - from: plugins/aoforge/aoforge/bin/lib/program/facts.cjs
       to: plugins/aoforge/aoforge/bin/lib/roadmap.cjs
-      via: "roadmapObjectives(content) on remote text; trdKey and findPlanFiles pair TRDs with SUMMARYs"
+      via: "roadmapObjectives(content) on remote text, depends_text for the links; trdKey and findPlanFiles pair TRDs with SUMMARYs"
       pattern: "trdKey"
+    - from: plugins/aoforge/aoforge/bin/lib/program/facts.cjs
+      to: plugins/aoforge/aoforge/bin/lib/roadmap-reconcile.cjs
+      via: "_summaryNotComplete(text), the one rule for a SUMMARY that is not completion evidence"
+      pattern: "_summaryNotComplete"
     - from: plugins/aoforge/aoforge/bin/aof-tools.cjs
       to: plugins/aoforge/aoforge/bin/lib/program/program-cli.cjs
       via: "case 'program'"
@@ -86,6 +91,11 @@ From 97-03 (read its SUMMARY for the final signatures): `parseRef`, `refKey`, `p
 
 Pairing helpers in `helpers.cjs`: `findPlanFiles(names)` gives the TRD files, `trdKey(name)` gives `97-01` for both a TRD
 and its SUMMARY, `objectiveDirMatches(dir, normalizeObjectiveName(number))` picks an objective's directory.
+
+The rule for a finished SUMMARY is `completedSummaryFiles` in `objective.cjs` (line 30). It reads files, so call the pure
+function it uses: `roadmap-reconcile.cjs` exports `_summaryNotComplete(text)`, true for `status: deferred` or `checkpoint`
+and for a progress checkpoint with an unticked task and no `## Self-Check`. One difference on purpose: that function counts
+an unreadable file as finished; here an unreadable SUMMARY makes the objective unknown (D-97-05).
 
 The only door to GitHub, `gh-client.cjs`: `ghRead(args)` returns `{ ok, status, stdout, stderr }` with stdout trimmed;
 `isWriteArgs(args)` judges argv; tests inject with `client._setRunGh((args, opts) => result)` and `client._resetClient()`.
@@ -138,29 +148,43 @@ Never use port 8080. No test reaches the network, and no write of any kind goes 
 | no roadmap heading and no `objectives/<N>-*` directory | missing | not on main (archived milestones are not searched) |
 | two directories for the number | unknown | names both |
 | OBJECTIVE.md `status: cancelled` | not delivered | cancelled |
-| VERIFICATION `passed`, every TRD has a SUMMARY | delivered | |
-| VERIFICATION `passed`, a TRD without a SUMMARY | not delivered | names the TRDs |
+| VERIFICATION `passed`, every TRD has a completed SUMMARY | delivered | |
+| VERIFICATION `passed`, a TRD without a SUMMARY, or with a checkpoint or deferred one | not delivered | names the TRDs |
 | VERIFICATION `gaps_found` or `human_needed` | not delivered | the status |
 | VERIFICATION with any other or no status | unknown | the status as written |
 | no VERIFICATION, roadmap box ticked | unknown | roadmap says complete, main has no VERIFICATION |
-| no VERIFICATION, box not ticked | not delivered | `n of m TRDs have a SUMMARY`, or not started |
+| no VERIFICATION, box not ticked | not delivered | `n of m TRDs have a SUMMARY file`, or not started |
 
 The VERIFICATION file is `<NN>-VERIFICATION.md` or `VERIFICATION.md` in the objective's directory. "Verified and merged" is
 exactly this: a passed VERIFICATION that is on `main`. **Issue:** closed with `completed` is delivered; open, `not_planned`
 or `duplicate` is not; closed without a reason, a pull request number, or a failed read is unknown. **Tag:** the link needs
 both the objective and the tag; a 404 is "v1.4.0 is not published".
 
-**Links of an item.** `needs:` present: those links, source `declared`. Otherwise the parsed "Depends on" text, source
-`proposed`, always shown with that word. Malformed entries, unparsed text, a duplicate heading with different text, or
-neither statement at all ("states no dependencies: add needs:") go to the item's `unresolved` list.
+**Links of an item.** `needs:` present: those links, source `declared`. Otherwise `parseDependsOn` on **`depends_text`**, the
+whole wrapped value from `roadmapObjectives`, source `proposed`, always shown with that word. Never use `depends_on`, which
+holds the first line only: a need on the second line would be lost. Malformed entries, unparsed text, a duplicate heading
+with different text, or neither statement at all ("states no dependencies: add needs:") go to the item's `unresolved` list.
+Decide from `links` and `unparsed`; `none: true` alone proves nothing. Notes go to the item's `notes`. With `needs:` present, unparsed text is a notice only, because the text no longer decides.
+
+**How a need counts:**
+| The needed objective, issue or tag | Counts as | Also |
+|---|---|---|
+| delivered | met | |
+| not delivered | undelivered | |
+| cancelled | undelivered, reason "cancelled": it will never arrive | |
+| missing from its owner's `main` | unknown | problem `missing_objective` |
+| of a project that is not a member | unknown | problem `unknown_member` |
+| unreadable, or its state unknown | unknown | `unreadable` when the member failed |
 
 **State of an item:** own state delivered is `done`; own state unknown, missing or cancelled is `unknown`; else any
 undelivered need or uncleared external blocker is `blocked`; else any unknown need or any `unresolved` entry is `unknown`;
-else `ready`. A blocked item still shows its unknowns.
+else `ready`. So an item is `ready` only when every need is delivered and its whole dependency text was read. An unparsed
+remainder alone makes it `unknown`; beside an undelivered need it stays `blocked` and shows the text. A note does not change
+the state: it is printed under the item, a ready one included, so a person can see what the text also says.
 
 **Findings** (`{ code, severity, item, ref, message }`). Problems: `missing_objective`, `cycle`, `malformed_reference`,
 `unknown_member`, `needs_differs`, `unreadable`, `table_omits`, `table_adds`, `table_order`, `table_item`. Notices:
-`unparsed`, `table_implied`, `table_unparsed`, `outside_program`, `cancelled`.
+`unparsed`, `note`, `table_implied`, `table_unparsed`, `outside_program`, `cancelled`.
 - `needs_differs`: the two sets of keys when both statements exist, saying which side has what.
 - `table_omits`: a link of an item that its row's needs do not hold. If one of the row's needs already leads to it through
   the graph, it is `table_implied` instead. `table_adds`: a row need that no item of the row links to; `table_implied` when
@@ -176,9 +200,10 @@ else `ready`. A blocked item still shows its unknowns.
 | table_omits (7) | beta:34 → beta:31 · beta:36 → alpha:72 · delta:5 → epsilon-app:2 · alpha-node:28 → alpha-node:18 · eta:25 → eta:22 · delta:6 → delta:4 · epsilon-app:5 → epsilon-app:2 |
 | table_implied (2) | alpha:66 → alpha:61 (through beta:33) · epsilon-app:4 → alpha:70 (through alpha:69) |
 | unparsed (4) | delta:6 · epsilon-app:5 · zeta:1207 · eta:25 |
+| note (11) | alpha:61 · alpha:67 · alpha:71 · alpha:72 · gamma:24 · delta:4 · delta:6 · epsilon-app:2 · epsilon-app:5 · alpha-node:28 · zeta:1207 |
 | table_unparsed (1), outside_program (3) | the "Later" row; beta:31, alpha-node:18, eta:22 |
 
-Status: ready 5 (alpha:61, alpha:70, alpha:71, beta:32, gamma:24), blocked 23, unknown 0, done 0. Longest chain: 4, first in program
+Status: ready 5 (alpha:61, alpha:70, alpha:71, beta:32, gamma:24; none of them has unparsed text), blocked 23, unknown 0, done 0. Longest chain: 4, first in program
 order `alpha:61 → beta:33 → beta:35 → alpha:63`; alpha:66, beta:36 and zeta:1207 end chains of the same length.
 </research_context>
 
@@ -209,13 +234,20 @@ Command, in process through `runProgramCli` with the fake GitHub (outermost firs
 8. A program without `steps` and without `external` works; the table findings are absent.
 
 Pure modules:
-9. `objectiveFacts`: each row of the delivery table; decimal ids; `04` and `4`; a SUMMARY with a slug in its name.
-10. Links: `needs:` wins and differs; `needs: []` with "Nothing" text; malformed `needs:` beside good ones; neither statement.
+9. `objectiveFacts`: each row of the delivery table, with a deferred SUMMARY, a checkpoint one, a progress checkpoint with an
+   unticked task, and an unreadable one; decimal ids; `04` and `4`; a SUMMARY with a slug in its name.
+10. Links: a "Depends on" value wrapped over two lines, with a need on the second, gives both links; `needs:` wins and
+    differs; `needs: []` with "Nothing" text; malformed `needs:` beside good ones; neither statement.
 11. Tag published, not published, unreadable. Issue: each state above.
-12. Graph: a cycle of two, a cycle of three, a self link, two separate cycles; missing target; non-member target; a needed
+12. States: an item whose only need is missing, is of a non-member, is cancelled, or is unreadable is never `ready`: unknown,
+    unknown, blocked, unknown. The same four beside a delivered need. An item with one delivered need and an unparsed
+    remainder is unknown. `Nothing new; alpha 61.` is unknown and `Nothing. Waits for the vendor contract.` is ready with its
+    note shown.
+13. Graph: a cycle of two, a cycle of three, a self link, two separate cycles; missing target; non-member target; a needed
     item in a later step; omitted, added and implied links; the chain with ties and with a cycle beside it.
-13. Reader: batches of at most 50 paths; a truncated file read again raw; a tag with a slash encoded; the needs of items
-    read before the VERIFICATION of what they link to; each member read once.
+14. Reader: batches of at most 50 paths; a truncated file read again raw; a tag with a slash encoded; the needs of items
+    read before the VERIFICATION of what they link to; SUMMARYs read only where the VERIFICATION is `passed`; each member
+    read once.
 
 <tasks>
 
@@ -223,7 +255,7 @@ Pure modules:
   <name>Task 1: Delivery facts and the graph</name>
   <files>plugins/aoforge/aoforge/bin/lib/program/facts.cjs, plugins/aoforge/aoforge/bin/lib/program/facts.test.cjs, plugins/aoforge/aoforge/bin/lib/program/graph.cjs, plugins/aoforge/aoforge/bin/lib/program/graph.test.cjs</files>
   <action>
-Tests 9 to 12, then both pure modules, following the tables in research_context.
+Tests 9 to 13, then both pure modules, following the tables in research_context.
 ```
 objectiveFacts({ number, member, roadmap, paths, texts })  -> { state, reason, title, links, source, unresolved, notes, differs }
 issueFacts(answer), tagFacts(answer)                        -> { state, reason }
@@ -236,7 +268,7 @@ statusReport(graph)                                         -> { counts, items, 
 its first item in program order. Check `graph.test.cjs` against the full expected table before starting task 2.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/program/facts.test.cjs plugins/aoforge/aoforge/bin/lib/program/graph.test.cjs</verify>
-  <done>Tests 9 to 12 pass, and the fixture gives exactly the expected findings, counts and chain without any reader</done>
+  <done>Tests 9 to 13 pass, and the fixture gives exactly the expected findings, counts and chain without any reader</done>
   <recovery>If a count differs, compare the item's links with the 97-03 table first: the graph rules are simpler than the parser.</recovery>
 </task>
 
@@ -253,6 +285,7 @@ for each member: head -> roadmap (raw) and objectives tree at that sha
 for each member: OBJECTIVE.md of the listed objectives, in batches
 parse links; collect the linked objectives, tags and issues
 for each member: VERIFICATION (and OBJECTIVE.md, for a cancelled status) of listed and linked objectives, in batches
+for each objective with a passed VERIFICATION: the text of its SUMMARYs, in batches
 tags and issues, each once
 facts from objectiveFacts / issueFacts / tagFacts
 ```
@@ -260,7 +293,7 @@ Pass paths as GraphQL variables, never inside the query text. A member that fail
 Add `program/remote.cjs` to `GUARDED` and `NO_DIRECT_WRITE` in `gh-seam.repo.test.cjs`, each with a one-line comment.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/program/remote.test.cjs plugins/aoforge/aoforge/bin/lib/gh-seam.repo.test.cjs</verify>
-  <done>Tests 3 (reader half), 4 (reader half), 11 and 13 pass; the seam guard covers the module</done>
+  <done>Tests 3 (reader half), 4 (reader half), 11 and 14 pass; the seam guard covers the module</done>
   <recovery>If the guard cannot read a path in a subdirectory, follow how it lists `MIGRATION_0011` (a path relative to lib/).</recovery>
 </task>
 
@@ -276,6 +309,7 @@ done 0 · ready 5 · blocked 23 · unknown 0
 
 READY
   alpha:61  Item 61
+    note: Builds on the export that already exists
 BLOCKED
   alpha:62  Item 62
     needs alpha:61 (proposed): not started
@@ -288,7 +322,7 @@ Read 2026-01-02 10:00 UTC from GitHub main:
 ```
 `check` prints problems, then notices, then the same `Links:` and `Read` lines, and ends with a count. Omit an empty group.
 JSON keys: `program`, `read_at`, `members` (name, repo, ok, reason, sha, committed_at, age_hours), `counts`, `items` (id, title,
-state, source, links, blocked_by, unknown), `longest_chain`, and for check `ok` and `findings`. Exit codes: check 1 on any
+state, source, links, blocked_by, unknown, unparsed, notes), `longest_chain`, and for check `ok` and `findings`. Exit codes: check 1 on any
 problem, status 0 unless no member could be read, both 1 on a usage or file error.
 Add `case 'program'` beside `case 'projects'` and a help entry that says both commands only read, need `gh` signed in with
 access to every member, and what `ready` means.

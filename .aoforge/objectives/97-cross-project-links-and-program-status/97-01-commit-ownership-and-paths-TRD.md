@@ -185,19 +185,24 @@ checkouts unchanged, and `git ls-files -s` plus `git diff --cached --name-only` 
 13. Gitignored file of the same checkout, alone and beside a tracked file: today's results, pinned.
 14. A deleted file inside a nested repository: refused. A deleted tracked file of this repository: commits.
 15. A symlink in this checkout that points into another one: commits (the link is this checkout's).
-16. `--amend --files <foreign>`: refused, HEAD unchanged.
+16. `--amend --files <foreign>`, with and without a message: refused, HEAD of both unchanged, and the printed command has
+    `--amend`, the message only when one was given, and no placeholder. Run the bare one: the other checkout's last commit is
+    amended and keeps its message.
 17. A path in no repository at all: refused, reason `outside_repository`, no `--cwd` command, nothing staged.
-18. `--raw`: stdout is the reason code, stderr carries the message, exit 1.
-19. No `--files`: unchanged. A `cwd` that is not in a repository: unchanged.
-20. `micro commit --files <foreign>`: exit 1, the message carries the `--cwd` command, the marker is kept.
+18. Named through a symlinked directory (a link to the parent of the repositories, absolute path): the submodule's own
+    directory still commits as a pointer update; a sibling's file is refused, and the printed command holds the real root and
+    a plain relative path, with no `..`, and works when run.
+19. `--raw`: stdout is the reason code, stderr carries the message, exit 1.
+20. No `--files`: unchanged. A `cwd` that is not in a repository: unchanged.
+21. `micro commit --files <foreign>`: exit 1, the message carries the `--cwd` command, the marker is kept.
 
 Paths (spawned `aof-tools verify ...`):
-21. `verify artifacts` with an absolute path to an existing file in the project and in a sibling: passes.
-22. `verify key-links` with absolute `from` and `to`: verified.
-23. `verify objective-evidence`: an absolute entry in a SUMMARY's `key_files` reads `exists: true`.
-24. Absolute path to a missing file: "File not found", as before. A leading-slash path relative to the project root
+22. `verify artifacts` with an absolute path to an existing file in the project and in a sibling: passes.
+23. `verify key-links` with absolute `from` and `to`: verified.
+24. `verify objective-evidence`: an absolute entry in a SUMMARY's `key_files` reads `exists: true`.
+25. Absolute path to a missing file: "File not found", as before. A leading-slash path relative to the project root
     (`/src/a.js`) still resolves under `cwd` when no such absolute file exists.
-25. Relative and `../` paths: same output as before (compare the whole JSON).
+26. Relative and `../` paths: same output as before (compare the whole JSON).
 
 <tasks>
 
@@ -212,15 +217,19 @@ Fixtures first: hand-built factories on top of `upgrade-fixtures.cjs`, each retu
 
 Then `repo-ownership.cjs`, tests first:
 ```
-holderOf(p):            // the checkout directory that holds p
+realAbs(cwd, file):     // absolute, symlinks resolved in every parent, the last component left as named
+  p = resolve(cwd, file); dir = dirname(p)
+  while dir does not exist: dir = dirname(dir)
+  return join(realpath(dir), relative(dir, p))
+
+holderOf(p):            // the checkout directory that holds p; p comes from realAbs, so the result is a real path too
   dir = p if lstat(p) is a real directory, else dirname(p)
   while dir does not exist: dir = dirname(dir)
-  dir = realpath(dir)
   walk up from dir until <dir>/.git exists (a file or a directory); return dir, or null at the filesystem root
 
 foreignFiles(cwd, files) -> [{ file, abs, root, kind }]     // empty when every file is this checkout's
-  home = holderOf(resolve(cwd)); if null return []
-  for each file: abs = resolve(cwd, file); h = holderOf(abs)
+  home = holderOf(realpath(cwd)); if null return []
+  for each file: abs = realAbs(cwd, file); h = holderOf(abs)
     h === home                                   -> ours (no spawn: the usual case costs nothing)
     h === null                                   -> { kind: 'outside_repository', root: null }
     abs itself is h (another checkout's root) and the parent lists it as a gitlink
@@ -231,18 +240,23 @@ foreignFiles(cwd, files) -> [{ file, abs, root, kind }]     // empty when every 
     otherwise                                    -> { kind: 'other_repository', root: h }
 ```
 For the root-directory case, the parent holder is `holderOf(dirname(abs))`; test the gitlink there and only accept it when
-that parent is `home`. Cache holder and identity per directory within one call.
+that parent is `home`. `abs`, `h`, `home` and `root` are all real paths, so `abs === h` and `relative(root, abs)` are safe:
+with an unresolved `abs`, a path through a symlinked directory misses the submodule case and prints `../../..` paths.
+Cache holder and identity per directory within one call.
 
-`ownershipRefusal({ message, files, foreign })` returns
+`ownershipRefusal({ message, amend, files, foreign })` returns
 `{ committed: false, hash: null, reason, checkouts: [{ root, kind, files, command }], own_files, error }`.
 `reason` is `other_repository` when any file has that kind, else `other_checkout`, else `outside_repository`. `command` is
-`node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <root> commit <message> --files <paths relative to root>`, each argument
-single-quoted for a POSIX shell (`'` becomes `'\''`), `~` left unquoted. With no message (a bare amend) print `'<message>'`.
+`node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <root> commit [--amend] [<message>] --files <paths relative to root>`, each
+argument single-quoted for a POSIX shell (`'` becomes `'\''`), `~` left unquoted. Print `--amend` when the refused call had
+it, and leave the message out when none was given: `commit --amend --files ...` is valid. When the refused path is the other
+checkout's own root, the relative path is empty: print `.`. For an amend, `error` adds that the command
+rewrites the last commit of that other checkout.
 `error` says, in this order: nothing was staged or committed; which files live in which checkout, as "another repository" or
 "another checkout of this repository"; the command for each; which named files are this checkout's and need their own call.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/repo-ownership.test.cjs passes; the failing run before the module existed is recorded</verify>
-  <done>Every layout in tests 1 to 17 has a unit case on `foreignFiles`, including /tmp against /private/tmp on macOS; the same-checkout case spawns no git</done>
+  <done>Every layout in tests 1 to 18 has a unit case on `foreignFiles`, including /tmp against /private/tmp on macOS; the same-checkout case spawns no git</done>
   <recovery>If `submodule add` is refused by the local git, build the gitlink with `git update-index --add --cacheinfo 160000,<sha>,sub` and clone the child into `sub`.</recovery>
 </task>
 
@@ -250,7 +264,7 @@ single-quoted for a POSIX shell (`'` becomes `'\''`), `~` left unquoted. With no
   <name>Task 2: The commit command refuses before it stages</name>
   <files>plugins/aoforge/aoforge/bin/lib/misc-commit-foreign.test.cjs, plugins/aoforge/aoforge/bin/lib/misc.cjs, plugins/aoforge/aoforge/bin/lib/micro.test.cjs</files>
   <action>
-Write tests 1 to 20 in `misc-commit-foreign.test.cjs` (20 in `micro.test.cjs`, beside the existing commit cases) and watch
+Write tests 1 to 21 in `misc-commit-foreign.test.cjs` (21 in `micro.test.cjs`, beside the existing commit cases) and watch
 the refusal cases fail against the current code. Then, in `cmdCommit`, right after `requested`:
 ```js
 if (files && files.length > 0) {
@@ -261,11 +275,11 @@ if (files && files.length > 0) {
 ```
 Add a short comment naming D-97-09 and why it runs before the ignore filter (a nested gitignored repository or a worktree
 under an ignored directory used to be dropped as "ignored" with exit 0). Touch nothing else in the function, and not `cmdCommitMerge`.
-Tests 5 and 11 must run the printed command: replace the literal `node ~/.claude/aoforge/bin/aof-tools.cjs` with the test's
+Tests 5, 11, 16 and 18 must run the printed command: replace the literal `node ~/.claude/aoforge/bin/aof-tools.cjs` with the test's
 `process.execPath` and `TOOLS_PATH`, run it with `sh -c`, then assert the other checkout's HEAD holds the file.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/misc-commit-foreign.test.cjs plugins/aoforge/aoforge/bin/lib/misc-commit.test.cjs plugins/aoforge/aoforge/bin/lib/misc-commit-gate.test.cjs plugins/aoforge/aoforge/bin/lib/micro.test.cjs</verify>
-  <done>All 20 cases pass, the existing commit and micro tests pass unchanged, and the index comparison proves nothing was staged in every refusal</done>
+  <done>All 21 cases pass, the existing commit and micro tests pass unchanged, and the index comparison proves nothing was staged in every refusal</done>
   <recovery>If a store-mode or merge test regresses, the check is in the wrong place: it must sit before the filter and return without touching `requested`.</recovery>
 </task>
 
@@ -273,7 +287,7 @@ Tests 5 and 11 must run the printed command: replace the literal `node ~/.claude
   <name>Task 3: Absolute paths in the verify verbs</name>
   <files>plugins/aoforge/aoforge/bin/lib/verify-absolute-paths.test.cjs, plugins/aoforge/aoforge/bin/lib/helpers.cjs, plugins/aoforge/aoforge/bin/lib/verify.cjs, plugins/aoforge/aoforge/bin/lib/objective-evidence.cjs</files>
   <action>
-Write tests 21 to 25. Capture the relative-path JSON of test 25 from the current code first, so "as before" is a fact.
+Write tests 22 to 26. Capture the relative-path JSON of test 26 from the current code first, so "as before" is a fact.
 Add to `helpers.cjs` and export:
 ```js
 /** A caller-supplied path: an absolute path that exists is used as it is; anything else is joined onto cwd, as before. */

@@ -22,6 +22,7 @@ must_haves:
   truths:
     - "alpha:62 reads as an objective, zeta#1207 as an issue, alpha:4.1 as a decimal objective, alpha:61@v1.4.0 as an objective with a published tag; a bare number or any other text is reported as malformed"
     - "Every Depends on line of the 28 reference items gives exactly the links in this TRD's table, and text the grammar cannot read is returned as unparsed, never as a link and never dropped"
+    - "A text that starts with nothing or none and then names a number or a project is unparsed, not none; every sentence that makes no link is returned as a note"
     - "The hand-written step table reads as 28 items with their steps and needs, bare numbers taking the table's default member"
     - "A program file with a mistake (absolute path, unknown key, unknown member, unquoted decimal id) is refused with a message that names the place"
     - "roadmap analyze prints byte-identical output before and after the text parser is extracted"
@@ -83,29 +84,39 @@ plugins/aoforge/aoforge/bin/lib/
 <embedded_context>
 
 <codebase_examples>
-**The dependency grammar.** Planning measured this code on 274 "Depends on" texts from real roadmaps: 326 links, 48
-"none", 41 texts with an unparsed part, and no false link found when the links were read against the text. Use
+**The dependency grammar.** Planning measured this code on 274 "Depends on" texts from real roadmaps: 326 links, 39
+"none", 50 texts with an unparsed part, and no false link found when the links were read against the text. Use
 it as the target behaviour, written test by test. `canon` is `helpers.cjs` `canonicalObjectiveNumber`, `esc` is
 `text-escape.cjs` `escapeRegExp`.
 ```js
-const NONE_RE = /^(?:nothing|none|n\/a|—|–|-)(?=$|[\s.,;:(—–])/i;
+const DASH_RE = /^[—–-]\.?$/;                                            // a dash means "none" only as the whole value
+const NONE_RE = /^(?:nothing(?: new)?|none|n\/a)(?=$|[\s.,;:(—–])/i;
 const NUM = '\\d+(?:\\.\\d+)?';
+const nameAlternation = (members) => members.slice().sort((a, b) => b.length - a.length).map(esc).join('|');
 
-function dropParens(s) {                       // nested parentheses removed; null when they do not balance
-  let depth = 0, out = '';
-  for (const c of s) {
-    if (c === '(') depth++;
-    else if (c === ')') { if (--depth < 0) return null; }
-    else if (depth === 0) out += c;
+// Sentences end at a period followed by a space or the end, outside parentheses. Each is { full, core, asides }:
+// core has its parentheses removed, asides holds what was in them. null when the parentheses do not balance.
+function sentences(text) {
+  const out = [];
+  let cur = { full: '', core: '', asides: [] }, depth = 0, aside = '';
+  const close = () => { const s = { ...cur, full: cur.full.trim(), core: cur.core.replace(/\s+/g, ' ').replace(/ ([,;:])/g, '$1').trim() }; if (s.full) out.push(s); cur = { full: '', core: '', asides: [] }; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '.' && depth === 0 && (i + 1 === text.length || text[i + 1] === ' ')) { close(); continue; }
+    cur.full += c;
+    if (c === '(') { if (depth++ === 0) { aside = ''; continue; } }
+    if (c === ')') { if (--depth < 0) return null; if (depth === 0) { cur.asides.push(aside.trim()); continue; } }
+    if (depth) aside += c; else cur.core += c;
   }
-  return depth ? null : out.replace(/\s+/g, ' ').replace(/ ([,;.])/g, '$1').trim();
+  close();
+  return depth ? null : out;
 }
 
 // One clause must be ONLY references: `beta 33 and 34`, `Objectives 1, 2`, `alpha:62`, `zeta#1207`,
 // `gamma 24 for remote senders`. Anything left over makes the whole clause unparsed. `own` is the project a bare
 // number belongs to at the start of the clause; null means a bare number is not accepted.
 function readClause(text, { own, self, members }) {
-  const names = members.slice().sort((a, b) => b.length - a.length).map(esc).join('|');
+  const names = nameAlternation(members);
   const exact = new RegExp(`^(${names})([:#])(${NUM})(?=$|[\\s,&+])`, 'i');
   const token = new RegExp(`^(?:(${names})\\s+)?(?:(objectives?)\\s+)?(${NUM})(?=$|[\\s,&+])`, 'i');
   const links = [];
@@ -130,28 +141,41 @@ function readClause(text, { own, self, members }) {
   }
 }
 
+// Every part of the text ends up in links, unparsed or notes. `none` is true only when the text says so and nothing
+// in that sentence could be a reference.
 function parseDependsOn(raw, { self, members, own = self }) {
   const out = { none: false, links: [], unparsed: [], notes: [] };
   const plain = String(raw).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
-  const text = dropParens(plain);
-  if (text === null) return { ...out, unparsed: [plain] };
-  const [first = '', ...later] = text.split(/\.(?=\s|$)/).map((s) => s.trim()).filter(Boolean);
+  if (DASH_RE.test(plain)) return { ...out, none: true };
+  const parts = sentences(plain);
+  if (parts === null) return { ...out, unparsed: [plain] };
+  const [first, ...later] = parts;
+  if (!first) return out;
   const ctx = { own, self, members };
-  if (NONE_RE.test(first)) out.none = true;
-  else for (const clause of first.split(';').map((s) => s.trim()).filter(Boolean)) {
-    const whole = readClause(clause, ctx);
-    if (!whole.unparsed) { out.links.push(...whole.links); continue; }
-    // Mixed clause: keep the references that name their project when every other part has no digit in it.
-    const parts = clause.split(/ and |, /).map((s) => s.trim()).filter(Boolean).map((p) => readClause(p, { ...ctx, own: null }));
-    const bad = parts.filter((p) => p.unparsed);
-    if (bad.length < parts.length && bad.every((p) => !/\d/.test(p.unparsed))) {
-      for (const p of parts) out.links.push(...p.links);
-      out.unparsed.push(...bad.map((p) => p.unparsed));
-    } else out.unparsed.push(clause);
+  const named = new RegExp(`(?<![\\w-])(?:${nameAlternation(members)})(?![\\w-])`, 'i');
+  const mayRefer = (s) => /\d/.test(s) || named.test(s);
+  const none = NONE_RE.exec(first.core);
+  if (none) {
+    const rest = first.full.slice(none[0].length).trim();
+    if (mayRefer(rest)) out.unparsed.push(first.full);
+    else { out.none = true; if (rest) out.notes.push(first.full); }
+  } else {
+    for (const clause of first.core.split(';').map((s) => s.trim()).filter(Boolean)) {
+      const whole = readClause(clause, ctx);
+      if (!whole.unparsed) { out.links.push(...whole.links); continue; }
+      // Mixed clause: keep the references that name their project when every other part has no digit in it.
+      const bits = clause.split(/ and |, /).map((s) => s.trim()).filter(Boolean).map((p) => readClause(p, { ...ctx, own: null }));
+      const bad = bits.filter((p) => p.unparsed);
+      if (bad.length < bits.length && bad.every((p) => !/\d/.test(p.unparsed))) {
+        for (const p of bits) out.links.push(...p.links);
+        out.unparsed.push(...bad.map((p) => p.unparsed));
+      } else out.unparsed.push(clause);
+    }
+    out.notes.push(...first.asides.filter(mayRefer).map((s) => `(${s})`));
   }
   for (const s of later) {                     // a later sentence never makes a link
-    if (s.split(';').some((x) => !readClause(x.trim(), ctx).unparsed)) out.unparsed.push(s);
-    else if (/\d/.test(s)) out.notes.push(s);
+    const refers = s.core.split(';').some((x) => !readClause(x.trim(), ctx).unparsed);
+    (refers ? out.unparsed : out.notes).push(s.full);
   }
   return out;
 }
@@ -175,6 +199,8 @@ returns null for empty text and an array for a list. `frontmatter.cjs` `extractF
 
 <anti_patterns>
 - No loosening of the grammar to catch one more real text. An unparsed clause is the correct result.
+- No early exit on "nothing" or "none". "Nothing new; alpha 61." once read as none, with the reference lost: the item would
+  have been shown as ready. Whatever follows the word goes to `unparsed` or `notes`.
 - No link from a later sentence. "Pairs well with beta 36." is a note; "Objective 20 for private sites only." is unparsed.
 - No import of `gh-client.cjs`, `child_process` or `fs` in these four modules: they take text and return data.
 - No property-based tests and no generated sample data: the fixtures are the lines below.
@@ -217,7 +243,7 @@ invented. Each line must give these links.
 
 | Item | Depends on | Links (note) |
 |---|---|---|
-| alpha 61 | Nothing new. Builds on the export that already exists. | none |
+| alpha 61 | Nothing new. Builds on the export that already exists. | none; one note |
 | alpha 62 | 61. | alpha:61 |
 | alpha 63 | 62; beta 35 (trial results). | alpha:62 beta:35 |
 | alpha 64, 65 | 62. | alpha:62 |
@@ -226,26 +252,27 @@ invented. Each line must give these links.
 | alpha 68 | 70. | alpha:70 |
 | alpha 69 | 61, 70. | alpha:61 alpha:70 |
 | alpha 70 | Nothing. | none |
-| alpha 71 | Nothing. Uses tables that are already there. | none |
+| alpha 71 | Nothing. Uses tables that are already there. | none; one note |
 | alpha 72 | 62, 71; beta 33. Pairs well with beta 36. | alpha:62 alpha:71 beta:33; one note |
 | beta 32 | Nothing. | none |
 | beta 33 | alpha 61 (format and examples). | alpha:61 |
 | beta 34 | alpha 61; objective 33; objective 31 (request source). | alpha:61 beta:33 beta:31 |
 | beta 35 | Objective 33. | beta:33 |
 | beta 36 | Objective 33; alpha 71, 72. | beta:33 alpha:71 alpha:72 |
-| gamma 24 | Nothing new. Uses packages that are already shipped. | none |
-| delta 4 | gamma 24 for remote senders. The rest can start now. | gamma:24 (for remote senders) |
+| gamma 24 | Nothing new. Uses packages that are already shipped. | none; one note |
+| delta 4 | gamma 24 for remote senders. The rest can start now. | gamma:24 (for remote senders); one note |
 | delta 5 | Objective 4; alpha 67; epsilon-app 2 for real hardware. | delta:4 alpha:67 epsilon-app:2 (for real hardware) |
-| delta 6 | Objective 4; \*\*outside approval\*\*. Wait for it before starting. | delta:4; unparsed "outside approval" |
+| delta 6 | Objective 4; \*\*outside approval\*\*. Wait for it before starting. | delta:4; unparsed "outside approval"; one note |
 | epsilon-app 2 | gamma 24. The forms in criterion 1 can start now. | gamma:24; one note |
 | epsilon-app 3 | Objective 2; alpha 69 (shared rules). | epsilon-app:2 alpha:69 |
 | epsilon-app 4 | Objective 2; alpha 69 and 70. | epsilon-app:2 alpha:69 alpha:70 |
-| epsilon-app 5 | Objective 2; \*\*outside approval\*\*. Wait for it before starting. | epsilon-app:2; unparsed "outside approval" |
+| epsilon-app 5 | Objective 2; \*\*outside approval\*\*. Wait for it before starting. | epsilon-app:2; unparsed "outside approval"; one note |
 | alpha-node 28 | Objective 18; alpha 69 (shared rules); epsilon-app 2. It does not need Objective 14, which is on hold. | alpha-node:18 alpha:69 epsilon-app:2; one note |
-| zeta 1207 | The review list (plan-home X5) and delta objective 5 (follow-up steps). | delta:5; unparsed "The review list" |
+| zeta 1207 | The review list (plan-home X5) and delta objective 5 (follow-up steps). | delta:5; unparsed "The review list"; one note "(plan-home X5)" |
 | eta 25 | Objective 22 (web pages); alpha 62 and 71; delta 4. Objective 20 for private sites only. | eta:22 alpha:62 alpha:71 delta:4; unparsed the second sentence |
 
-The total is 45 links. Three point outside the 28 items; the fixture roadmaps need those objectives too: beta 31
+The total is 45 links and 11 notes. A note is a later sentence that makes no link, or a parenthesis that holds a digit or a
+project name. Three links point outside the 28 items; the fixture roadmaps need those objectives too: beta 31
 (`Objective 30`), alpha-node 18 (`Objective 11 (from the first release)`), eta 22 (`Objective 21`).
 
 The step table, under the heading `## 4. Work by project`, columns `Step | Project and objective | What | Needs`:
@@ -274,14 +301,21 @@ Each `item = needs` above is one table row (24 rows, 28 items).
 4. `parseNeeds`: every row of the frontmatter table above; a bare `61` item is malformed; no frontmatter is `present:
    false`; a `needs:` line in the body, outside a code fence, when the frontmatter has none, is malformed ("found in the
    body"); duplicates collapse.
-5. `parseDependsOn`: all 28 rows above.
-6. `parseDependsOn`, other forms seen in real roadmaps. No link: `none, but it comes first — 46, 48 and 49 wait for it.` ·
-   `nothing outstanding — the library is in use.` · `Objectives A–G` · `78-82 for the written parts` · `39/quick 12`
+5. `parseDependsOn`: all 28 rows above, notes included.
+6. `parseDependsOn`, other forms seen in real roadmaps. No link: `Objectives A–G` · `78-82 for the written parts` · `39/quick 12`
    · `Alpha Node Objectives 17 and 19 (done).` · `other-app objective 45` · `alpha 61 or 62.` · `alpha 61 (unbalanced`.
    Links: `Objectives 45, 46, 47 (must land) + 39, 40 (final checks).` gives five; `Objective 09` gives 9;
-   `Objective 45; the new layout lands first.` gives one link and one unparsed; `alpha:62; zeta#1207.` gives both kinds.
-7. `parseProgram`: the good file; each refusal in the task below, several problems reported together.
-8. `parseStepTable`: 24 rows and 28 items with the needs above; "Later" has `order: null`; `—` means no needs; `Outside
+   `Objective 45; the new layout lands first.` gives one link and one unparsed; `alpha:62; zeta#1207.` gives both kinds;
+   `Objective 4 (and 5).` gives one link and the note "(and 5)".
+7. `parseDependsOn`, nothing and none. Read as none: `Nothing.`, `Nothing new.`, `none`, `N/A`, `—`, `–`, `-`; and with a
+   note: `nothing outstanding — the library is in use.`, `Nothing. Waits for the vendor contract.` Never none, always
+   unparsed: `Nothing new; alpha 61.` · `None beyond alpha 62.` · `Nothing, except objective 5.` · `Nothing beyond delta.` ·
+   `Nothing (except alpha 62).` · `none (runs in parallel with 35).` · `none, but it comes first — 46, 48 and 49 wait for it.`
+   · `- alpha 61`. `Nothing. alpha 61.` is none with "alpha 61" unparsed, so a caller must look at `unparsed`, not at `none`.
+   For every string in tests 5 to 7, check that no word is lost: each is in a link, `unparsed`, a note, or a parenthesis
+   without a digit or project name.
+8. `parseProgram`: the good file; each refusal in the task below, several problems reported together.
+9. `parseStepTable`: 24 rows and 28 items with the needs above; "Later" has `order: null`; `—` means no needs; `Outside
    approval` is unparsed; heading matched with or without `#` and by its full text; a missing heading, no table under it or no
    Step, Objective or Needs column is a problem that names what was found; the table ends before the next heading.
 
@@ -302,7 +336,7 @@ Each `item = needs` above is one table row (24 rows, 28 items).
 3. `program/depends.cjs`: `parseDependsOn(raw, { self, members, own })` and `readClause`, as in the excerpt.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/roadmap-objectives.test.cjs plugins/aoforge/aoforge/bin/lib/program/depends.test.cjs plugins/aoforge/aoforge/bin/lib/roadmap.test.cjs</verify>
-  <done>Tests 1, 2, 5 and 6 pass; the 28 lines give 45 links; the existing roadmap tests pass unchanged</done>
+  <done>Tests 1, 2, 5, 6 and 7 pass; the 28 lines give 45 links and 11 notes; the existing roadmap tests pass unchanged</done>
   <recovery>If an existing roadmap test changes, restore the first-line `depends_on` field: only `depends_text` is new.</recovery>
 </task>
 
@@ -338,7 +372,7 @@ unknown key at any level, and for `path` say that local paths belong in `aof-too
 Return ids in canonical form and members in file order.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/program/refs.test.cjs plugins/aoforge/aoforge/bin/lib/program/program-file.test.cjs</verify>
-  <done>Tests 3, 4 and 7 pass; no input makes either function throw</done>
+  <done>Tests 3, 4 and 8 pass; no input makes either function throw</done>
   <recovery>If `extractFrontmatter` behaves differently from the table, trust the test run, fix the handling in `parseNeeds`, and note it in the SUMMARY.</recovery>
 </task>
 
@@ -356,7 +390,7 @@ a number, else null; `items` come from `parseDependsOn(cell, { own: null, self: 
 `line` is the 1-based line in the document. A row whose item cell gives no item is a problem, not a silent skip.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/program/step-table.test.cjs; node --test plugins/aoforge/aoforge/bin/lib/rename-guard.repo.test.cjs plugins/aoforge/aoforge/bin/lib/stack-neutrality.repo.test.cjs plugins/aoforge/aoforge/bin/lib/regex-escape.repo.test.cjs</verify>
-  <done>Test 8 passes with 24 rows and 28 items; the three repo guards pass with the new files in place</done>
+  <done>Test 9 passes with 24 rows and 28 items; the three repo guards pass with the new files in place</done>
   <recovery>If a guard flags a fixture line, reword the line and keep its shape; do not add an exemption.</recovery>
 </task>
 
