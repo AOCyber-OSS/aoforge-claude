@@ -28,5 +28,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Multi-repository fixture builders and the ownership module — 29fee54d (RED), b669bf7b
-- [ ] Task 2: The commit command refuses before it stages — next step: call foreignFiles in cmdCommit (misc.cjs) right after `requested` until misc-commit-foreign.test.cjs passes
+- [x] Task 2: The commit command refuses before it stages — (this commit)
 - [ ] Task 3: Absolute paths in the verify verbs
