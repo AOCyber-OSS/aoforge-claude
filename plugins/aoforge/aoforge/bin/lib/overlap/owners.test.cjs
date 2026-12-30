@@ -81,7 +81,7 @@ describe('ownerOf', () => {
   });
 
   test('14. two sessions in one worktree: the alive one, else the latest set_at with the other in also', () => {
-    const second = { sessionId: 'eeeeeeee-5555-4555-8555-555555555555', name: 'e2', cwd: w.wt.b, pid: 555, set_at: '2026-12-29T12:00:00.000Z' };
+    const second = { sessionId: 'eeeeeeee-5555-4555-8555-555555555555', name: 'e2', cwd: w.wt.b, pid: 555, set_at: gx.FIXED_NOW };
     const b = { ...sessionsOf().find((s) => s.name === 'b7') };
     assert.equal(owners.ownerOf(w.wt.b, [{ ...b, alive: false }, { ...second, alive: true }], roots).name, 'e2');
     const both = owners.ownerOf(w.wt.b, [{ ...b, alive: true }, { ...second, alive: true }], roots);
