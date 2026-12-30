@@ -633,6 +633,20 @@ function cmdCommit(cwd, message, files, raw, amend) {
   const planningDir = planningRel(cwd);
   const requested = files && files.length > 0 ? files : [`${planningDir}/`];
 
+  // D-97-09 (TRD 97-01): a named file that lives in another checkout refuses the whole call. It runs before the ignore
+  // filter, which used to drop the file of a nested gitignored repository, or of a worktree under an ignored directory, as
+  // "ignored" with exit 0, and before any `git add`, so a refusal leaves the index alone. --amend is checked too.
+  if (files && files.length > 0) {
+    const { foreignFiles, ownershipRefusal } = require('./repo-ownership.cjs');
+    const foreign = foreignFiles(cwd, files);
+    if (foreign.length) {
+      const result = ownershipRefusal({ message, amend, files, foreign });
+      if (raw) process.stderr.write(`${result.error}\n`);
+      output(result, raw, result.reason, 1);
+      return;
+    }
+  }
+
   // Gates cover planning docs only; code passed via --files still commits (quick-24).
   // Order matters: commit_docs first, and only then the gitignore probe. The filter runs
   // BEFORE the TRD 44-06 removal detection below, so it and the foreign-index check see only

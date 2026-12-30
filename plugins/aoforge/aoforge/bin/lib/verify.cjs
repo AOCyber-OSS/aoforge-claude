@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { output, error, safeReadFile, execGit, findPlanFiles, stripPlanSuffix, trdKey } = require('./helpers.cjs');
+const { output, error, safeReadFile, execGit, findPlanFiles, stripPlanSuffix, trdKey, resolveFrom } = require('./helpers.cjs');
 const { extractFrontmatter, parseMustHavesBlock } = require('./frontmatter.cjs');
 const { findObjectiveInternal } = require('./objective.cjs');
 const { isCheckpointOnlySummary } = require('./misc.cjs');
@@ -12,7 +12,7 @@ function cmdVerifySummary(cwd, summaryPath, checkFileCount, raw) {
     error('summary-path required');
   }
 
-  const fullPath = path.join(cwd, summaryPath);
+  const fullPath = resolveFrom(cwd, summaryPath);
   const checkCount = checkFileCount || 2;
 
   // Check 1: Summary exists
@@ -54,7 +54,7 @@ function cmdVerifySummary(cwd, summaryPath, checkFileCount, raw) {
   const filesToCheck = Array.from(mentionedFiles).slice(0, checkCount);
   const missing = [];
   for (const file of filesToCheck) {
-    if (!fs.existsSync(path.join(cwd, file))) {
+    if (!fs.existsSync(resolveFrom(cwd, file))) {
       missing.push(file);
     }
   }
@@ -257,7 +257,7 @@ function cmdVerifyReferences(cwd, filePath, raw) {
     const cleanRef = ref.slice(1); // remove @
     const resolved = cleanRef.startsWith('~/')
       ? path.join(process.env.HOME || '', cleanRef.slice(2))
-      : path.join(cwd, cleanRef);
+      : resolveFrom(cwd, cleanRef);
     if (fs.existsSync(resolved)) {
       found.push(cleanRef);
     } else {
@@ -271,7 +271,7 @@ function cmdVerifyReferences(cwd, filePath, raw) {
     const cleanRef = ref.slice(1, -1); // remove backticks
     if (cleanRef.startsWith('http') || cleanRef.includes('${') || cleanRef.includes('{{')) continue;
     if (found.includes(cleanRef) || missing.includes(cleanRef)) continue; // dedup
-    const resolved = path.join(cwd, cleanRef);
+    const resolved = resolveFrom(cwd, cleanRef);
     if (fs.existsSync(resolved)) {
       found.push(cleanRef);
     } else {
@@ -327,7 +327,7 @@ function cmdVerifyArtifacts(cwd, jobFilePath, raw) {
     const artPath = artifact.path;
     if (!artPath) continue;
 
-    const artFullPath = path.join(cwd, artPath);
+    const artFullPath = resolveFrom(cwd, artPath);
     const exists = fs.existsSync(artFullPath);
     const check = { path: artPath, exists, issues: [], passed: false };
 
@@ -391,7 +391,7 @@ function cmdVerifyKeyLinks(cwd, jobFilePath, raw) {
     }
     const check = { from: link.from, to: link.to, via: link.via || '', verified: false, detail: '' };
 
-    const sourceContent = safeReadFile(path.join(cwd, link.from || ''));
+    const sourceContent = safeReadFile(resolveFrom(cwd, link.from || ''));
     if (!sourceContent) {
       check.detail = 'Source file not found';
     } else if (link.pattern) {
@@ -401,7 +401,7 @@ function cmdVerifyKeyLinks(cwd, jobFilePath, raw) {
           check.verified = true;
           check.detail = 'Pattern found in source';
         } else {
-          const targetContent = safeReadFile(path.join(cwd, link.to || ''));
+          const targetContent = safeReadFile(resolveFrom(cwd, link.to || ''));
           if (targetContent && regex.test(targetContent)) {
             check.verified = true;
             check.detail = 'Pattern found in target';

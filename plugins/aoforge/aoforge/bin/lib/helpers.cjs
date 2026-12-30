@@ -282,6 +282,11 @@ function execGit(cwd, args) {
 
 // ─── Path Helpers ─────────────────────────────────────────────────────────────
 
+/** A caller-supplied path: an absolute path that exists is used as it is; anything else is joined onto cwd, as before. */
+function resolveFrom(cwd, p) {
+  return path.isAbsolute(p) && fs.existsSync(p) ? p : path.join(cwd, p);
+}
+
 function pathExistsInternal(cwd, targetPath) {
   const fullPath = path.isAbsolute(targetPath) ? targetPath : path.join(cwd, targetPath);
   try {
@@ -317,5 +322,6 @@ module.exports = {
   generateSlugInternal,
   isGitIgnored,
   execGit,
+  resolveFrom,
   pathExistsInternal,
 };

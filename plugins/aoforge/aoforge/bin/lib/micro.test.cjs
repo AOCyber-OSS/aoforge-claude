@@ -1374,6 +1374,28 @@ describe('micro commit through aof-tools commit: local-mode file resolution (53-
     assert.equal(result.ok, true, `expected ok:true, got: ${JSON.stringify(result)}`);
     assert.deepEqual(sourceCommitFiles(env.root), ['proj/x.txt']);
   });
+
+  test('R-6 e2e: a --files path of another repository is refused with the --cwd command to use; the marker is kept (97-01)', () => {
+    const other = mkGitAmbient();
+    try {
+      const start = spawnMicro(env.root, ['start', 'edit the other readme', '--raw']);
+      assert.equal(start.status, 0, start.stderr);
+      const named = path.join(other.root, 'README.md');
+      fs.writeFileSync(named, '# changed\n');
+      const heads = () => [env.root, other.root].map((root) => git(root, 'rev-parse', 'HEAD').stdout);
+      const before = heads();
+
+      const proc = spawnMicro(env.root, ['commit', '--files', named]);
+      assert.equal(proc.status, 1, proc.stdout);
+      assert.match(proc.stderr, /git commit failed: Nothing was staged or committed/);
+      assert.ok(proc.stderr.includes(`--cwd '${fs.realpathSync(other.root)}' commit 'chore(micro): edit the other readme' --files 'README.md'`), proc.stderr);
+      assert.deepEqual(heads(), before);
+      assert.equal(git(other.root, 'diff', '--cached', '--name-only').stdout, '');
+      assert.equal(fs.existsSync(path.join(env.planningDir, '.skill-active')), true, 'the marker is kept');
+    } finally {
+      fs.rmSync(other.root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('micro.cjs commits only through aof-tools commit (53-03)', () => {

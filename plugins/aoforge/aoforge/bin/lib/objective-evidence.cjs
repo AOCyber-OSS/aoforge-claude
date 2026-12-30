@@ -16,7 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { output, error, trdKey } = require('./helpers.cjs');
+const { output, error, trdKey, resolveFrom } = require('./helpers.cjs');
 const { extractFrontmatter } = require('./frontmatter.cjs');
 const { findObjectiveInternal } = require('./objective.cjs');
 const { isCheckpointOnlySummary } = require('./misc.cjs');
@@ -117,7 +117,7 @@ function evidence(cwd, objective, opts = {}) {
         path: path.join(obj.directory, summary),
         self_check: self ? self[1] : null,
         checkpoint: isCheckpointOnlySummary(text),
-        key_files: kf.map((f) => ({ path: f, exists: fs.existsSync(path.join(cwd, f)) })),
+        key_files: kf.map((f) => ({ path: f, exists: fs.existsSync(resolveFrom(cwd, f)) })),
       };
     }
     const entry = {
