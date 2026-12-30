@@ -84,12 +84,15 @@ test('95-05 CLI. resources install-heavy with no shimPath uses the plugin\'s own
   assert.equal(require('fs').readFileSync(fx.installOldHeavy(h.home), 'utf-8'), fx.OLD_HEAVY_SCRIPT, 'the dry run wrote nothing');
 });
 
-test('16. resources limits: the defaults sentence without a check; the 24 h summary and job lines with history', (t) => {
+test('16. resources limits: a light reading without a check; the 24 h summary and job lines with history', (t) => {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   const none = run(h, ['limits']);
   assert.equal(none.code, 0);
-  assert.match(none.stdout, /no capacity check yet; using defaults heavy 2, light 1, agents 1/);
+  // TRD 96-06 (named change, was `no capacity check yet; using defaults heavy 2, light 1, agents 1`): limits reads like
+  // the limiter, so with no check it takes the light reading and writes it as the check.
+  assert.match(none.stdout, /^no capacity check \(or one over 24 h old\); took a light reading now \(\d+ ms\)$/m);
+  assert.equal(fs.existsSync(resourcePaths({ home: h.home }).capacityFile), true);
   assert.equal(run(h, ['--json']).stdout, run(h, ['limits', '--json']).stdout, 'resources --json = limits --json');
 
   run(h, ['check']);
@@ -185,10 +188,15 @@ test('6 (93-08). resources slots --json parses; bare resources prints the limits
   const bare = run(h, [], { env });
   assert.equal(bare.code, 0, bare.stderr);
   const lines = bare.stdout.split('\n');
-  assert.match(lines[0], /no capacity check yet; using defaults heavy 2, light 1, agents 1/);
-  assert.deepEqual(lines.slice(1, 4), ['heavy slots 2', 'light slots 1', 'agents per session 1']);
-  assert.equal(lines[4], '');
-  assert.equal(lines.slice(5).join('\n'), text.stdout, 'the slots view follows the summary');
+  // TRD 96-06 (named change, was the defaults sentence and three bare lines): bare `resources` takes the light reading;
+  // lines 1-5 are the five limit lines and the slots view shows the reading's heavy count.
+  assert.match(lines[0], /^no capacity check \(or one over 24 h old\); took a light reading now \(\d+ ms\)$/);
+  [/^heavy slots /, /^light slots /, /^agents \(machine\) /, /^agents per session /, /^state /].forEach((re, i) => assert.match(lines[i + 1], re));
+  assert.equal(lines[6], '');
+  const heavy = JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8')).limits.heavy_slots;
+  const after = run(h, ['slots'], { env });
+  assert.match(after.stdout, new RegExp(`^Heavy slots: 1 of ${heavy} held`, 'm'));
+  assert.equal(lines.slice(7).join('\n'), after.stdout, 'the slots view follows the summary');
   assert.doesNotMatch(bare.stdout, /Jobs, 14 days/, 'the summary only, not the history');
 });
 
@@ -245,6 +253,156 @@ test('95-03 hint. limits --set says jobs already waiting apply it on their next 
   const clear = run(h, ['limits', '--clear']);
   assert.equal(clear.code, 0, clear.stderr);
   assert.match(clear.stdout, / \(jobs already waiting apply it on their next poll\)$/m);
+});
+
+// ─── TRD 96-06: every limit explains itself; the agents now, their cost and samples ───
+
+/** The `run` helper's fake machine with every exec call recorded as `cmd`. */
+function recordingExec() {
+  const inner = fakeExec(scenario());
+  const calls = [];
+  const exec = (cmd, args, o) => {
+    calls.push(String(cmd));
+    return inner(cmd, args, o);
+  };
+  return { exec, calls };
+}
+
+const TOOK = /^no capacity check \(or one over 24 h old\); took a light reading now \(\d+ ms\)$/;
+const FIVE = [/^heavy slots /, /^light slots /, /^agents \(machine\) /, /^agents per session /, /^state /];
+
+function writeCapacity(h, rec) {
+  fs.writeFileSync(resourcePaths({ home: h.home }).capacityFile, JSON.stringify(rec));
+}
+
+test('96-06 1. limits with no check takes the light reading, says so on line 0 and prints the five limits with their reasons', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = run(h, ['limits']);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.split('\n');
+  assert.match(lines[0], TOOK);
+  assert.match(lines[1], /^heavy slots 1 {2}heavy_slots 1: budget 8\.0 GiB .*at most 10 cpus/);
+  assert.match(lines[2], /^light slots 2 {2}light_slots 2: /);
+  assert.match(lines[3], /^agents \(machine\) 8 {2}agents_total 8: /);
+  assert.equal(lines[4], 'agents per session 8  agents_per_session 8: share of 8 across 1 session(s) (at least 1)');
+  assert.match(lines[5], /^state normal {2}state normal: .* \(a label; no limit depends on it\)$/);
+  assert.equal(fs.existsSync(resourcePaths({ home: h.home }).capacityFile), true, 'the reading is the check');
+});
+
+test('96-06 2. with the reading switched off and no check: fixed fallback, and why; no sysctl call', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const rec = recordingExec();
+  const r = run(h, ['limits'], { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' }, exec: rec.exec });
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.split('\n');
+  assert.equal(lines[0], 'no capacity check and no reading (off); fixed fallback heavy 2, light 1, 1 agent per session');
+  assert.deepEqual(lines.slice(1, 4), ['heavy slots 2', 'light slots 1', 'agents per session 1']);
+  assert.equal(rec.calls.filter((c) => c === 'sysctl').length, 0);
+});
+
+test('96-06 3. isolation: agents now sums every live session and marks the caller\'s own; a dead session counts nothing', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.machineCapacityFile({ checked_at: new Date(NOW - 10 * 60000).toISOString() }));
+  const cPid = fx.deadPid();
+  const { files } = fx.sessionsWithAgents(
+    h.stateDir,
+    [
+      { sessionId: fx.SESSION_A.id, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3, pending: 1 },
+      { sessionId: fx.SESSION_C.id, claudePid: cPid, agents: 4 },
+    ],
+    { now: NOW },
+  );
+  const cBytes = fs.readFileSync(files[fx.SESSION_C.id], 'utf-8');
+  const isAlive = (pid) => pid !== cPid;
+  const agentsNow = (env) => run(h, ['limits'], { env, isAlive }).stdout.split('\n').find((l) => l.startsWith('agents now'));
+  assert.equal(agentsNow({ CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id }), 'agents now: 6 running across 2 session(s), 2 in this session');
+  assert.equal(agentsNow({ CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id }), 'agents now: 6 running across 2 session(s), 4 in this session');
+  assert.equal(agentsNow({}), 'agents now: 6 running across 2 session(s)');
+  assert.equal(fs.readFileSync(files[fx.SESSION_C.id], 'utf-8'), cBytes, 'the dead session\'s file is never written');
+});
+
+test('96-06 4. agent cost and the 14-day samples: p90 of 8 from A and B; B\'s 3 alone use the default; none recorded', (t) => {
+  const seeded = (lists) => {
+    const h = fx.makeResourceHome();
+    t.after(h.cleanup);
+    const paths = resourcePaths({ home: h.home });
+    const at = '2026-12-28T11:00:00.000Z';
+    for (const [session, mib] of lists) for (const line of fx.agentSampleLines(session.id, mib, { at })) history.appendHistory('agents', line, { paths, fs, now: () => NOW });
+    return run(h, ['limits']).stdout.split('\n');
+  };
+  const both = seeded([
+    [fx.SESSION_A, fx.AGENT_SAMPLES_A],
+    [fx.SESSION_B, fx.AGENT_SAMPLES_B],
+  ]);
+  assert.ok(both.includes('agent cost: 0.7 GiB per agent (p90 of 8 samples)'), both.join('\n'));
+  assert.ok(both.includes('Agent samples, 14 days: n 8 (2 sessions), p50 0.4 GiB, p90 0.7 GiB'), both.join('\n'));
+  const bOnly = seeded([[fx.SESSION_B, fx.AGENT_SAMPLES_B]]);
+  assert.ok(bOnly.includes('agent cost: 1.0 GiB per agent (default 1 GiB; 3 of 5 samples)'), bOnly.join('\n'));
+  const none = seeded([]);
+  assert.ok(none.includes('Agent samples, 14 days: none recorded'), none.join('\n'));
+});
+
+test('96-06 5. a 3.4.0 record keeps its agents per session line; no machine line and no state limit line', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.capacityFile({ checked_at: new Date(NOW - 30 * 60000).toISOString() }));
+  const lines = run(h, ['limits']).stdout.split('\n');
+  assert.ok(lines.includes('agents per session 1  agents_per_session 1: state busy (memory pressure warn)'), lines.join('\n'));
+  assert.equal(lines.some((l) => l.startsWith('agents (machine)')), false);
+  assert.equal(lines.some((l) => l.startsWith('state ')), false);
+});
+
+test('96-06 6. limits --json carries agents_total, agents_now, agent_cost, agent_samples and inline; resources --json is the same', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const first = JSON.parse(run(h, ['limits', '--json']).stdout);
+  assert.equal(first.limits.agents_total, 8);
+  assert.deepEqual(first.agents_now, { running: 0, by_session: {} });
+  assert.equal(first.agent_cost.source, 'default');
+  assert.equal(first.agent_samples.n, 0);
+  assert.equal(first.inline.taken, true);
+  assert.equal(first.inline.why, 'no capacity check');
+  assert.equal(run(h, ['--json']).stdout, run(h, ['limits', '--json']).stdout);
+  assert.deepEqual(JSON.parse(run(h, ['--json']).stdout).inline, { taken: false, why: 'fresh' });
+});
+
+test('96-06 7. check prints the five limit lines once each and no separate state line; an agents_total override is marked', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = run(h, ['check']);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.split('\n');
+  for (const re of FIVE) assert.equal(lines.filter((l) => re.test(l)).length, 1, `${re} once: ${r.stdout}`);
+  assert.equal(lines.includes('state normal'), false, 'no separate state line');
+  const set = run(h, ['limits', '--set', 'agents_total=6', '--reason', 'test'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  assert.equal(set.code, 0, set.stderr);
+  assert.match(run(h, ['limits']).stdout, /^agents \(machine\) 6 \(override\) {2}agents_total /m);
+});
+
+test('96-06 8. bare resources with no check: the took-a-reading line, the five limits, a blank line, then the slots at the reading\'s heavy count', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = run(h, []);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.split('\n');
+  assert.match(lines[0], TOOK);
+  FIVE.forEach((re, i) => assert.match(lines[i + 1], re));
+  assert.equal(lines[6], '');
+  assert.match(lines.slice(7).join('\n'), /^Heavy slots: 0 of 1 held/m);
+});
+
+test('96-06 9. edge: a stale 96 record (2 h) is shown as stale and never re-read', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.machineCapacityFile({ checked_at: new Date(NOW - 2 * 3600000).toISOString() }));
+  const rec = recordingExec();
+  const lines = run(h, ['limits'], { exec: rec.exec }).stdout.split('\n');
+  assert.equal(lines[0], 'checked 2h ago (light reading), state normal; stale (checked 2h ago)');
+  assert.equal(rec.calls.filter((c) => c === 'sysctl').length, 0);
 });
 
 // Keep this case last (TRD 95-02).
