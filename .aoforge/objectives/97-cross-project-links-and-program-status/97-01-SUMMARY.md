@@ -28,5 +28,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: Multi-repository fixture builders and the ownership module — 29fee54d (RED), b669bf7b
-- [x] Task 2: The commit command refuses before it stages — (this commit)
-- [ ] Task 3: Absolute paths in the verify verbs
+- [x] Task 2: The commit command refuses before it stages — d46f026e (RED), 14a9c466
+- [ ] Task 3: Absolute paths in the verify verbs — next step: add resolveFrom to helpers.cjs and use it at the seven joins in verify.cjs and the one in objective-evidence.cjs
