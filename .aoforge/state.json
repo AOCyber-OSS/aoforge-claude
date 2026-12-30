@@ -1,6 +1,6 @@
 {
   "current_objective": "99",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 10,
   "progress_pct": 96,
   "status": "executing",
@@ -3449,6 +3449,21 @@
     {
       "objective": "99",
       "summary": "one copy of the query text",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A merge opportunity is same-repo only",
+      "rationale": "across repos two matched task pairs stay a duplicate"
+    },
+    {
+      "objective": "99",
+      "summary": "as test 13 requires",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A sequence on a shared barrier with no shared file says 'avoids a conflict on the <barrier> barrier' rather than '0 shared file(s)'",
       "rationale": null
     }
   ],

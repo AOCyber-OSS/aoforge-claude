@@ -527,7 +527,7 @@ TRDs:
 - [x] 99-01-footprint-model-TRD.md — (W1) the core ledger's map rules ported (globs, default map, footprint.yml, compare); core's `footprint` when installed
 - [x] 99-02-local-worktrees-and-branches-TRD.md — (W2) every known repo's worktrees and pushed branches, read only and bounded; owners from session name files
 - [x] 99-03-github-claims-and-prs-TRD.md — (W3) claimed issues (comment, Owner line, assignee) and open/draft PRs with files, one GraphQL request per repo
-- [ ] 99-04-planned-work-and-streamline-TRD.md — (W4) planned TRDs across repos and the streamline pass (duplicate, merge, sequence, one owner, with savings)
+- [x] 99-04-planned-work-and-streamline-TRD.md — (W4) planned TRDs across repos and the streamline pass (duplicate, merge, sequence, one owner, with savings)
 - [ ] 99-05-units-scoring-and-bundles-TRD.md — (W5) units of work, claim matching with confidence, scoring, conflicts apart from opportunities, bundle proposals
 - [ ] 99-06-overlap-command-and-report-TRD.md — (W6) `aof-tools overlap` (report, --for, --plan, show) and its wiring
 - [ ] 99-07-approve-and-inbox-TRD.md — (W7) `overlap approve <id> --yes`: the harness-neutral inbox (`overlap inbox`, docs/OVERLAP-INBOX.md), then the ledger item and at most 6 comments

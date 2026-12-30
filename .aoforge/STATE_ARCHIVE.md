@@ -31690,6 +31690,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: so an Owner line in the issue body is dated for the latest-claim rule
 - [Objective 99]: The fake's default request is github-reader's queryFor
 - [Objective 99]: one copy of the query text
+- [Objective 99]: A merge opportunity is same-repo only — across repos two matched task pairs stay a duplicate
+- [Objective 99]: as test 13 requires
+- [Objective 99]: A sequence on a shared barrier with no shared file says 'avoids a conflict on the <barrier> barrier' rather than '0 shared file(s)'
 
 ## Performance Metrics
 
@@ -32031,3 +32034,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P01 | 23min | 3 tasks | 7 files |
 | Objective 99 P02 | 60min | 3 tasks | 6 files |
 | Objective 99 P03 | 45min | 3 tasks | 9 files |
+| Objective 99 P04 | 25min | 3 tasks | 6 files |
