@@ -848,6 +848,93 @@ test('96-04 10. isolation, runCheck: A\'s 2 and B\'s 3 agents add 5 running; 8 s
   assert.ok(Number.isInteger(written.limits.agents_per_session) && written.limits.agents_per_session >= 1);
 });
 
+// ─── TRD 98-03: runCheck's record is schema 1 with only added fields, and the machine's (cases 9-10) ───
+
+/** runCheck on the idle fake Mac (fx.machineSeams: 70 % free, 10 cpus, heavy 4) in `h`, as session `sessionId`. */
+function idleCheck(h, sessionId) {
+  return capacity.runCheck({ home: h.home, env: sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}, fs, now: () => NOW, kind: 'light', ...fx.machineSeams() });
+}
+
+test('98-03 9. schema: runCheck on the idle fake Mac writes schema 1 with every key of the 3.4.0 and 96 records, plus inputs.backpressure', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { resourcePaths } = require('./paths.cjs');
+  idleCheck(h);
+  const written = JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8'));
+  assert.equal(written.schema, 1);
+  for (const old of [fx.capacityFile(), fx.machineCapacityFile()]) {
+    for (const key of Object.keys(old)) assert.ok(key in written, `top level ${key}`);
+    for (const key of Object.keys(old.limits)) assert.ok(key in written.limits, `limits ${key}`);
+    for (const key of Object.keys(old.inputs || {})) assert.ok(key in written.inputs, `inputs ${key}`);
+  }
+  for (const key of ['jobs', 'free_for_agents', 'agents', 'agent_cost', 'backpressure']) assert.ok(key in written.inputs, `inputs ${key}`);
+  assert.deepEqual(Object.keys(written.inputs.backpressure), ['clear', 'room', 'failed', 'signals', 'light', 'text', 'failed_text']);
+  assert.deepEqual([written.limits.heavy_slots, written.limits.agents_total, written.limits.agents_per_session], [4, 1, 1]);
+  assert.equal(written.limits.agent_bytes, GIB);
+});
+
+test('98-03 10. isolation, runCheck: A\'s 2 and B\'s 3 agents, B\'s 2 live waiters: running 5, agents_total 6; the same whichever session; dead C adds nothing; no registry written', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { resourcePaths } = require('./paths.cjs');
+  const paths = resourcePaths({ home: h.home });
+  const { files } = fx.sessionsWithAgents(
+    h.stateDir,
+    [
+      { sessionId: fx.SESSION_A.id, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3 },
+      { sessionId: fx.SESSION_C.id, claudePid: fx.deadPid(), agents: 3 },
+    ],
+    { now: NOW },
+  );
+  // B's 2 live heavy waiters (pids alive in this process), and dead C's waiter.
+  const waiterFiles = fx.writeWaiters(h.stateDir, 'heavy', [
+    { pid: process.pid, session_id: fx.SESSION_B.id },
+    { pid: process.ppid, session_id: fx.SESSION_B.id },
+  ]);
+  const deadWaiter = fx.writeWaiters(h.stateDir, 'heavy', [{ pid: fx.deadPid(), session_id: fx.SESSION_C.id }]);
+  const at = '2026-12-28T11:00:00.000Z';
+  for (const line of [...fx.agentSampleLines(fx.SESSION_A.id, fx.AGENT_SAMPLES_A, { at }), ...fx.agentSampleLines(fx.SESSION_B.id, fx.AGENT_SAMPLES_B, { at })]) {
+    history.appendHistory('agents', line, { paths, fs, now: () => NOW });
+  }
+  const watched = [files[fx.SESSION_A.id], files[fx.SESSION_B.id], files[fx.SESSION_C.id], ...waiterFiles, ...deadWaiter];
+  const before = watched.map((f) => fs.readFileSync(f, 'utf-8'));
+
+  const a = idleCheck(h, fx.SESSION_A.id);
+  assert.equal(a.limits.heavy_slots, 4);
+  assert.equal(a.inputs.agents.running, 5);
+  assert.deepEqual(a.inputs.agents.dead, [fx.SESSION_C.id]);
+  assert.equal(a.limits.agents_total, 6);
+  assert.equal(a.inputs.backpressure.signals[0].text, 'heavy queue 2 waiting for 4 slot(s) (0 held)');
+  assert.ok(a.reasons.find((x) => x.startsWith('agents_total')).startsWith('agents_total 6: 5 running + 1 more (every signal clear: heavy queue 2 waiting for 4 slot(s) (0 held); '));
+  assert.equal(a.inputs.agent_cost.n, 8);
+  assert.equal(a.inputs.agent_cost.source, 'samples');
+
+  const b = idleCheck(h, fx.SESSION_B.id);
+  const pick = (r) => ({ limits: r.limits, reasons: r.reasons, agents: r.inputs.agents, cost: r.inputs.agent_cost, backpressure: r.inputs.backpressure });
+  assert.deepEqual(pick(a), pick(b));
+  assert.deepEqual(watched.map((f) => fs.readFileSync(f, 'utf-8')), before, 'no registry or queue file was written');
+
+  // The samples change no number: the same machine with no samples gives the same agents_total.
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  fx.sessionsWithAgents(
+    h2.stateDir,
+    [
+      { sessionId: fx.SESSION_A.id, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3 },
+    ],
+    { now: NOW },
+  );
+  fx.writeWaiters(h2.stateDir, 'heavy', [
+    { pid: process.pid, session_id: fx.SESSION_B.id },
+    { pid: process.ppid, session_id: fx.SESSION_B.id },
+  ]);
+  const noSamples = idleCheck(h2, fx.SESSION_A.id);
+  assert.equal(noSamples.inputs.agent_cost.n, 0);
+  assert.equal(noSamples.limits.agents_total, 6);
+});
+
 // ─── TRD 96-05: readCapacity({inline}) takes a light reading when there is no usable check ───
 
 function inlineHome(t) {

@@ -60,7 +60,8 @@ test('15. resources check prints each limit with its reason; --json prints the r
   // so the machine is normal and agents per session 2; heavy stays 1 (the budget alone gives 1).
   // TRD 96-04 (named change, was `agents per session 2  agents_per_session 2`): the share of agents_total 8 (budget
   // 8.0 GiB, no penalty, 1 session); 96-06 rewrites the CLI's lines.
-  assert.match(r.stdout, /^agents per session 8 {2}agents_per_session 8: share of 8 across 1 session\(s\) \(at least 1\)/m);
+  // TRD 98-03 (named change, was the share of 8): agents_total is 0 running + 1 more with every signal clear.
+  assert.match(r.stdout, /^agents per session 1 {2}agents_per_session 1: share of 1 across 1 session\(s\) \(at least 1\)/m);
   assert.match(r.stdout, /^state normal/m);
   assert.match(r.stdout, /memory pressure warn ignored \(no reading 10 min to 3 h old; 40% free\)/);
   const j = run(h, ['check', '--json']);
@@ -284,8 +285,9 @@ test('96-06 1. limits with no check takes the light reading, says so on line 0 a
   assert.match(lines[0], TOOK);
   assert.match(lines[1], /^heavy slots 1 {2}heavy_slots 1: budget 8\.0 GiB .*at most 10 cpus/);
   assert.match(lines[2], /^light slots 2 {2}light_slots 2: /);
-  assert.match(lines[3], /^agents \(machine\) 8 {2}agents_total 8: /);
-  assert.equal(lines[4], 'agents per session 8  agents_per_session 8: share of 8 across 1 session(s) (at least 1)');
+  // TRD 98-03 (named change, was agents_total 8 and the share of 8): 0 running + 1 more with every signal clear.
+  assert.match(lines[3], /^agents \(machine\) 1 {2}agents_total 1: 0 running \+ 1 more \(every signal clear: /);
+  assert.equal(lines[4], 'agents per session 1  agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
   assert.match(lines[5], /^state normal {2}state normal: .* \(a label; no limit depends on it\)$/);
   assert.equal(fs.existsSync(resourcePaths({ home: h.home }).capacityFile), true, 'the reading is the check');
 });
@@ -360,7 +362,8 @@ test('96-06 6. limits --json carries agents_total, agents_now, agent_cost, agent
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   const first = JSON.parse(run(h, ['limits', '--json']).stdout);
-  assert.equal(first.limits.agents_total, 8);
+  // TRD 98-03 (named change, was 8): running + room on the fake machine.
+  assert.equal(first.limits.agents_total, 1);
   assert.deepEqual(first.agents_now, { running: 0, by_session: {} });
   assert.equal(first.agent_cost.source, 'default');
   assert.equal(first.agent_samples.n, 0);
@@ -380,7 +383,9 @@ test('96-06 7. check prints the five limit lines once each and no separate state
   assert.equal(lines.includes('state normal'), false, 'no separate state line');
   const set = run(h, ['limits', '--set', 'agents_total=6', '--reason', 'test'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
   assert.equal(set.code, 0, set.stderr);
-  assert.match(run(h, ['limits']).stdout, /^agents \(machine\) 6 \(override\) {2}agents_total /m);
+  // TRD 98-03 (named change, was `agents (machine) 6 (override)`): an override of agents_total is a ceiling, so 6
+  // over a derived 1 leaves 1, still marked as the override's.
+  assert.match(run(h, ['limits']).stdout, /^agents \(machine\) 1 \(override\) {2}agents_total /m);
 });
 
 test('96-06 8. bare resources with no check: the took-a-reading line, the five limits, a blank line, then the slots at the reading\'s heavy count', (t) => {
