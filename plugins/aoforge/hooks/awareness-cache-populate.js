@@ -145,15 +145,18 @@ function _main({ cwd = process.cwd(), env = process.env, _spawn = spawn } = {}) 
     spawnArgs = [dfTools, 'awareness', 'show', '--refresh', '--raw'];
   }
 
-  // The env is handed to the child unchanged, so an AOFORGE_AWARENESS_DIR override
-  // reaches the scan and it writes the same store file this hook just read.
+  // The env is handed to the child as it is, so an AOFORGE_AWARENESS_DIR override
+  // reaches the scan and it writes the same store file this hook just read. One key
+  // is added: AOFORGE_WORK_LEDGER=off (TRD 83-09). `awareness show` reads this
+  // session's work-ledger snapshot (83-06), but this child's output is discarded and
+  // only peer and org are cached; work-ledger-hook.js makes SessionStart's one read.
   // Fire-and-forget: detached + stdio:'ignore' + unref().
   // - detached:true   — child runs in its own process group
   // - stdio:'ignore'  — no open pipe fd's that would prevent parent exit
   // - unref()         — parent event loop does not wait for child to finish
   const child = _spawn('node', spawnArgs, {
     cwd,
-    env,
+    env: { ...env, AOFORGE_WORK_LEDGER: 'off' },
     detached: true,
     stdio: 'ignore',
   });

@@ -312,6 +312,7 @@ const { cmdInitiativesRoute } = lazy('./lib/initiatives-cli.cjs', ['cmdInitiativ
 const { cmdCheckTodosRoute } = lazy('./lib/check-todos-cli.cjs', ['cmdCheckTodosRoute']);
 const { cmdSyncRoadmapRoute } = lazy('./lib/roadmap-reconcile-cli.cjs', ['cmdSyncRoadmapRoute']);
 const { cmdTuiRoute } = lazy('./lib/tui-cli.cjs', ['cmdTuiRoute']);
+const { cmdLedgerRoute } = lazy('./lib/work-ledger-cli.cjs', ['cmdLedgerRoute']);
 const { cmdReviewRoute } = lazy('./lib/review/cli.cjs', ['cmdReviewRoute']);
 const { cmdSurveyDecimalObjectives } = lazy('./lib/decimal-survey.cjs', ['cmdSurveyDecimalObjectives']);
 const { cmdGenerateSlug, cmdCurrentTimestamp, cmdListTodos, cmdVerifyPathExists, cmdHistoryDigest, cmdObjectiveJobIndex, cmdSummaryExtract, cmdWebsearch, cmdCommit, cmdCommitMerge, cmdTodoComplete, cmdScaffold, cmdRequirementsMarkComplete } = lazy('./lib/misc.cjs', ['cmdGenerateSlug', 'cmdCurrentTimestamp', 'cmdListTodos', 'cmdVerifyPathExists', 'cmdHistoryDigest', 'cmdObjectiveJobIndex', 'cmdSummaryExtract', 'cmdWebsearch', 'cmdCommit', 'cmdCommitMerge', 'cmdTodoComplete', 'cmdScaffold', 'cmdRequirementsMarkComplete']);
@@ -1450,6 +1451,13 @@ async function main() {
 
     case 'tui': {
       cmdTuiRoute(cwd, args.slice(1), raw);
+      break;
+    }
+
+    // aof-tools ledger <new|claim|update|release|list|show|board|import> [args] [--session <name>] [--session-id <id>]
+    // [--raw|--json]: the shared work ledger through the core aoforge-ledger CLI (TRD 83-03). Exit code is core's.
+    case 'ledger': {
+      await cmdLedgerRoute(cwd, args.slice(1), raw);
       break;
     }
 

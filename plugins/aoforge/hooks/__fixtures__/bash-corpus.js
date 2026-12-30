@@ -2,7 +2,7 @@
 
 /**
  * A hand-built corpus of Bash commands and an isolated fixture project, for proving that the one-process
- * PreToolUse(Bash) dispatcher (hooks/pre-bash.js) decides exactly what the six dispatched hooks decide when each
+ * PreToolUse(Bash) dispatcher (hooks/pre-bash.js) decides exactly what the seven dispatched hooks decide when each
  * runs as its own process (TRD 79-03). Used by hooks/pre-bash-equivalence.test.js.
  *
  * Not a test file: no `*.test.js` glob picks it up. Plain CommonJS, synchronous fs, no dependencies.
@@ -42,6 +42,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { installGhShim } = require('../../aoforge/bin/lib/__fixtures__/gh-shim.cjs');
+const { ghTable, OTHER_TIP } = require('./merge-preflight-fixtures.js');
 
 const AUTHOR = {
   GIT_AUTHOR_NAME: 'Corpus',
@@ -184,6 +186,19 @@ function overrideMarker(project) {
 }
 
 /**
+ * The merge preflight's gh (TRD 83-16): a setup that installs the gh shim in `<H>/gh` answering `table`, and the env
+ * that puts it first on PATH with the work ledger off (no real gh and no real aoforge-ledger is ever reached).
+ */
+function ghShim(table) {
+  return (project) => { installGhShim({ dir: path.join(project.home, 'gh'), table }); };
+}
+const MERGE_ENV = {
+  PATH: ['<H>/gh/bin', process.env.PATH, path.dirname(process.execPath)].filter(Boolean).join(path.delimiter),
+  AOFORGE_WORK_LEDGER: 'off',
+};
+const MERGE_1429 = 'gh pr merge 1429 --squash --repo AOCyberAI/eden-biz';
+
+/**
  * The corpus. Each entry: { id, category, why, command, expect, reasons?, rewrite?, project?, setup?, env?, extra?, stdin? }.
  *   expect   the merged permissionDecision the code gives ('deny' | 'ask'), or null for a silent pass
  *   reasons  when given, how many reasons the merged decision carries (combined cases: every deny kept, an ask
@@ -308,6 +323,17 @@ const CORPUS = [
   { id: 'esc-changelog', category: 'escapes', expect: null, command: 'git tag -a v9.9.9 -m x',
     env: { AOFORGE_SKIP_CHANGELOG_GATE: '1' },
     why: 'AOFORGE_SKIP_CHANGELOG_GATE=1 turns the tag gate off' },
+
+  // ── merges (merge-preflight, TRD 83-16; gh is the shim in <H>/gh) ──
+  { id: 'merge-stale-base', category: 'merges', expect: 'deny', reasons: 1, command: MERGE_1429,
+    setup: ghShim(ghTable({ tip: OTHER_TIP })), env: MERGE_ENV,
+    why: 'the PR\'s base is not the base tip, so CI ran against an old base: runbook Stage A denies' },
+  { id: 'merge-clean', category: 'merges', expect: 'ask', reasons: 1, command: MERGE_1429,
+    setup: ghShim(ghTable()), env: MERGE_ENV,
+    why: 'a clean, current PR still asks: Stage B and Stage C are for the person' },
+  { id: 'merge-ack', category: 'merges', expect: null, command: `MERGE_PREFLIGHT_ACK=1 ${MERGE_1429}`,
+    setup: ghShim(ghTable({ tip: OTHER_TIP })), env: MERGE_ENV,
+    why: 'MERGE_PREFLIGHT_ACK in the command is the runbook\'s escape: silent even on a stale base' },
 
   // ── combined (more than one hook speaks) ──
   { id: 'combo-commit-interactive', category: 'combined', expect: 'deny', reasons: 2,

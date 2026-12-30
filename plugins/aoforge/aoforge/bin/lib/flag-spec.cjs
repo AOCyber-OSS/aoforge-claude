@@ -23,6 +23,9 @@
 /** The flags every store-aware planning verb accepts; both are no-ops in local mode. */
 const FLUSH = ['--no-flush', '--no-wait'];
 
+/** The work-ledger client's identity flags, accepted by every `ledger` verb and never forwarded to core. */
+const LEDGER_CLIENT = ['--session', '--session-id'];
+
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -430,6 +433,44 @@ const FLAG_SPEC = deepFreeze({
       get: {},
       set: {},
     },
+  },
+
+  // The shared work ledger (TRD 83-03). Each verb takes the client's own flags (`--session`, `--session-id` with a value,
+  // `--json`), which work-ledger-cli.cjs takes out and never forwards, plus the flags it forwards to core, copied from
+  // core's `cmd_<verb>.go` Usage (contract 1.1). A flag core does not define for the verb is refused here, before core runs.
+  ledger: {
+    subcommands: {
+      new: { values: [...LEDGER_CLIENT, '--type', '--repo', '--title', '--batch', '--for', '--link'], bools: ['--json'] },
+      claim: { values: [...LEDGER_CLIENT, '--operator', '--reason', '--touches', '--map', '--dir'], bools: ['--json', '--takeover'] },
+      update: { values: [...LEDGER_CLIENT, '--state', '--reason', '--link', '--batch', '--note', '--answer'], bools: ['--json'] },
+      release: { values: [...LEDGER_CLIENT, '--to', '--operator'], bools: ['--json'] },
+      list: { values: [...LEDGER_CLIENT, '--type', '--state', '--repo', '--link', '--on'], bools: ['--json', '--mine', '--stale'] },
+      show: { values: [...LEDGER_CLIENT], bools: ['--json'] },
+      board: { values: [...LEDGER_CLIENT], bools: ['--json', '--publish'] },
+      import: { values: [...LEDGER_CLIENT, '--from'], bools: ['--json', '--dry-run'] },
+      // TRD 83-11 (core cmd_heartbeat.go after 01-14): --every runs the binary's own loop in passthrough.
+      heartbeat: { values: ['--every', '--keys', '--while-pid', ...LEDGER_CLIENT], bools: ['--json'] },
+      // TRD 83-11 (core cmd_submit.go, cmd_request.go, cmd_decide.go, cmd_queue.go, cmd_footprint.go; contract 1.1).
+      submit: { values: [...LEDGER_CLIENT, '--gates', '--priority', '--reason', '--depends-on', '--lane', '--map', '--dir'], bools: ['--json'] },
+      withdraw: { values: [...LEDGER_CLIENT], bools: ['--json'] },
+      bump: { values: [...LEDGER_CLIENT, '--priority', '--reason'], bools: ['--json'] },
+      pair: { values: [...LEDGER_CLIENT, '--reason'], bools: ['--json'] },
+      hold: { values: [...LEDGER_CLIENT, '--until'], bools: ['--json'] },
+      decide: { values: [...LEDGER_CLIENT, '--reason', '--to', '--request', '--lane'], bools: ['--json'] },
+      queue: { values: [...LEDGER_CLIENT, '--lane', '--pr'], bools: ['--json'] },
+      footprint: { values: [...LEDGER_CLIENT, '--map', '--dir'], bools: ['--json'] },
+      // TRD 83-15: client-only (installs core's release; no identity, so no client identity flags) and core's whoami.
+      install: { values: ['--version'], bools: ['--orchestrator', '--force', '--json'] },
+      whoami: { values: [], bools: ['--json'] },
+      // TRD 83-07 (core cmd_wait.go and cmd_update.go, contract 1.3): resolve is the client's name for update --state resolved.
+      // TRD 83-21: --artifact (repeatable, like --option) and --kind are the client's, never forwarded.
+      wait: { values: [...LEDGER_CLIENT, '--on', '--for', '--scope', '--option', '--title', '--repo', '--artifact', '--kind'], bools: ['--json'] },
+      resolve: { values: [...LEDGER_CLIENT, '--reason', '--answer'], bools: ['--json'] },
+      // TRD 83-21: client-only, this session's name file; --session-id names the session (a --session name would be
+      // circular).
+      name: { values: ['--session-id'], bools: ['--json'] },
+    },
+    default: {},
   },
 });
 

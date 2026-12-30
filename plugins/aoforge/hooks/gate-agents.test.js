@@ -161,6 +161,9 @@ test('17. hooks.json registers both hooks and leaves every existing entry as it 
       entry.hooks.map((h) => `${entry.matcher === undefined ? '-' : entry.matcher} ${path.basename(h.command.split(' ').pop())}`),
     );
   const NEW = /gate-agents\.js|track-agents\.js/;
+  // Objective 83's work-ledger hooks are registered beside these; work-ledger-attention.cost.test.js row 13 pins them.
+  const LEDGER = /work-ledger-(?:hook|attention)\.js/;
+  const ours = (event) => flat(event).filter((x) => !LEDGER.test(x));
   const before = {
     SessionStart: ['- sync-runtime.js', '- upgrade-project.js', '- awareness-cache-populate.js', '- classify-session.js', '- coexistence-guard.js'],
     Stop: ['- verify-completion.js', '- auto-continue.js', '- gh-flush.js', '- todo-sync.js', '- inject-handoff-results.js'],
@@ -171,14 +174,14 @@ test('17. hooks.json registers both hooks and leaves every existing entry as it 
     PostToolUse: ['Bash gh-flush.js', '* inject-handoff-results.js'],
   };
   for (const [event, list] of Object.entries(before)) {
-    assert.deepEqual(flat(event).filter((x) => !NEW.test(x)), list, event);
+    assert.deepEqual(ours(event).filter((x) => !NEW.test(x)), list, event);
   }
   assert.deepEqual(flat('PreToolUse').filter((x) => NEW.test(x)), ['^(Agent|Task)$ gate-agents.js']);
   assert.equal(flat('PreToolUse').indexOf('^(Agent|Task)$ gate-agents.js'), 3, 'right after the Skill entry');
   assert.deepEqual(flat('SubagentStart'), ['- track-agents.js']);
   assert.deepEqual(flat('SubagentStop').filter((x) => NEW.test(x)), ['- track-agents.js']);
   assert.deepEqual(flat('PostToolUse').filter((x) => NEW.test(x)), ['^(Agent|Task)$ track-agents.js']);
-  assert.deepEqual(flat('Stop'), ['- verify-completion.js', '- auto-continue.js', '- gh-flush.js', '- todo-sync.js', '- track-agents.js', '- inject-handoff-results.js']);
+  assert.deepEqual(ours('Stop'), ['- verify-completion.js', '- auto-continue.js', '- gh-flush.js', '- todo-sync.js', '- track-agents.js', '- inject-handoff-results.js']);
   // The matcher matches the Agent tool and its old name, nothing else.
   const re = new RegExp('^(Agent|Task)$');
   assert.deepEqual(['Agent', 'Task', 'TaskCreate', 'Bash', 'SendMessage'].filter((n) => re.test(n)), ['Agent', 'Task']);

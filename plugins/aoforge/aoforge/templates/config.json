@@ -124,5 +124,8 @@
       "triggers": ["high-severity", "disagreement", "failed-postcondition", "security-path"],
       "max_hunks": 5
     }
+  },
+  "work_ledger": {
+    "release_tag_patterns": ["v*", "ios-v*"]
   }
 }

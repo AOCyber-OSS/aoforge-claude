@@ -325,6 +325,33 @@ const PROBES = {
   'exec-context release': ['exec-context', 'release', '--repo', '/nonexistent/df-flag-probe'],
   'global-config get': ['global-config', 'get', 'probe.key'],
   'global-config set': ['global-config', 'set', 'probe.key', 'value'],
+  // TRD 83-03: the shared work ledger. The guard refuses before the client looks for a core binary, so no probe can
+  // reach a ledger.
+  'ledger': ['ledger'],
+  'ledger new': ['ledger', 'new'],
+  'ledger claim': ['ledger', 'claim', 'LG-1'],
+  'ledger update': ['ledger', 'update', 'LG-1'],
+  'ledger release': ['ledger', 'release', 'LG-1'],
+  'ledger list': ['ledger', 'list'],
+  'ledger show': ['ledger', 'show', 'LG-1'],
+  'ledger board': ['ledger', 'board'],
+  'ledger import': ['ledger', 'import', '--from', 'items.yaml'],
+  'ledger heartbeat': ['ledger', 'heartbeat', '--every', '5m'],
+  'ledger submit': ['ledger', 'submit', 'https://github.com/o/r/pull/1', '--gates', 'g.json'],
+  'ledger withdraw': ['ledger', 'withdraw', 'https://github.com/o/r/pull/1'],
+  'ledger bump': ['ledger', 'bump', 'https://github.com/o/r/pull/1', '--priority', 'blocker', '--reason', 'r'],
+  'ledger pair': ['ledger', 'pair', 'https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2', '--reason', 'r'],
+  'ledger hold': ['ledger', 'hold', 'https://github.com/o/r/pull/1', '--until', 't'],
+  'ledger decide': ['ledger', 'decide', 'accept', 'https://github.com/o/r/pull/1'],
+  'ledger queue': ['ledger', 'queue'],
+  'ledger footprint': ['ledger', 'footprint', 'https://github.com/o/r/pull/1'],
+  // TRD 83-15: the guard refuses before installRelease runs, so no probe can reach gh or the install dir.
+  'ledger install': ['ledger', 'install'],
+  'ledger whoami': ['ledger', 'whoami'],
+  'ledger wait': ['ledger', 'wait'],
+  'ledger resolve': ['ledger', 'resolve'],
+  // TRD 83-21: the guard refuses before the name file is read or written.
+  'ledger name': ['ledger', 'name'],
 };
 
 /**

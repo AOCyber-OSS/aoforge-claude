@@ -31421,6 +31421,61 @@ STATE.md stays lean; this file grows over time.
 - [Objective 82]: 82-10: integrate/3.1.0 re-validated PASS at VALIDATED_SHA 7da7485f (supersedes 9a4b0997); eden-ui-web 1.0.2 for 82-11's changes; objective 82's Requirements line is 'none mapped' so MEF-06 stays objective 76's and Partial; P1/P4 todos completed as evaluated and reverted by rule, P2/P3/P5 as applied; debugger start tier and P1 revisit are pending todos
 - [Objective ?]: main ruleset restored 2026-10-21 (user-approved): id 25541130 'aoforge: default branch' on AOCyberAI/aoforge-claude, replacing 24829006 lost in the org migration; ruleset-check compare matches .github/rulesets/main.json
 - [Objective 79]: OSS mirror re-fetches tag objects; repair_tags is its one forced push (2026-10-21) — A tag-triggered oss-mirror run pushed checkout's lightweight v3.1.0 to AOCyber-OSS/aoforge-claude and every later run failed on it. Template fixed in the migration repo (quick 7, da0e790e), rendered here as PR #139 (872252f7); repair run 39638256663 replaced the mirror's tag with the annotated 648fea48. The other nine mirrored repos still need the new render.
+- [Objective 83]: Fixtures follow the real core CLI (contract 1.1, installed 0.1.0+aab8199da30c), not the 2026-12-10 guesses — flat {ok, ...} JSON, exit 2 usage, refusals with session and core's stderr line
+- [Objective 83]: The sandbox env drops every AOFORGE_LEDGER_* and identity variable, GH_TOKEN, GITHUB_TOKEN and CLAUDE_CODE_SESSION_ID, and keeps any other aoforge-ledger off PATH, because the real binary is on PATH (~/.local/bin) on a dev machine
+- [Objective 83]: WLC-01 is not marked complete — this TRD only builds its fixtures; 83-02 builds the seam (WLC-01 is also not yet in REQUIREMENTS.md)
+- [Objective 83]: The client holds no token code at all (R9) — the child env is the caller's env plus AOFORGE_HARNESS, AOFORGE_SESSION_ID and AOFORGE_SESSION_NAME; the one removal is a caller's AOFORGE_SESSION_ID that is not a UUID when no valid id resolves, so a literal ${CLAUDE_SESSION_ID} never reaches core as a session id
+- [Objective 83]: signInHint takes (bin, source) — a pure function cannot tell a PATH binary from a full path, so run results carry source ('env'|'install'|'path') beside bin
+- [Objective 83]: human-token-in-session renders the client's own line naming the token kind and the person's own sign-in, not core 1.1's message, which names the App's installation token
+- [Objective 83]: toClientCommand rewrites core's instructions (messages, errors, warnings, repair and change lines), never ids, titles or names
+- [Objective 83]: WLC-01 is not marked complete by this TRD — Revision 2 maps it to 83-02, 83-03 and 83-15, and it is not in REQUIREMENTS.md
+- [Objective 83]: Core's answers (exit 0, 3 refused, 4 offline) print on stdout; errors and usage (exit 1, 2), the client's own included, on stderr
+- [Objective 83]: The import counts and the board --publish line are rendered in work-ledger-render.cjs (renderImport, publishedLine) — the renderer had only a generic line for import and printed no publish result
+- [Objective 83]: A refusal's subject is the verb's positional key only (claim LG-212), never a flag (new --type ...)
+- [Objective 83]: ledger is not in legacy-layout-guard EXEMPT_COMMANDS — in a legacy-only project it is refused with the one legacy message (safe default, TRD gotcha)
+- [Objective 83]: 83-01's fixtures row 7 now uses a 5 s caller timeout against a 120 s delay, with explicit checks that the timeout ended the child, so node's start-up under load cannot race it
+- [Objective 83]: parseMergeCommand returns {skip, merge} — merge false is not a merge (silent), merge true is a merge whose facts cannot be read (the preflight asks, 83-08 skips); this reconciles TRD row 9 with the decide row for no PR number
+- [Objective 83]: The raw-stdin pre-check is a substring test for 'merge' and the word pre-check runs on the decoded command, following backslash-newline — the TRD's regex on JSON stdin missed a merge on a command's second line
+- [Objective 83]: A draft, a PR that is not OPEN and any unrecognized mergeStateStatus ask (not safe); only CLEAN and HAS_HOOKS pass Stage A
+- [Objective 83]: Stage B reads the repo's window (list --repo, no --mine) so another session's merged item shows; matching it against the PR's subsystems is left to the person and to core
+- [Objective 83]: CLAUDE.md stays under its 20000-char cap by shortening the dispatched-hook bullets; the per-hook detail cut is already in docs/HOOKS-REFERENCE.md
+- [Objective 83]: isConfigured and readSnapshot get {env — process.env, home: env.HOME} explicitly: isConfigured() with no argument reads an empty env and would always answer false
+- [Objective 83]: tui.test.cjs sets process.env.AOFORGE_WORK_LEDGER=off at the top — Group I calls _loadData in process and Group J spawns aof-tools tui with that env, and on Mark's machine aoforge-ledger is on PATH (~/.local/bin), so without it those tests would run the real binary
+- [Objective 83]: A tui input whose ledger key is {configured — false} draws no panel, the same as no key
+- [Objective 83]: The awareness body drops renderSnapshotLines' header (the heading names it) — unavailable is the one reason line, nothing held is 'no claims', else bullets, at most 8
+- [Objective 83]: --peer-only and --org-only never ask the ledger (the TRD's gotcha), asserted by row 3
+- [Objective 83]: work-ledger-hook has its own 35 s overall deadline under its 45 s hooks.json timeout — past Claude Code's timeout the hook would be dropped without a line, the same lesson as the 83-16 follow-up
+- [Objective 83]: work_ledger is an optional config section for migration 0001 — an existing project gets no upgrade commit for it, because the hook applies the same default
+- [Objective 83]: the merge trigger records only a merge whose outcome the command shows (alone or before &&); --auto only queues, so it is never recorded
+- [Objective 83]: Takeover hints keep core's word order (--takeover --operator <human> --reason \"<why>\", service/board.go takeoverCommand), not the TRD's operator-last order, so the client's hint and core's queue takeover command read the same
+- [Objective 83]: heartbeat --every is the binary's own loop through 83-02's passthrough; the client never loops, sleeps, times out or handles signals (core 01-14 built — --every D, --while-pid N defaulting to CLAUDE_PID, --keys GLOB)
+- [Objective 83]: A not-orchestrator refusal points at queue --lane <K> when --lane was typed, else queue --pr <PR> — core's refusal carries no lane key
+- [Objective 83]: Each hook event has its own deadline at least 5 s under its hooks.json timeout (Stop 21 s under 30, SessionStart 9 s under 15, PostToolUse 35 s under 45) — the client may spawn the version handshake and the verb at the per-call bound each, so the TRD's SessionStart timeout of 10 s would have left 2 s
+- [Objective 83]: The Stop stamp is keyed by the session id, not the session name — a name defaults to the id's first two hex characters, so two sessions can share one and one's throttle would stop the other's renewals
+- [Objective 83]: awareness-cache-populate's background refresh does not read the work ledger — its output is discarded and only peer and org are cached, so work-ledger-hook.js is the one ledger read at session start
+- [Objective 83]: SessionStart passes renderSnapshotLines max 7 — its max counts the lines under the header, so 7 plus the header is the 8-line cap
+- [Objective 83]: A failed heartbeat says the retry comes from the next Stop after 15 minutes — the stamp is written before the call, so a Stop inside 15 minutes is throttled
+- [Objective 83]: Built against the fake release, not BLOCKED (Mark, 2026-12-28 — speed): core 01-15 is not built (no release.sh, install.sh still present), so no workledger/v* release exists; the live check is E1, gated on AOFORGE_LEDGER_INSTALL_E2E=1
+- [Objective 83]: PINNED_VERSION is v0.2.0 — core 01-15's GO-LIVE step 1 names workledger/v0.2.0 as the first tag, and 01-15 depends on 01-16 (setup), so that release carries setup and login
+- [Objective 83]: Everything is checked in a temp dir under TMPDIR (sum, one-file archive, version, contract) before anything is placed; a failed install creates no install dir, so isConfigured stays false and the views stay silent
+- [Objective 83]: The install temp dir is under TMPDIR, not <stateDir>/tmp — the sandbox HOME then changes only under the install dir (I10), and a failure leaves no state dir behind
+- [Objective 83]: The client exports checkContract (its handshake rule) for the install check; install does not call handshake, which would write version.json outside the install dir
+- [Objective 83]: gitFacts makes two git calls that work on an unborn branch and in a linked worktree — rev-parse --show-toplevel --git-path HEAD (HEAD's file names the branch) and remote get-url origin; rev-parse --abbrev-ref HEAD fails on a repo with no commit, which is what the fixture repos are
+- [Objective 83]: 83-09's SessionStart rows 9-14 and RF7 give a5 and b7 name files with their handles — SessionStart now names an unnamed session from the payload's cwd, so without a name file those rows would see a derived name that depends on where the repo is checked out
+- [Objective 83]: With AOFORGE_SESSION_NAME set, SessionStart still writes the name file (derived, provisional) for its Wave and Node ids, and never asks; every ledger call of that session uses the env name, which wins over the file
+- [Objective 83]: source dir is used whenever git gave no repo (outside a repo, or git out of time), source derived when it did
+- [Objective 83]: The worker writes `written` and `closed` ops to the journal itself, so state.json can always be rebuilt from the journal alone and a re-fold never writes a wait twice
+- [Objective 83]: A journal line is capped at 8 KB (questions dropped first, then files, links, options, then the title shortened) rather than 2 KB — an ask's questions (at most 4 KB) must reach 83-28's dialog answer
+- [Objective 83]: PostToolUse and PostToolUseFailure of any tool other than AskUserQuestion resolve an open permission record — the tool ran or failed, so the dialog was answered
+- [Objective 83]: A close the ledger refuses (another session's wait, a transition core will not make) drops the record into state.dropped {lg, reason, owner} once, never retried; offline and time-outs are retried 3 times, 30 s apart
+- [Objective 83]: --artifact and --kind are wait's own client flags (VERBS.wait.clientValues, --artifact repeatable), taken out by parseLedgerArgs like --session, so core never sees them; the flag guard accepts them because FLAG_SPEC lists them as values (repeats are never refused)
+- [Objective 83]: An explicit question keeps its title as typed — KIND_PREFIX.question is the automatic Stop question's prefix (83-20), so only vote and review are prefixed
+- [Objective 83]: explicit-done is written for a resolve that exits 0, and for an update to withdrawn or expired that exits 0 when core's item is a wait; the explicit op only after core's wait exits 0 with an item id
+- [Objective 83]: ledger name keeps the existing name file's cwd, host, pid, socket and surfaces, drops suggestions and title, and sets source set, provisional false; with no file it builds one from where the command runs
+- [Objective 83]: A session_title is copied into the name file only when it differs from the title the hook last saw (seen_title), so a later `ledger name` choice is never undone by an old `claude -n` title
+- [Objective 83]: The worker starts only when the appended batch leaves it work (plan has actions or a wake time), not after every batch
+- [Objective 83]: A tool call with no open dialog costs one existsSync on the .perm marker, before any JSON parse or require
+- [Objective 83]: Interrupt (present in Claude Code 2.1.358) is registered and pinned in the built-in status events (now 34)
 - [Objective 84]: A registered-but-unbuilt subcommand exits 2 with status not_implemented, never 0, so a workflow step cannot read success from a stub.
 - [Objective 84]: --out is refused when it resolves equal to or inside <cwd>/.aoforge, compared case-insensitively (the default macOS volume is), and review state never goes under .aoforge/.
 - [Objective 84]: SUBCOMMANDS is the single source of the flag table; a parity test fails when FLAG_SPEC.review drifts from it, so the dispatcher guard and the parser cannot disagree.
@@ -31861,6 +31916,19 @@ STATE.md stays lean; this file grows over time.
 | Objective 82 P08 | 43min | 3 tasks | 11 files |
 | Objective 82 P09 | 28min | 3 tasks | 3 files |
 | Objective 82 P10 | 32min | 3 tasks | 15 files |
+| Objective 83 P01 | 44min | 2 tasks | 2 files |
+| Objective 83 P02 | 37min | 2 tasks | 4 files |
+| Objective 83 P03 | 18min | 2 tasks | 9 files |
+| Objective 83 P16 | 37min | 3 tasks | 12 files |
+| Objective 83 P06 | 6min | 2 tasks | 5 files |
+| Objective 83 P08 | 17min | 3 tasks | 12 files |
+| Objective 83 P11 | 35min | 3 tasks | 11 files |
+| Objective 83 P09 | 37min | 2 tasks | 13 files |
+| Objective 83 P15 | 27min | 3 tasks | 11 files |
+| Objective 83 P19 | 23min | 3 tasks | 10 files |
+| Objective 83 P20 | 20min | 3 tasks | 5 files |
+| Objective 83 P21 | 75min | 2 tasks | 7 files |
+| Objective 83 P22 | 110min | 2 tasks | 11 files |
 | Objective 84 P01 | 32min | 2 tasks | 6 files |
 | Objective 84 P02 | 22min | 2 tasks | 7 files |
 | Objective 84 P03 | 21min | 2 tasks | 7 files |

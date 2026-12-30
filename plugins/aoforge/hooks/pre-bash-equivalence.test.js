@@ -2,8 +2,8 @@
 
 // pre-bash-equivalence.test.js — TRD 79-03 (SC-3)
 //
-// pre-bash.js runs the six PreToolUse(Bash) hooks' main() in ONE process. This file proves, case by case over a
-// hand-built corpus (__fixtures__/bash-corpus.js), that the one process decides exactly what the six hooks decide
+// pre-bash.js runs the seven PreToolUse(Bash) hooks' main() in ONE process. This file proves, case by case over a
+// hand-built corpus (__fixtures__/bash-corpus.js), that the one process decides exactly what the seven hooks decide
 // when Claude Code runs each as its own process, on the merged tree (objective 73's gate-interactive, objective 78's
 // single-name compat).
 //
@@ -11,7 +11,7 @@
 // and hide exactly the divergence this test exists to find.
 //   dispatcher side  spawn `node hooks/pre-bash.js` once
 //   chain side       spawn each hook of DISPATCHED_HOOKS with the same stdin, one by one in that order, then merge
-//                    their results with pre-bash's own merge() (what Claude Code makes of six parallel hooks)
+//                    their results with pre-bash's own merge() (what Claude Code makes of seven parallel hooks)
 // Cases run CONCURRENCY at a time; each case has its own projects, so nothing is shared between them.
 // Each side gets its own fixture project, scratch HOME and progress-guard dir (handoff queue files and repeat
 // counters would otherwise cross-talk). The child env is process.env minus every AOFORGE_* and GIT_* variable.
@@ -25,7 +25,7 @@
 // the mktemp base -> <B>, a handoff id `h-` + 8 hex -> <ID>. Nothing else is rewritten.
 //
 // Test list
-//  1. registration: hooks.json registers pre-bash.js once for PreToolUse `Bash`; none of the six dispatched hooks
+//  1. registration: hooks.json registers pre-bash.js once for PreToolUse `Bash`; none of the seven dispatched hooks
 //     is registered directly on a matcher that fires for Bash; guard-no-progress's matcher fires on every tool but
 //     Bash (Claude Code's matcher rule, __fixtures__/claude-matcher.js)
 //  1b. no hook command fires twice for one event and tool (hooks.json has no duplicate registration), with a
@@ -83,8 +83,8 @@ async function dispatcherSide(input, project, hooksDir = HOOKS_DIR) {
 }
 
 /**
- * Five processes, one per dispatched hook of the REAL tree, spawned one by one in DISPATCHED_HOOKS order and merged
- * with pre-bash's own merge(). One by one keeps the chain deterministic; no two of the six hooks touch the same file
+ * One process per dispatched hook of the REAL tree, spawned one by one in DISPATCHED_HOOKS order and merged
+ * with pre-bash's own merge(). One by one keeps the chain deterministic; no two of the seven hooks touch the same file
  * in one call, so Claude Code's parallel start would decide the same.
  */
 async function chainSide(input, project) {
@@ -238,7 +238,7 @@ describe('pre-bash equivalence: registration', () => {
   });
 });
 
-describe('pre-bash equivalence: corpus (one process vs six)', { concurrency: CONCURRENCY }, () => {
+describe('pre-bash equivalence: corpus (one process vs seven)', { concurrency: CONCURRENCY }, () => {
   for (const c of corpus.CORPUS) {
     test(`2. [${c.category}] ${c.id}: ${c.why}`, async () => {
       const r = await compareCase(c);
