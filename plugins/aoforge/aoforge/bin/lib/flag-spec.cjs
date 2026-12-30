@@ -253,6 +253,10 @@ const FLAG_SPEC = deepFreeze({
     ownParser: true,
     reason: 'resources-cli.cjs rejects an unknown flag or subcommand before it reads or writes state',
   },
+  projects: {
+    ownParser: true,
+    reason: 'projects-cli.cjs rejects an unknown flag or subcommand before it reads or writes the registry',
+  },
 
   // Estimation data and telemetry. Their parsers check flags per subcommand and reject before reading or writing.
   tokens: {

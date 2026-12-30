@@ -999,6 +999,18 @@ async function main() {
       break;
     }
 
+    case 'projects': {
+      // aof-tools projects [list | add | remove] — TRD 97-02. The per-machine registry of project names and paths. The
+      // module parses its own flags and refuses a bad argument before it reads or writes the registry.
+      const os = require('os');
+      const { runProjectsCli } = require('./lib/projects-cli.cjs');
+      const r = runProjectsCli({ argv: args.slice(1), cwd, home: os.homedir(), env: process.env });
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      process.exitCode = r.code;
+      break;
+    }
+
     case 'context': {
       // aof-tools context [--limit N] [--root <dir>] [--raw] — TRD 29-04 module, wired in TRD 39-01
       const { output: outputAudit } = require('./lib/helpers.cjs');

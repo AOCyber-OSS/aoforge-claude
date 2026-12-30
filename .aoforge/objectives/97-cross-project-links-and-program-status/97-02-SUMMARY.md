@@ -27,6 +27,6 @@ completed: 2026-12-29
 # Objective 97 TRD 02: A per-machine project registry that sibling scanning uses Summary
 
 ## Progress
-- [x] Task 1: The registry file — (this commit)
-- [ ] Task 2: The projects command
+- [x] Task 1: The registry file — 754195d6
+- [x] Task 2: The projects command — (this commit)
 - [ ] Task 3: Sibling scanning uses the registry, then configured paths, or says it has neither
