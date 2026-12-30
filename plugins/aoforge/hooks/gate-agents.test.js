@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * gate-agents.js (TRD 93-06, cases 9-15 and 17; 96-03 to 96-05; TRD 98-02, cases 7-16 and 16b). Fake homes only:
+ * gate-agents.js (TRD 93-06, cases 9-15 and 17; 96-03 to 96-05; TRD 98-02, cases 7-16, 16b and 16c). Fake homes only:
  * the hook runs with HOME pointing at a temp dir, so it never reads the real capacity file, registry or
  * ~/.claude/projects.
  *
@@ -611,6 +611,20 @@ test('98-02 16b. burst, exact text: 4 admissions in 2 minutes on 4 cores refuse 
   );
   assert.equal(runWith(h, agentPayload({ sessionId: A, toolUseId: 't2' }), { cpus: () => 5 }).out, null, '4 admissions under a cap of 5');
   assert.equal(runWith(h, agentPayload({ sessionId: C, toolUseId: 'tc' }), { cpus: () => 4 }).out, null, 'C\'s first, at 5 admissions');
+});
+
+test('98-02 16c. AOFORGE_RESOURCES_CPUS stands in for the core count of a spawned gate; a value that is not a positive integer is ignored', (t) => {
+  const { h, base } = setup(t, { capacity: clearNow() });
+  for (const id of ['tb1', 'tb2', 'tb3']) agents.reserve({ ...base, sessionId: B, toolUseId: id });
+  const at = new Date(Date.now() - 30000).toISOString();
+  fx.writeAgentRegistry(h.stateDir, fx.agentRegistry({ sessionId: A, agents: { a1: { type: 'general-purpose', started_at: at, last_event_at: at } } }));
+  const refused = runWith(h, agentPayload({ sessionId: A, toolUseId: 't1' }), { cpus: undefined, env: { AOFORGE_RESOURCES_CPUS: '4' } }).out;
+  assert.match(denyReason(refused), /at the burst cap of 4 \(the core count\)/);
+  assert.equal(runWith(h, agentPayload({ sessionId: A, toolUseId: 't2' }), { cpus: undefined, env: { AOFORGE_RESOURCES_CPUS: '5' } }).out, null, 'a cap of 5 admits the fifth');
+  for (const junk of ['0', '-3', '4.5', 'many', '99999']) {
+    const r = runWith(h, agentPayload({ sessionId: A, toolUseId: `tj-${junk}` }), { cpus: () => 4, env: { AOFORGE_RESOURCES_CPUS: junk } }).out;
+    assert.doesNotMatch(String(denyReason(r) || ''), new RegExp(`burst cap of ${junk}\\b`), `${junk} is ignored`);
+  }
 });
 
 test('no test in this file called the real exec', () => {

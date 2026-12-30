@@ -419,6 +419,9 @@ and the agent gate's pulse (the signals then come from the check's reading, howe
 off`). With no usable check, the limits are then the fixed fallback, and `resources limits` says `no capacity
 check and no reading (off)`. Tests that run the real runner or hooks set it.
 
+`AOFORGE_RESOURCES_CPUS=<n>` (a positive integer) stands in for the core count in the agent gate's burst cap. Tests that
+spawn the real gate set it, so a CI runner with 2 cores behaves like the fakes; any other value is ignored.
+
 A `STUCK` line names the job's owner. When the owner is another session, ask that session to stop the pid, or ask
 Mark; AOForge does not stop it. When it is your own job (`(you)` in `resources slots`), stop it yourself if it hangs.
 A mark with no session means AOForge could not tell whose it is: look at the pid and worktree.

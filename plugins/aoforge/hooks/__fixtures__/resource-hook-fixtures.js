@@ -257,7 +257,8 @@ function liveWaiters(stateDir, kind, sessionId, n) {
 
 // TRD 98-02: spawned gates must never take a pulse of the real machine (sysctl, vm_stat), so every spawned hook gets
 // the reading switched off; the record a test wrote is used whatever its age.
-const HOOK_ENV = Object.freeze({ AOFORGE_RESOURCES_NO_REFRESH: '1' });
+// The burst cap of a spawned gate reads AOFORGE_RESOURCES_CPUS, so a 2-core CI runner behaves like the 16-core fakes.
+const HOOK_ENV = Object.freeze({ AOFORGE_RESOURCES_NO_REFRESH: '1', AOFORGE_RESOURCES_CPUS: '16' });
 
 /**
  * Run the real capacity check on a fake machine into `home` and return the record. The real clock on purpose: the

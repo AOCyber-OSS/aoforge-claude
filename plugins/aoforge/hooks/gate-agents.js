@@ -210,7 +210,10 @@ function run(input, opts = {}) {
       // The machine ceiling is only an unexpired override of agents_total, never the record's own limits.
       const machineCeiling = rc.override && Number.isInteger(rc.override.agents_total) ? rc.override.agents_total : null;
       // P-47: the burst cap is this machine's core count, from the gate's own seam.
-      const burstCap = opts.cpus ? opts.cpus() : os.cpus().length;
+      // AOFORGE_RESOURCES_CPUS (a positive integer) stands in for the core count, for spawned-hook tests on runners
+      // with few cores; anything else is ignored.
+      const envCpus = /^[1-9][0-9]{0,3}$/.test(String(env.AOFORGE_RESOURCES_CPUS || '')) ? Number(env.AOFORGE_RESOURCES_CPUS) : null;
+      const burstCap = opts.cpus ? opts.cpus() : envCpus || os.cpus().length;
       backpressure = { ev, sig, admit: { ...request, backpressure: ev, machineCeiling, burstCap, ceiling, claudePid, isAlive: opts.isAlive } };
     }
     let r;

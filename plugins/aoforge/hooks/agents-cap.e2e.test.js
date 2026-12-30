@@ -132,7 +132,7 @@ test('98-02 F4. loaded and critical machines, live waiters for spawned hooks, an
     assert.doesNotThrow(() => process.kill(w.pid, 0), `pid ${w.pid} is alive`);
   }
   assert.deepEqual(hp.liveWaiters(loaded.h.stateDir, 'light', fx.SESSION_A.id, 1), [path.join(loaded.h.stateDir, 'queue', 'light', `${process.pid}.json`)]);
-  assert.deepEqual(hp.HOOK_ENV, { AOFORGE_RESOURCES_NO_REFRESH: '1' });
+  assert.deepEqual(hp.HOOK_ENV, { AOFORGE_RESOURCES_NO_REFRESH: '1', AOFORGE_RESOURCES_CPUS: '16' });
   assert.ok(Object.isFrozen(hp.HOOK_ENV));
 });
 
