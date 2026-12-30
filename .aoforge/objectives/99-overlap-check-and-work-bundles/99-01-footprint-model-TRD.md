@@ -207,6 +207,11 @@ Core bridge (`overlap/core-footprint.test.cjs`):
   <name>Task 1: Map fixtures (hand-built)</name>
   <files>plugins/aoforge/aoforge/bin/lib/__fixtures__/overlap-map-fixtures.cjs, plugins/aoforge/aoforge/bin/lib/overlap/map-fixtures.test.cjs</files>
   <action>
+First, before any code: objective 98 (PR #194) merged into main as 87715734. Merge it into this branch: `git fetch
+aocyberai main` then `git merge --no-edit aocyberai/main` on `feat/overlap-check` (resolve a planning-file conflict by
+keeping both sides' sections). Check that `git log -1 --format=%H aocyberai/main` is 87715734 or a descendant and
+record it in the SUMMARY. Objective 98's resources code and agent gate stay off limits for this whole objective.
+
 Create `__fixtures__/overlap-map-fixtures.cjs` (no_llm_test_data: literal, hand-written content; header comment says
 so). Export:
 - `EDEN_BIZ_MAP`: the FORMAT.md example YAML, copied verbatim (it is core's `EdenBizMap` fixture).
@@ -226,7 +231,7 @@ two repoWithMap calls give two distinct directories, neither containing the othe
   </action>
   <verify>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/overlap/map-fixtures.test.cjs exits 0</verify>
   <done>The fixtures load with no network and no real repo; the fixture test passes and names a wrong-owner case.</done>
-  <recovery>If work-ledger-fixtures' builders do not cover footprint, build the JSON by hand in one function here and note it in the SUMMARY.</recovery>
+  <recovery>If the merge of aocyberai/main conflicts outside `.aoforge/` planning files, stop and report the files (nothing of objective 99 is on the branch yet besides plans). If work-ledger-fixtures' builders do not cover footprint, build the JSON by hand in one function here and note it in the SUMMARY.</recovery>
 </task>
 
 <task type="auto" tdd="true">

@@ -1,9 +1,9 @@
 ---
 objective: 99-overlap-check-and-work-bundles
-trd: "08"
+trd: "09"
 type: tdd
-wave: 8
-depends_on: ["99-07"]
+wave: 9
+depends_on: ["99-08"]
 files_modified:
   - plugins/aoforge/aoforge/bin/lib/__fixtures__/overlap-sweep-fixtures.cjs
   - plugins/aoforge/aoforge/bin/lib/overlap/sweep-fixtures.test.cjs
@@ -105,9 +105,9 @@ Waits as the digest reads them (83-20/83-21): a wait's kind is its title prefix,
 .KIND_PREFIX.review`; an artifact is linked with one `update <LG> --link <url-or-path>` after the wait exists. The
 person is `work-ledger-session-name.humanHandle({env, home})`. Withdrawing a wait you created: `update <LG> --state
 withdrawn --reason TEXT` (core decides who may). The sweep runs under launchd with no Claude session, so it passes its
-own identity: `client.run(verb, args, {env, home, needsIdentity: true, flags: {session: 'overlap-sweep', sessionId:
-<a UUID kept in <state>/overlap/sweep-session.json>}})` (`resolveIdentity` takes `flags.session` and
-`flags.sessionId`).
+own identity and a neutral harness (99-07's client option): `client.run(verb, args, {env, home, needsIdentity: true,
+harness: 'term', flags: {session: 'overlap-sweep', sessionId: <a UUID kept in <state>/overlap/sweep-session.json>}})`
+(`resolveIdentity` takes `flags.session` and `flags.sessionId`).
 
 Where repos come from when there is no cwd: the project registry (`project-registry.readRegistry`), the repos earlier
 runs discovered (`<state>/overlap/seen-repos.json`, written by run.cjs: `{version: 1, repos: [{root, slug,
@@ -116,7 +116,8 @@ last_seen}]}`, at most 30, entries older than 30 days dropped), and the cwds of 
 </codebase_examples>
 
 <anti_patterns>
-- The sweep never calls `approve`, never creates a batch, never waits on a session and never comments on GitHub.
+- The sweep never calls `approve`, never writes an inbox notice (only approval does, TRD 99-07), never creates a
+  batch, never waits on a session and never comments on GitHub.
 - Never withdraw or update a wait the sweep did not create (its LG id is in `<state>/overlap/digest-wait.json`).
 - Do not install the LaunchAgent on this Mac while executing: install is the person's step (as `resources schedule
   install` is). Tests use a fake home and the exec seam.
@@ -177,7 +178,7 @@ Sweep (`overlap/sweep.test.cjs`), in order:
 8. A ledger failure → digest.json written too, digest-wait.json unchanged.
 9. A live lock → the second sweep exits 0 "a sweep is already running (pid N)"; a stale lock is taken over.
 10. wrong-owner: across cases 2-5 the ledger fake never saw LG-777 in any argv; the sweep made no `new`, no `wait --on
-    <session>` and no gh write; no file in any fixture repo changed.
+    <session>`, no gh write and no inbox notice; no file in any fixture repo changed.
 
 Seen repos (`overlap/run.test.cjs`):
 
@@ -232,7 +233,7 @@ runSweep({home, env, now}):
   if prev.lg: run('update', [prev.lg, '--state', 'withdrawn', '--reason', lg ? `replaced by ${lg}` : 'no overlaps left'])
   write digest-wait.json ({fingerprint, lg, at}) or clear it; on any ledger failure also write digest.json
   release the lock
-# CRITICAL: identity flags {session: 'overlap-sweep', sessionId: <persisted UUID>} on every ledger call
+# CRITICAL: identity flags {session: 'overlap-sweep', sessionId: <persisted UUID>} and harness 'term' on every ledger call
 ```
 In run.cjs, after discovery, merge seen-repos.json into the repo list when `cwd` is null and write it back
 (test 11); with a cwd, still record what was discovered.
@@ -278,5 +279,5 @@ the waiting-on-Mark digest as one review wait when a ledger is set up").
 </success_criteria>
 
 <output>
-After completion, create `.aoforge/objectives/99-overlap-check-and-work-bundles/99-08-SUMMARY.md`
+After completion, create `.aoforge/objectives/99-overlap-check-and-work-bundles/99-09-SUMMARY.md`
 </output>

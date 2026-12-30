@@ -56,8 +56,9 @@ Ship `aof-tools overlap`: one bounded pipeline from every source to the report, 
 opportunities apart), `--for` and `--plan` scoping, `overlap show`, and the command's wiring.
 
 Purpose: OVL-02 (conflicts and streamline opportunities shown apart, savings stated), OVL-04 (`aof-tools overlap` on
-demand; `--plan` is what plan-objective will call in TRD 99-08) and OVL-05 (works with no ledger, gh or core; every
-read bounded). Approve, the claim/submit check and the sweep come in TRD 99-07 and reuse `runOverlap`.
+demand; `--plan` is what plan-objective will call in TRD 99-10) and OVL-05 (works with no ledger, gh or core; every
+read bounded). Approve and the inbox (99-07), the inbox hook and the claim/submit check (99-08) and the sweep (99-09)
+come later and reuse `runOverlap`.
 Output: `lib/overlap/run.cjs`, `report.cjs`, `overlap-cli.cjs`, the hermetic CLI world, tests, the dispatch and help.
 </objective>
 
@@ -101,7 +102,7 @@ or subcommand before reading anything. Dispatch in `bin/aof-tools.cjs`:
 ```
 
 help.cjs COMMANDS entry (`usage`, `summary`, `mutates`, `details`), as `program` has. Mark `overlap` `mutates: true`
-now (approve, sweep and schedule write; TRD 99-07), so flag-spec.cjs needs an entry: `overlap: { ownParser: true,
+now (approve, inbox --ack, sweep and schedule write; TRDs 99-07 to 99-09), so flag-spec.cjs needs an entry: `overlap: { ownParser: true,
 reason: 'overlap-cli.cjs rejects an unknown flag or subcommand before it reads or writes anything' }`, and
 `__fixtures__/flag-guard-fixtures.cjs` PROBES `'overlap': ['overlap', 'show']`. flag-spec.repo.test.cjs and
 help.test.cjs check these against each other and against the dispatcher; dispatch-completeness.test.cjs checks every
@@ -193,7 +194,7 @@ CLI, outermost first (`overlap/overlap-cli.test.cjs`):
    exit 0.
 6. `show` prints the saved report with its age; no saved report → exit 1 "no report yet: run aof-tools overlap".
 7. Unknown flag or subcommand → exit 1 before any read (the fakes record no call).
-8. Dispatch: `node aof-tools.cjs overlap --no-github --json` in the world exits 0 with JSON; `aof-tools help overlap`
+8. Dispatch: `node aof-tools.cjs overlap --no-github --json` in the world exits 0 with JSON; `aof-tools overlap --help`
    prints the usage.
 9. wrong-owner: units owned by a5 are labelled `(you)`; b7's and c1's never are; after the run no file in any fixture
    repo or worktree changed (snapshot before and after).
@@ -266,7 +267,8 @@ One test at a time, outermost first. `runOverlapCli({argv, cwd, home, env, now})
   `--raw` (same as --json), `--no-github`, `--no-local`, `--budget <seconds>`; run, print, save `last.json`.
 - `show [--json]`: print the saved report and its age.
 - anything else → exit 1 with the usage, before reading.
-Do not add placeholder subcommands for `approve`, `sweep` or `schedule`: TRD 99-07 adds them with their tests.
+Do not add placeholder subcommands for `approve`, `inbox`, `sweep` or `schedule`: TRDs 99-07 to 99-09 add them
+with their tests.
 Wire `case 'overlap'` in aof-tools.cjs as `projects` is (comment naming TRD 99-06), the help.cjs entry
 (`usage: 'aof-tools overlap [--for <PR|issue|branch>] [--plan <objective>] [--repo O/N]... [--all] [--json]
 [--no-github] [--no-local] [--budget <s>] | overlap show [--json]'`, a one-line summary and details saying what it
@@ -274,7 +276,7 @@ reads, that it writes only its state file and that approving is separate), the f
   </action>
   <verify>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/overlap/overlap-cli.test.cjs plugins/aoforge/aoforge/bin/lib/help.test.cjs plugins/aoforge/aoforge/bin/lib/flag-spec.repo.test.cjs plugins/aoforge/aoforge/bin/lib/flag-guard-cli.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs exits 0; then, if the 5-minute load from `uptime` is under 10, ~/.local/bin/heavy npm test exits 0</verify>
   <done>Cases 1-9 pass; help, flag-spec and dispatch tests pass with the new command; the full suite passes or the SUMMARY records the load.</done>
-  <recovery>If a help/flag-spec repo test needs the command documented in docs to pass, add only the minimal line it requires and leave the docs proper to TRD 99-08.</recovery>
+  <recovery>If a help/flag-spec repo test needs the command documented in docs to pass, add only the minimal line it requires and leave the docs proper to TRD 99-10.</recovery>
 </task>
 
 </tasks>
@@ -287,7 +289,7 @@ reads, that it writes only its state file and that approving is separate), the f
 <verification>
 - `grep -c "wrong-owner" plugins/aoforge/aoforge/bin/lib/overlap/overlap-cli.test.cjs plugins/aoforge/aoforge/bin/lib/overlap/cli-fixtures.test.cjs` gives at least 1 per file.
 - `grep -n "ghWrite\|'new'\|'wait'" plugins/aoforge/aoforge/bin/lib/overlap/run.cjs plugins/aoforge/aoforge/bin/lib/overlap/overlap-cli.cjs` prints nothing (no writes in this TRD).
-- `node plugins/aoforge/aoforge/bin/aof-tools.cjs help overlap` prints the usage line.
+- `node plugins/aoforge/aoforge/bin/aof-tools.cjs overlap --help` prints the usage line (there is no `help` command).
 </verification>
 
 <success_criteria>

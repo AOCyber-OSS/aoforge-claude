@@ -93,7 +93,8 @@ Core rules the bundle must respect (`workledger/footprint/FORMAT.md`, `workledge
 barrier class rides in a batch ALONE, so two units sharing a barrier are sequenced, never batched. A batch belongs to
 one repo (`aoforge-ledger new --type batch --repo OWNER/NAME --title TEXT [--link URL]...`); an item joins a batch
 only by its owner's `update LG-n --batch LG-b` ("change an item you own"), so the other sessions must be told, not
-moved. A wait on a session is `wait --on SESSION --title TEXT [--for LG-n|PR-URL]` (83-07).
+moved. A wait is `wait --on HANDLE|SESSION --title TEXT [--for LG-n|PR-URL]` (83-07). How sessions are told is the
+inbox (TRD 99-07); the ledger item and the comments are records.
 
 Weights and levels (export them; tests pin them):
 
@@ -182,12 +183,14 @@ Bundle (`overlap/bundle.test.cjs`):
 16. Vehicle: a shared barrier → `sequence` (owner lands first); two PRs in one repo with the ledger set up →
     `ledger-batch`; a claim or a unit of ≤ 5 files → `one-pr` into the owner's branch; else `sequence`; two PRs with no
     ledger → `sequence` with the note "a ledger batch needs the ledger (not set up)".
-17. Steps: with a ledger, `ledger-batch` steps are the `new --type batch` call and one `wait --on <session>` per
-    other session; without one, a `comment` step per GitHub item of the other units and a `tell-by-hand` step for a
-    unit with no GitHub item.
+17. Steps, in channel order (Mark 2026-12-30): one `inbox` step per member unit (repo, worktree path or null,
+    branch), always; with a ledger, one `ledger-new-batch` step for a `ledger-batch` bundle, else one `ledger-wait-owner`
+    step (a wait on the owner); a `comment` step per GitHub issue or PR of the members, at most 6. No step depends on a
+    Claude-only channel.
 18. `findingId` is `ov-` + 10 hex of sha256('conflict\n' + sorted unit keys), stable across input order.
-19. wrong-owner: the proposed owner is always the owner of one of the finding's own units (or `unknown`); waits go
-    only to the finding's other sessions, never to the caller's own session unless it owns a member.
+19. wrong-owner: the proposed owner is always the owner of one of the finding's own units (or `unknown`); inbox
+    steps target only the finding's own units (never the caller's worktree unless it is a member), and the ledger
+    wait goes only to the owner.
 
 <tasks>
 
@@ -243,10 +246,11 @@ One test at a time; finish score.cjs (10-14) before bundle.cjs (15-19).
   entries]}`, conflicts sorted by score desc then id; each conflict's `bundle` is `propose(conflict, {units, ledger,
   self})`.
 - `propose(finding, {units, ledger, self})` → `{id, owner: {key, session, name, person}, vehicle, steps: [{do:
-  'ledger-new-batch'|'ledger-wait'|'comment'|'tell-by-hand', target, text}], reason, note?}`.
-Keep the step texts short and literal (they become ledger titles and GitHub comments in TRD 99-06): e.g. "Overlap
+  'inbox'|'ledger-new-batch'|'ledger-wait-owner'|'comment', target, text}], reason, note?}`; an inbox target is
+  `{repo, worktree, branch, unit}`.
+Keep the step texts short and literal (they become inbox notices, ledger titles and GitHub comments in TRD 99-07): e.g. "Overlap
 ov-3f2a9c01e4: alpha PR #7 and feat/issue-13-x share internal/billing/sub.go. Proposed: one PR, owner b7. Approved by
-Mark." The words "Approved by Mark" are added only by approve (99-06), not here; here the text says "Proposed".
+Mark." The words "Approved by Mark" are added only by approve (99-07), not here; here the text says "Proposed".
   </action>
   <verify>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/overlap/score.test.cjs plugins/aoforge/aoforge/bin/lib/overlap/bundle.test.cjs exits 0; then, if the 5-minute load from `uptime` is under 10, ~/.local/bin/heavy npm test exits 0</verify>
   <done>Cases 10-19 pass; every conflict has exactly one bundle; the full suite passes or the SUMMARY records the load.</done>
