@@ -30,5 +30,5 @@ completed: 2026-12-30
 
 ## Progress
 - [x] Task 1: Fixtures: loaded and critical machines, live waiters for spawned hooks, a swap window line — 39efedcc (RED f5a41579)
-- [x] Task 2: admit takes backpressure and ceilings; the gate evaluates the signals and words the refusal — (this commit) (RED ae5a7d87)
-- [ ] Task 3: The backpressure refusal end to end — next step: rewrite plugins/aoforge/hooks/agents-cap.e2e.test.js for cases 17-21 with session().gate env {...hp.HOOK_ENV, ...env} and a backpressure text matcher, run it against the new gate, then take RED with a scratch break of `!backpressure.clear`
+- [x] Task 2: admit takes backpressure and ceilings; the gate evaluates the signals and words the refusal — b26c07b1 (RED ae5a7d87)
+- [x] Task 3: The backpressure refusal end to end — (this commit)
