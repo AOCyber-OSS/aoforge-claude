@@ -1,9 +1,9 @@
 {
-  "current_objective": "98",
-  "current_job": 4,
-  "total_jobs": 4,
-  "progress_pct": 97,
-  "status": "ready_for_verification",
+  "current_objective": "99",
+  "current_job": 1,
+  "total_jobs": 10,
+  "progress_pct": 96,
+  "status": "executing",
   "last_activity": "2026-12-30",
   "metrics": {
     "jobs_completed": 0,
@@ -3385,6 +3385,26 @@
       "objective": "98",
       "summary": "The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old)",
       "rationale": "clear (unknown)`, rather than a shorter label"
+    },
+    {
+      "objective": "99",
+      "summary": "compare checks the repo first (case-insensitive slug); two repos never share a subsystem, file or value",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "parseMap refuses lookaround and backreferences so a map the plugin accepts is one core's RE2 accepts",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "yaml-lite already refuses duplicate keys, so no separate duplicate-key line scan; a key-path line scan only finds error lines",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "coreFootprint refuses anything that is not a github.com pull URL before any spawn",
+      "rationale": null
     }
   ],
   "blockers": [

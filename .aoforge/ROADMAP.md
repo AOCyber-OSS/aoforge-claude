@@ -524,7 +524,7 @@ TRDs:
 **TRDs**: 10 plans (10 waves in a straight line; tests first for every task, on temp repos and worktrees, recorded-shape GitHub cassettes and fake TRD trees)
 
 TRDs:
-- [ ] 99-01-footprint-model-TRD.md — (W1) the core ledger's map rules ported (globs, default map, footprint.yml, compare); core's `footprint` when installed
+- [x] 99-01-footprint-model-TRD.md — (W1) the core ledger's map rules ported (globs, default map, footprint.yml, compare); core's `footprint` when installed
 - [ ] 99-02-local-worktrees-and-branches-TRD.md — (W2) every known repo's worktrees and pushed branches, read only and bounded; owners from session name files
 - [ ] 99-03-github-claims-and-prs-TRD.md — (W3) claimed issues (comment, Owner line, assignee) and open/draft PRs with files, one GraphQL request per repo
 - [ ] 99-04-planned-work-and-streamline-TRD.md — (W4) planned TRDs across repos and the streamline pass (duplicate, merge, sequence, one owner, with savings)
