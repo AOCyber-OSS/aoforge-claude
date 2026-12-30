@@ -9,6 +9,7 @@
  *                 signals never fail and are named.
  *   machineSignals  memory pressure, swap and load from the freshest reading: the capacity check's when at most
  *                 FRESH_MS (120 s) old (no command), else one pulse from the injected `pulse` (probe.readPulse).
+ *   readLiveSlots the live heavy and light waiters and holders, every session's, read from their files (no command).
  *   swapWindow    the 95-06 swap rule (moved here from capacity.cjs): swap written out over a 10 min to 3 h window.
  *
  * Thresholds (OBJECTIVE.md P-40..P-42): backlog is live heavy waiters above the heavy slots in force; memory pressure
@@ -17,7 +18,9 @@
  * Nothing here reads environment variables, the home directory or the clock: every input is passed in.
  */
 
+const nodeFs = require('fs');
 const { RESOURCE_DEFAULTS } = require('./paths.cjs');
+const slotDirs = require('./slot-dirs.cjs');
 
 const GIB = 1073741824;
 const HOUR_MS = 3600000;
@@ -259,6 +262,28 @@ function machineSignals({ record, nowMs, env = {}, config, pulse } = {}) {
   };
 }
 
+/**
+ * The queue and the slot holders as they are now (P-44), read from their files on every call: live waiters per kind
+ * from `paths.queueDir(kind)`, live holders per kind from `paths.slotsDir(kind)`. Every session's alike: the backlog is
+ * the machine's, and sessions appear only in `waiting_by_session` (a waiter with no session id is counted but not
+ * listed). No command, no write; a missing dir counts 0.
+ * -> {queue: {heavy, light}, held: {heavy, light}, waiting_by_session: {heavy: {<id>: n}, light: {<id>: n}}}
+ */
+function readLiveSlots({ paths, fs = nodeFs, isAlive = slotDirs.isAlive } = {}) {
+  const out = { queue: { heavy: 0, light: 0 }, held: { heavy: 0, light: 0 }, waiting_by_session: { heavy: {}, light: {} } };
+  for (const kind of ['heavy', 'light']) {
+    for (const w of slotDirs.listWaiters(paths.queueDir(kind), { fs, isAlive })) {
+      if (!w.alive) continue;
+      out.queue[kind] += 1;
+      if (typeof w.session_id === 'string' && w.session_id) {
+        out.waiting_by_session[kind][w.session_id] = (out.waiting_by_session[kind][w.session_id] || 0) + 1;
+      }
+    }
+    out.held[kind] = slotDirs.listHolders(paths.slotsDir(kind), { fs, isAlive }).filter((h) => h.alive).length;
+  }
+  return out;
+}
+
 module.exports = {
   FRESH_MS,
   WINDOW_MIN_MS,
@@ -266,4 +291,5 @@ module.exports = {
   swapWindow,
   evaluate,
   machineSignals,
+  readLiveSlots,
 };

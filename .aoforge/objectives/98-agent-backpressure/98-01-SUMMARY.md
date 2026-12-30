@@ -30,5 +30,5 @@ completed: 2026-12-30
 
 ## Progress
 - [x] Task 1: Fixtures: queue and slot states for several sessions, pulse seams, a signals record — 2c2c96f7 (RED 202462fb)
-- [x] Task 2: evaluate and machineSignals in backpressure.cjs; swapWindow moved — (this commit) (RED a34b612b)
-- [ ] Task 3: probe.readPulse and backpressure.readLiveSlots — next step: add case 16 (several sessions' waiters and holders, byte-identical files) to plugins/aoforge/aoforge/bin/lib/resources/backpressure.test.cjs, run it RED, then add readLiveSlots to backpressure.cjs
+- [x] Task 2: evaluate and machineSignals in backpressure.cjs; swapWindow moved — e1f097b4 (RED a34b612b)
+- [x] Task 3: probe.readPulse and backpressure.readLiveSlots — (this commit) (RED c7efa1a8)
