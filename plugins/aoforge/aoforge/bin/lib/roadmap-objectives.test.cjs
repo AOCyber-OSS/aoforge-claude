@@ -286,6 +286,18 @@ describe('roadmapObjectives: depends_other, every other "Depends on" label of th
     });
   }
 
+  for (const fence of ['```', '~~~']) {
+    test(`takes a ## line inside a ${fence} block for code, not for the end of the section`, () => {
+      const block = [`${fence}markdown`, '## Heading in an example', fence];
+      const second = ['**Depends on:** 61.', '', ...block, '', '**Depends on:** beta 33'];
+      assert.deepEqual(textAndOther(...second), ['61.', '**Depends on:** beta 33']);
+      assert.deepEqual(textAndOther(...block, '', '**Depends on:** beta 33'), ['beta 33', null]);
+      assert.deepEqual(roadmapObjectives(section(...second).replace(/\n/g, '\r\n')), roadmapObjectives(section(...second)));
+      // a heading after the block still ends the section
+      assert.deepEqual(textAndOther('**Depends on:** 61.', '', ...block, '', '## Later', '', '**Depends on:** beta 33'), ['61.', null]);
+    });
+  }
+
   for (const line of [
     'It depends on the format.',
     'depends on the export of beta 33',
