@@ -9,6 +9,10 @@ const os = require('os');
 const oa = require('./org-awareness.cjs');
 const fix = require('./__fixtures__/awareness-fixtures.cjs');
 
+// The spawned scans below run with the caller's HOME. Point them at a registry that does not exist, so no test reads the
+// one of this machine (TRD 97-02).
+process.env.AOFORGE_PROJECTS_FILE = path.join(os.tmpdir(), 'aof-no-registry', 'projects.json');
+
 /** The warning of a sibling scan that has neither a registry nor configured paths (TRD 97-02). */
 const NOT_CONFIGURED =
   'no sibling repos configured: register one with "aof-tools projects add <path>" or set awareness.sibling_repos';

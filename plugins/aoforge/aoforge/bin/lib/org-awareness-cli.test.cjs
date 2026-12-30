@@ -7,6 +7,10 @@ const path = require('path');
 
 const dfTools = path.resolve(__dirname, '..', 'aof-tools.cjs');
 
+// The spawned scans below run with the caller's HOME. Point them at a registry that does not exist, so no test reads the
+// one of this machine (TRD 97-02).
+process.env.AOFORGE_PROJECTS_FILE = path.join(__dirname, 'aof-no-registry', 'projects.json');
+
 // ─── Group CLI — org-awareness-cli.cjs subcommand wiring ─────────────────────
 
 test('CLI1 — scan-siblings returns JSON to stdout with exit 0', () => {
