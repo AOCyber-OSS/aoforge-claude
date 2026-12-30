@@ -323,7 +323,6 @@ describe('the registry file', () => {
     const parent = path.dirname(s.file);
     fs.mkdirSync(parent, { recursive: true });
     fs.chmodSync(parent, 0o555);
-    t.after(() => fs.chmodSync(parent, 0o755));
     const r = addProject({ ...s.opts, path: dir, cwd: s.base });
     assert.equal(r.ok, false);
     assert.match(r.message, /cannot write/);
