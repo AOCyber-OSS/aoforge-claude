@@ -29,6 +29,6 @@ completed: 2026-12-30
 # Objective 98 TRD 01: The backpressure signals, the pulse and the live slots Summary
 
 ## Progress
-- [x] Task 1: Fixtures: queue and slot states for several sessions, pulse seams, a signals record — (this commit)
-- [ ] Task 2: evaluate and machineSignals in backpressure.cjs; swapWindow moved — next step: create plugins/aoforge/aoforge/bin/lib/resources/backpressure.test.cjs with case 1 (all clear text), run it RED, then move swapWindow out of capacity.cjs into backpressure.cjs
-- [ ] Task 3: probe.readPulse and backpressure.readLiveSlots
+- [x] Task 1: Fixtures: queue and slot states for several sessions, pulse seams, a signals record — 2c2c96f7 (RED 202462fb)
+- [x] Task 2: evaluate and machineSignals in backpressure.cjs; swapWindow moved — (this commit) (RED a34b612b)
+- [ ] Task 3: probe.readPulse and backpressure.readLiveSlots — next step: add case 16 (several sessions' waiters and holders, byte-identical files) to plugins/aoforge/aoforge/bin/lib/resources/backpressure.test.cjs, run it RED, then add readLiveSlots to backpressure.cjs

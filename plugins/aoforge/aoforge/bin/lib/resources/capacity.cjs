@@ -23,14 +23,12 @@ const { resourcePaths, resourceConfig, RESOURCE_DEFAULTS } = require('./paths.cj
 const { readLight, readFull } = require('./probe.cjs');
 const { appendHistory, readHistory, pruneHistory, jobStats } = require('./history.cjs');
 const { agentCostStats, agentCost } = require('./agent-cost.cjs');
+// TRD 98-01: the 95-06 swap window rule and its two window constants live with the backpressure signals.
+const { swapWindow, PREVIOUS_WINDOW_MS, WINDOW_MIN_MS } = require('./backpressure.cjs');
 
 const GIB = 1073741824;
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
-const PREVIOUS_WINDOW_MS = 3 * HOUR_MS;
-// TRD 95-06: a swap rate needs at least 10 minutes, so a lazy refresh minutes after the hourly check never turns a
-// tiny interval into a huge per-hour rate.
-const WINDOW_MIN_MS = 10 * 60000;
 const STALE_MS = 90 * 60000;
 const MISSING_MS = DAY_MS;
 const STATS_WINDOW_MS = 14 * DAY_MS;
@@ -60,42 +58,6 @@ function clamp(v, lo, hi) {
 }
 
 /** Per-kind job memory: the 14-day p90 when there are enough samples, else the configured default. */
-/**
- * Swap growth between `previous` (the window reading) and `reading` (RES-24). `usedDelta` is 93's swap_growth (the
- * used-bytes delta, previous up to 3 h old). The rate needs a window of 10 min to 3 h: bytes swapped out since the
- * window reading (the cumulative counter), else (no counter, or a lower one after a reboot) the used-bytes growth,
- * never below 0 (macOS releases swap files, so used bytes falling is not pressure), per hour.
- * -> {usedDelta, rate (bytes/h), minutes, swapping, text, ignoredWhy}
- */
-function swapWindow(reading, previous, cfg) {
-  const out = { usedDelta: null, rate: null, minutes: null, swapping: false, text: null, ignoredWhy: 'no reading 10 min to 3 h old' };
-  const cur = reading && reading.swap;
-  const prev = previous && previous.swap;
-  const dt = previous ? Date.parse(reading.at) - Date.parse(previous.at) : NaN;
-  if (!(dt >= 0 && dt <= PREVIOUS_WINDOW_MS)) return out;
-  if (cur && prev && Number.isFinite(cur.used_bytes) && Number.isFinite(prev.used_bytes)) out.usedDelta = cur.used_bytes - prev.used_bytes;
-  if (dt < WINDOW_MIN_MS) return out;
-  out.minutes = Math.round(dt / 60000);
-  const counted =
-    cur && prev && Number.isFinite(cur.swapouts_bytes) && Number.isFinite(prev.swapouts_bytes) && cur.swapouts_bytes >= prev.swapouts_bytes
-      ? cur.swapouts_bytes - prev.swapouts_bytes
-      : null;
-  const growth = counted !== null ? counted : out.usedDelta === null ? null : Math.max(0, out.usedDelta);
-  if (growth === null) {
-    out.ignoredWhy = `no swap reading in the ${out.minutes}m window`;
-    return out;
-  }
-  out.rate = growth / (dt / HOUR_MS);
-  const limit = cfg.swap_growth_gib_per_hour;
-  out.swapping = out.rate >= limit * GIB;
-  const r = (out.rate / GIB).toFixed(1);
-  out.text = counted !== null ? `swap growing ${r} GiB/h` : `swap grew ${gib(growth)} GiB in ${out.minutes}m (${r} GiB/h)`;
-  if (r === '0.0') out.ignoredWhy = `swap not growing: 0.0 GiB/h over ${out.minutes}m`;
-  else if (counted !== null) out.ignoredWhy = `swap growing ${r} GiB/h over ${out.minutes}m, under ${limit} GiB/h`;
-  else out.ignoredWhy = `${out.text}, under ${limit} GiB/h`;
-  return out;
-}
-
 function jobMemory(stats, config) {
   const pick = (kind) => {
     const s = stats && stats.byKind && stats.byKind[kind];
