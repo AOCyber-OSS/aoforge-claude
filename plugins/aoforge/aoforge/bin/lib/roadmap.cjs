@@ -14,6 +14,11 @@ const { planningRoot, planningRel } = require('./compat.cjs');
 // `**Goal:**` and `**Goal**:` (the v1.5 ROADMAP form) both read; one definition for every reader here.
 const GOAL_RE = new RegExp(boldLabelPattern('Goal') + '\\s*([^\\n]+)', 'i');
 const DEPENDS_RE = new RegExp(boldLabelPattern('Depends on') + '\\s*([^\\n]+)', 'i');
+const DEPENDS_LABEL_RE = new RegExp(boldLabelPattern('Depends on'), 'i');
+// A line that ends the "Depends on" paragraph: blank, a heading, a table row, a list item, or the next bold label
+// (`**Status:**`, `**Status**:`, `**Success Criteria** (what must be TRUE):`). A numbered list interrupts a paragraph only
+// at 1, as in CommonMark, so a wrapped line starting `72. ` stays; so does one starting `+ `, which joins references.
+const DEPENDS_END_RE = /^\s*(?:$|#{1,6}\s|\||[-*]\s|1[.)]\s+\S|\*\*[^*]+(?::\*\*|\*\*:|\*\*\s*\([^()]*\)\s*:\s*$))/;
 
 // TRD 48-13 (D-19): in store mode ROADMAP.md is a view rendered from GitHub by
 // `gh pull --all`, so the commands that write it no-op (exit 0) with this
@@ -221,17 +226,23 @@ function cmdRoadmapGetObjective(cwd, objectiveNum, raw) {
   }
 }
 
-/** The `roadmap analyze` result for `cwd` (or `{error, ...}` without a ROADMAP.md); shared with `roadmap digest`. */
-function analyzeRoadmap(cwd) {
-  const roadmapPath = path.join(planningRoot(cwd), 'ROADMAP.md');
+/** The whole "Depends on" value of one section, its wrapped lines joined by spaces; null without a label or a value. */
+function dependsText(section) {
+  const label = DEPENDS_LABEL_RE.exec(section);
+  if (!label) return null;
+  const [first, ...rest] = section.slice(label.index + label[0].length).split(/\r?\n/);
+  const end = rest.findIndex((line) => DEPENDS_END_RE.test(line));
+  const lines = [first, ...(end === -1 ? rest : rest.slice(0, end))];
+  return lines.map((line) => line.trim()).filter(Boolean).join(' ') || null;
+}
 
-  if (!fs.existsSync(roadmapPath)) {
-    return { error: 'ROADMAP.md not found', milestones: [], objectives: [], current_objective: null };
-  }
-
-  const content = fs.readFileSync(roadmapPath, 'utf-8');
-  const objectivesDir = path.join(planningRoot(cwd), 'objectives');
-
+/**
+ * The objectives of a ROADMAP.md given as text, in document order: `[{ number, name, goal, depends_on, depends_text,
+ * roadmap_complete }]`. No file is read, so a local roadmap and one read from another repository share this parser.
+ * `number` is as written. `depends_on` is the first line of the value only (what `roadmap analyze` prints);
+ * `depends_text` is the whole paragraph, the one to read links from.
+ */
+function roadmapObjectives(content) {
   // Extract all objective headings: ## Objective N: Name or ### Objective N: Name
   const objectivePattern = /#{2,4}\s*Objective\s+(\d+(?:\.\d+)?)\s*:\s*([^\n]+)/gi;
   const objectives = [];
@@ -254,6 +265,29 @@ function analyzeRoadmap(cwd) {
     const dependsMatch = section.match(DEPENDS_RE);
     const depends_on = dependsMatch ? dependsMatch[1].trim() : null;
 
+    // Check ROADMAP checkbox status
+    const checkboxPattern = new RegExp(`-\\s*\\[(x| )\\]\\s*.*Objective\\s+${objectiveNumPattern(objectiveNum)}`, 'i');
+    const checkboxMatch = content.match(checkboxPattern);
+    const roadmap_complete = checkboxMatch ? checkboxMatch[1] === 'x' : false;
+
+    objectives.push({ number: objectiveNum, name: objectiveName, goal, depends_on, depends_text: dependsText(section), roadmap_complete });
+  }
+  return objectives;
+}
+
+/** The `roadmap analyze` result for `cwd` (or `{error, ...}` without a ROADMAP.md); shared with `roadmap digest`. */
+function analyzeRoadmap(cwd) {
+  const roadmapPath = path.join(planningRoot(cwd), 'ROADMAP.md');
+
+  if (!fs.existsSync(roadmapPath)) {
+    return { error: 'ROADMAP.md not found', milestones: [], objectives: [], current_objective: null };
+  }
+
+  const content = fs.readFileSync(roadmapPath, 'utf-8');
+  const objectivesDir = path.join(planningRoot(cwd), 'objectives');
+
+  const objectives = [];
+  for (const { number: objectiveNum, name: objectiveName, goal, depends_on, roadmap_complete: roadmapComplete } of roadmapObjectives(content)) {
     // Check completion on disk
     const normalized = normalizeObjectiveName(objectiveNum);
     let diskStatus = 'no_directory';
@@ -287,11 +321,6 @@ function analyzeRoadmap(cwd) {
         else diskStatus = 'empty';
       }
     } catch {}
-
-    // Check ROADMAP checkbox status
-    const checkboxPattern = new RegExp(`-\\s*\\[(x| )\\]\\s*.*Objective\\s+${objectiveNumPattern(objectiveNum)}`, 'i');
-    const checkboxMatch = content.match(checkboxPattern);
-    const roadmapComplete = checkboxMatch ? checkboxMatch[1] === 'x' : false;
 
     objectives.push({
       number: objectiveNum,
@@ -917,6 +946,7 @@ module.exports = {
   cmdRoadmapAnalyze,
   cmdRoadmapDigest,
   analyzeRoadmap,
+  roadmapObjectives,
   roadmapDigestText,
   cmdRoadmapUpdateJobProgress,
   planMilestoneComplete,

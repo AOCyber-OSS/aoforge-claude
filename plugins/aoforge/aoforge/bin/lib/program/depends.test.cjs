@@ -177,6 +177,14 @@ describe('parseDependsOn: a need behind a real link', () => {
       { none: false, links: [], unparsed: ['gamma 24 for senders once alpha 72 lands'], notes: [] });
   });
 
+  test('does not hide a reference in a for-phrase', () => {
+    assert.deepEqual(summary(parse('gamma 24 for remote senders and beta 33.')),
+      { none: false, links: ['gamma:24', 'beta:33'], unparsed: [], notes: [] });
+    for (const text of ['gamma 24 for senders with alpha 72', 'gamma 24 for beta 33 and 34']) {
+      assert.deepEqual(summary(parse(text)), { none: false, links: [], unparsed: [text], notes: [] });
+    }
+  });
+
   for (const [text, note] of [
     ['alpha 61. Works with beta 36.', 'Works with beta 36'],
     ['alpha 61. The last check runs against a stand-in until delta 5.', 'The last check runs against a stand-in until delta 5'],
