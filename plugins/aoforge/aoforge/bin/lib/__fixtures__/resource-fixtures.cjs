@@ -943,6 +943,113 @@ function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', s
   return file;
 }
 
+// ─── Queue and slot states of several sessions, pulse seams, a signals record (TRD 98-01) ───
+
+/** One `writeQueueEntry` per `{pid, session_id, since}` of `list` (an absent `since` keeps its default); returns the files. */
+function writeWaiters(stateDir, kind, list) {
+  return list.map(({ pid, session_id, since }) => writeQueueEntry(stateDir, kind, { pid, session_id, since }));
+}
+
+/**
+ * Slot holders of several sessions: `<kind dir>/slot<i+1>/` per `{pid, session_id}` of `list`, with the owner line
+ * and the plugin's meta.json (started 2026-12-30T12:00:00.000Z). `h` is `makeResourceHome()`'s value. Returns the slots.
+ */
+function writeHolders(h, kind, list) {
+  const dir = kind === 'light' ? h.lightDir : h.heavyDir;
+  return list.map(({ pid, session_id }, i) =>
+    writeSlotDir(dir, i + 1, { pid, meta: pluginMeta({ pid, session_id, kind, started_at: '2026-12-30T12:00:00.000Z' }) }),
+  );
+}
+
+/** An `isAlive` seam that answers true only for the pids in `pids`. */
+function aliveOnly(pids) {
+  const live = new Set(pids);
+  return (pid) => live.has(pid);
+}
+
+/**
+ * The seams of a fake Mac for a pulse (`probe.readPulse`): `sysctl` from `sysctlText` with the given level, pressure,
+ * load and cpus (2 GiB of swap used), `vm_stat` from `vmStatText({swapouts})`. `exec` records `{cmd, args, timeout}`
+ * per call in `calls` and advances the clock (`now`, from `start`) by `stepMs`. `sysctl` or `vmStat` set to
+ * `'timeout'` answers a timed-out run, `'fail'` an exit 1. Any other command throws: a pulse runs only those two.
+ */
+function pulseSeams({
+  levelPct = 70,
+  pressure = 1,
+  load = [1.0, 1.2, 1.5],
+  cpus = 10,
+  swapouts = 190277902,
+  stepMs = 0,
+  start = Date.parse('2026-12-30T12:00:00.000Z'),
+  sysctl = 'ok',
+  vmStat = 'ok',
+} = {}) {
+  let clock = start;
+  const calls = [];
+  const answer = (mode, cmd, stdout) => {
+    if (mode === 'timeout') return { status: null, stdout: '', stderr: '', timedOut: true };
+    if (mode === 'fail') return { status: 1, stdout: '', stderr: `${cmd}: failed\n`, timedOut: false };
+    return { status: 0, stdout, stderr: '', timedOut: false };
+  };
+  const exec = (cmd, args = [], opts = {}) => {
+    const name = path.basename(String(cmd));
+    calls.push({ cmd: name, args: (args || []).map(String), timeout: opts ? opts.timeout : undefined });
+    clock += stepMs;
+    if (name === 'sysctl') return answer(sysctl, name, sysctlText({ levelPct, pressure, load, cpus, swapUsedMiB: 2048 }));
+    if (name === 'vm_stat') return answer(vmStat, name, vmStatText({ swapouts }));
+    throw new Error(`unexpected command in a pulse: ${name}`);
+  };
+  return { exec, platform: 'darwin', cpus: () => cpus, procRoot: '/nonexistent-proc', now: () => clock, calls };
+}
+
+/**
+ * A schema-1 capacity record for the backpressure signals: checked and read `ageSec` before `now`, `heavySlots` heavy
+ * slots, a 32 GiB reading at 70 % free with the given pressure, `cpu {count: cpus, load1}` (load5 1, load15 2), the
+ * swap-out counter `swapoutsBytes`, the waiter counts `queue`, and the record's own swap rate in `inputs` (null unless
+ * `swapRateGibH` is given). Literal values only.
+ */
+function signalsCapacityFile({
+  now = Date.parse('2026-12-30T12:00:00.000Z'),
+  ageSec = 40,
+  heavySlots = 2,
+  queue = { heavy: 0, light: 0 },
+  pressure = 'normal',
+  load1 = 2,
+  cpus = 10,
+  swapoutsBytes = 190277902 * 16384,
+  swapRateGibH = null,
+  windowMinutes = null,
+} = {}) {
+  const at = new Date(now - ageSec * 1000).toISOString();
+  const r = machineReading({
+    totalGib: 32,
+    freePct: 70,
+    cpus,
+    pressure,
+    load: [load1, 1, 2],
+    at,
+    swap: { total_bytes: 8 * GIB, used_bytes: 2 * GIB, swapouts_bytes: swapoutsBytes },
+  });
+  r.queue = { ...queue };
+  return {
+    schema: 1,
+    checked_at: at,
+    kind: 'light',
+    limits: {
+      heavy_slots: heavySlots,
+      light_slots: 1,
+      agents_per_session: 1,
+      admit_bytes: { '*heavy': 5368709120, '*light': 2684354560 },
+    },
+    state: 'normal',
+    reasons: [],
+    override: null,
+    inputs: { swap_rate: swapRateGibH === null ? null : swapRateGibH * GIB, window_minutes: windowMinutes },
+    reading_at: at,
+    reading: r,
+  };
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -1015,4 +1122,9 @@ module.exports = {
   failingMachineSeams,
   fakeExec,
   forbidRealExec,
+  writeWaiters,
+  writeHolders,
+  aliveOnly,
+  pulseSeams,
+  signalsCapacityFile,
 };
