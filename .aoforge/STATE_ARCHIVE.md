@@ -31608,6 +31608,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 97]: A table under a Depends on value is reported as unread text (depends_table), with whatever hangs on it, so its item is never ready
 - [Objective 97]: A comment after a key that opens a block is dropped by the program-file reader only; yaml-lite is unchanged, because it reads a leading # as text for colours
 - [Objective 97]: PRG-07 is not marked complete: the full suite has two failures on this machine, both of which also occur on the base commit
+- [Objective 97]: Unread frontmatter ends at a closing line wherever it stands, so an empty block does not pull the body into the search
+- [Objective 97]: A second Depends on label is reported on any line of the section, plan lines included — an over-report is preferred to a silent drop (D-97-05)
+- [Objective 97]: The section of an objective ends at a heading outside code blocks, reusing outsideFences of program/refs.cjs
 
 ## Performance Metrics
 
@@ -31928,3 +31931,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 97 P03 | 15min | 3 tasks | 11 files |
 | Objective 97 P04 | 19min | 3 tasks | 14 files |
 | Objective 97 P05 | 33min | 2 tasks | 15 files |
+| Objective 97 P06 | 9min | 2 tasks | 10 files |

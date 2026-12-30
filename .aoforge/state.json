@@ -1,10 +1,10 @@
 {
   "current_objective": "97",
-  "current_job": 5,
-  "total_jobs": 5,
+  "current_job": 6,
+  "total_jobs": 6,
   "progress_pct": 97,
   "status": "ready_for_verification",
-  "last_activity": "2026-12-29",
+  "last_activity": "2026-12-30",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -3039,6 +3039,21 @@
     {
       "objective": "97",
       "summary": "PRG-07 is not marked complete: the full suite has two failures on this machine, both of which also occur on the base commit",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "Unread frontmatter ends at a closing line wherever it stands, so an empty block does not pull the body into the search",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "A second Depends on label is reported on any line of the section, plan lines included",
+      "rationale": "an over-report is preferred to a silent drop (D-97-05)"
+    },
+    {
+      "objective": "97",
+      "summary": "The section of an objective ends at a heading outside code blocks, reusing outsideFences of program/refs.cjs",
       "rationale": null
     }
   ],

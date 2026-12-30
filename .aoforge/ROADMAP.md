@@ -469,4 +469,4 @@ TRDs:
 - [x] 97-03-link-and-table-parsers-TRD.md — (W1) references, `needs:`, "Depends on" text, the program file and the step table as data
 - [x] 97-04-graph-remote-reader-and-program-cli-TRD.md — (W2) the link graph, the read-only GitHub reader, `program check` and `program status`
 - [x] 97-05-docs-suite-and-live-run-TRD.md — (W3) guide, reference, CLAUDE.md, CHANGELOG, full suite, recorded live run
-- [ ] 97-06-near-miss-needs-and-second-label-TRD.md — (W1, gap closure) a near miss of `needs:` and a second "Depends on" label are reported, never ready
+- [x] 97-06-near-miss-needs-and-second-label-TRD.md — (W1, gap closure) a near miss of `needs:` and a second "Depends on" label are reported, never ready
