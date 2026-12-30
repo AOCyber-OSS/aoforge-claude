@@ -15,6 +15,13 @@ const { extractFrontmatter } = require('../frontmatter.cjs');
 
 const HOW = 'write <project>:<objective> or <project>#<issue>';
 const TAG_RE = /^(?!.*\.\.)[^\s~^:?*[\\]+$/; // what git allows in a tag name, near enough to refuse a typing error
+const MISSPELLED = 'is not the needs: key: write needs: at the start of a line of the frontmatter, in lower case, without quotes or a space before the colon';
+// A line of the frontmatter that is meant as the needs: key and is not read as it. At the start of a line only a key can stand,
+// so there the word is enough (`Needs:`, `need:`, `"needs":`, `needs [`, `needs`); further in, where a value can go on, it
+// takes the colon (indented, as a list item, or in braces after a key). `needs_review` is another word.
+const NEEDS_LIKE_RE = /^["']?needs?(?![\w.-])|^\s*(?:- +)*(?:(?:[\w-]+\s*:\s*)?\{(?:(?:[^"']|"[^"]*"|'[^']*')*,)?\s*)?(["']?)needs?\1\s*:/i;
+// A line whose value goes on in the lines indented under it: block text (`|`, `>-`) or a quote that is still open.
+const TEXT_BELOW_RE = /^\s*(?:- +)*(?:[^\s:]+\s*:\s+)?(?:[|>][\d+-]*(?:\s+#.*)?|"[^"]*|'[^']*)$/;
 
 /**
  * Read one reference: `{ ok: true, project, kind: 'objective'|'issue', number, tag }` (`tag` null without one; the project
@@ -86,16 +93,31 @@ function readNeedsKey([head, ...under]) {
   };
 }
 
+/** The lines of a frontmatter that are meant as the needs: key and are not read as it, trimmed. */
+function misspelledKeys(lines) {
+  const found = [];
+  let textUnder = Infinity; // lines indented further than this are the text of a value
+  for (const line of lines) {
+    const indent = line.search(/\S/);
+    if (indent === -1 || indent > textUnder) continue;
+    textUnder = TEXT_BELOW_RE.test(line.trimEnd()) ? indent : Infinity;
+    if (NEEDS_LIKE_RE.test(line) && !/^needs:/.test(line)) found.push(line.trim());
+  }
+  return found;
+}
+
 /**
  * The `needs:` list of an OBJECTIVE.md: `{ present, refs: [{ project, kind, number, tag }], malformed: [{ text, reason }] }`.
  *
  * `present` says whether the frontmatter has the key; `needs: []` is present with no refs: it needs nothing. A caller must
- * look at `malformed` too, also when `present` is false (a `needs:` line in the body is reported there).
+ * look at `malformed` too, whether or not `present` is true: a near miss of the key (`Needs:`, an indented `needs:`) is
+ * there, also in frontmatter that is not read, and so is a `needs:` line in the body.
  */
 function parseNeeds(objectiveText) {
   const text = typeof objectiveText === 'string' ? objectiveText.replace(/\r\n?/g, '\n') : '';
   const front = /^---\n([\s\S]+?)\n---/.exec(text); // the block extractFrontmatter reads
   const lines = front ? front[1].split('\n') : [];
+  const others = lines.slice(); // the lines outside every needs: list
   const refs = new Map();
   const malformed = [];
   let present = false;
@@ -114,9 +136,15 @@ function parseNeeds(objectiveText) {
       else malformed.push(ref);
     }
     malformed.push(...read.malformed);
+    others.fill('', i, end);
   });
 
-  if (!present) {
+  // Frontmatter that is not read (something stands before it, or it is not closed) is searched as well.
+  const opening = front ? null : /^\s*---+[^\S\n]*\n/.exec(text); // \s takes a byte order mark too
+  const unread = opening ? outsideFences(text.slice(opening[0].length).split(/^(?:---|\.\.\.)/m)[0].split('\n')) : [];
+  for (const line of misspelledKeys(front ? others : unread)) malformed.push({ text: line, reason: MISSPELLED });
+
+  if (!present && !malformed.length) {
     const body = outsideFences(text.slice(front ? front[0].length : 0).split('\n'));
     const line = body.find((l) => /^ {0,3}needs:(?:\s|$)/.test(l));
     if (line) malformed.push({ text: line.trim(), reason: 'found in the body: move it into the frontmatter' });
