@@ -373,3 +373,31 @@ describe('10. wrong-owner', () => {
     assert.deepEqual(fp.compute(map, { repo: 'o/a', paths: fx.PATHS.billing }), a);
   });
 });
+
+// 11. (TRD 99-05, shared with 99-08) intentFootprint: the footprint of named subsystems, with no files.
+describe('11. intentFootprint', () => {
+  test('named subsystems with their declared writes and reads, no files, no barriers; undeclared names listed', () => {
+    const { footprint, unknown } = fp.intentFootprint(exampleMap(), { repo: 'o/a', subsystems: ['dashboard', 'billing', 'nope', 'billing'] });
+    assert.deepEqual(footprint.subsystems, ['billing', 'dashboard']);
+    assert.deepEqual(footprint.writes, ['subscription.status']);
+    assert.deepEqual(footprint.reads, ['plan.price', 'subscription.status']);
+    assert.deepEqual([footprint.files, footprint.barriers, footprint.risk], [[], [], []]);
+    assert.equal(footprint.intent, true);
+    assert.equal(footprint.repo, 'o/a');
+    assert.deepEqual(unknown, ['nope']);
+  });
+
+  test('under the default map a name is a top-level directory, taken as given', () => {
+    const { footprint, unknown } = fp.intentFootprint(fp.defaultMap(), { repo: 'o/a', subsystems: ['web'] });
+    assert.deepEqual(footprint.subsystems, ['web']);
+    assert.deepEqual(unknown, []);
+  });
+
+  test('wrong-owner: an intent footprint never overlaps another repo', () => {
+    const a = fp.intentFootprint(exampleMap(), { repo: 'o/a', subsystems: ['billing'] }).footprint;
+    const b = fp.compute(exampleMap(), { repo: 'o/b', paths: fx.PATHS.billing });
+    assert.equal(fp.compare(a, b).overlap, false);
+    const c = fp.compute(exampleMap(), { repo: 'o/a', paths: fx.PATHS.dashboard });
+    assert.deepEqual(fp.compare(a, c).values, ['subscription.status']);
+  });
+});
