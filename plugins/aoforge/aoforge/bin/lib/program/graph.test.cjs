@@ -412,6 +412,9 @@ describe('the step table against the links', () => {
     const unread = { state: 'unknown', reason: 'timed out', cause: 'read', links_known: false };
     const graph = graphOf({ 'alpha:61': {}, 'alpha:62': unread }, table('1 | alpha 61 | —', '2 | alpha 62 | alpha 61'));
     assert.deepEqual(found(graph), [['unreadable', 'alpha:62', null]]);
+    // The need may be that of the item that was not read, so the other one does not lack it.
+    const shared = graphOf({ 'alpha:61': {}, 'alpha:62': unread, 'alpha:63': {} }, table('1 | alpha 61 | —', '2 | alpha 62, alpha 63 | alpha 61'));
+    assert.deepEqual(found(shared), [['unreadable', 'alpha:62', null]]);
   });
 
   test('reports text of a cell that was not read, and a note beside its references', () => {
