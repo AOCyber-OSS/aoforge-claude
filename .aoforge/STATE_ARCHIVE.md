@@ -31605,6 +31605,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 97]: An objective whose OBJECTIVE.md says reopened is not delivered: its passed VERIFICATION is of the earlier work
 - [Objective 97]: A list that directly follows a Depends on value is reported as unread text (depends_list), so its item is never ready
 - [Objective 97]: The step table is compared only with items whose links were read, so a failed read never looks like a wrong table
+- [Objective 97]: A table under a Depends on value is reported as unread text (depends_table), with whatever hangs on it, so its item is never ready
+- [Objective 97]: A comment after a key that opens a block is dropped by the program-file reader only; yaml-lite is unchanged, because it reads a leading # as text for colours
+- [Objective 97]: PRG-07 is not marked complete: the full suite has two failures on this machine, both of which also occur on the base commit
 
 ## Performance Metrics
 
@@ -31924,3 +31927,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 97 P02 | 12min | 3 tasks | 12 files |
 | Objective 97 P03 | 15min | 3 tasks | 11 files |
 | Objective 97 P04 | 19min | 3 tasks | 14 files |
+| Objective 97 P05 | 33min | 2 tasks | 15 files |

@@ -1,9 +1,9 @@
 {
   "current_objective": "97",
-  "current_job": 4,
+  "current_job": 5,
   "total_jobs": 5,
   "progress_pct": 97,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-29",
   "metrics": {
     "jobs_completed": 0,
@@ -3024,6 +3024,21 @@
     {
       "objective": "97",
       "summary": "The step table is compared only with items whose links were read, so a failed read never looks like a wrong table",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "A table under a Depends on value is reported as unread text (depends_table), with whatever hangs on it, so its item is never ready",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "A comment after a key that opens a block is dropped by the program-file reader only; yaml-lite is unchanged, because it reads a leading # as text for colours",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "PRG-07 is not marked complete: the full suite has two failures on this machine, both of which also occur on the base commit",
       "rationale": null
     }
   ],
