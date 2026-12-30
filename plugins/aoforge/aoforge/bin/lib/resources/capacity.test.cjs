@@ -11,6 +11,9 @@ const path = require('path');
 
 const fx = require('../__fixtures__/resource-fixtures.cjs');
 const { makeScenario, fakeExec } = require('../__fixtures__/resource-shims.cjs');
+// TRD 98-03 (case 11): every runCheck and inline case passes fakeExec or fx.machineSeams; this guard records any call
+// that would have reached the real machine. Its check is the last test in the file.
+const realExecGuard = fx.forbidRealExec();
 const { resourceConfig } = require('./paths.cjs');
 const history = require('./history.cjs');
 const capacity = require('./capacity.cjs');
@@ -89,12 +92,14 @@ test('5 / 95-06 14 / 96-01 1. the 2026-12-28 reading: two holders holding 6 GiB 
 // Light is 1 (was 2): 1.6 GiB is left after four heavy jobs.
 // TRD 96-04 (named change, was agents 3 from the idle row of the table): the share of agents_total 17 (17.6 GiB free
 // / 1 GiB per agent) across 1 session.
-test('6. an idle machine gives heavy 4 (from memory), light 1, agents 17, state idle', () => {
+// TRD 98-03 (named change, was agents 17): agents_total is 0 running + 1 more with every signal clear, the share 1.
+test('6. an idle machine gives heavy 4 (from memory), light 1, agents 1, state idle', () => {
   const r = derive(idleReading());
   assert.equal(r.limits.heavy_slots, 4);
   assert.ok(r.reasons[0].endsWith('= 4; at most 10 cpus'), r.reasons[0]);
   assert.equal(r.limits.light_slots, 1);
-  assert.equal(r.limits.agents_per_session, 17);
+  assert.equal(r.limits.agents_per_session, 1);
+  assert.equal(r.reasons.find((x) => x.startsWith('agents_per_session')), 'agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
   assert.equal(r.state, 'idle');
   assert.equal(r.inputs.load_ratio, 0.2);
   // A waiter keeps the machine out of idle.
@@ -117,7 +122,9 @@ test('7. critical pressure forces heavy 1; swap growth of 1.5 GiB in the last ho
   assert.equal(grew.limits.heavy_slots, 3);
   assert.equal(grew.state, 'busy');
   // TRD 96-04 (named change, was 1 for busy): the share from its budget, 17.6 - 4.0 held back = 13.6 GiB free.
-  assert.equal(grew.limits.agents_per_session, 13);
+  // TRD 98-03 (named change, was 13): the swap signal fails at 1.5 GiB/h, so agents_total is 0 and the share 1.
+  assert.equal(grew.limits.agents_per_session, 1);
+  assert.equal(grew.limits.agents_total, 0);
   assert.ok(grew.reasons[0].includes('-1 swap grew 1.5 GiB'));
 
   const stale = derive(current, { previous: { ...hourOld, at: '2026-12-28T07:00:00.000Z' } });
@@ -345,8 +352,9 @@ test('95-06 5. the 12-29 sticky-swap reading with no window reading gives heavy 
   assert.equal(heavyOf(d), `${STICKY_BUDGET}; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); at most 10 cpus`);
   assert.equal(d.state, 'normal');
   // TRD 96-04 (named change, was 2 for normal): the share of agents_total 8; the state text is its own label line.
-  assert.equal(d.limits.agents_per_session, 8);
-  assert.equal(agentsOf(d), 'agents_per_session 8: share of 8 across 1 session(s) (at least 1)');
+  // TRD 98-03 (named change, was share 8): agents_total 1 (every signal clear), the share 1.
+  assert.equal(d.limits.agents_per_session, 1);
+  assert.equal(agentsOf(d), 'agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
   assert.equal(stateOf(d), 'state normal: 2 waiting (a label; no limit depends on it)');
   assert.deepEqual([d.inputs.swap_rate, d.inputs.window_minutes, d.inputs.warn_counted], [null, null, false]);
 });
@@ -360,7 +368,7 @@ test('95-06 6. the same with a window reading 62 min earlier and the same swap-o
   assert.equal(d.inputs.swap_growth, 0, 'swap_growth stays the used-bytes delta');
 });
 
-test('95-06 7. warn with 2.1 GiB more swapped out than 60 min earlier: heavy 1, the warn counts with the rate, busy, share 5 (96-04; was agents 1)', () => {
+test('95-06 7. warn with 2.1 GiB more swapped out than 60 min earlier: heavy 1, the warn counts with the rate, busy, share 1 (98-03; 96-04 had 5)', () => {
   const r = sticky();
   const d = deriveSticky(r, { previous: windowOf(r, 60, { swapouts: 2.1 * GIB }) });
   assert.equal(d.limits.heavy_slots, 1);
@@ -368,7 +376,9 @@ test('95-06 7. warn with 2.1 GiB more swapped out than 60 min earlier: heavy 1, 
   assert.equal(d.state, 'busy');
   // TRD 96-04 (named change, was 1 for busy): the share, 9.3 - 3.3 held back - 0.4 jobs = 5.6 GiB free; the state
   // text moved to its label line.
-  assert.equal(d.limits.agents_per_session, 5);
+  // TRD 98-03 (named change, was 5): the swap signal fails at 2.1 GiB/h, so agents_total is 0 and the share 1.
+  assert.equal(d.limits.agents_per_session, 1);
+  assert.equal(d.limits.agents_total, 0);
   assert.equal(stateOf(d), 'state busy: memory pressure warn with swap growing 2.1 GiB/h (a label; no limit depends on it)');
   assert.equal(d.inputs.warn_counted, true);
 });
@@ -630,7 +640,11 @@ test('96-01 14. isolation: the limits are the machine\'s whichever session runs 
   assert.ok(aOver.reasons.some((x) => x.startsWith(`override by ${fx.SESSION_B.id} until `)), JSON.stringify(aOver.reasons));
 });
 
-// ─── TRD 96-04: agents_total from the free budget after running jobs, the share, the state as a label ───
+// ─── TRD 96-04: the share, the state as a label; TRD 98-03: agents_total from backpressure (cases 1-8) ───
+//
+// TRD 98-03 (named change): 96-04 1-8 and 4b pinned the free/cost division (totals 0, 8, 20, 25, 17, 2). The
+// division is gone: agents_total = the agents running at the reading + 1 when every backpressure signal is clear,
+// else + 0. Those cases became 98-03 1-8 below; the per-agent cost stays in the record as information.
 
 const totalOf = (d) => d.reasons.find((x) => x.startsWith('agents_total'));
 
@@ -641,99 +655,145 @@ function twoHolderSwapping() {
   return derive(swapped, { previous: hourOld });
 }
 
-test('96-04 1. the 12-28 two-holder reading: free 0.0 after the held-back memory and 10.0 of jobs at admit size: agents_total 0, share 1, state a label', () => {
+const agentCostLib = require('./agent-cost.cjs');
+const idle32 = (over = {}) => fx.deepMerge(JSON.parse(JSON.stringify(fx.IDLE_32_READING)), over);
+const LIVE = { expires_at: '2026-12-28T16:00:00.000Z', set_by: 'mark', reason: 'soak' };
+
+test('98-03 1 (96-04 2). the sticky 12-29 reading: agents_total 1, 0 running + 1 more with every signal clear; the share 1; the 98 fixture record', () => {
+  const d = deriveSticky(sticky());
+  assert.equal(
+    totalOf(d),
+    'agents_total 1: 0 running + 1 more (every signal clear: heavy queue 2 waiting for 2 slot(s) (0 held); memory pressure warn (not critical); ' +
+      'swap rate unknown (no reading 10 min to 3 h old); load1 3.18 under 10 cpus; light queue 0 waiting (not a signal))',
+  );
+  assert.equal(agentsOf(d), 'agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
+  assert.equal(stateOf(d), 'state normal: 2 waiting (a label; no limit depends on it)');
+  assert.deepEqual([d.limits.heavy_slots, d.limits.light_slots], [2, 2]);
+  assert.deepEqual([d.inputs.backpressure.clear, d.inputs.backpressure.room, d.inputs.backpressure.failed], [true, 1, []]);
+  // F5's other half: the fixture capacity file of the 98 shape carries exactly these limits, reasons and signals.
+  const b = fx.backpressureCapacityFile();
+  assert.deepEqual(d.limits, b.limits);
+  assert.deepEqual(d.reasons, b.reasons);
+  assert.deepEqual(d.state, b.state);
+  assert.deepEqual(d.inputs.agent_cost, b.inputs.agent_cost);
+  assert.deepEqual(d.inputs.agents, b.inputs.agents);
+  assert.deepEqual(d.inputs.backpressure, b.inputs.backpressure);
+});
+
+test('98-03 2 (96-04 1). the 12-28 two-holder reading with swap written out at 2.0 GiB/h over 60m: agents_total 0, held back by swap; share 1', () => {
   const d = twoHolderSwapping();
   assert.equal(
     totalOf(d),
-    'agents_total 0: free 0.0 GiB (budget 14.0 - 4.0 held back for memory pressure - 10.0 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 0 more + 0 running',
+    'agents_total 0: 0 running + 0 more (held back: swap written out at 2.0 GiB/h over 60m (limit 1 GiB/h); ' +
+      'signals: heavy queue 0 waiting for 2 slot(s) (2 held); memory pressure warn (not critical); swap written out at 2.0 GiB/h over 60m (limit 1 GiB/h); ' +
+      'load1 5.75 under 10 cpus; light queue 0 waiting (not a signal))',
   );
-  assert.equal(d.limits.agents_total, 0);
-  assert.equal(d.limits.agents_per_session, 1);
-  assert.equal(d.limits.agent_bytes, GIB);
+  assert.deepEqual([d.limits.agents_total, d.limits.agents_per_session], [0, 1]);
+  assert.deepEqual([d.inputs.backpressure.clear, d.inputs.backpressure.room, d.inputs.backpressure.failed], [false, 0, ['swap']]);
   assert.equal(stateOf(d), 'state busy: memory pressure warn with swap growing 2.0 GiB/h (a label; no limit depends on it)');
+  // Information only: the cost and the jobs at their admit size are still recorded.
+  assert.equal(d.limits.agent_bytes, GIB);
   assert.equal(d.inputs.jobs, 10 * GIB);
 });
 
-test('96-04 2. the sticky 12-29 reading: agents_total 8 from 9.0 GiB free after 0.4 of jobs; the share 8 for one session; state normal with 2 waiting', () => {
-  const d = deriveSticky(sticky());
-  assert.equal(totalOf(d), 'agents_total 8: free 9.0 GiB (budget 9.3 - 0.4 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 8 more + 0 running');
-  assert.equal(agentsOf(d), 'agents_per_session 8: share of 8 across 1 session(s) (at least 1)');
-  assert.equal(stateOf(d), 'state normal: 2 waiting (a label; no limit depends on it)');
-  // The fixture capacity file of the 96 shape carries exactly these limits and reasons.
-  const m = fx.machineCapacityFile();
-  assert.deepEqual(d.limits, m.limits);
-  assert.deepEqual(d.reasons, m.reasons);
-  assert.deepEqual(d.inputs.agent_cost, m.inputs.agent_cost);
+test('98-03 3 (96-04 3). running agents: IDLE_32 with 3 running in 4 sessions gives 3 + 1 = 4, share 1; load1 12 gives 3 + 0', () => {
+  const running = { agents: { running: 3, by_session: {}, sessions: 4, dead: [] } };
+  const d = derive(idle32(running));
+  assert.deepEqual([d.limits.agents_total, d.limits.agents_per_session], [4, 1]);
+  assert.ok(totalOf(d).startsWith('agents_total 4: 3 running + 1 more (every signal clear: '), totalOf(d));
+  assert.equal(agentsOf(d), 'agents_per_session 1: share of 4 across 4 session(s) (at least 1)');
+  const loaded = derive(idle32({ ...running, cpu: { load1: 12 } }));
+  assert.equal(loaded.limits.agents_total, 3);
+  assert.ok(totalOf(loaded).startsWith('agents_total 3: 3 running + 0 more (held back: load1 12.00 at or above 10 cpus; signals: '), totalOf(loaded));
 });
 
-const agentCostLib = require('./agent-cost.cjs');
-const idle32 = (over = {}) => fx.deepMerge(JSON.parse(JSON.stringify(fx.IDLE_32_READING)), over);
-
-test('96-04 3. running agents are inside the baseline: IDLE_32 with 3 running in 4 sessions gives 17 more + 3 running = 20, share 5', () => {
-  const d = derive(idle32({ agents: { running: 3, by_session: {}, sessions: 4, dead: [] } }));
-  assert.equal(d.limits.agents_total, 20);
-  assert.equal(d.limits.agents_per_session, 5);
-  assert.ok(totalOf(d).endsWith('= 17 more + 3 running'), totalOf(d));
-  assert.equal(agentsOf(d), 'agents_per_session 5: share of 20 across 4 session(s) (at least 1)');
+test('98-03 4. backlog at the reading: 5 waiting for heavy 4 holds back; 2 waiting under a live override heavy_slots=1 holds back too', () => {
+  const backlog = derive(idle32({ queue: { heavy: 5, light: 0 } }));
+  assert.equal(backlog.limits.heavy_slots, 4);
+  assert.equal(backlog.limits.agents_total, 0);
+  assert.ok(totalOf(backlog).startsWith('agents_total 0: 0 running + 0 more (held back: heavy queue 5 waiting for 4 slot(s) (0 held), more than the slots; signals: '), totalOf(backlog));
+  const two = idle32({ queue: { heavy: 2, light: 0 } });
+  assert.equal(derive(two).limits.agents_total, 1, 'the derived heavy 4 is clear for 2 waiting');
+  const overridden = derive(two, { override: { ...LIVE, heavy_slots: 1 } });
+  assert.equal(overridden.limits.heavy_slots, 1);
+  assert.equal(overridden.limits.agents_total, 0);
+  assert.equal(overridden.derived.agents_total, 0, 'the signals are evaluated against the slots in force');
+  assert.ok(totalOf(overridden).includes('held back: heavy queue 2 waiting for 1 slot(s) (0 held), more than the slots;'), totalOf(overridden));
+  // A configured max_heavy_slots clamps the override's slots, as applyOverride does.
+  const clamped = derive(idle32({ queue: { heavy: 3, light: 0 } }), { override: { ...LIVE, heavy_slots: 9 }, config: config({ max_heavy_slots: 2 }) });
+  assert.ok(totalOf(clamped).includes('held back: heavy queue 3 waiting for 2 slot(s) (0 held), more than the slots;'), totalOf(clamped));
 });
 
-test('96-04 4. with 8 samples from A and B (p90 702 MiB) IDLE_32 gives 25 more at 0.7 per agent; agent_bytes is the p90', () => {
+test('98-03 5 (96-04 6). critical pressure holds back (total = running, heavy 1); load1 10.00 on 10 cpus holds back', () => {
+  const d = derive(idle32({ memory: { pressure: 'critical' }, agents: { running: 2, by_session: {}, sessions: 1, dead: [] } }));
+  assert.equal(d.limits.heavy_slots, 1);
+  assert.equal(d.limits.agents_total, 2);
+  assert.ok(totalOf(d).startsWith('agents_total 2: 2 running + 0 more (held back: memory pressure critical; signals: '), totalOf(d));
+  const atCores = derive(idle32({ cpu: { load1: 10 } }));
+  assert.equal(atCores.limits.agents_total, 0);
+  assert.ok(totalOf(atCores).includes('(held back: load1 10.00 at or above 10 cpus; signals: '), totalOf(atCores));
+});
+
+test('98-03 6 (96-04 4, 4b, 5, 7). the division is gone: samples, no samples, a bad default and 10 heavy holders all give agents_total 1', () => {
   const lines = [...fx.agentSampleLines(fx.SESSION_A.id, fx.AGENT_SAMPLES_A), ...fx.agentSampleLines(fx.SESSION_B.id, fx.AGENT_SAMPLES_B)];
   const agentStats = agentCostLib.agentCostStats(lines, { now: Date.parse('2026-12-28T13:00:00.000Z') });
-  const d = derive(idle32(), { agentStats });
-  assert.equal(d.limits.agent_bytes, 702 * 1048576);
-  assert.equal(d.limits.agents_total, 25);
-  assert.ok(totalOf(d).includes(' / 0.7 per agent (p90 of 8 samples) = 25 more + 0 running'), totalOf(d));
-});
-
-test('96-04 4b. a default_agent_mem_gib of 0, -1 or "1" is ignored: the 1 GiB default gives 17 more and the reason says why', () => {
-  for (const [bad, text] of [[0, '0'], [-1, '-1'], ['1', '"1"']]) {
-    const d = derive(idle32(), { config: config({ default_agent_mem_gib: bad }) });
-    assert.equal(d.limits.agents_total, 17, String(bad));
-    assert.ok(totalOf(d).endsWith(`= 17 more + 0 running; default_agent_mem_gib ignored (default_agent_mem_gib ${text} is not a number > 0)`), totalOf(d));
+  const sampled = derive(idle32(), { agentStats });
+  const none = derive(idle32());
+  const bad = derive(idle32(), { config: config({ default_agent_mem_gib: 0 }) });
+  const crowded = derive(idle32({ slots: { heavy: holders(10, 3 * GIB), light: [], held_rss_bytes: 30 * GIB } }));
+  for (const [name, d] of Object.entries({ sampled, none, bad, crowded })) {
+    assert.equal(d.limits.agents_total, 1, name);
+    assert.ok(!totalOf(d).includes('per agent'), `${name}: no division in the reason: ${totalOf(d)}`);
+    assert.ok(Number.isFinite(d.inputs.jobs) && Number.isFinite(d.inputs.free_for_agents), name);
   }
+  assert.equal(sampled.limits.agent_bytes, 702 * 1048576);
+  assert.equal(none.limits.agent_bytes, GIB);
+  assert.equal(bad.inputs.agent_cost.ignored, 'default_agent_mem_gib 0 is not a number > 0');
+  assert.ok(!totalOf(bad).includes('ignored'), 'the ignored default is information in inputs.agent_cost, not in the reason');
+  assert.ok(crowded.inputs.free_for_agents < 0, 'the old rule would have given 0 more');
+  assert.ok(totalOf(crowded).includes('heavy queue 0 waiting for '), totalOf(crowded));
 });
 
-test('96-04 5. edge: an old-script holder (no admit_bytes) of 2.0 GiB counts at the heavy admit size 5.0; one above its admit counts at its rss', () => {
-  const old = idleReading({ slots: { heavy: [fx.holder({ plugin: false, admit_bytes: null, rss_bytes: 2 * GIB })], light: [], held_rss_bytes: 2 * GIB } });
-  assert.equal(derive(old).inputs.jobs, 5 * GIB);
-  const big = idleReading({ slots: { heavy: [fx.holder({ rss_bytes: 6 * GIB })], light: [], held_rss_bytes: 6 * GIB } });
-  assert.equal(derive(big).inputs.jobs, 6 * GIB);
-  assert.ok(totalOf(derive(big)).includes(' - 6.0 running jobs at admit size)'), totalOf(derive(big)));
-});
-
-test('96-04 6. critical pressure on IDLE_32 with 2 running: 17 more by memory, but critical allows 0 more: total 2', () => {
-  const d = derive(idle32({ memory: { pressure: 'critical' }, agents: { running: 2, by_session: {}, sessions: 1, dead: [] } }));
-  assert.equal(d.limits.agents_total, 2);
-  assert.ok(totalOf(d).endsWith('= 17 more; critical memory pressure allows 0 more + 2 running'), totalOf(d));
-});
-
-test('96-04 7. failure: free below zero (four holders on the 12-28 reading) gives a negative more, agents_total 0, share 1', () => {
-  const swapped = fx.deepMerge(fx.reading({ slots: { heavy: holders(4, 3 * GIB), light: [], held_rss_bytes: 12 * GIB } }), { swap: { swapouts_bytes: 100 * GIB } });
-  const hourOld = { at: '2026-12-28T11:00:00.000Z', swap: { ...fx.reading().swap, swapouts_bytes: 98 * GIB } };
-  const d = derive(swapped, { previous: hourOld });
-  assert.ok(d.inputs.free_for_agents < 0);
-  assert.match(totalOf(d), /^agents_total 0: free -\d+\.\d GiB .* = -\d+ more \+ 0 running$/);
-  assert.equal(d.limits.agents_total, 0);
-  assert.equal(d.limits.agents_per_session, 1);
-});
-
-test('96-04 8. a configured max_agents_per_session 2 caps the share with a ceiling reason; unset, no ceiling text', () => {
-  const capped = derive(idleReading(), { config: config({ max_agents_per_session: 2 }) });
+test('98-03 7 (96-04 8). overrides: agents_total is a ceiling (min); agents_per_session replaces the share; max_agents_per_session caps the share', () => {
+  const twoRunning = idle32({ agents: { running: 2, by_session: {}, sessions: 1, dead: [] } });
+  const five = derive(twoRunning, { override: { ...LIVE, agents_total: 5 } });
+  assert.deepEqual([five.limits.agents_total, five.derived.agents_total], [3, 3], 'min of 3 and 5: an override never raises it');
+  const one = derive(twoRunning, { override: { ...LIVE, agents_total: 1 } });
+  assert.deepEqual([one.limits.agents_total, one.derived.agents_total], [1, 3]);
+  const share = derive(twoRunning, { override: { ...LIVE, agents_per_session: 2 } });
+  assert.deepEqual([share.limits.agents_per_session, share.derived.agents_per_session, share.limits.agents_total], [2, 3, 3]);
+  const capped = derive(idle32({ agents: { running: 4, by_session: {}, sessions: 1, dead: [] } }), { config: config({ max_agents_per_session: 2 }) });
+  assert.equal(capped.limits.agents_total, 5);
   assert.equal(capped.limits.agents_per_session, 2);
-  assert.equal(agentsOf(capped), 'agents_per_session 2: share of 17 across 1 session(s) (at least 1); ceiling 2 (max_agents_per_session)');
-  assert.equal(capped.limits.agents_total, 17, 'the ceiling is per session; the machine total stays');
-  assert.ok(!agentsOf(derive(idleReading())).includes('ceiling'));
+  assert.equal(agentsOf(capped), 'agents_per_session 2: share of 5 across 1 session(s) (at least 1); ceiling 2 (max_agents_per_session)');
+  assert.ok(!agentsOf(derive(idle32())).includes('ceiling'));
+  // readCapacity re-applies the live override on derived_limits with the same rule.
+  const limits = capacity.applyOverride({ agents_total: 3 }, [], { ...LIVE, agents_total: 5 }, config(), NOW).limits;
+  assert.equal(limits.agents_total, 3);
+  assert.equal(capacity.applyOverride({ heavy_slots: 2 }, [], { ...LIVE, agents_total: 5 }, config(), NOW).limits.agents_total, 5, 'no derived number: the override is the value');
 });
 
-test('96-04 9. overrides: agents_total=5 replaces the total, agents_per_session=2 the share; writeOverride takes agents_total; null memory carries no agents_total; LIMIT_KEYS is explicit', (t) => {
+test('98-03 8. null memory keeps the fixed fallback: no agents_total key and no inputs.backpressure; LIMIT_KEYS and DEFAULT_LIMITS unchanged', () => {
+  const d = derive(fx.reading({ memory: { total_bytes: null, available_bytes: null, available_pct: null, pressure: null } }));
+  const { admit_bytes, ...rest } = d.limits;
+  assert.ok(admit_bytes);
+  assert.deepEqual(rest, { heavy_slots: 2, light_slots: 1, agents_per_session: 1 });
+  assert.equal('agents_total' in d.limits, false);
+  assert.equal('backpressure' in d.inputs, false);
+  assert.deepEqual(capacity.LIMIT_KEYS, ['heavy_slots', 'light_slots', 'agents_per_session', 'agents_total']);
+  assert.deepEqual(capacity.DEFAULT_LIMITS, { heavy_slots: 2, light_slots: 1, agents_per_session: 1 });
+});
+
+// TRD 98-03 (named change, was "agents_total=5 replaces the total" with limits 5 and derived 17): an override
+// agents_total is a ceiling, so on the idle reading (derived 1) the limit stays 1; agents_per_session=2 gives [2, 1].
+test('96-04 9. overrides: agents_total=5 caps the total (stays 1), agents_per_session=2 the share; writeOverride takes agents_total; null memory carries no agents_total; LIMIT_KEYS is explicit', (t) => {
   const live = { expires_at: '2026-12-28T16:00:00.000Z', set_by: 'mark', reason: 'soak' };
   const total = derive(idleReading(), { override: { ...live, agents_total: 5 } });
-  assert.equal(total.limits.agents_total, 5);
-  assert.equal(total.derived.agents_total, 17, 'derived keeps the machine\'s own number');
+  assert.equal(total.limits.agents_total, 1);
+  assert.equal(total.derived.agents_total, 1, 'derived keeps the machine\'s own number');
   assert.ok(total.reasons.some((x) => /^override by mark until \d\d:\d\d: soak$/.test(x)), total.reasons.join('\n'));
   const share = derive(idleReading(), { override: { ...live, agents_per_session: 2 } });
-  assert.deepEqual([share.limits.agents_per_session, share.limits.agents_total], [2, 17]);
+  assert.deepEqual([share.limits.agents_per_session, share.limits.agents_total], [2, 1]);
 
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
@@ -772,9 +832,11 @@ test('96-04 10. isolation, runCheck: A\'s 2 and B\'s 3 agents add 5 running; 8 s
   assert.deepEqual(a.inputs.agents.by_session, { [fx.SESSION_A.id]: 2, [fx.SESSION_B.id]: 3 });
   assert.equal(a.inputs.agent_cost.n, 8);
   assert.equal(a.inputs.agent_cost.source, 'samples');
-  assert.ok(a.reasons.find((x) => x.startsWith('agents_total')).endsWith(' more + 5 running'), JSON.stringify(a.reasons));
-  const more = Math.floor(a.inputs.free_for_agents / a.inputs.agent_cost.bytes + 1e-9);
-  assert.equal(a.limits.agents_total, 5 + more);
+  // TRD 98-03 (named change, was " more + 5 running" and 5 + the division): running + room, room 1 with every signal
+  // clear on the idle fake Mac.
+  assert.ok(a.reasons.find((x) => x.startsWith('agents_total')).startsWith('agents_total 6: 5 running + 1 more (every signal clear: '), JSON.stringify(a.reasons));
+  assert.equal(a.limits.agents_total, 5 + a.inputs.backpressure.room);
+  assert.equal(a.limits.agents_total, 6);
   const b = as(fx.SESSION_B);
   const pick = (r) => ({ limits: r.limits, reasons: r.reasons, agents: r.inputs.agents, cost: r.inputs.agent_cost });
   assert.deepEqual(pick(a), pick(b));
@@ -784,6 +846,93 @@ test('96-04 10. isolation, runCheck: A\'s 2 and B\'s 3 agents add 5 running; 8 s
   for (const key of Object.keys(fx.capacityFile())) assert.ok(key in written, key);
   for (const key of Object.keys(fx.capacityFile().limits)) assert.ok(key in written.limits, key);
   assert.ok(Number.isInteger(written.limits.agents_per_session) && written.limits.agents_per_session >= 1);
+});
+
+// ─── TRD 98-03: runCheck's record is schema 1 with only added fields, and the machine's (cases 9-10) ───
+
+/** runCheck on the idle fake Mac (fx.machineSeams: 70 % free, 10 cpus, heavy 4) in `h`, as session `sessionId`. */
+function idleCheck(h, sessionId) {
+  return capacity.runCheck({ home: h.home, env: sessionId ? { CLAUDE_CODE_SESSION_ID: sessionId } : {}, fs, now: () => NOW, kind: 'light', ...fx.machineSeams() });
+}
+
+test('98-03 9. schema: runCheck on the idle fake Mac writes schema 1 with every key of the 3.4.0 and 96 records, plus inputs.backpressure', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { resourcePaths } = require('./paths.cjs');
+  idleCheck(h);
+  const written = JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8'));
+  assert.equal(written.schema, 1);
+  for (const old of [fx.capacityFile(), fx.machineCapacityFile()]) {
+    for (const key of Object.keys(old)) assert.ok(key in written, `top level ${key}`);
+    for (const key of Object.keys(old.limits)) assert.ok(key in written.limits, `limits ${key}`);
+    for (const key of Object.keys(old.inputs || {})) assert.ok(key in written.inputs, `inputs ${key}`);
+  }
+  for (const key of ['jobs', 'free_for_agents', 'agents', 'agent_cost', 'backpressure']) assert.ok(key in written.inputs, `inputs ${key}`);
+  assert.deepEqual(Object.keys(written.inputs.backpressure), ['clear', 'room', 'failed', 'signals', 'light', 'text', 'failed_text']);
+  assert.deepEqual([written.limits.heavy_slots, written.limits.agents_total, written.limits.agents_per_session], [4, 1, 1]);
+  assert.equal(written.limits.agent_bytes, GIB);
+});
+
+test('98-03 10. isolation, runCheck: A\'s 2 and B\'s 3 agents, B\'s 2 live waiters: running 5, agents_total 6; the same whichever session; dead C adds nothing; no registry written', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { resourcePaths } = require('./paths.cjs');
+  const paths = resourcePaths({ home: h.home });
+  const { files } = fx.sessionsWithAgents(
+    h.stateDir,
+    [
+      { sessionId: fx.SESSION_A.id, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3 },
+      { sessionId: fx.SESSION_C.id, claudePid: fx.deadPid(), agents: 3 },
+    ],
+    { now: NOW },
+  );
+  // B's 2 live heavy waiters (pids alive in this process), and dead C's waiter.
+  const waiterFiles = fx.writeWaiters(h.stateDir, 'heavy', [
+    { pid: process.pid, session_id: fx.SESSION_B.id },
+    { pid: process.ppid, session_id: fx.SESSION_B.id },
+  ]);
+  const deadWaiter = fx.writeWaiters(h.stateDir, 'heavy', [{ pid: fx.deadPid(), session_id: fx.SESSION_C.id }]);
+  const at = '2026-12-28T11:00:00.000Z';
+  for (const line of [...fx.agentSampleLines(fx.SESSION_A.id, fx.AGENT_SAMPLES_A, { at }), ...fx.agentSampleLines(fx.SESSION_B.id, fx.AGENT_SAMPLES_B, { at })]) {
+    history.appendHistory('agents', line, { paths, fs, now: () => NOW });
+  }
+  const watched = [files[fx.SESSION_A.id], files[fx.SESSION_B.id], files[fx.SESSION_C.id], ...waiterFiles, ...deadWaiter];
+  const before = watched.map((f) => fs.readFileSync(f, 'utf-8'));
+
+  const a = idleCheck(h, fx.SESSION_A.id);
+  assert.equal(a.limits.heavy_slots, 4);
+  assert.equal(a.inputs.agents.running, 5);
+  assert.deepEqual(a.inputs.agents.dead, [fx.SESSION_C.id]);
+  assert.equal(a.limits.agents_total, 6);
+  assert.equal(a.inputs.backpressure.signals[0].text, 'heavy queue 2 waiting for 4 slot(s) (0 held)');
+  assert.ok(a.reasons.find((x) => x.startsWith('agents_total')).startsWith('agents_total 6: 5 running + 1 more (every signal clear: heavy queue 2 waiting for 4 slot(s) (0 held); '));
+  assert.equal(a.inputs.agent_cost.n, 8);
+  assert.equal(a.inputs.agent_cost.source, 'samples');
+
+  const b = idleCheck(h, fx.SESSION_B.id);
+  const pick = (r) => ({ limits: r.limits, reasons: r.reasons, agents: r.inputs.agents, cost: r.inputs.agent_cost, backpressure: r.inputs.backpressure });
+  assert.deepEqual(pick(a), pick(b));
+  assert.deepEqual(watched.map((f) => fs.readFileSync(f, 'utf-8')), before, 'no registry or queue file was written');
+
+  // The samples change no number: the same machine with no samples gives the same agents_total.
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  fx.sessionsWithAgents(
+    h2.stateDir,
+    [
+      { sessionId: fx.SESSION_A.id, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3 },
+    ],
+    { now: NOW },
+  );
+  fx.writeWaiters(h2.stateDir, 'heavy', [
+    { pid: process.pid, session_id: fx.SESSION_B.id },
+    { pid: process.ppid, session_id: fx.SESSION_B.id },
+  ]);
+  const noSamples = idleCheck(h2, fx.SESSION_A.id);
+  assert.equal(noSamples.inputs.agent_cost.n, 0);
+  assert.equal(noSamples.limits.agents_total, 6);
 });
 
 // ─── TRD 96-05: readCapacity({inline}) takes a light reading when there is no usable check ───
@@ -816,7 +965,8 @@ test('96-05 1. no file: one light reading (one sysctl, no du, no docker system d
   assert.deepEqual([rc.missing, rc.stale], [false, false]);
   assert.deepEqual({ ...rc.inline, took_ms: typeof rc.inline.took_ms }, { taken: true, why: 'no capacity check', took_ms: 'number' });
   assert.equal(rc.capacity.checked_at, written.checked_at);
-  assert.deepEqual([rc.limits.heavy_slots, rc.limits.agents_total], [4, 17]);
+  // TRD 98-03 (named change, was [4, 17]): agents_total is 0 running + 1 more on the idle machine.
+  assert.deepEqual([rc.limits.heavy_slots, rc.limits.agents_total], [4, 1]);
 });
 
 test('96-05 2. a 26 h old file is replaced by a reading (capacity check 26h old); a corrupt file reads as no capacity check', (t) => {
@@ -912,4 +1062,9 @@ test('96-05 8. session B\'s live override heavy_slots=1 applies over the inline-
   assert.equal(rc.capacity.derived_limits.heavy_slots, 4);
   assert.equal(rc.limits.heavy_slots, 1);
   assert.equal(rc.override.set_by, fx.SESSION_B.id);
+});
+
+// TRD 98-03 case 11. Keep this case last (the 95-02 convention).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });

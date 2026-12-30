@@ -4,6 +4,8 @@
  * Machine readings for the capacity check and the heavy-job limiter (TRD 93-02).
  *
  *   readMemory(opts)  the ~20 ms reading a job takes at start: one `sysctl` call on macOS, /proc reads on Linux.
+ *   readPulse(opts)   the agent gate's pulse (TRD 98-01): readMemory plus the swap-out counter, `sysctl` and
+ *                     `vm_stat` only on macOS (1 s timeout each), /proc on Linux; written nowhere.
  *   readLight(opts)   the hourly reading (well under 1 s): memory, swap (with the cumulative swap-out and swap-in
  *                     counters from one `vm_stat`, or /proc/vmstat on Linux: TRD 95-06), CPU, load, `docker ps`, the Docker VM
  *                     memory, a Docker free-disk estimate that never asks Docker, the slot holders with their
@@ -45,6 +47,8 @@ const DOCKER_PS_ARGV = Object.freeze([
 ]);
 
 const SYSCTL_TIMEOUT_MS = 2000;
+// TRD 98-01 (P-45): each command of the agent gate's pulse gets 1 s, so a pulse costs at most 2 s.
+const PULSE_TIMEOUT_MS = 1000;
 const DOCKER_PS_TIMEOUT_MS = 3000;
 const PS_TIMEOUT_MS = 2000;
 const DOCKER_DF_TIMEOUT_MS = 60000;
@@ -81,6 +85,9 @@ function withDefaults(opts = {}) {
     isAlive: opts.isAlive || ((pid) => require('./slot-dirs.cjs').isAlive(pid)),
     config: opts.config,
     pageSize: Number.isInteger(opts.pageSize) && opts.pageSize > 0 ? opts.pageSize : LINUX_PAGE_SIZE,
+    // TRD 98-01: the pulse's shorter exec timeout for sysctl and vm_stat. Undefined unless a caller passes it, so
+    // every other reading keeps its 2000 ms constants.
+    timeoutMs: opts.timeoutMs,
   };
 }
 
@@ -101,8 +108,9 @@ function parseVmStat(text) {
 function readSwapCounters(o, errors) {
   const none = { swapouts_bytes: null, swapins_bytes: null };
   if (o.platform === 'darwin') {
-    const res = o.exec('vm_stat', [...VM_STAT_ARGV], { timeout: VM_STAT_TIMEOUT_MS });
-    const failure = execFailure('vm_stat', res, VM_STAT_TIMEOUT_MS);
+    const timeout = o.timeoutMs || VM_STAT_TIMEOUT_MS;
+    const res = o.exec('vm_stat', [...VM_STAT_ARGV], { timeout });
+    const failure = execFailure('vm_stat', res, timeout);
     if (failure) {
       errors.push({ source: 'vm_stat', message: failure });
       return none;
@@ -170,8 +178,9 @@ function sizeBytes(n, unit) {
 }
 
 function readDarwin(o, errors) {
-  const res = o.exec('sysctl', SYSCTL_ARGV.slice(), { timeout: SYSCTL_TIMEOUT_MS });
-  const failure = execFailure('sysctl', res, SYSCTL_TIMEOUT_MS);
+  const timeout = o.timeoutMs || SYSCTL_TIMEOUT_MS;
+  const res = o.exec('sysctl', SYSCTL_ARGV.slice(), { timeout });
+  const failure = execFailure('sysctl', res, timeout);
   if (failure) {
     errors.push({ source: 'sysctl', message: failure });
     return { memory: nullMemory(), swap: null, cpu: nullCpu(o.cpus) };
@@ -275,6 +284,50 @@ function readMemory(opts = {}) {
     result = { memory: nullMemory(), swap: null, cpu: nullCpu(o.cpus) };
   }
   return { ...result, errors, took_ms: o.now() - t0 };
+}
+
+/**
+ * TRD 98-01 (P-44, P-45): the pulse the agent gate takes when the capacity check is over 120 s old, the cheapest
+ * reading that answers memory pressure, swap and load. darwin: `sysctl` then `vm_stat`, each with a 1000 ms timeout
+ * (no docker, ps or du); linux: /proc files only. Written nowhere. Never throws: a source that fails or times out
+ * leaves its fields null and adds `{source, message}` to `errors`.
+ * -> {schema: 1, at, kind: 'pulse', platform, took_ms, memory, swap, cpu, errors}
+ */
+function readPulse(opts = {}) {
+  const o = withDefaults({ ...opts, timeoutMs: opts.timeoutMs || PULSE_TIMEOUT_MS });
+  const t0 = o.now();
+  const errors = [];
+  const pulse = {
+    schema: 1,
+    at: new Date(t0).toISOString(),
+    kind: 'pulse',
+    platform: o.platform,
+    took_ms: 0,
+    memory: nullMemory(),
+    swap: null,
+    cpu: nullCpu(o.cpus),
+    errors,
+  };
+  try {
+    const m = readMemory(o);
+    pulse.memory = m.memory;
+    pulse.swap = m.swap;
+    pulse.cpu = m.cpu;
+    errors.push(...m.errors);
+  } catch (err) {
+    errors.push({ source: 'memory', message: err.message });
+  }
+  try {
+    // As the light reading's swap-counters step: the swap-out counter merged over the swap usage.
+    if (o.platform === 'darwin' || o.platform === 'linux') {
+      const c = readSwapCounters(o, errors);
+      pulse.swap = { ...(pulse.swap || { total_bytes: null, used_bytes: null }), ...c };
+    }
+  } catch (err) {
+    errors.push({ source: 'swap-counters', message: err.message });
+  }
+  pulse.took_ms = o.now() - t0;
+  return pulse;
 }
 
 /** Bytes of RSS of `rootPid` and all its descendants, from `ps -axo pid=,ppid=,rss=` text (RSS in KiB). */
@@ -633,6 +686,8 @@ module.exports = {
   execFailure,
   parseVmStat,
   readMemory,
+  PULSE_TIMEOUT_MS,
+  readPulse,
   treeRss,
   dockerDiskEstimate,
   readLight,

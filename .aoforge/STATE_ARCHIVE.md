@@ -31666,6 +31666,17 @@ STATE.md stays lean; this file grows over time.
 - [Objective 97]: Unread frontmatter ends at a closing line wherever it stands, so an empty block does not pull the body into the search
 - [Objective 97]: A second Depends on label is reported on any line of the section, plan lines included — an over-report is preferred to a silent drop (D-97-05)
 - [Objective 97]: The section of an objective ends at a heading outside code blocks, reusing outsideFences of program/refs.cjs
+- [Objective 98]: readPulse landed in Task 2, not Task 3 — machineSignals cases 10 and 12 need a real pulse over fx.pulseSeams (the 1000 ms timeout text), so the pulse cases 13-15 ran before them
+- [Objective 98]: A heavy_queue with no finite slot count is unknown and clear (P-42), text `heavy queue <w> waiting (slots unknown)`; the gate always passes a number
+- [Objective 98]: A throwing pulse is recorded in machineSignals' errors as {source — 'pulse', message}, beside why 'failed'
+- [Objective 98]: Recent admissions count live reservations plus agents started at most 120 s ago — SubagentStart drops the reservation it replaces, so a used reservation counts once, as the started agent
+- [Objective 98]: The gate's backpressure path runs for any usable record (3.4.0, 96 or 98 shape); only rc.missing keeps the per-session fixed fallback, so no old record can bring back a memory-derived number
+- [Objective 98]: A busy machine lock admits with this session's reservation and skips every rule under the lock, the burst cap included (the 96-03 fail-open path kept)
+- [Objective 98]: The heavy-queue signal in the record uses the heavy slots in force — an unexpired override's heavy_slots clamped to max_heavy_slots, else the derived heavy (heavyInForce)
+- [Objective 98]: applyOverride takes min(derived, override) for agents_total only when a derived agents_total exists; on the fixed fallback (no agents_total key) the override is the value, as before
+- [Objective 98]: The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored
+- [Objective 98]: resources limits takes the gate's pulse for a record over 120 s old or with no reading of its own (a 96 record), so 96-06 9's 'no sysctl call' became 'sysctl and vm_stat only, capacity.json byte-identical'
+- [Objective 98]: The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old) — clear (unknown)`, rather than a shorter label
 
 ## Performance Metrics
 
@@ -32000,3 +32011,7 @@ STATE.md stays lean; this file grows over time.
 | Objective 97 P04 | 19min | 3 tasks | 14 files |
 | Objective 97 P05 | 33min | 2 tasks | 15 files |
 | Objective 97 P06 | 9min | 2 tasks | 10 files |
+| Objective 98 P01 | 29min | 3 tasks | 7 files |
+| Objective 98 P02 | 44min | 3 tasks | 6 files |
+| Objective 98 P03 | 19min | 3 tasks | 7 files |
+| Objective 98 P04 | 24min | 3 tasks | 17 files |

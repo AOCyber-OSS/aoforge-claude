@@ -628,6 +628,65 @@ function machineCapacityFile(overrides = {}) {
   );
 }
 
+/** TRD 98-03: every signal's text on the sticky 12-29 reading, as backpressure.cjs `evaluate` joins them. */
+const STICKY_BACKPRESSURE_TEXT =
+  'heavy queue 2 waiting for 2 slot(s) (0 held); memory pressure warn (not critical); swap rate unknown (no reading 10 min to 3 h old); ' +
+  'load1 3.18 under 10 cpus; light queue 0 waiting (not a signal)';
+
+/**
+ * TRD 98-03: a capacity file of the 98 shape. `machineCapacityFile()`'s keys and literal heavy and light reasons, with
+ * agents_total = 0 running + 1 more (every signal clear on the sticky 12-29 reading), the share 1, `inputs.backpressure`
+ * (the literal `evaluate` result plus `room`) and the reading itself. Schema 1 that only gains fields:
+ * `machineCapacityFile()` stays the 96 shape, a valid input for the gate, the CLI and doctor 40.
+ */
+function backpressureCapacityFile(overrides = {}) {
+  return deepMerge(
+    {
+      schema: 1,
+      checked_at: '2026-12-29T14:47:00.000Z',
+      kind: 'light',
+      limits: {
+        heavy_slots: 2,
+        light_slots: 2,
+        agents_total: 1,
+        agents_per_session: 1,
+        agent_bytes: 1073741824,
+        admit_bytes: { '*heavy': 4591894528, '*light': 2235170816 },
+      },
+      state: 'normal',
+      reasons: [
+        'heavy_slots 2: budget 9.3 GiB (32.0 total - 17.9 baseline - 4.8 reserve) - 1.1 light = 8.3 / 3.3 per heavy job = 2; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); at most 10 cpus',
+        'light_slots 2: budget 9.3 GiB - 2 x 3.3 per heavy job = 2.8 / 1.1 per light job = 2; at most 8 (10 cpus - 2 heavy)',
+        `agents_total 1: 0 running + 1 more (every signal clear: ${STICKY_BACKPRESSURE_TEXT})`,
+        'agents_per_session 1: share of 1 across 1 session(s) (at least 1)',
+        'state normal: 2 waiting (a label; no limit depends on it)',
+      ],
+      override: null,
+      inputs: {
+        agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
+        agent_cost: { bytes: 1073741824, source: 'default', n: 0, needed: 5 },
+        backpressure: {
+          clear: true,
+          room: 1,
+          failed: [],
+          signals: [
+            { id: 'heavy_queue', ok: true, unknown: false, text: 'heavy queue 2 waiting for 2 slot(s) (0 held)', waiting: 2, slots: 2, held: 0 },
+            { id: 'memory_pressure', ok: true, unknown: false, text: 'memory pressure warn (not critical)', pressure: 'warn' },
+            { id: 'swap', ok: true, unknown: true, text: 'swap rate unknown (no reading 10 min to 3 h old)', rate: null, minutes: null, limit_gib_per_hour: 1 },
+            { id: 'load', ok: true, unknown: false, text: 'load1 3.18 under 10 cpus', load1: 3.18, cpus: 10 },
+          ],
+          light: { waiting: 0, text: 'light queue 0 waiting (not a signal)' },
+          text: STICKY_BACKPRESSURE_TEXT,
+          failed_text: '',
+        },
+      },
+      reading_at: STICKY_SWAP_READING.at,
+      reading: clone(STICKY_SWAP_READING),
+    },
+    overrides,
+  );
+}
+
 // ─── Fake home, slot dirs and queue entries ───
 
 /**
@@ -943,6 +1002,113 @@ function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', s
   return file;
 }
 
+// ─── Queue and slot states of several sessions, pulse seams, a signals record (TRD 98-01) ───
+
+/** One `writeQueueEntry` per `{pid, session_id, since}` of `list` (an absent `since` keeps its default); returns the files. */
+function writeWaiters(stateDir, kind, list) {
+  return list.map(({ pid, session_id, since }) => writeQueueEntry(stateDir, kind, { pid, session_id, since }));
+}
+
+/**
+ * Slot holders of several sessions: `<kind dir>/slot<i+1>/` per `{pid, session_id}` of `list`, with the owner line
+ * and the plugin's meta.json (started 2026-12-30T12:00:00.000Z). `h` is `makeResourceHome()`'s value. Returns the slots.
+ */
+function writeHolders(h, kind, list) {
+  const dir = kind === 'light' ? h.lightDir : h.heavyDir;
+  return list.map(({ pid, session_id }, i) =>
+    writeSlotDir(dir, i + 1, { pid, meta: pluginMeta({ pid, session_id, kind, started_at: '2026-12-30T12:00:00.000Z' }) }),
+  );
+}
+
+/** An `isAlive` seam that answers true only for the pids in `pids`. */
+function aliveOnly(pids) {
+  const live = new Set(pids);
+  return (pid) => live.has(pid);
+}
+
+/**
+ * The seams of a fake Mac for a pulse (`probe.readPulse`): `sysctl` from `sysctlText` with the given level, pressure,
+ * load and cpus (2 GiB of swap used), `vm_stat` from `vmStatText({swapouts})`. `exec` records `{cmd, args, timeout}`
+ * per call in `calls` and advances the clock (`now`, from `start`) by `stepMs`. `sysctl` or `vmStat` set to
+ * `'timeout'` answers a timed-out run, `'fail'` an exit 1. Any other command throws: a pulse runs only those two.
+ */
+function pulseSeams({
+  levelPct = 70,
+  pressure = 1,
+  load = [1.0, 1.2, 1.5],
+  cpus = 10,
+  swapouts = 190277902,
+  stepMs = 0,
+  start = Date.parse('2026-12-30T12:00:00.000Z'),
+  sysctl = 'ok',
+  vmStat = 'ok',
+} = {}) {
+  let clock = start;
+  const calls = [];
+  const answer = (mode, cmd, stdout) => {
+    if (mode === 'timeout') return { status: null, stdout: '', stderr: '', timedOut: true };
+    if (mode === 'fail') return { status: 1, stdout: '', stderr: `${cmd}: failed\n`, timedOut: false };
+    return { status: 0, stdout, stderr: '', timedOut: false };
+  };
+  const exec = (cmd, args = [], opts = {}) => {
+    const name = path.basename(String(cmd));
+    calls.push({ cmd: name, args: (args || []).map(String), timeout: opts ? opts.timeout : undefined });
+    clock += stepMs;
+    if (name === 'sysctl') return answer(sysctl, name, sysctlText({ levelPct, pressure, load, cpus, swapUsedMiB: 2048 }));
+    if (name === 'vm_stat') return answer(vmStat, name, vmStatText({ swapouts }));
+    throw new Error(`unexpected command in a pulse: ${name}`);
+  };
+  return { exec, platform: 'darwin', cpus: () => cpus, procRoot: '/nonexistent-proc', now: () => clock, calls };
+}
+
+/**
+ * A schema-1 capacity record for the backpressure signals: checked and read `ageSec` before `now`, `heavySlots` heavy
+ * slots, a 32 GiB reading at 70 % free with the given pressure, `cpu {count: cpus, load1}` (load5 1, load15 2), the
+ * swap-out counter `swapoutsBytes`, the waiter counts `queue`, and the record's own swap rate in `inputs` (null unless
+ * `swapRateGibH` is given). Literal values only.
+ */
+function signalsCapacityFile({
+  now = Date.parse('2026-12-30T12:00:00.000Z'),
+  ageSec = 40,
+  heavySlots = 2,
+  queue = { heavy: 0, light: 0 },
+  pressure = 'normal',
+  load1 = 2,
+  cpus = 10,
+  swapoutsBytes = 190277902 * 16384,
+  swapRateGibH = null,
+  windowMinutes = null,
+} = {}) {
+  const at = new Date(now - ageSec * 1000).toISOString();
+  const r = machineReading({
+    totalGib: 32,
+    freePct: 70,
+    cpus,
+    pressure,
+    load: [load1, 1, 2],
+    at,
+    swap: { total_bytes: 8 * GIB, used_bytes: 2 * GIB, swapouts_bytes: swapoutsBytes },
+  });
+  r.queue = { ...queue };
+  return {
+    schema: 1,
+    checked_at: at,
+    kind: 'light',
+    limits: {
+      heavy_slots: heavySlots,
+      light_slots: 1,
+      agents_per_session: 1,
+      admit_bytes: { '*heavy': 5368709120, '*light': 2684354560 },
+    },
+    state: 'normal',
+    reasons: [],
+    override: null,
+    inputs: { swap_rate: swapRateGibH === null ? null : swapRateGibH * GIB, window_minutes: windowMinutes },
+    reading_at: at,
+    reading: r,
+  };
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -972,6 +1138,8 @@ module.exports = {
   jobRecord,
   capacityFile,
   machineCapacityFile,
+  backpressureCapacityFile,
+  STICKY_BACKPRESSURE_TEXT,
   tmpBase,
   makeResourceHome,
   writeSlotDir,
@@ -1015,4 +1183,9 @@ module.exports = {
   failingMachineSeams,
   fakeExec,
   forbidRealExec,
+  writeWaiters,
+  writeHolders,
+  aliveOnly,
+  pulseSeams,
+  signalsCapacityFile,
 };

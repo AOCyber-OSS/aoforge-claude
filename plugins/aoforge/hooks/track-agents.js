@@ -18,6 +18,9 @@
  * before the removal, the base and the per-agent cost. No CLAUDE_PID, another session's pid or a failed ps: no sample,
  * the registry updates as before.
  *
+ * Objective 98: the sample is recorded as information (`resources limits` prints it as `agent memory`). No limit uses
+ * it: gate-agents.js admits subagents by backpressure, and the registry is what it counts.
+ *
  * Never a decision: SubagentStop and Stop decisions belong to verify-commits, gate-executor-stop and auto-continue.
  * Exit 0 on every path, nothing on stdout; an error (a registry or history write) is one stderr line
  * `[aoforge] track-agents: <message>`. Writes only the payload's own session file and the agents history.

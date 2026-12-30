@@ -10,6 +10,9 @@
  *   sessionTreeRss(psText, claudePid, excludePids) -> {tree_rss_bytes, excluded_rss_bytes} | null
  *
  * Only RSS is read; nothing here writes. Every seam is injected; nothing reads `os.homedir()` or `process.env`.
+ *
+ * Objective 98 (TRD 98-03): the cost is information. It is recorded (`limits.agent_bytes`, `inputs.agent_cost`) and
+ * reported by `resources limits`, but no limit divides by it: agents are admitted by backpressure.
  */
 
 const nodeFs = require('fs');
@@ -147,6 +150,7 @@ function agentCostStats(records, { days = 14, minSamples = 5, now = Date.now() }
  * What one more subagent costs: the p90 of the samples once there are `MIN_SAMPLES`, else the stated default
  * `default_agent_mem_gib` (1 GiB). A configured value that is not a finite number > 0 is ignored like 96-01's
  * max_heavy_slots: RESOURCE_DEFAULTS' value is used and `ignored` says why.
+ * Information only since objective 98 (TRD 98-03): no limit divides by this cost.
  * -> {bytes, source: 'samples' | 'default', n, needed, ignored?}
  */
 function agentCost(stats, config) {

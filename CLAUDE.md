@@ -102,7 +102,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `verify-commits.js` — SubagentStop; warns on no recent commits, blocks an `aoforge:executor` stop once in autonomous mode.
 - `gh-flush.js` — PostToolUse(Bash) + Stop; store mode only, flushes the outbox. Escape `AOFORGE_SKIP_GH_FLUSH_HOOK=1`.
 - `todo-sync.js` — Stop; merges session todos into the archive. Escape `AOFORGE_SKIP_TODO_SYNC=1`.
-- `track-agents.js` — SubagentStart/Stop, PostToolUse(Agent), Stop; tracks each session's subagents and memory for gate-agents.
+- `track-agents.js` — SubagentStart/Stop, PostToolUse(Agent), Stop; tracks each session's subagents for gate-agents and samples memory.
 - `work-ledger-hook.js` — SessionStart, Stop, PostToolUse(Bash): merges, tag pushes, lease renewal, session name. Escape `AOFORGE_SKIP_WORK_LEDGER_HOOKS=1`.
 - `work-ledger-attention.js` — ten events; journals waits on the person. Same escape. Neither blocks; silent with no ledger.
 - Retry/resume markers: `~/.claude/aoforge/state/hook-markers/<repo-key>/`; `hooks/planning-writes.audit.test.js` fails CI on a hook dotfile in `.aoforge/` beyond `.skill-active`, `.edit-override`, `.aoforge-notices.json`.
@@ -120,7 +120,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `limit-heavy.js` — PreToolUse(Bash) via pre-bash; routes heavy jobs to `bin/aof-slot.cjs`. Off: an `AOFORGE_LIMIT=off` prefix, `resources.enabled` false.
 - `gate-executor-stop.js` — SubagentStop; blocks an executor's natural stop once without a SUMMARY or token stamp. Escape `AOFORGE_SKIP_EXECUTOR_STOP_GATE=1`.
 - `auto-continue.js` — Stop; blocks once when a skill is live and the last sentence announced the model's own next step. Escape `AOFORGE_SKIP_AUTOCONTINUE=1`.
-- `gate-agents.js` — PreToolUse(Agent); denies a subagent over the machine limit. Off: `resources.enabled` false.
+- `gate-agents.js` — PreToolUse(Agent); denies a subagent while work piles up. Off: `resources.enabled` false.
 
 **Draft (not registered in hooks.json):**
 - `inject-org-context.js` — would inject org/initiative context at planning time.

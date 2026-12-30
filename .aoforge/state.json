@@ -1,10 +1,10 @@
 {
-  "current_objective": "83",
-  "current_job": 14,
-  "total_jobs": 29,
-  "progress_pct": 98,
-  "status": "executing",
-  "last_activity": "2026-12-29",
+  "current_objective": "98",
+  "current_job": 4,
+  "total_jobs": 4,
+  "progress_pct": 97,
+  "status": "ready_for_verification",
+  "last_activity": "2026-12-30",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -3330,6 +3330,61 @@
       "objective": "83",
       "summary": "Interrupt (present in Claude Code 2.1.358) is registered and pinned in the built-in status events (now 34)",
       "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "readPulse landed in Task 2, not Task 3",
+      "rationale": "machineSignals cases 10 and 12 need a real pulse over fx.pulseSeams (the 1000 ms timeout text), so the pulse cases 13-15 ran before them"
+    },
+    {
+      "objective": "98",
+      "summary": "A heavy_queue with no finite slot count is unknown and clear (P-42), text `heavy queue <w> waiting (slots unknown)`; the gate always passes a number",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "A throwing pulse is recorded in machineSignals' errors as {source",
+      "rationale": "'pulse', message}, beside why 'failed'"
+    },
+    {
+      "objective": "98",
+      "summary": "Recent admissions count live reservations plus agents started at most 120 s ago",
+      "rationale": "SubagentStart drops the reservation it replaces, so a used reservation counts once, as the started agent"
+    },
+    {
+      "objective": "98",
+      "summary": "The gate's backpressure path runs for any usable record (3.4.0, 96 or 98 shape); only rc.missing keeps the per-session fixed fallback, so no old record can bring back a memory-derived number",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "A busy machine lock admits with this session's reservation and skips every rule under the lock, the burst cap included (the 96-03 fail-open path kept)",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "The heavy-queue signal in the record uses the heavy slots in force",
+      "rationale": "an unexpired override's heavy_slots clamped to max_heavy_slots, else the derived heavy (heavyInForce)"
+    },
+    {
+      "objective": "98",
+      "summary": "applyOverride takes min(derived, override) for agents_total only when a derived agents_total exists; on the fixed fallback (no agents_total key) the override is the value, as before",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "resources limits takes the gate's pulse for a record over 120 s old or with no reading of its own (a 96 record), so 96-06 9's 'no sysctl call' became 'sysctl and vm_stat only, capacity.json byte-identical'",
+      "rationale": null
+    },
+    {
+      "objective": "98",
+      "summary": "The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old)",
+      "rationale": "clear (unknown)`, rather than a shorter label"
     }
   ],
   "blockers": [
