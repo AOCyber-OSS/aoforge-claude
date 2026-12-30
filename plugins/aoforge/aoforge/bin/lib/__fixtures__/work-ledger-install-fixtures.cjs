@@ -30,6 +30,7 @@ const path = require('path');
 const zlib = require('zlib');
 
 const { FIXED_NOW, fixedTime, failure } = require('./work-ledger-fixtures.cjs');
+const { toolDir } = require('./tool-path-fixtures.cjs');
 
 /** Core 01-15's targets, `[os, arch]` as the archive names spell them. */
 const RELEASE_TARGETS = Object.freeze([
@@ -232,37 +233,40 @@ function callerEnv() {
   return out;
 }
 
-/** Whether directory `dir` holds a gh or a core binary that a test must never reach. */
-function holdsRealTool(dir) {
-  return ['gh', 'aoforge-ledger', 'aoforge-orchestrate'].some((n) => fs.existsSync(path.join(dir, n)));
-}
+/**
+ * The only tools on the sandbox PATH beside the fake gh: node runs the fake gh and the archived binary (both
+ * `#!/usr/bin/env node`); tar extracts the archive (install runs `tar -xzf`); gzip is what GNU tar runs for -z.
+ */
+const SANDBOX_TOOLS = Object.freeze(['node', 'tar', 'gzip']);
 
 /**
  * Installs the fake gh into `<dir>/bin` (default: a fresh mkdtemp under os.tmpdir()). It serves the releases
  * buildRelease wrote under `<dir>/release/`.
  *
- * Layout: `bin/gh` (0o755) and `bin/package.json` (CommonJS pin), `node-bin/node`, `home/`, `tmp/`,
- * `gh-calls.jsonl` (one `{argv, env}` per call; env holds TOKEN_VARS as digests or null).
- * `env(extra)`: the caller's env without ledger, session and gh token variables; PATH with the fake first, no
- * directory that holds another gh or a core binary, and node last; HOME and TMPDIR in the root.
- * `envWithoutGh(extra)`: the same sandbox with no gh at all (PATH = node, /usr/bin, /bin).
+ * Layout: `bin/gh` (0o755) and `bin/package.json` (CommonJS pin), `tools/` (links to SANDBOX_TOOLS only, each
+ * where `command -v` finds it now; node is the running node), `home/`, `tmp/`, `gh-calls.jsonl` (one `{argv, env}`
+ * per call; env holds TOKEN_VARS as digests or null).
+ * `env(extra)`: the caller's env without ledger, session and gh token variables; PATH = the fake, then tools/, and
+ * nothing of the caller's PATH, so no other gh and no core binary is reachable whatever /usr/bin holds (the Ubuntu
+ * runner has /usr/bin/gh); HOME and TMPDIR in the root.
+ * `envWithoutGh(extra)`: the same sandbox with no gh at all (PATH = tools/ alone).
  */
 function installFakeRelease({ dir } = {}) {
   const root = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'fake-release-'));
   const binDir = path.join(root, 'bin');
-  const nodeDir = path.join(root, 'node-bin');
+  const toolsDir = path.join(root, 'tools');
   const home = path.join(root, 'home');
   const tmp = path.join(root, 'tmp');
   const callsFile = path.join(root, 'gh-calls.jsonl');
-  for (const d of [binDir, nodeDir, home, tmp]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [binDir, home, tmp]) fs.mkdirSync(d, { recursive: true });
   fs.rmSync(callsFile, { force: true });
 
   fs.writeFileSync(path.join(binDir, 'package.json'), '{"type":"commonjs"}\n');
   const ghPath = path.join(binDir, 'gh');
   fs.writeFileSync(ghPath, ghSource());
   fs.chmodSync(ghPath, 0o755);
-  fs.rmSync(path.join(nodeDir, 'node'), { force: true });
-  fs.symlinkSync(process.execPath, path.join(nodeDir, 'node'));
+  fs.rmSync(toolsDir, { recursive: true, force: true });
+  toolDir(toolsDir, SANDBOX_TOOLS);
 
   /** Every call so far, in order: `{argv, env: {<token variable>: digest or null}}`. */
   function readCalls() {
@@ -271,19 +275,18 @@ function installFakeRelease({ dir } = {}) {
   }
 
   function env(extra = {}) {
-    const inherited = (process.env.PATH || '').split(path.delimiter).filter((d) => d && d !== binDir && !holdsRealTool(d));
-    return { ...callerEnv(), PATH: [binDir, ...inherited, nodeDir].join(path.delimiter), HOME: home, TMPDIR: tmp, ...extra };
+    return { ...callerEnv(), PATH: [binDir, toolsDir].join(path.delimiter), HOME: home, TMPDIR: tmp, ...extra };
   }
 
   function envWithoutGh(extra = {}) {
-    return { ...callerEnv(), PATH: [nodeDir, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, TMPDIR: tmp, ...extra };
+    return { ...callerEnv(), PATH: toolsDir, HOME: home, TMPDIR: tmp, ...extra };
   }
 
   function cleanup() {
     fs.rmSync(root, { recursive: true, force: true });
   }
 
-  return { root, binDir, ghPath, nodeDir, home, tmp, callsFile, readCalls, env, envWithoutGh, cleanup };
+  return { root, binDir, ghPath, toolsDir, home, tmp, callsFile, readCalls, env, envWithoutGh, cleanup };
 }
 
 // ─── whoami (core cmd_whoami.go, protocol.md §4 sign-in commands) ─────────────

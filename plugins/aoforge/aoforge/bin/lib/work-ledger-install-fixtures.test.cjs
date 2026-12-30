@@ -15,7 +15,9 @@
  *     --clobber` copies the release's matching assets into D; an unknown tag → exit 1 `release not found`; no asset
  *     matching any pattern → exit 1 `no assets match the file pattern`; a pattern matching nothing beside one that
  *     matches → only the matching assets (as the real gh); every call logged with its argv and, for the token
- *     variables, only a digest (never the value); env() puts the fake first, envWithoutGh() leaves no gh at all.
+ *     variables, only a digest (never the value); env() is the fake then `tools/`, envWithoutGh() is `tools/` alone:
+ *     links to node, tar and gzip only, none of the caller's PATH (the Ubuntu runner has /usr/bin/gh), no gh at all,
+ *     and both can still extract the archive and run its binary.
  * F3. tamper(file) changes exactly one byte; `answer` (another version or contract), `binaryScript`, `extraFile` and
  *     `entryName` shape the archived binary.
  * F4. okWhoami() is core's `whoami --json` for a person's sign-in (01-10 adds expires_at and renewal); an App
@@ -152,15 +154,29 @@ describe('install fixtures: the fake core release', () => {
     const log = fs.readFileSync(gh.callsFile, 'utf8');
     assert.ok(!log.includes('fake-gh-token-1') && !log.includes('fake-ledger-token-1'), 'token values never reach the log');
 
-    // env() keeps any other gh off PATH and drops the caller's tokens; envWithoutGh() has no gh at all.
+    // env() keeps any other gh off PATH and drops the caller's tokens; envWithoutGh() has no gh at all. Neither takes
+    // a directory of the caller's PATH: /usr/bin holds a gh on the Ubuntu runner, and tar and gzip besides.
     const plain = gh.env();
     assert.equal(plain.GH_TOKEN, undefined);
-    assert.equal(plain.PATH.split(path.delimiter)[0], gh.binDir);
+    assert.deepEqual(plain.PATH.split(path.delimiter), [gh.binDir, gh.toolsDir]);
     for (const d of plain.PATH.split(path.delimiter).slice(1)) assert.ok(!fs.existsSync(path.join(d, 'gh')), d);
+    assert.deepEqual(fs.readdirSync(gh.toolsDir).sort(), ['gzip', 'node', 'tar']);
+    assert.equal(fs.realpathSync(path.join(gh.toolsDir, 'node')), fs.realpathSync(process.execPath));
     const bare = gh.envWithoutGh();
+    assert.deepEqual(bare.PATH.split(path.delimiter), [gh.toolsDir]);
     for (const d of bare.PATH.split(path.delimiter)) assert.ok(!fs.existsSync(path.join(d, 'gh')), d);
     assert.equal(bare.HOME, gh.home);
     assert.equal(spawnSync('gh', ['--version'], { env: bare }).error.code, 'ENOENT');
+
+    // Both reach what install runs after the download: `tar -xzf` (GNU tar runs gzip for -z), then the binary's node.
+    for (const [label, e] of [['env()', plain], ['envWithoutGh()', bare]]) {
+      const into = fs.mkdtempSync(path.join(dir, 'x-'));
+      const x = spawnSync('tar', ['-xzf', path.join(out, archive), '-C', into], { env: e, encoding: 'utf8' });
+      assert.equal(x.status, 0, `${label}: ${x.error ? x.error.message : x.stderr}`);
+      const v = spawnSync(path.join(into, 'aoforge-ledger'), ['version', '--json'], { env: e, encoding: 'utf8' });
+      assert.equal(v.status, 0, `${label}: ${v.error ? v.error.message : v.stderr}`);
+      assert.equal(JSON.parse(v.stdout).binary, 'v0.2.0');
+    }
   });
 
   it('F3. tamper changes one byte; answer, binaryScript, extraFile and entryName shape the archive', () => {
