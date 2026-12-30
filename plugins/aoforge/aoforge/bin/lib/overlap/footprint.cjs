@@ -83,4 +83,72 @@ function matchSegment(pattern, s) {
   return pi === p.length;
 }
 
-module.exports = { match };
+function matchAny(globs, p) {
+  return globs.some((g) => match(g, p));
+}
+
+/** Sorted, deduplicated, always an array. */
+function sortedUnique(items) {
+  return [...new Set(items || [])].sort(cmp);
+}
+
+// ─── The default map (default.go) ────────────────────────────────────────────
+
+/**
+ * The map of a repository without `.aoforge/footprint.yml`: every top-level directory is a subsystem (a root file is
+ * in none); migrations, contracts and CI workflows are barriers; no risk classes, values, writes or reads.
+ */
+function defaultMap() {
+  return {
+    source: 'default',
+    topLevel: true,
+    subsystems: [],
+    barriers: [
+      { name: 'ci', globs: ['.github/workflows/**'] },
+      { name: 'contracts', globs: ['proto/**', '**/*.proto', 'openapi/**', 'go.mod', 'go.sum'] },
+      { name: 'migrations', globs: ['migrations/**', '**/migrations/**'] },
+    ],
+    risk: [],
+    signals: { writers: [] },
+    values: [],
+  };
+}
+
+/** The subsystems repo-relative `p` is in, sorted; under the default map its top-level directory. */
+function subsystemsOf(map, p) {
+  if (map.topLevel) {
+    const cut = String(p).indexOf('/');
+    return cut > 0 ? [String(p).slice(0, cut)] : [];
+  }
+  return sortedUnique(map.subsystems.filter((s) => matchAny(s.paths, p)).map((s) => s.name));
+}
+
+// ─── compute (compute.go, without the migration classifier) ─────────────────
+
+/** The classes (barriers or risk) with a glob matching any of paths. */
+function classesOf(classes, paths) {
+  return sortedUnique(classes.filter((c) => paths.some((p) => matchAny(c.globs, p))).map((c) => c.name));
+}
+
+/**
+ * The footprint of `paths` (repo-relative; a rename passes both its old and new path) in `repo` under `map`.
+ */
+function compute(map, input = {}) {
+  const paths = sortedUnique((input.paths || []).filter((p) => typeof p === 'string' && p !== ''));
+  const subsystems = sortedUnique(paths.flatMap((p) => subsystemsOf(map, p)));
+  return {
+    repo: input.repo || null,
+    subsystems,
+    barriers: classesOf(map.barriers, paths),
+    risk: classesOf(map.risk, paths),
+    writes: [],
+    reads: [],
+    files: paths,
+    size: { files: paths.length },
+    map: map.source,
+    value_map: false,
+    engine: 'plugin',
+  };
+}
+
+module.exports = { match, defaultMap, subsystemsOf, compute };
