@@ -30,5 +30,5 @@ completed: 2026-12-30
 
 ## Progress
 - [x] Task 1: resources limits says whether a new agent is admitted now; doctor 40 names backpressure — c3cf5ee5
-- [x] Task 2: RESOURCES.md, the references, the user guide, README, help and CHANGELOG — (this commit)
-- [ ] Task 3: Site pages, CLAUDE.md and the full suite — next step: measure CLAUDE.md, make the two exact hook-line replacements, then the site agents row, gates.md cell and environment.md line 23
+- [x] Task 2: RESOURCES.md, the references, the user guide, README, help and CHANGELOG — 2511efd8
+- [x] Task 3: Site pages, CLAUDE.md and the full suite — (this commit)

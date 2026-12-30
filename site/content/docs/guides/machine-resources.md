@@ -37,7 +37,7 @@ in the background.
 |---|---|
 | heavy slots | full test suites and builds, across every session |
 | light slots | narrow test runs, such as `go test` of one package or `node --test` of one to five named files |
-| agents | subagents running at once on the whole machine (`agents_total`), shared by every session; each session keeps at least 1 |
+| agents | subagents are admitted while the machine keeps up: no heavy backlog, memory pressure not critical, swap not being written out, load under the cores; each session keeps at least 1 |
 
 A heavy command is rewritten to go through a small runner, which waits for a slot
 and for enough free memory:
@@ -56,6 +56,24 @@ again in the background or with a longer timeout:
 
 ```bash
 aof-tools resources slots
+```
+
+## When an Agent call is refused
+
+A session's first subagent always starts. A later one is refused while work piles
+up on the machine, and the refusal names the signal and its numbers:
+
+```text
+AOForge agent limit: work is piling up on this machine, so no new subagent now: heavy queue 3 waiting for 2 slot(s) (0 held), more than the slots (queue read now; reading at HH:MM, 40 s old). ...
+```
+
+It is also refused when more new subagents than the machine has cores started in
+the last 2 minutes, or at a ceiling set by an override. Wait for one to finish, or
+do the work in the session itself. To see whether a new subagent would start now,
+and which signal holds it back:
+
+```bash
+aof-tools resources limits
 ```
 
 ## When a job is stuck

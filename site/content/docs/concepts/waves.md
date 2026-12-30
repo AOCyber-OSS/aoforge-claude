@@ -69,8 +69,9 @@ gain.
 system — more concurrent agents means more simultaneous model calls, and past
 three the wall-clock gain flattens while cost keeps climbing.
 
-A busy machine can lower it further: each session also has a subagent limit of 1 to
-3, taken from a capacity check, and 1 until you run that check. See
+A busy machine can lower it further: each session can always run one subagent, and
+the next one starts only while the machine keeps up (no heavy backlog, memory
+pressure not critical, swap not being written out, load under the cores). See
 [machine resources](/docs/guides/machine-resources/).
 
 ## Checkpoints
