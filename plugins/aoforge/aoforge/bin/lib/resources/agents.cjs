@@ -30,6 +30,8 @@ const nodeFs = require('fs');
 const path = require('path');
 
 const PENDING_MAX_MS = 120000;
+// TRD 98-02 (P-47): an admission (a reservation or an agent's start) counts toward the burst cap for 120 s.
+const RECENT_MS = 120000;
 const AGENT_MAX_MS = 24 * 3600000;
 const LOCK_STALE_MS = 5000;
 const LOCK_RETRY_MS = 25;
@@ -354,17 +356,54 @@ function liveCount(o) {
 }
 
 /**
- * TRD 96-03 (RES-33): admission against the machine total. Under the owned machine lock (`agents/machine.lock`),
- * then the session lock: this session's own count after its pruning, plus every other live session's (read only).
- *   allowed = own === 0 || (machine < machineLimit && (ceiling === null || own < ceiling))
- * A LockTimeout on the machine lock propagates (the gate admits without the count). Lock order is always machine
- * lock, then session lock; track-agents takes only the session lock.
+ * TRD 98-02 (P-47): the admissions a session made in the last 120 s, from its registry: live reservations (at most
+ * 120 s old) plus agents not gone whose `started_at` is at most 120 s old. A reservation lasts only until its
+ * SubagentStart replaces it with the agent, so a used reservation counts once, as the started agent.
+ */
+function recentIn(s, reg, nowMs, staleMs) {
+  let n = reg.pending.filter((p) => p && pendingLive(p, nowMs)).length;
+  for (const [id, a] of Object.entries(reg.agents)) {
+    if (agentGone(s, reg, id, a || {}, nowMs, staleMs)) continue;
+    const started = Date.parse(a && a.started_at);
+    if (Number.isFinite(started) && nowMs - started <= RECENT_MS) n++;
+  }
+  return n;
+}
+
+/**
+ * TRD 96-03 (RES-33), TRD 98-02 (RES-40, RES-41, RES-43): admission by backpressure. Under the owned machine lock
+ * (`agents/machine.lock`), then the session lock: this session's own count after its pruning, plus every other live
+ * session's (read only). First match:
+ *   own === 0                                   -> allow   why 'first' (every session keeps at least 1)
+ *   ceiling !== null && own >= ceiling          -> refuse  why 'ceiling' (override agents_per_session, else config)
+ *   machineCeiling !== null && machine >= it    -> refuse  why 'machine_ceiling' (override agents_total)
+ *   burstCap && recent >= burstCap              -> refuse  why 'burst' (admissions in the last 120 s, every session)
+ *   !backpressure.clear                         -> refuse  why 'backpressure' (the signals, evaluated before the lock)
+ *   otherwise                                   -> allow   why 'room', one reservation
+ * A LockTimeout on the machine lock propagates (the gate admits without the count, skipping every rule here). Lock
+ * order is always machine lock, then session lock; track-agents takes only the session lock.
  */
 function admitMachine(o) {
   const s = seams(o);
   const staleMs = staleMsOf(o);
   const ceiling = Number.isInteger(o.ceiling) && o.ceiling >= 1 ? o.ceiling : null;
-  const out = { allowed: false, count: 0, machine: 0, sessions: 0, machineLimit: o.machineLimit, ceiling, why: null, agents: [], pending: 0 };
+  const machineCeiling = Number.isInteger(o.machineCeiling) && o.machineCeiling >= 1 ? o.machineCeiling : null;
+  const burstCap = Number.isInteger(o.burstCap) && o.burstCap >= 1 ? o.burstCap : null;
+  const bp = o.backpressure || {};
+  const out = {
+    allowed: false,
+    count: 0,
+    machine: 0,
+    sessions: 0,
+    recent: 0,
+    burstCap,
+    ceiling,
+    machineCeiling,
+    why: null,
+    failed: Array.isArray(bp.failed) ? bp.failed.slice() : [],
+    agents: [],
+    pending: 0,
+  };
   s.fs.mkdirSync(s.paths.agentsDir, { recursive: true });
   const { acquire } = require('./owned-lock.cjs');
   const held = acquire(path.join(s.paths.agentsDir, 'machine.lock'), {
@@ -383,12 +422,26 @@ function admitMachine(o) {
       out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
       out.pending = reg.pending.length;
       const own = out.agents.length + out.pending;
-      const others = machineCount({ paths: s.paths, fs: s.fs, now: s.now, isAlive: o.isAlive, staleMinutes: o.staleMinutes, skipSession: o.sessionId });
+      const others = machineCount({
+        paths: s.paths,
+        fs: s.fs,
+        now: s.now,
+        isAlive: o.isAlive,
+        staleMinutes: o.staleMinutes,
+        skipSession: o.sessionId,
+        withRecent: true,
+      });
       out.count = own;
       out.machine = own + others.total;
       out.sessions = others.sessions.length + (own > 0 ? 1 : 0);
-      out.allowed = own === 0 || (out.machine < o.machineLimit && (ceiling === null || own < ceiling));
-      out.why = own === 0 ? 'first' : out.allowed ? 'room' : ceiling !== null && own >= ceiling ? 'ceiling' : 'machine';
+      out.recent = recentIn(s, reg, nowMs, staleMs) + others.recent_total;
+      if (own === 0) out.why = 'first';
+      else if (ceiling !== null && own >= ceiling) out.why = 'ceiling';
+      else if (machineCeiling !== null && out.machine >= machineCeiling) out.why = 'machine_ceiling';
+      else if (burstCap !== null && out.recent >= burstCap) out.why = 'burst';
+      else if (bp.clear !== true) out.why = 'backpressure';
+      else out.why = 'room';
+      out.allowed = out.why === 'first' || out.why === 'room';
       if (out.allowed) {
         noteTranscript(reg, o.transcriptPath);
         if (Number.isInteger(o.claudePid) && o.claudePid > 1) reg.claude_pid = o.claudePid;
@@ -402,12 +455,13 @@ function admitMachine(o) {
 }
 
 /**
- * The gate's check and reservation under one lock: prune, count, and reserve when the count is below `limit`.
- * With a finite `machineLimit` >= 0 (TRD 96-03) the machine rule runs instead (admitMachine).
+ * The gate's check and reservation under one lock. With a `backpressure` object (TRD 98-02: any usable capacity
+ * reading) the backpressure rule runs (admitMachine); without one, the per-session fixed fallback: prune, count, and
+ * reserve when the count is below `limit`.
  * @returns {{allowed: boolean, count: number, agents, pending}}
  */
 function admit(o) {
-  if (Number.isFinite(o.machineLimit) && o.machineLimit >= 0) return admitMachine(o);
+  if (o.backpressure && typeof o.backpressure === 'object') return admitMachine(o);
   const s = seams(o);
   const staleMs = staleMsOf(o);
   const out = { allowed: false, count: 0, agents: [], pending: 0 };
@@ -434,7 +488,9 @@ function admit(o) {
  * Read only: the liveness rule is applied in memory and no other session's file is ever written. A registry whose
  * recorded Claude pid is gone counts 0 (`dead`, P-37); one with no `claude_pid` (written before 96-02) counts as
  * live; an unparsable one is skipped and named in `unreadable`; a stray `*.json` that is not a registry is ignored.
- * @returns {{total, by_session: {<id>: n}, sessions: string[], dead: string[], unreadable: string[]}}
+ * TRD 98-02: with `withRecent: true` the result also has `recent_total`, the admissions of those live sessions in the
+ * last 120 s (recentIn: live reservations plus agents started at most 120 s ago); without it the shape is unchanged.
+ * @returns {{total, by_session: {<id>: n}, sessions: string[], dead: string[], unreadable: string[], recent_total?}}
  */
 function machineCount(o = {}) {
   if (!o.paths) throw new Error('machineCount: paths is required');
@@ -443,6 +499,7 @@ function machineCount(o = {}) {
   const staleMs = staleMsOf(o);
   const nowMs = s.now();
   const out = { total: 0, by_session: {}, sessions: [], dead: [], unreadable: [] };
+  if (o.withRecent) out.recent_total = 0;
   let names;
   try {
     names = s.fs.readdirSync(s.paths.agentsDir);
@@ -473,6 +530,7 @@ function machineCount(o = {}) {
     let n = 0;
     for (const [aid, a] of Object.entries(reg.agents)) if (!agentGone(s, reg, aid, a || {}, nowMs, staleMs)) n++;
     n += reg.pending.filter((p) => p && pendingLive(p, nowMs)).length;
+    if (o.withRecent) out.recent_total += recentIn(s, reg, nowMs, staleMs);
     if (n >= 1) {
       out.by_session[id] = n;
       out.sessions.push(id);

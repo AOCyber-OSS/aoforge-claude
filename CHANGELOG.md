@@ -8,6 +8,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Subagents are admitted by backpressure** (objective 98, #187). A session's second or later subagent starts only
+  while four signals are clear: no more live heavy waiters than heavy slots, memory pressure not critical, swap
+  written out under 1 GiB an hour, and load under the core count; the refusal names the signal and its numbers. Every
+  session keeps its first; an override `agents_total` or `agents_per_session` and `max_agents_per_session` stay as
+  ceilings, and a burst cap refuses a new agent while the machine's recent admissions (the last 2 minutes, every
+  session) reach the core count. In `capacity.json`, `agents_total` now means the agents running plus 1 when every
+  signal was clear, else plus 0, with the signals in `inputs.backpressure`; `resources limits` shows the signals now.
+  The per-agent memory samples are kept as information only.
 - **Docs match 3.3.0 to 3.6.0** (quick 60). The README and the user guide no longer say that a session without a
   capacity check gets one subagent: the limits come from a reading taken on the spot. The docs site gains a guide to
   work across projects and the merge check. The handoff watcher guide and the agent spawning page use the current

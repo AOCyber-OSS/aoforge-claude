@@ -490,3 +490,37 @@ TRDs:
 - [x] 97-04-graph-remote-reader-and-program-cli-TRD.md — (W2) the link graph, the read-only GitHub reader, `program check` and `program status`
 - [x] 97-05-docs-suite-and-live-run-TRD.md — (W3) guide, reference, CLAUDE.md, CHANGELOG, full suite, recorded live run
 - [x] 97-06-near-miss-needs-and-second-label-TRD.md — (W1, gap closure) a near miss of `needs:` and a second "Depends on" label are reported, never ready
+
+### Objective 98: Agent backpressure
+
+**Goal:** A new subagent is admitted while the machine keeps up with the work already running, and refused with a stated reason when work is piling up, instead of dividing free memory by a per-agent cost. A subagent runs inside its session's Claude process and adds a few MB (measured 12-30: 2.5 MB); its real load is the jobs it runs, which the heavy and light slots govern (issue aoforge-claude#187, Mark 2026-12-30: backpressure).
+**Requirements**: RES-40, RES-41, RES-42, RES-43, RES-44, RES-45, RES-46
+**Depends on:** Objective 96
+**Success criteria:**
+1. The agent gate admits a new subagent when every backpressure signal is clear: no backlog in the heavy queue (waiters not above the heavy slots), memory pressure not critical, no swap being written out over the window, and the 1-minute load under the core count. It refuses with the signal that failed and its numbers when one is not.
+2. Every session can always run at least 1 subagent, and a configured or override ceiling (`agents_total`, `max_agents_per_session`) still caps it.
+3. The admission uses the freshest readings: the queue and the slot holders read live at the gate, memory and load from a light reading no older than the gate's freshness window (taken on the spot when older).
+4. Per-agent memory samples stay recorded as information only; no limit divides by them. `agents_total` in capacity.json reports what the backpressure rule would admit now, with its reasons, and the schema only gains fields.
+5. `resources limits` and the gate's refusal explain the signals in plain words, and the docs, CHANGELOG and CLAUDE.md describe the rule.
+**TRDs**: 4 plans (4 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, registries and a fake exec, with wrong-session isolation cases)
+
+TRDs:
+- [x] 98-01-backpressure-signals-TRD.md — (W1) the four signals (pure), the pulse reading, the live queue and holders
+- [x] 98-02-gate-admits-by-backpressure-TRD.md — (W2) the gate admits by backpressure: floor, ceilings, burst cap, freshness, lock, refusal; agents E2E
+- [x] 98-03-capacity-reports-backpressure-TRD.md — (W3) `agents_total = running + room` in the check; the per-agent division removed
+- [x] 98-04-explanations-and-docs-TRD.md — (W4) `resources limits` and doctor 40 explain the signals; docs, site, help, CHANGELOG, CLAUDE.md
+
+### Objective 99: Overlap check and work bundles
+
+**Goal:** AOForge finds work that overlaps before it conflicts, across claimed GitHub issues, open PRs and pushed branches, local worktrees and planned objectives, and finds opportunities in the planned work itself (plans that touch the same subsystems, duplicate or near-duplicate tasks, plans that should be sequenced or merged), and proposes bundles (one owner, one PR or one ledger batch) that Mark approves; it runs daily into the digest, on claim and submit, before planning, and on demand (issue aoforge-claude#193, Mark 2026-12-30).
+**Depends on:** Objective 98
+**Success criteria:**
+1. One footprint model (the core ledger's subsystem map rules) is computed for every source: claimed issues (claim comment or assignee, matched through linked PRs, branch names, labels and titles, with its confidence stated), open and draft PRs and pushed branches (real diffs), local worktrees (read only: status and diff, never a write), and TRD `files_modified` from every repo's .aoforge.
+2. Overlaps are scored by what they share (files, subsystems, barriers such as migrations) and by source confidence. Planned work gets its own opportunity pass: plans in any repo that touch the same subsystems, duplicate or near-duplicate tasks (by title, requirement and files), and plans that should be merged, sequenced, or given one owner; these are shown as streamline opportunities with the saving stated, apart from conflicts in active work.
+3. Each overlap comes with a proposed bundle (who owns it, which PR or ledger batch) and nothing is created until Mark approves; on approval the ledger batch is created (when a ledger is set up) and the sessions involved are told.
+4. It runs as `aof-tools overlap` and a skill a session invokes now and then, before planning (plan-objective checks the new TRDs), on claim and submit, and in a daily sweep that lands in the waiting-on-Mark digest.
+5. With no ledger set up it still reports from GitHub and local reads; every GitHub and git read is bounded in time and cost, and tests never read real repos or the network.
+**Jobs:** 0 jobs
+
+Jobs:
+- [ ] TBD (run /aoforge:plan-objective 99 to break down)

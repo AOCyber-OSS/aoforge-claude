@@ -60,7 +60,8 @@ test('15. resources check prints each limit with its reason; --json prints the r
   // so the machine is normal and agents per session 2; heavy stays 1 (the budget alone gives 1).
   // TRD 96-04 (named change, was `agents per session 2  agents_per_session 2`): the share of agents_total 8 (budget
   // 8.0 GiB, no penalty, 1 session); 96-06 rewrites the CLI's lines.
-  assert.match(r.stdout, /^agents per session 8 {2}agents_per_session 8: share of 8 across 1 session\(s\) \(at least 1\)/m);
+  // TRD 98-03 (named change, was the share of 8): agents_total is 0 running + 1 more with every signal clear.
+  assert.match(r.stdout, /^agents per session 1 {2}agents_per_session 1: share of 1 across 1 session\(s\) \(at least 1\)/m);
   assert.match(r.stdout, /^state normal/m);
   assert.match(r.stdout, /memory pressure warn ignored \(no reading 10 min to 3 h old; 40% free\)/);
   const j = run(h, ['check', '--json']);
@@ -284,8 +285,9 @@ test('96-06 1. limits with no check takes the light reading, says so on line 0 a
   assert.match(lines[0], TOOK);
   assert.match(lines[1], /^heavy slots 1 {2}heavy_slots 1: budget 8\.0 GiB .*at most 10 cpus/);
   assert.match(lines[2], /^light slots 2 {2}light_slots 2: /);
-  assert.match(lines[3], /^agents \(machine\) 8 {2}agents_total 8: /);
-  assert.equal(lines[4], 'agents per session 8  agents_per_session 8: share of 8 across 1 session(s) (at least 1)');
+  // TRD 98-03 (named change, was agents_total 8 and the share of 8): 0 running + 1 more with every signal clear.
+  assert.match(lines[3], /^agents \(machine\) 1 {2}agents_total 1: 0 running \+ 1 more \(every signal clear: /);
+  assert.equal(lines[4], 'agents per session 1  agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
   assert.match(lines[5], /^state normal {2}state normal: .* \(a label; no limit depends on it\)$/);
   assert.equal(fs.existsSync(resourcePaths({ home: h.home }).capacityFile), true, 'the reading is the check');
 });
@@ -325,7 +327,8 @@ test('96-06 3. isolation: agents now sums every live session and marks the calle
   assert.equal(fs.readFileSync(files[fx.SESSION_C.id], 'utf-8'), cBytes, 'the dead session\'s file is never written');
 });
 
-test('96-06 4. agent cost and the 14-day samples: p90 of 8 from A and B; B\'s 3 alone use the default; none recorded', (t) => {
+// TRD 98-04 (named change, case 5): the `agent cost:` lines are `agent memory:` lines, information only.
+test('96-06 4 / 98-04 5. agent memory and the 14-day samples: p90 of 8 from A and B; B\'s 3 alone use the default; none recorded', (t) => {
   const seeded = (lists) => {
     const h = fx.makeResourceHome();
     t.after(h.cleanup);
@@ -338,10 +341,11 @@ test('96-06 4. agent cost and the 14-day samples: p90 of 8 from A and B; B\'s 3 
     [fx.SESSION_A, fx.AGENT_SAMPLES_A],
     [fx.SESSION_B, fx.AGENT_SAMPLES_B],
   ]);
-  assert.ok(both.includes('agent cost: 0.7 GiB per agent (p90 of 8 samples)'), both.join('\n'));
+  assert.ok(both.includes('agent memory: 0.7 GiB per agent (p90 of 8 samples; information only, no limit uses it)'), both.join('\n'));
+  assert.equal(both.some((l) => l.startsWith('agent cost:')), false);
   assert.ok(both.includes('Agent samples, 14 days: n 8 (2 sessions), p50 0.4 GiB, p90 0.7 GiB'), both.join('\n'));
   const bOnly = seeded([[fx.SESSION_B, fx.AGENT_SAMPLES_B]]);
-  assert.ok(bOnly.includes('agent cost: 1.0 GiB per agent (default 1 GiB; 3 of 5 samples)'), bOnly.join('\n'));
+  assert.ok(bOnly.includes('agent memory: 1.0 GiB per agent (default 1 GiB; 3 of 5 samples; information only, no limit uses it)'), bOnly.join('\n'));
   const none = seeded([]);
   assert.ok(none.includes('Agent samples, 14 days: none recorded'), none.join('\n'));
 });
@@ -360,7 +364,8 @@ test('96-06 6. limits --json carries agents_total, agents_now, agent_cost, agent
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   const first = JSON.parse(run(h, ['limits', '--json']).stdout);
-  assert.equal(first.limits.agents_total, 8);
+  // TRD 98-03 (named change, was 8): running + room on the fake machine.
+  assert.equal(first.limits.agents_total, 1);
   assert.deepEqual(first.agents_now, { running: 0, by_session: {} });
   assert.equal(first.agent_cost.source, 'default');
   assert.equal(first.agent_samples.n, 0);
@@ -380,7 +385,9 @@ test('96-06 7. check prints the five limit lines once each and no separate state
   assert.equal(lines.includes('state normal'), false, 'no separate state line');
   const set = run(h, ['limits', '--set', 'agents_total=6', '--reason', 'test'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
   assert.equal(set.code, 0, set.stderr);
-  assert.match(run(h, ['limits']).stdout, /^agents \(machine\) 6 \(override\) {2}agents_total /m);
+  // TRD 98-03 (named change, was `agents (machine) 6 (override)`): an override of agents_total is a ceiling, so 6
+  // over a derived 1 leaves 1, still marked as the override's.
+  assert.match(run(h, ['limits']).stdout, /^agents \(machine\) 1 \(override\) {2}agents_total /m);
 });
 
 test('96-06 8. bare resources with no check: the took-a-reading line, the five limits, a blank line, then the slots at the reading\'s heavy count', (t) => {
@@ -395,14 +402,176 @@ test('96-06 8. bare resources with no check: the took-a-reading line, the five l
   assert.match(lines.slice(7).join('\n'), /^Heavy slots: 0 of 1 held/m);
 });
 
-test('96-06 9. edge: a stale 96 record (2 h) is shown as stale and never re-read', (t) => {
+// TRD 98-04 (named change, was "no sysctl call"): the record is still never re-read as a check (no new capacity.json),
+// but the `new agents now` verdict reads the machine as the gate does: a 96 record has no reading of its own, so one
+// pulse runs (sysctl and vm_stat, nothing else).
+test('96-06 9. edge: a stale 96 record (2 h) is shown as stale and never re-read; the verdict takes one pulse', (t) => {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   writeCapacity(h, fx.machineCapacityFile({ checked_at: new Date(NOW - 2 * 3600000).toISOString() }));
+  const before = fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8');
   const rec = recordingExec();
   const lines = run(h, ['limits'], { exec: rec.exec }).stdout.split('\n');
   assert.equal(lines[0], 'checked 2h ago (light reading), state normal; stale (checked 2h ago)');
-  assert.equal(rec.calls.filter((c) => c === 'sysctl').length, 0);
+  assert.deepEqual(rec.calls, ['sysctl', 'vm_stat']);
+  assert.equal(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8'), before, 'the check is never re-read or rewritten');
+});
+
+// ─── TRD 98-04: `resources limits` says whether a new subagent is admitted now (cases 1-7) ───
+
+const hhmm98 = (ms) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** The lines of `limits` from `agents now:` to the ceilings line. */
+function bpBlock(stdout) {
+  const lines = stdout.split('\n');
+  const i = lines.findIndex((l) => l.startsWith('agents now:'));
+  const j = lines.findIndex((l) => l.startsWith('  every session can always start 1;'));
+  return lines.slice(i, j + 1);
+}
+
+test('98-04 1. clear: a record 10 s old, no waiters: recent admissions 0 of 10, admitted, four signal lines, the light line and no ceilings', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const rec = recordingExec();
+  const r = run(h, ['limits'], { exec: rec.exec });
+  assert.equal(r.code, 0, r.stderr);
+  t.diagnostic(`case 1 block:\n${bpBlock(r.stdout).join('\n')}`);
+  assert.deepEqual(bpBlock(r.stdout), [
+    'agents now: 0 running across 0 session(s)',
+    'recent admissions: 0 of 10',
+    `new agents now: admitted (every signal clear; queue read now; reading at ${hhmm98(NOW - 10000)}, 10 s old)`,
+    '  heavy queue 0 waiting for 2 slot(s) (0 held): clear',
+    '  memory pressure normal: clear',
+    '  swap rate unknown (no reading 10 min to 3 h old): clear (unknown)',
+    '  load1 2.00 under 10 cpus: clear',
+    '  light queue 0 waiting (not a signal)',
+    '  every session can always start 1; ceilings: none',
+  ]);
+  assert.equal(rec.calls.length, 0, 'a reading 10 s old runs no command');
+});
+
+const LIVE_WAITERS = [7001, 7002, 7003];
+const aliveWith = (pids) => (pid) => pids.includes(pid) || pid === process.pid || pid === process.ppid;
+
+test('98-04 2. held back: 3 live heavy waiters for 2 slots: the verdict names the queue and its line holds back', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  fx.writeWaiters(h.stateDir, 'heavy', LIVE_WAITERS.map((pid) => ({ pid, session_id: fx.SESSION_B.id })));
+  const block = bpBlock(run(h, ['limits'], { isAlive: aliveWith(LIVE_WAITERS) }).stdout);
+  assert.equal(
+    block[2],
+    `new agents now: held back (heavy queue 3 waiting for 2 slot(s) (0 held), more than the slots; queue read now; reading at ${hhmm98(NOW - 10000)}, 10 s old)`,
+  );
+  assert.equal(block[3], '  heavy queue 3 waiting for 2 slot(s) (0 held), more than the slots: holds back');
+  assert.equal(block[4], '  memory pressure normal: clear');
+});
+
+test('98-04 3. freshness: 3 min old takes one pulse (sysctl, vm_stat); off takes none and says so; no record and off is the fallback line', (t) => {
+  const m = fx.pulseSeams({ stepMs: 400 });
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: m.now(), ageSec: 180 }));
+  const pulsed = run(h, ['limits'], { exec: m.exec, platform: m.platform, procRoot: m.procRoot, cpus: m.cpus, now: m.now });
+  assert.deepEqual(m.calls.map((c) => [c.cmd, c.timeout]), [['sysctl', 1000], ['vm_stat', 1000]]);
+  assert.equal(bpBlock(pulsed.stdout)[2], 'new agents now: admitted (every signal clear; queue read now; reading taken now in 800 ms)');
+
+  const m2 = fx.pulseSeams();
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  writeCapacity(h2, fx.signalsCapacityFile({ now: m2.now(), ageSec: 180 }));
+  const off = run(h2, ['limits'], { exec: m2.exec, platform: m2.platform, procRoot: m2.procRoot, cpus: m2.cpus, now: m2.now, env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } });
+  assert.deepEqual(m2.calls, []);
+  assert.equal(
+    bpBlock(off.stdout)[2],
+    `new agents now: admitted (every signal clear; queue read now; reading at ${hhmm98(m2.now() - 180000)}, 3 min old (no new reading: off))`,
+  );
+
+  const h3 = fx.makeResourceHome();
+  t.after(h3.cleanup);
+  const rec = recordingExec();
+  const lines = run(h3, ['limits'], { exec: rec.exec, env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } }).stdout.split('\n');
+  const i = lines.findIndex((l) => l.startsWith('agents now:'));
+  assert.deepEqual(lines.slice(i, i + 3), [
+    'agents now: 0 running across 0 session(s)',
+    'recent admissions: 0 of 10',
+    'new agents now: 1 per session (no capacity check and no reading (off))',
+  ]);
+  assert.equal(lines[i + 3].startsWith('admit: '), true, 'the fallback block is the one line');
+  assert.deepEqual(rec.calls, []);
+});
+
+test('98-04 4. ceilings: an override agents_total=4 set by B and a configured max_agents_per_session 2 are named', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const paths = resourcePaths({ home: h.home });
+  fs.mkdirSync(path.dirname(paths.globalConfigFile), { recursive: true });
+  fs.writeFileSync(paths.globalConfigFile, JSON.stringify({ resources: { max_agents_per_session: 2 } }));
+  require('./capacity.cjs').writeOverride({ home: h.home, env: {}, fs, now: () => NOW }, { values: { agents_total: 4 }, set_by: fx.SESSION_B.id, reason: 'soak' });
+  const block = bpBlock(run(h, ['limits']).stdout);
+  assert.equal(block[block.length - 1], '  every session can always start 1; ceilings: agents_total 4 (override), max_agents_per_session 2');
+});
+
+test('98-04 6. --json: backpressure_now and recent_admissions beside every 96 key; backpressure_now is null for the fixed fallback', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const j = JSON.parse(run(h, ['limits', '--json']).stdout);
+  for (const key of ['checked_at', 'age_ms', 'stale', 'missing', 'limits', 'state', 'reasons', 'override', 'last_24h', 'stats', 'agents_now', 'agent_cost', 'agent_samples', 'inline']) {
+    assert.ok(key in j, key);
+  }
+  assert.deepEqual(Object.keys(j.backpressure_now), ['clear', 'failed', 'failed_text', 'signals', 'light', 'source', 'source_text']);
+  assert.equal(j.backpressure_now.clear, true);
+  assert.equal(j.backpressure_now.signals.length, 4);
+  assert.equal(j.backpressure_now.source, 'record');
+  assert.equal(j.backpressure_now.source_text, `reading at ${hhmm98(NOW - 10000)}, 10 s old`);
+  assert.deepEqual(j.recent_admissions, { recent: 0, cap: 10 });
+
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  const fallback = JSON.parse(run(h2, ['limits', '--json'], { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } }).stdout);
+  assert.equal(fallback.backpressure_now, null);
+  assert.deepEqual(fallback.recent_admissions, { recent: 0, cap: 10 });
+});
+
+test('98-04 7. isolation: B\'s live waiters and reservations show in A\'s view and B\'s alike; only the caller\'s own are marked; dead C counts nothing', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const paths = resourcePaths({ home: h.home });
+  const agentsLib = require('./agents.cjs');
+  const base = { paths, fs, now: () => NOW, sleepSync: () => {} };
+  agentsLib.reserve({ ...base, sessionId: fx.SESSION_B.id, toolUseId: 'tb1' });
+  agentsLib.reserve({ ...base, sessionId: fx.SESSION_B.id, toolUseId: 'tb2' });
+  const at30 = new Date(NOW - 30000).toISOString();
+  fx.writeAgentRegistry(h.stateDir, fx.agentRegistry({ sessionId: fx.SESSION_A.id, agents: { a1: { type: 'general-purpose', started_at: at30, last_event_at: at30 } } }));
+  const waiters = fx.writeWaiters(h.stateDir, 'heavy', [7001, 7002].map((pid) => ({ pid, session_id: fx.SESSION_B.id })));
+  // Dead C: 3 agents started just now, 2 fresh reservations, and a waiter whose pid is gone.
+  const atNow = new Date(NOW).toISOString();
+  const cAgents = {};
+  for (const id of ['c1', 'c2', 'c3']) cAgents[id] = { type: 'general-purpose', started_at: atNow, last_event_at: atNow };
+  const cFile = fx.writeAgentRegistry(
+    h.stateDir,
+    fx.agentRegistry({ sessionId: fx.SESSION_C.id, agents: cAgents, pending: [{ tool_use_id: 'tc1', at: atNow }, { tool_use_id: 'tc2', at: atNow }], claude_pid: fx.deadPid() }),
+  );
+  const cWaiter = fx.writeWaiters(h.stateDir, 'heavy', [{ pid: 7009, session_id: fx.SESSION_C.id }]);
+  const watched = [cFile, ...cWaiter, ...waiters, path.join(paths.agentsDir, `${fx.SESSION_B.id}.json`)];
+  const before = watched.map((f) => fs.readFileSync(f, 'utf-8'));
+  const isAlive = aliveWith([7001, 7002]);
+  const view = (sessionId) => bpBlock(run(h, ['limits'], { env: { CLAUDE_CODE_SESSION_ID: sessionId }, isAlive }).stdout);
+  const a = view(fx.SESSION_A.id);
+  const b = view(fx.SESSION_B.id);
+  assert.equal(a[0], 'agents now: 3 running across 2 session(s), 1 in this session');
+  assert.equal(b[0], 'agents now: 3 running across 2 session(s), 2 in this session');
+  assert.equal(a[1], 'recent admissions: 3 of 10');
+  assert.deepEqual(a.slice(1), b.slice(1), 'the verdict is the same whichever session asks');
+  assert.equal(a[3], '  heavy queue 2 waiting for 2 slot(s) (0 held): clear');
+  assert.deepEqual(watched.map((f) => fs.readFileSync(f, 'utf-8')), before, 'no registry or queue file was written');
 });
 
 // Keep this case last (TRD 95-02).

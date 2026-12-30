@@ -3,7 +3,8 @@
 /**
  * Doctor check 40: resource-capacity (TRD 93-09). Global, report-only.
  *
- * The capacity check sets the machine's heavy slots, light slots and agents (objective 93; machine-wide from 96). This
+ * The capacity check sets the machine's heavy slots and light slots, and records whether new agents were admitted by
+ * backpressure at the reading (objective 93; machine-wide from 96; by backpressure from 98). This
  * check reports a missing or day-old `capacity.json` (TRD 96-05: the next heavy job or Agent call then takes a light
  * reading on the spot; the fixed fallback is only for a reading that fails or is switched off) and, on macOS, a
  * schedule that is not installed or runs an old node or aof-tools path. Each finding carries the exact command. It
@@ -48,11 +49,17 @@ function run(ctx) {
     fixCommand = CHECK_CMD;
   } else {
     const l = rc.limits;
-    // TRD 96-05: a record with agents_total (96 on) names the machine-wide count and the share; a 3.4.0 record keeps
-    // the per-session line.
-    const agentsText = Number.isFinite(l.agents_total)
-      ? `agents ${l.agents_total} machine-wide (${l.agents_per_session} per session)`
-      : `agents ${l.agents_per_session}`;
+    // TRD 98-04: agents are admitted by backpressure for a 96 or 98 record (one with agents_total); a 98 record also
+    // says whether every signal was clear at the check. A 3.4.0 record keeps the per-session line.
+    const bp = rc.capacity.inputs && rc.capacity.inputs.backpressure;
+    let agentsText = `agents ${l.agents_per_session}`;
+    if (bp && typeof bp === 'object') {
+      agentsText = bp.clear
+        ? 'agents by backpressure: every signal clear at the check'
+        : `agents by backpressure: held back at the check (${(Array.isArray(bp.failed) ? bp.failed : []).join(', ')})`;
+    } else if (Number.isFinite(l.agents_total)) {
+      agentsText = 'agents by backpressure';
+    }
     capacity = {
       severity: 'ok',
       finding: `heavy ${l.heavy_slots}, light ${l.light_slots}, ${agentsText} (${rc.capacity.state || 'unknown'}, checked ${hhmm(Date.parse(rc.capacity.checked_at))})`,
