@@ -465,7 +465,7 @@ TRDs:
 
 TRDs:
 - [x] 97-01-commit-ownership-and-paths-TRD.md — (W1) `commit` refuses files of another checkout; the verify verbs resolve absolute paths
-- [ ] 97-02-project-registry-and-siblings-TRD.md — (W1) `projects add|list|remove`; sibling scanning uses the registry, then configured paths
+- [x] 97-02-project-registry-and-siblings-TRD.md — (W1) `projects add|list|remove`; sibling scanning uses the registry, then configured paths
 - [x] 97-03-link-and-table-parsers-TRD.md — (W1) references, `needs:`, "Depends on" text, the program file and the step table as data
 - [ ] 97-04-graph-remote-reader-and-program-cli-TRD.md — (W2) the link graph, the read-only GitHub reader, `program check` and `program status`
 - [ ] 97-05-docs-suite-and-live-run-TRD.md — (W3) guide, reference, CLAUDE.md, CHANGELOG, full suite, recorded live run
