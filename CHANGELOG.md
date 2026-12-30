@@ -38,7 +38,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and unknown (why), and the longest chain. Whatever cannot be read is unknown, never ready.
 - **`needs:` in OBJECTIVE.md**: `<project>:<objective>`, with `@<tag>` when a tag must be published too, or
   `<project>#<issue>`. Until an objective has it, its links are proposed from the roadmap's "Depends on" text and
-  labelled `proposed`.
+  labelled `proposed`. A key that is almost `needs:`, and a second "Depends on" label in one roadmap section, are
+  reported and keep the item from being ready.
 - **`aof-tools projects list|add|remove`**: a per-machine list of project names and paths
   (`~/.claude/aoforge/projects.json`, moved by `AOFORGE_PROJECTS_FILE`).
 - **`agents_total` in `capacity.json`** (schema 1, fields only added), with `agent_bytes` and the inputs `jobs`,

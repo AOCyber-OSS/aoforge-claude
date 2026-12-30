@@ -602,13 +602,13 @@ needs:
   - shop#208               # issue 208 of the project shop
 ```
 
-A bare number (`- 12`) is not a link; it is reported as a malformed reference. `needs: []` states that nothing is needed. Once an objective has `needs:`, it replaces the roadmap's "Depends on" text for that objective, so list this project's own objectives there too (`shop:6`, not only other projects'). If the text and the list still name different things, `check` reports the difference.
+A bare number (`- 12`) is not a link; it is reported as a malformed reference. So is a key that is almost `needs:`, such as `Needs:`, `need:`, `needs :`, `"needs":`, or `needs:` indented under another key: what it lists is not read, and the item is never ready. `needs: []` states that nothing is needed. Once an objective has `needs:`, it replaces the roadmap's "Depends on" text for that objective, so list this project's own objectives there too (`shop:6`, not only other projects'). If the text and the list still name different things, `check` reports the difference.
 
 #### Without `needs:` yet
 
 Until an objective has `needs:`, its links are **proposed** from the "Depends on" line of its roadmap section, and every output says `proposed`. The reader understands a clause that is only references (`Objective 5`, `billing 12 and 13`, `billing:12`, `shop#208`, `billing 12 for the export`), a dash and "Nothing". What it does not understand is shown as unparsed, and an item with unparsed text is never ready. A list or a table directly under the line is not read and is shown the same way. A section that states no dependencies at all is unknown until it gets `needs:`.
 
-Only the first sentence of the line makes links. A later sentence that names other work and a need is unparsed. Any other later sentence is shown as a **note** and does not change the state. Read the notes: with `**Depends on:** billing 12. Waits for the vendor contract.` the item is ready as soon as billing 12 is delivered. Only the first "Depends on" line of a section is read.
+Only the first sentence of the line makes links. A later sentence that names other work and a need is unparsed. Any other later sentence is shown as a **note** and does not change the state. Read the notes: with `**Depends on:** billing 12. Waits for the vendor contract.` the item is ready as soon as billing 12 is delivered. Only the first "Depends on" line of a section is read. A second one, or the label in another form (`**Depends on (billing):**`, or `Depends on: billing 12` inside the goal), is shown as unparsed.
 
 #### The program file
 
@@ -677,7 +677,7 @@ Problems:
 | `unreadable` | A member, a file, an issue or a tag could not be read |
 | `missing_objective` | A listed or needed objective is not on `main` |
 | `cycle` | Objectives that need each other |
-| `malformed_reference` | A `needs:` entry that cannot be read, or a link to a pull request |
+| `malformed_reference` | A `needs:` entry that cannot be read, a key that is almost `needs:`, or a link to a pull request |
 | `unknown_member` | A link to a project that the program file does not list |
 | `needs_differs` | `needs:` and the "Depends on" text name different things |
 | `table_item` | An objective is missing from the step table, is in it twice or is not in the program file, or a row cannot be used |
