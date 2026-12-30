@@ -31594,6 +31594,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 96]: An inline reading is taken only when there is no usable check (missing, corrupt or over 24 h); a 90 min to 24 h old check stays stale and the gate starts one detached refresh, never re-read inline
 - [Objective 96]: Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine
 - [Objective 96]: resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count
+- [Objective 97]: roadmapObjectives gives depends_on (first line, as roadmap analyze prints it) and depends_text (the whole paragraph); links are read from depends_text
+- [Objective 97]: A Depends on text with anything in it always gives none, a link or unparsed text, so an empty result can only mean a blank text
+- [Objective 97]: A reference is never hidden in the note of a link, and a bare number after an exact reference makes the clause unparsed
 
 ## Performance Metrics
 
@@ -31909,3 +31912,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 96 P04 | 20min | 3 tasks | 4 files |
 | Objective 96 P05 | 20min | 3 tasks | 7 files |
 | Objective 96 P06 | 12min | 2 tasks | 9 files |
+| Objective 97 P03 | 15min | 3 tasks | 11 files |
