@@ -31666,6 +31666,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 97]: Unread frontmatter ends at a closing line wherever it stands, so an empty block does not pull the body into the search
 - [Objective 97]: A second Depends on label is reported on any line of the section, plan lines included — an over-report is preferred to a silent drop (D-97-05)
 - [Objective 97]: The section of an objective ends at a heading outside code blocks, reusing outsideFences of program/refs.cjs
+- [Objective 98]: readPulse landed in Task 2, not Task 3 — machineSignals cases 10 and 12 need a real pulse over fx.pulseSeams (the 1000 ms timeout text), so the pulse cases 13-15 ran before them
+- [Objective 98]: A heavy_queue with no finite slot count is unknown and clear (P-42), text `heavy queue <w> waiting (slots unknown)`; the gate always passes a number
+- [Objective 98]: A throwing pulse is recorded in machineSignals' errors as {source — 'pulse', message}, beside why 'failed'
 
 ## Performance Metrics
 
@@ -32000,3 +32003,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 97 P04 | 19min | 3 tasks | 14 files |
 | Objective 97 P05 | 33min | 2 tasks | 15 files |
 | Objective 97 P06 | 9min | 2 tasks | 10 files |
+| Objective 98 P01 | 29min | 3 tasks | 7 files |
