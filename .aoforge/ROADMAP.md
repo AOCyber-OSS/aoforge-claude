@@ -530,12 +530,16 @@ Jobs:
 **Goal:** A heavy job gets a slot only while the machine keeps up, judged live at the moment it asks (load, swap being written out, memory pressure, the waiting queue) and not by an hourly memory number; large "light" jobs and the containers jobs start are counted; and sessions get an early warning before the machine locks up (issue aoforge-claude#195, the 2026-12-30 lock-up, Mark: "asap").
 **Depends on:** Objective 98
 **Success criteria:**
-1. A heavy slot is granted only when the 98 backpressure signals are clear (load1 under the core count, swap not being written out, memory pressure not critical) on top of the memory budget, read live at admission: the reading if at most 120 s old, otherwise a pulse; a waiting job re-checks on every poll, so slots shrink within seconds of a spike and grow back when it passes.
+1. A heavy slot is granted only when the 98 backpressure signals are clear (load1 under the core count, swap not being written out, memory pressure not critical) on top of the memory budget, read live at admission: the reading if at most 120 s old, otherwise a pulse; a waiting job re-checks on every poll, so slots shrink within seconds of a spike and grow back when it passes. Heavy admission also waits while free swap is under `resources.swap_free_floor_gib` (3 GiB, Mark 12-30; ignored with no swap configured).
 2. A job whose label has a measured size above the light budget runs in the heavy lane, whatever its command shape, with the reason in `resources slots`.
 3. Containers a job starts (docker run, compose, testcontainers) are charged to that job's slot while they run, and the capacity reading counts running containers correctly.
 4. When the signals stay bad (for example load over 2x cores or swap-out above the rule for a few minutes), every session gets one early-warning notice naming the top jobs, through the harness-neutral notice path, and `resources` shows it.
 5. Nothing an operator already set is loosened: overrides, ceilings and the `heavy` shim keep working, and the docs, CHANGELOG and CLAUDE.md describe the rule.
-**Jobs:** 0 jobs
+**TRDs**: 5 plans (5 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, docker output and a fake clock, with wrong-session isolation cases)
 
-Jobs:
-- [ ] TBD (run /aoforge:plan-objective 100 to break down)
+TRDs:
+- [ ] 100-01-live-heavy-admission-TRD.md — (W1) heavy admission by four live job signals (free-swap floor included) every poll, the floor, the reason
+- [ ] 100-02-large-light-jobs-run-heavy-TRD.md — (W2) job_mem by asked lane, the light budget, `light_to_heavy`; the runner moves listed light jobs; `resources slots`
+- [ ] 100-03-containers-charged-TRD.md — (W3) a job's containers sampled with the docker CLI and charged to it; docker found under launchd
+- [ ] 100-04-early-warning-TRD.md — (W4) episodes, the notice file, observers in the runner; `resources` and `resources limits`
+- [ ] 100-05-hooks-compat-and-docs-TRD.md — (W5) the limiter's note and UserPromptSubmit deliver once per session; shim E2E; docs, CHANGELOG, CLAUDE.md
