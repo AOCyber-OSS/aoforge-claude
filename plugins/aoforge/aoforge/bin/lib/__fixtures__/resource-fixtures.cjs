@@ -716,6 +716,37 @@ function pluginMeta({
 
 const { makeScenario, fakeExec } = require('./resource-shims.cjs');
 
+/**
+ * TRD 96-05: the seams of a fake Mac for an inline reading (`readCapacity({inline: true, ...machineSeams()})`):
+ * sysctl from `sysctlText` with the given level, pressure, load and cpus (2 GiB of swap used), vm_stat, Docker down,
+ * an empty ps. `exec` records each call as `{cmd, args}` in `calls`. `procRoot` points nowhere, so a Linux branch
+ * reached by mistake reads nothing real.
+ */
+function machineSeams({ levelPct = 70, pressure = 1, load = [1.0, 1.2, 1.5], cpus = 10 } = {}, { sysctlCode = 0 } = {}) {
+  const sysctl = sysctlCode === 0
+    ? { argv: SYSCTL_ARGV, stdout: sysctlText({ levelPct, pressure, load, cpus, swapUsedMiB: 2048 }) }
+    : { argv: SYSCTL_ARGV, code: sysctlCode, stderr: 'sysctl: unknown oid\n' };
+  const inner = fakeExec(
+    makeScenario({
+      sysctl: [sysctl],
+      vm_stat: [{ argv: [], stdout: vmStatText() }],
+      docker: [{ argv: null, code: 1, stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n' }],
+      ps: [{ argv: null, stdout: '' }],
+    }),
+  );
+  const calls = [];
+  const exec = (cmd, args = [], opts = {}) => {
+    calls.push({ cmd: path.basename(String(cmd)), args: (args || []).map(String) });
+    return inner(cmd, args, opts);
+  };
+  return { exec, platform: 'darwin', cpus: () => cpus, procRoot: '/nonexistent-proc', calls };
+}
+
+/** TRD 96-05: `machineSeams()` whose sysctl exits 1, so the reading's memory source fails. */
+function failingMachineSeams() {
+  return machineSeams({}, { sysctlCode: 1 });
+}
+
 const PS_CPU_ARGV = Object.freeze(['-axo', 'pid=,ppid=,etime=,time=']);
 const LSOF_PREFIX = Object.freeze(['-a', '-b', '-w', '-p']);
 
@@ -980,6 +1011,8 @@ module.exports = {
   sessionsWithAgents,
   lockFile,
   lockRaceScript,
+  machineSeams,
+  failingMachineSeams,
   fakeExec,
   forbidRealExec,
 };
