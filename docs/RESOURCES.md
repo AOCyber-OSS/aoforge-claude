@@ -36,12 +36,22 @@ heavy_mem = floor((budget - job_mem.light) / job_mem.heavy)
 heavy     = clamp(heavy_mem - penalty, 1, cpus); min(heavy, max_heavy_slots) when that is set; critical pressure: 1
 left      = budget - penalty * job_mem.heavy - heavy * job_mem.heavy
 light     = clamp(floor(left / job_mem.light), 1, max(1, cpus - heavy)); critical pressure: 1
-jobs      = max(held, sum over live holders of max(rss, admit))         running jobs at their admit size
-cost      = p90 of per-agent samples in 14 days (n >= 5), else default_agent_mem_gib (1)
-more      = floor((budget - penalty * job_mem.heavy - jobs) / cost);  critical pressure: min(more, 0)
-agents_total = max(0, running agents at the reading + more)             machine-wide, every session's registry
+signals   : every one must be clear to admit a session's second or later subagent (backpressure)
+  heavy queue      live heavy waiters <= heavy slots in force             (a backlog is more waiters than slots)
+  memory pressure  not critical                                           (warn and normal are clear)
+  swap             written out < swap_growth_gib_per_hour (1) over a 10 min to 3 h window
+  load             load1 < cpus
+  light queue      reported, not a signal;  a signal that cannot be read is clear and named unknown
+room      = 1 when every signal is clear at the reading, else 0
+agents_total = running agents and reservations at the reading + room;  an override agents_total caps it (min)
 agents_per_session = max(1, floor(agents_total / live sessions))        this session's share (compatibility)
-gate      : allow when the session runs 0, or machine count < agents_total (and under a per-session ceiling, if any)
+gate, first match:
+  the session runs 0                         -> allow (every session keeps at least 1)
+  own >= per-session ceiling                 -> deny  (override agents_per_session, else max_agents_per_session)
+  machine >= override agents_total           -> deny  (the machine ceiling)
+  recent admissions >= cores                 -> deny  (the burst cap: reservations and starts at most 120 s old)
+  a signal fails                             -> deny, naming the signal and its numbers
+  otherwise                                  -> allow, one reservation
 state     : busy / normal / idle, a label only
 ```
 
@@ -52,13 +62,13 @@ How each line reads:
   ceiling, unset by default; a value that is not a whole number of at least 1 is ignored, and the reason says so.
 - **Light** comes after heavy, from the budget the heavy slots leave, bounded by the cores the heavy jobs leave.
 - **Memory pressure.** When the memory rule counts, one heavy job's memory is held back: heavy loses a slot, and
-  light and the agents are counted from what is left after that held-back memory.
-- **Agents** are counted for the whole machine: the free budget after the running jobs (at their admit size, since a
-  job can grow to it), divided by what one agent costs, plus the agents already running (their memory is already in
-  the baseline). The cost is the 90th percentile of per-agent samples of the last 14 days once there are 5, else
-  `default_agent_mem_gib`.
+  light is counted from what is left after that held-back memory.
+- **Agents** are admitted by backpressure, not by memory. A session's second or later subagent starts only while the
+  machine keeps up: no heavy backlog, memory pressure not critical, swap not being written out, load under the cores.
+  `agents_total` records what the reading said: the agents running then, plus 1 when every signal was clear, else
+  plus 0. The per-agent memory samples and `default_agent_mem_gib` are information only; no limit uses them.
 - **The share** (`agents_per_session`) is `agents_total` split across the live sessions, at least 1. It is shown for
-  information and for older readers; the gate admits against `agents_total`.
+  information and for older readers; the gate does not use it.
 - **State** (busy, normal, idle) is a label for people. No limit depends on it.
 
 macOS raises memory pressure `warn` when swap is nearly full, even with half the memory free and nothing being
@@ -75,25 +85,29 @@ running and holding 6 GiB and swap being written out at 2 GiB an hour:
 ```
 heavy_slots 2: budget 14.0 GiB (32.0 total - 13.2 baseline - 4.8 reserve) - 1.5 light = 12.5 / 4.0 per heavy job = 3; -1 memory pressure warn with swap growing 2.0 GiB/h; at most 10 cpus
 light_slots 1: budget 14.0 GiB - 4.0 held back for memory pressure - 2 x 4.0 per heavy job = 2.0 / 1.5 per light job = 1; at most 8 (10 cpus - 2 heavy)
-agents_total 0: free 0.0 GiB (budget 14.0 - 4.0 held back for memory pressure - 10.0 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 0 more + 0 running
+agents_total 0: 0 running + 0 more (held back: swap written out at 2.0 GiB/h over 60m (limit 1 GiB/h); signals: heavy queue 0 waiting for 2 slot(s) (2 held); memory pressure warn (not critical); swap written out at 2.0 GiB/h over 60m (limit 1 GiB/h); load1 5.75 under 10 cpus; light queue 0 waiting (not a signal))
 agents_per_session 1: share of 0 across 1 session(s) (at least 1)
 state busy: memory pressure warn with swap growing 2.0 GiB/h (a label; no limit depends on it)
 ```
 
-The machine has no memory left for more agents, so each session keeps only its one. The 12-29 reading, from the same
-Mac: memory pressure warn, 43 % free, swap 14.5 of 16 GiB used and nothing being swapped out, with the job sizes
-measured over 14 days:
+Swap is being written out, so new agents are held back: each session keeps only its one until the swap rate falls
+under 1 GiB an hour. The 12-29 reading, from the same Mac: memory pressure warn, 43 % free, swap 14.5 of 16 GiB used
+and nothing being swapped out, with the job sizes measured over 14 days:
 
 ```
 heavy_slots 2: budget 9.3 GiB (32.0 total - 17.9 baseline - 4.8 reserve) - 1.1 light = 8.3 / 3.3 per heavy job = 2; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); at most 10 cpus
 light_slots 2: budget 9.3 GiB - 2 x 3.3 per heavy job = 2.8 / 1.1 per light job = 2; at most 8 (10 cpus - 2 heavy)
-agents_total 8: free 9.0 GiB (budget 9.3 - 0.4 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 8 more + 0 running
-agents_per_session 8: share of 8 across 1 session(s) (at least 1)
+agents_total 1: 0 running + 1 more (every signal clear: heavy queue 2 waiting for 2 slot(s) (0 held); memory pressure warn (not critical); swap rate unknown (no reading 10 min to 3 h old); load1 3.18 under 10 cpus; light queue 0 waiting (not a signal))
+agents_per_session 1: share of 1 across 1 session(s) (at least 1)
 state normal: 2 waiting (a label; no limit depends on it)
 ```
 
+Every signal is clear, so the next subagent is admitted. The gate reads the signals again at each Agent call, so
+agents start one at a time while the machine keeps up.
+
 The settings live under `"resources"` in `~/.claude/aoforge/global-config.json`. The ones used here are
-`max_heavy_slots` and `max_agents_per_session` (both unset: opt-in ceilings), `default_agent_mem_gib` (1),
+`max_heavy_slots` and `max_agents_per_session` (both unset: opt-in ceilings), `default_agent_mem_gib` (1,
+information only: the `agent memory` line shows it until there are 5 samples),
 `reserve_fraction` (0.15), `reserve_min_gib` (4), `default_job_mem_gib` (heavy 4, light 1.5), `admit_margin_gib` (1),
 `pressure_free_pct` (25), `swap_growth_gib_per_hour` (1), `stuck_minutes` (15, see Stuck holders),
 `max_wait_minutes` (60) and `stale_agent_minutes` (180).
@@ -115,9 +129,18 @@ jobs cannot both count the same free memory.
 `capacity.json` keeps schema 1; fields are only added. Two meanings changed in objective 96. `agents_per_session`
 changes from an enforced per-session limit to an informational share (`max(1, floor(agents_total / live
 sessions))`). `heavy_slots` is no longer capped at 4: it can reach the CPU count. A reader that enforces limits (the
-AOCore Node draft N2 among them) must admit against `agents_total` across every session, using the share only to
-display or to split, and must not assume `heavy_slots <= 4`. A record without `agents_total` (3.4.0, or the fixed
-fallback) keeps the old per-session meaning.
+AOCore Node draft N2 among them) must count agents across every session, using the share only to display or to
+split, and must not assume `heavy_slots <= 4`. A record without `agents_total` (3.4.0, or the fixed fallback) keeps
+the old per-session meaning.
+
+Objective 98 changed `agents_total` once more: it is now `running + room` at the reading, where `room` is 1 when every
+backpressure signal was clear and 0 otherwise, and an override `agents_total` caps it. So `agents_total - running` is
+1 or 0. It is not a count of agents the machine has room for, and a session that runs none may still start its first.
+`inputs.backpressure` carries the signals behind it (`clear`, `room`, `failed`, `signals`, `light`, `text`,
+`failed_text`). The record is written hourly, while the signals change by the minute: a reader that enforces should
+apply the signals live, as `gate-agents.js` does, or read `backpressure_now` from `aof-tools resources limits --json`,
+and never admit against the hourly number. `agent_bytes`, `inputs.agent_cost`, `inputs.jobs` and
+`inputs.free_for_agents` are still written, as information only.
 
 ## Commands
 
@@ -127,7 +150,7 @@ All of them are `node ~/.claude/aoforge/bin/aof-tools.cjs resources ...`:
 |---|---|
 | `resources` | the limits, then who holds and who waits for each slot (takes the light reading first when there is no check, or it is over 24 hours old) |
 | `resources check [--full] [--json]` | measure now and write the limits (`--full` adds Docker disk use and worktree sizes) |
-| `resources limits [--json]` | one line per limit (heavy, light, agents for the machine, agents per session) and the state, each with its arithmetic; the agents running now, the per-agent cost, the override, the last 24 hours, per-label job statistics and the 14-day agent samples. Takes the light reading first when there is no check, or it is over 24 hours old, and says so on the first line |
+| `resources limits [--json]` | one line per limit (heavy, light, agents for the machine, agents per session) and the state, each with its arithmetic; the agents running now, the recent admissions against the burst cap, whether a new agent is admitted now with each signal (`new agents now: ...`; `backpressure_now` in `--json`), the agent memory (information only), the override, the last 24 hours, per-label job statistics and the 14-day agent samples. Takes the light reading first when there is no check, or it is over 24 hours old, and says so on the first line |
 | `resources limits --set heavy_slots=1 --reason <text> [--hours N]` | a machine-wide override that expires (default 4 hours); the keys are `heavy_slots`, `light_slots`, `agents_total` and `agents_per_session`; jobs already waiting apply it on their next poll |
 | `resources limits --clear` | remove the override (waiting jobs apply that on their next poll too) |
 | `resources slots [--json]` | who holds each slot and who waits, with your own session marked `(you)` and stuck holders marked `STUCK` |
@@ -273,29 +296,65 @@ old script is still there.
 
 ## Agents
 
-The hook `gate-agents.js` counts the subagents running on the whole machine: every live session's registry under
+The hook `gate-agents.js` admits subagents by backpressure: a session's second or later subagent starts only while
+the machine keeps up. It counts the subagents running on the whole machine from every live session's registry under
 `~/.claude/aoforge/state/resources/agents/` (fed by `track-agents.js` on SubagentStart, SubagentStop, the Agent tool's
 result and Stop). A session whose Claude process has exited counts nothing, and its file is never written by another
-session. When the machine already runs `agents_total`, the next Agent call is refused with the machine count, how many
-of them are in this session, the limit and its reason. Every session keeps at least one: a session that runs none is
-always allowed its first. Wait for one to finish (you are notified when it does), or do the work in the session
-itself. The limit covers the Agent tool only. On a tight machine (agents_total 3) a session's third call reads:
+session. Every session keeps at least one: a session that runs none is always allowed its first. The limit covers
+the Agent tool only, and a subagent's own Agent call is not limited.
+
+The signals, each read at the Agent call:
+
+- **Heavy queue:** the live heavy waiters may not outnumber the heavy slots in force. More waiters than slots is a
+  backlog, and a new agent would only add to it.
+- **Memory pressure:** not critical. `warn` and `normal` are clear.
+- **Swap:** written out at less than `swap_growth_gib_per_hour` (1 GiB an hour) over a window 10 minutes to 3 hours
+  long, the same rule the heavy slots use.
+- **Load:** the 1-minute load average under the core count.
+
+The light queue is shown but is not a signal. A signal that cannot be read (no earlier reading for the swap window,
+say) counts as clear and is named unknown.
+
+The queue and the slot holders are read from their files on every call. Memory, swap and load come from the capacity
+check's reading when it is at most 120 seconds old; otherwise the gate takes a pulse on the spot: `sysctl` and
+`vm_stat` only (on Linux the `/proc` files), with a 1-second timeout each. The pulse is never written to
+`capacity.json`. When a signal fails, the Agent call is refused with the signal's words and numbers. On a machine with
+a heavy backlog the refusal reads:
 
 ```
-AOForge agent limit: the machine already runs 3 subagent(s) across 2 session(s), 2 of them in this session; the machine limit is 3 (capacity check at HH:MM: idle, agents_total 3: free 3.2 GiB (budget 3.2 - 0.0 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 3 more + 0 running). Every session keeps at least 1. Wait for one to finish (you are notified when it does), or do this work in this session. See why: node ~/.claude/aoforge/bin/aof-tools.cjs resources limits
+AOForge agent limit: work is piling up on this machine, so no new subagent now: heavy queue 3 waiting for 2 slot(s) (0 held), more than the slots (queue read now; reading at HH:MM, 40 s old). This session runs 1 subagent(s); the machine runs 1 across 1 session(s). Every session keeps at least 1. Wait for one to finish (you are notified when it does), or do this work in this session. See why: node ~/.claude/aoforge/bin/aof-tools.cjs resources limits
 ```
 
-The cost of one agent is measured. At each SubagentStart and SubagentStop, `track-agents.js` samples the memory of
-the session's Claude process tree (`CLAUDE_PID`), leaves out the trees of slot holders (their jobs count as jobs), and
-records the growth per running agent in the `agents` history stream. The capacity check takes the 90th percentile of
-the last 14 days once there are 5 samples, else `default_agent_mem_gib` (1 GiB). `resources limits` prints the cost,
-`agent cost: 0.7 GiB per agent (p90 of 8 samples)`, and the samples, `Agent samples, 14 days: n 8 (2 sessions), p50
-0.4 GiB, p90 0.7 GiB`.
+Wait for one to finish (you are notified when it does), or do the work in the session itself.
 
-Overrides: `agents_total` replaces the machine limit; `agents_per_session` is a per-session ceiling, as is
-`max_agents_per_session` in the global config (unset by default). An override set by another session applies to
-everyone, and the refusal names who set it (`override by <session> until HH:MM: <reason>`). A subagent's own Agent
-call is not limited.
+**The burst cap.** The signals lag a burst: several Agent calls in one message all see a clear queue. So before
+the signals, a session's second or later subagent is refused while the machine's recent admissions reach the core
+count. Recent admissions are the reservations and the agent starts of the last 120 seconds, counted over every live
+session. A reservation lasts only until its agent starts, so both are counted. The refusal reads:
+
+```
+AOForge agent limit: 4 subagent(s) were admitted on this machine in the last 2 minutes, at the burst cap of 4 (the core count), so no new subagent now. This session runs 1 subagent(s); the machine runs 4 across 2 session(s). Every session keeps at least 1. Wait a minute or two for them to start their work, or do this work in this session. See why: node ~/.claude/aoforge/bin/aof-tools.cjs resources limits
+```
+
+`resources limits` prints the count against the cap, `recent admissions: <p> of <c>`, and then whether a new agent is
+admitted now and why, one line per signal (`new agents now: admitted (every signal clear; ...)` or `new agents now:
+held back (<the failed signals>; ...)`).
+
+Ceilings come before the burst cap and the signals. An override `agents_total` caps the machine; an override
+`agents_per_session` caps each session, as does `max_agents_per_session` in the global config (unset by default). An
+override set by another session applies to everyone, and the refusal names who set it (`override by <session> until
+HH:MM: <reason>`).
+
+The machine lock guards the count. When it stays busy for 500 ms, the call is let through with this session's
+reservation and one stderr line, `[aoforge] gate-agents: the machine agent lock is busy (held by <holder> for <n> ms);
+admitted without the machine count`; the ceilings and the burst cap are skipped then. With no check and no reading
+(off or failed), each session gets 1.
+
+Agent memory is recorded as information. At each SubagentStart and SubagentStop, `track-agents.js` samples the memory
+of the session's Claude process tree (`CLAUDE_PID`), leaves out the trees of slot holders (their jobs count as jobs),
+and records the growth per running agent in the `agents` history stream. No limit uses it. `resources limits` prints
+`agent memory: 0.7 GiB per agent (p90 of 8 samples; information only, no limit uses it)` and the samples, `Agent
+samples, 14 days: n 8 (2 sessions), p50 0.4 GiB, p90 0.7 GiB`.
 
 ## Escapes
 
@@ -340,8 +399,9 @@ On Linux there is no schedule: the runner's background check keeps the limits fr
 
 - **40 resource-capacity:** no check yet, or a check over a day old (the next heavy job or Agent call takes a light
   reading; `resources check` takes one now); on macOS, a schedule that is not installed, not loaded or uses an old
-  node path (run `resources schedule install`). The ok line names the machine's agents and the share, for example
-  `heavy 2, light 2, agents 8 machine-wide (8 per session) (normal, checked 09:00)`.
+  node path (run `resources schedule install`). The ok line says agents are admitted by backpressure and whether
+  every signal was clear at the check, for example `heavy 2, light 2, agents by backpressure: every signal clear at
+  the check (normal, checked 09:00)` or `... held back at the check (swap) (...)`.
 - **41 heavy-limiter:**
   - `~/.local/bin/heavy` is the old script, at any count. Its callers skip the capacity limit and the queue. The
     check names `node ~/.claude/aoforge/bin/aof-tools.cjs resources install-heavy --apply`; it never replaces the
@@ -354,8 +414,9 @@ On Linux there is no schedule: the runner's background check keeps the limits fr
 A command that keeps exiting 75 means the machine is full: look at `resources slots`, wait, or run it in the
 background.
 
-`AOFORGE_RESOURCES_NO_REFRESH=1` in the environment turns off both the background refresh and the light reading on
-the spot. With no usable check, the limits are then the fixed fallback, and `resources limits` says `no capacity
+`AOFORGE_RESOURCES_NO_REFRESH=1` in the environment turns off the background refresh, the light reading on the spot
+and the agent gate's pulse (the signals then come from the check's reading, however old, and say `no new reading:
+off`). With no usable check, the limits are then the fixed fallback, and `resources limits` says `no capacity
 check and no reading (off)`. Tests that run the real runner or hooks set it.
 
 A `STUCK` line names the job's owner. When the owner is another session, ask that session to stop the pid, or ask

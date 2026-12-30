@@ -29,6 +29,6 @@ completed: 2026-12-30
 # Objective 98 TRD 04: resources limits explains the signals; the docs describe backpressure Summary
 
 ## Progress
-- [x] Task 1: resources limits says whether a new agent is admitted now; doctor 40 names backpressure — (this commit)
-- [ ] Task 2: RESOURCES.md, the references, the user guide, README, help and CHANGELOG — next step: rewrite the Agents section of docs/RESOURCES.md with the backpressure rule, the signals, freshness, the 98-02 case 7 refusal and the meaning of agents_total, then the other docs
-- [ ] Task 3: Site pages, CLAUDE.md and the full suite
+- [x] Task 1: resources limits says whether a new agent is admitted now; doctor 40 names backpressure — c3cf5ee5
+- [x] Task 2: RESOURCES.md, the references, the user guide, README, help and CHANGELOG — (this commit)
+- [ ] Task 3: Site pages, CLAUDE.md and the full suite — next step: measure CLAUDE.md, make the two exact hook-line replacements, then the site agents row, gates.md cell and environment.md line 23
