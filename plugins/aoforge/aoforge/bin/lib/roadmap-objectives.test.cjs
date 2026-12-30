@@ -22,7 +22,7 @@ const section = (...lines) => ['### Objective 5: Item 5', '', ...lines, ''].join
 const dependsText = (...lines) => roadmapObjectives(section(...lines))[0].depends_text;
 
 describe('roadmapObjectives: the fields of each objective', () => {
-  test('gives number, name, goal, depends_on, depends_text and roadmap_complete, in document order', () => {
+  test('gives number, name, goal, depends_on, depends_text, depends_list and roadmap_complete, in document order', () => {
     const text = [
       '- [x] **Objective 5: Item 5**',
       '- [ ] **Objective 4.1: Item 4.1**',
@@ -35,8 +35,8 @@ describe('roadmapObjectives: the fields of each objective', () => {
       '',
     ].join('\n');
     assert.deepEqual(roadmapObjectives(text), [
-      { number: '5', name: 'Item 5', goal: 'Placeholder goal.', depends_on: '61;', depends_text: '61; beta 33.', roadmap_complete: true },
-      { number: '4.1', name: 'Item 4.1', goal: 'Another goal.', depends_on: 'Objective 5', depends_text: 'Objective 5', roadmap_complete: false },
+      { number: '5', name: 'Item 5', goal: 'Placeholder goal.', depends_on: '61;', depends_text: '61; beta 33.', depends_list: null, roadmap_complete: true },
+      { number: '4.1', name: 'Item 4.1', goal: 'Another goal.', depends_on: 'Objective 5', depends_text: 'Objective 5', depends_list: null, roadmap_complete: false },
     ]);
   });
 
@@ -67,6 +67,7 @@ describe('roadmapObjectives: the fields of each objective', () => {
       for (const o of roadmapObjectives(roadmapFor(name))) {
         const key = `${name}:${o.number}`;
         assert.equal(o.depends_text, { ...DEPENDS, ...OUTSIDE_DEPENDS }[key], key);
+        assert.equal(o.depends_list, null, key);
         assert.equal(o.name, `Item ${o.number}`);
       }
     }
@@ -118,6 +119,55 @@ describe('roadmapObjectives: where depends_text ends', () => {
       assert.equal(dependsText('**Depends on:** 61.', line, 'More text about 62.'), '61.');
     });
   }
+});
+
+// D-97-05: depends_text ends at a list, so a list that belongs to the value is given apart, for a caller to report.
+describe('roadmapObjectives: depends_list, the list that directly follows the value', () => {
+  const dependsList = (...lines) => roadmapObjectives(section(...lines))[0].depends_list;
+
+  test('holds every item of the list, with its wrapped lines, as written', () => {
+    assert.equal(dependsList('**Depends on:** 61.', '- beta 33', '  for its examples', '  - gamma 24', '* alpha 72', '**Status:** Planned'),
+      '- beta 33 for its examples - gamma 24 * alpha 72');
+  });
+
+  test('holds a numbered list', () => {
+    assert.equal(dependsList('**Depends on:** these:', '1. beta 33', '2. gamma 24'), '1. beta 33 2. gamma 24');
+  });
+
+  test('holds the list of a value that is only a list', () => {
+    const [o] = roadmapObjectives(section('**Depends on:**', '- beta 33'));
+    assert.equal(o.depends_text, null);
+    assert.equal(o.depends_list, '- beta 33');
+  });
+
+  test('holds an item whose bold text names a number: it can state a need', () => {
+    assert.equal(dependsList('**Depends on:** 61.', '- **beta 33**: the format'), '- **beta 33**: the format');
+  });
+
+  for (const [what, ...lines] of [
+    ['a blank line', '', '- beta 33'],
+    ['a heading', '#### Notes', '- beta 33'],
+    ['the next label', '**Status:** Planned', '- beta 33'],
+    ['a table row', '| 62 | 63 |', '- beta 33'],
+    ['a list item that is a field, colon outside the bold', '- **Requirements**: PRG-04', '- beta 33'],
+    ['a list item that is a field, colon inside the bold', '- **Status:** Planned', '- beta 33'],
+    ['nothing: the text wraps', 'beta 33 and', '34.'],
+  ]) {
+    test(`is null when the value is followed by ${what}`, () => {
+      assert.equal(dependsList('**Depends on:** 61.', ...lines), null);
+    });
+  }
+
+  for (const line of ['', '#### Notes', '**Status:** Planned', '| 62 | 63 |', '- **Requirements**: PRG-04']) {
+    test(`ends at ${line || 'a blank line'}`, () => {
+      assert.equal(dependsList('**Depends on:** 61.', '- beta 33', line, '- gamma 24'), '- beta 33');
+    });
+  }
+
+  test('leaves out checkbox lines: they are the plans of the objective', () => {
+    assert.equal(dependsList('**Depends on:** 61.', '- [ ] 05-01: First plan', '  with a wrapped line', '- [x] 05-02: Second plan'), null);
+    assert.equal(dependsList('**Depends on:** 61.', '- [ ] 05-01: First plan', '- beta 33'), '- beta 33');
+  });
 });
 
 // ─── analyzeRoadmap is unchanged ─────────────────────────────────────────────────────────────────────────────────────
