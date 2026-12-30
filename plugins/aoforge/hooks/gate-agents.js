@@ -9,7 +9,7 @@
  *     is always let through, and an unexpired override `agents_per_session` (else a configured
  *     `max_agents_per_session`, TRD 96-04) is a per-session ceiling.
  *   - per session (TRD 93-06; a record with no `agents_total`, or no record): the session's own count against
- *     `agents_per_session` (1 when the machine is busy, more when it is idle; 1 when there is no capacity file).
+ *     `agents_per_session` (the record's value, or 1 when there is no capacity file or no reading).
  * The counts come from the registries (aoforge/bin/lib/resources/agents.cjs), fed by hooks/track-agents.js; only this
  * session's registry is ever written. When the call is let through, one reservation is written under the same lock as
  * the count, so two Agent calls in one message cannot both pass.

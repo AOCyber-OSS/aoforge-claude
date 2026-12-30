@@ -199,7 +199,7 @@ function agentsNowLine(now, sessionId) {
 /** What the check priced one more agent at (`inputs.agent_cost`), or null for a record without it. */
 function agentCostLine(c) {
   if (!c || !Number.isFinite(c.bytes)) return null;
-  const how = c.source === 'samples' ? `p90 of ${c.n} samples` : `default 1 GiB; ${c.n} of ${c.needed} samples`;
+  const how = c.source === 'samples' ? `p90 of ${c.n} samples` : `default ${Number((c.bytes / 1073741824).toFixed(1))} GiB; ${c.n} of ${c.needed} samples`;
   return `agent cost: ${gib(c.bytes)} GiB per agent (${how})`;
 }
 
