@@ -6,6 +6,36 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Sibling scanning uses your project list** (objective 97): `org-awareness` and `planning sibling-trd-scan` no
+  longer walk `~/Source` for sibling projects. They read the projects registered on this machine, then config
+  `awareness.sibling_repos`; with neither they say that none is configured. A machine that relied on the walk
+  registers each project once: `aof-tools projects add <path>`.
+
+### Added
+
+- **Work across projects** (objective 97): `aof-tools program check|status <file> [--json]` reads a program file
+  (members, their GitHub repositories, blockers outside every member and an optional hand-written step table) and each
+  member's `main` on GitHub, and writes nothing. `check` reports missing objectives, cycles, malformed references, and
+  links that differ from the "Depends on" text or from the step table. `status` lists done, ready, blocked (by what)
+  and unknown (why), and the longest chain. Whatever cannot be read is unknown, never ready.
+- **`needs:` in OBJECTIVE.md**: `<project>:<objective>`, with `@<tag>` when a tag must be published too, or
+  `<project>#<issue>`. Until an objective has it, its links are proposed from the roadmap's "Depends on" text and
+  labelled `proposed`. A key that is almost `needs:`, and a second "Depends on" label in one roadmap section, are
+  reported and keep the item from being ready.
+- **`aof-tools projects list|add|remove`**: a per-machine list of project names and paths
+  (`~/.claude/aoforge/projects.json`, moved by `AOFORGE_PROJECTS_FILE`).
+
+### Fixed
+
+- **`commit` refuses a file of another checkout** (objective 97). Naming a file of a nested or sibling repository, the
+  inside of a submodule, or a linked worktree's file from the main checkout (or the reverse) now exits 1 with nothing
+  staged, names that checkout and prints the `--cwd` command. Before, a nested ignored repository's file or a
+  worktree's file was left out with exit 0, and a sibling's file failed after the other files were staged.
+- **`verify artifacts`, `verify key-links`, `verify references`, `verify-summary` and `verify objective-evidence` find
+  files named by an absolute path**; an existing file was reported as not found.
+
 ## [3.5.0] - 2026-12-29
 
 ### Changed

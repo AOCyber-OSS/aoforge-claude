@@ -163,6 +163,23 @@ including directory names. `objective add` slugifies the entire description into
 the directory name. Both are why `/aoforge:objective` is user-typed only.
 {{< /callout >}}
 
+### Work across projects
+
+```bash
+aof-tools projects add <path>                      # register a project on this machine
+aof-tools projects list
+aof-tools projects remove <name>
+aof-tools program check programs/<name>.yaml       # what is wrong with the links
+aof-tools program status programs/<name>.yaml      # done, ready, blocked, unknown
+```
+
+`program` reads a program file (the projects, their GitHub repositories and their
+objectives) and each project's `main` on GitHub, and writes nothing. An objective
+says what it needs from this or another project with `needs:` in its
+`OBJECTIVE.md` (`<project>:<objective>`, `<project>#<issue>`). `projects` keeps a
+per-machine list of names and paths that sibling scanning reads. The program file,
+the states and the findings are in `docs/USER-GUIDE.md`, "Work across projects".
+
 ### Intent model
 
 ```bash

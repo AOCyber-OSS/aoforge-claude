@@ -549,6 +549,178 @@ Objective 58 estimate: 2h 19m median (P90 5h 42m) wall · $32.69 (P90 $48.34) ·
 - **What is assumed.** The correlation of 0.5 is an assumption, not a measurement. A first in-sample backtest of objectives 55 to 57 (the calibration already contains them, so it is optimistic) put the cost medians within 6% of actual and the minutes medians 1.5x to 2.8x above it, and every actual fell under its P90. Objective 64 then tested it out of sample on objectives 59 to 63 (41 TRDs, reconstructed from the calibration built before 59 started), and **EST-08 is not met**: the estimate of agent minutes runs about 1.5 times high (median ratio 1.51, 2 of 5 objectives within ±30%), while cost is close (median ratio 0.86, 4 of 5 within ±30%). The P90 met its 80% target for both: agent minutes covered 5 of 5 objectives and 40 of 41 TRDs, cost 4 of 5 and 34 of 41 (the cost P90 is narrow for `prompt_tdd`, `test` and `prompt` tasks). Read the minutes median as an upper estimate; the bias sits mostly in the `code_tdd`, `prompt_tdd` and `other` classes. The report is `.aoforge/objectives/64-estimate-accuracy-validation/64-ACCURACY-REPORT.md`, and the recalibration of minutes is a pending todo. Recheck with `estimate backtest` on the next five objectives, whose run history now records the estimate before they execute. **Default changed but EST-08 not met:** objective 64 then re-validated the minutes estimate with a recency window. A window of 10 objectives was chosen on history from before objective 59 (weak support: the sweep over window sizes was not monotone, and only 10 beat all history) and scored once out of sample on 59 to 63, each objective estimated from its own leave-future-out calibration. The agent-minutes median ratio fell from 1.348 to 1.238 and agent-minutes SC2 passes, but 2 of 5 objectives are in band under both methods, the cost median moved from 0.839 to 0.797 (further below 1), and cost SC3 is unchanged at 32 of 41 TRDs (78%, target 80%), so EST-08 is still not met. The pre-registered ship rule made the window the default of `calibrate` and the live `calibration.json` was regenerated with it. Treat that as a small move on five objectives, not as a fix: only the next five objectives, estimated from the calibration that exists before each starts, can confirm it. The installed 2.14.0 runtime has `--window` and `estimate backtest`; `--minutes`, `--through` and the version 3 calibration need a release that carries objective 67 and a runtime re-sync.
 - **Objective 67 (EST-10).** The minutes estimate summed per-task class distributions, which is where objective 64 found the upward bias. DECISION-003 froze a different method before any scoring: a TRD's minutes come from the TRD-level distribution (`--minutes trd_level`), over a 10-objective window and a cutoff, with `task_sum` as the fallback. `67-VALIDATION.md` scored both methods once, on leave-future-out calibrations of objectives 46 to 66 (each cut `--through` the objective before it, window 10), after two positive controls reproduced objective 64's published results. On that set the scorer's EST-08 verdict is `met` for both methods, so the pre-registered ship rule returned `ship_default: true` ("the new method meets EST-08") and `trd_level` is the selected method and the `calibrate` default. The rule did not fire on an improvement of the centre: the agent-minutes median ratio is 1.021 for `task_sum` and 1.051 for `trd_level`. What changes is the spread: agent minutes in band for 7 of 13 compared objectives against 5 of 13, and the P90 covering 160 of 165 TRDs against 152 of 165. The limits: it is a leave-future-out reconstruction with today's code; the method family was suggested by data from objectives up to 63, which are in the set, so it is not blind to them; and 8 of the 21 objectives have incomplete minutes and are excluded from the minutes score. EST-11, on objectives 68 to 72, is the prospective test, and nothing was tuned to pass it. The EST-11 calibration is built once by the installed runtime with `--through 66` (objective 67) and must not be rebuilt until objective 75 has scored 68 to 72; 75 compares each run state's `calibration.inputs_digest` with it.
 
+### Work across projects (`aof-tools program`, `aof-tools projects`)
+
+An objective can need work that lives in another project. A **program** is a set of projects whose objectives may need each other. `program check` says what is wrong with those links, and `program status` says what is ready, blocked or unknown across all of them, read from each project's `main` branch on GitHub.
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs program check programs/shop.yaml    # what is wrong with the links
+node ~/.claude/aoforge/bin/aof-tools.cjs program status programs/shop.yaml   # done, ready, blocked, unknown
+node ~/.claude/aoforge/bin/aof-tools.cjs program status programs/shop.yaml --json
+```
+
+The program file lives in a planning repository you name, one that holds planning and no product code. An example with two invented projects, `shop` and `billing`, prints:
+
+```
+shop: 5 items in 2 projects
+done 1 · ready 2 · blocked 1 · unknown 1
+
+READY
+  shop:7  Checkout page
+    needs billing:12 (declared): delivered
+    needs shop#208 (declared): delivered
+  billing:13  Refunds
+    needs billing:12 (proposed): delivered
+BLOCKED
+  shop:8  Refund button
+    needs billing:13 (proposed): not started
+    waits for Vendor contract: not cleared in the program file
+UNKNOWN
+  shop:9  Invoices
+    "Depends on" text not read (proposed): "the finance export"
+    needs billing:12 (proposed): delivered
+DONE
+  billing:12  Payment intents
+Longest chain (2): billing:13 -> shop:8
+Links: 3 proposed from "Depends on" text, 2 declared in needs:
+Read 2026-01-02 10:00 UTC from GitHub main:
+  shop     a1a1a1a  last commit 2026-01-02 09:00 UTC (1 h old)
+  billing  b2b2b2b  last commit 2026-01-02 09:00 UTC (1 h old)
+```
+
+The longest chain is the longest run of work that is not done, where each step needs the one before it: the left end comes first. The last block shows the commit of each member that was read and how old it is, so a member that has not pushed for weeks is visible.
+
+#### `needs:` in OBJECTIVE.md
+
+Each project owns its links. An objective names what it needs in the frontmatter of its `OBJECTIVE.md`:
+
+```yaml
+needs:
+  - billing:12             # objective 12 of the project billing
+  - billing:12.1           # a decimal objective id
+  - billing:12@v1.4.0      # the objective, and its tag v1.4.0 published
+  - shop#208               # issue 208 of the project shop
+```
+
+A bare number (`- 12`) is not a link; it is reported as a malformed reference. So is a key that is almost `needs:`, such as `Needs:`, `need:`, `needs :`, `"needs":`, or `needs:` indented under another key: what it lists is not read, and the item is never ready. `needs: []` states that nothing is needed. Once an objective has `needs:`, it replaces the roadmap's "Depends on" text for that objective, so list this project's own objectives there too (`shop:6`, not only other projects'). If the text and the list still name different things, `check` reports the difference.
+
+#### Without `needs:` yet
+
+Until an objective has `needs:`, its links are **proposed** from the "Depends on" line of its roadmap section, and every output says `proposed`. The reader understands a clause that is only references (`Objective 5`, `billing 12 and 13`, `billing:12`, `shop#208`, `billing 12 for the export`), a dash and "Nothing". What it does not understand is shown as unparsed, and an item with unparsed text is never ready. A list or a table directly under the line is not read and is shown the same way. A section that states no dependencies at all is unknown until it gets `needs:`.
+
+Only the first sentence of the line makes links. A later sentence that names other work and a need is unparsed. Any other later sentence is shown as a **note** and does not change the state. Read the notes: with `**Depends on:** billing 12. Waits for the vendor contract.` the item is ready as soon as billing 12 is delivered. Only the first "Depends on" line of a section is read. A second one, or the label in another form (`**Depends on (billing):**`, or `Depends on: billing 12` inside the goal), is shown as unparsed.
+
+#### The program file
+
+The program file holds the members, their GitHub repositories, their objectives and blockers outside every member. It holds no links between objectives and no local paths.
+
+```yaml
+name: shop
+members:
+  shop:
+    repo: example-org/shop
+    objectives: [7, 8, 9]
+  billing:
+    repo: example-org/billing
+    objectives: [12, 13]
+external:                      # optional: blockers outside every member
+  - title: Vendor contract
+    blocks: [shop:8]
+    cleared: false             # optional, default false
+steps:                         # optional: a hand-written step table to compare
+  file: ../PLAN.md             # relative to this file
+  heading: "Work by step"
+  default_member: shop         # optional: the project a bare number in the table means
+```
+
+- **`name`** is the program's name. **`members`** is a mapping of project names to `repo` (`owner/name`) and `objectives` (at least one number). Quote decimal ids: `"4.10"`.
+- **`external`** entries have `title`, `blocks` (objectives of this file) and `cleared` (default `false`). An entry that is not cleared keeps its objectives blocked.
+- **`steps`** names a Markdown document and the heading of a table in it, to compare the table with the links. The table needs a `Step` column, an objective column and a `Needs` (or `Depends on`) column:
+
+```markdown
+## Work by step
+
+| Step | Objective | Needs |
+|---|---|---|
+| 1 | billing 12 | — |
+| 2 | billing 13 | billing 12 |
+| 2 | shop 7 | billing 12, shop#208 |
+| 2 | shop 8 | billing 13 |
+| 3 | shop 9 | billing 12 |
+```
+
+On this example, `check` finds that `shop 8` needs `billing 13` although both are in step 2.
+
+A mistake in the program file (an unknown key, a `path:`, a project that is not a member) refuses the file with every problem and the line or key of each, before anything is read from GitHub.
+
+#### What each state means
+
+| State | Meaning |
+|---|---|
+| **done** | The objective is delivered |
+| **ready** | Not delivered, everything it needs is known to be delivered, its whole dependency text was read (or it has `needs:`), and no uncleared external blocker |
+| **blocked** | Not delivered, and something it needs is known not to be delivered, or an external blocker is not cleared |
+| **unknown** | Something could not be read or decided, and the reason is given. A missing or cancelled objective is unknown too |
+
+**Delivered** is read from the owner's `main` on GitHub:
+
+- **An objective** has a `VERIFICATION.md` with `status: passed` and a finished SUMMARY for every TRD (not empty, not `deferred` or a checkpoint), and its `OBJECTIVE.md` does not say `reopened` or `cancelled`. A roadmap box that is ticked without a VERIFICATION is unknown. An objective with no TRD but a passed VERIFICATION counts as delivered. Objectives of archived milestones are not searched and read as missing.
+- **A tag** (`billing:12@v1.4.0`): the objective as above, and the tag exists in that repository.
+- **An issue** (`shop#208`) is closed with the reason "completed". Closed as "not planned" or "duplicate" is not delivered; closed without a reason is unknown; a pull request number is reported as a malformed reference.
+
+#### What `program check` finds
+
+Problems:
+
+| Code | What it says |
+|---|---|
+| `unreadable` | A member, a file, an issue or a tag could not be read |
+| `missing_objective` | A listed or needed objective is not on `main` |
+| `cycle` | Objectives that need each other |
+| `malformed_reference` | A `needs:` entry that cannot be read, a key that is almost `needs:`, or a link to a pull request |
+| `unknown_member` | A link to a project that the program file does not list |
+| `needs_differs` | `needs:` and the "Depends on" text name different things |
+| `table_item` | An objective is missing from the step table, is in it twice or is not in the program file, or a row cannot be used |
+| `table_order` | An item is in the same step as something it needs, or in an earlier one |
+| `table_omits` | A link that the item's row does not state |
+| `table_adds` | A need in the table that no project states |
+
+Notices:
+
+| Code | What it says |
+|---|---|
+| `unparsed` | Dependency text that was not read |
+| `note` | Text beside the needs that states none |
+| `table_implied` | The table and the links differ, but the need follows through another one |
+| `table_unparsed` | A table cell that was not read |
+| `outside_program` | A needed objective that the program file does not list; its own needs are not read |
+| `cancelled` | An objective, or one it needs, is cancelled |
+
+In these messages `a -> b` reads "a needs b".
+
+**Exit codes.** `check` exits 1 when it finds at least one problem and 0 when it finds only notices or nothing. `status` exits 0. Both exit 1 when no member could be read, and for a usage error or a program file or step document that cannot be read (reported before any request).
+
+#### What it needs and what it never does
+
+Both commands need `gh` signed in with read access to every member repository. They read the program file, its step document and each member's `main` on GitHub: three requests per member, then the files that the objectives name (50 to a request), plus one for each tag and issue. When GitHub throttles, AOForge waits and retries, so a run can stand still for minutes.
+
+They never write anything, anywhere, and they never read a member's local clone, which can be far behind. There is no commit, push, issue or comment.
+
+#### The project registry
+
+A per-machine list of project names and paths, so that AOForge can find the other projects on this machine.
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs projects add ~/code/billing             # named after the directory
+node ~/.claude/aoforge/bin/aof-tools.cjs projects add shop ~/work/storefront    # with a name of your own
+node ~/.claude/aoforge/bin/aof-tools.cjs projects list                            # --json for data
+node ~/.claude/aoforge/bin/aof-tools.cjs projects remove billing
+```
+
+The list is `~/.claude/aoforge/projects.json` (`AOFORGE_PROJECTS_FILE` moves it). It holds absolute paths, so it stays on the machine and is never written into a project or a shared file. `add` stores the main checkout, also when given a linked worktree.
+
+Sibling scanning (the cross-project checks in planning: `org-awareness scan-siblings` and `org-awareness considerations`, `planning sibling-trd-scan`) reads the registered projects first, then the paths in config `awareness.sibling_repos`. It no longer walks `~/Source` for sibling projects: with neither source it says that none is configured. `program check` and `program status` do not use the registry; they read GitHub.
+
 ### Parallel wave merges (`aof-tools merge-driver`)
 
 Executors in one wave each write `.aoforge/state.json` and `.aoforge/STATE_ARCHIVE.md` on their own branch, so the merges back would conflict on both. `/aoforge:execute-objective` installs a merge driver once per run, before the first parallel wave's worktrees, so they merge without a conflict.
@@ -1542,6 +1714,18 @@ node ~/.claude/aoforge/bin/aof-tools.cjs commit --merge
 ```
 
 `commit --merge` commits the whole index (no message keeps git's merge message), and refuses while a path is still conflicted, while a tracked file has unstaged changes, or when no merge is in progress. An ordinary `aof-tools commit` during a merge stops with `merge_in_progress` and names this command. A clean `git merge` without `--no-commit` commits by itself and is not blocked, but its commit bypasses aof-tools.
+
+**Files of another checkout.** `commit` commits only files of the checkout it runs in. When any named file lives in another one, the whole call is refused: exit 1, nothing staged, nothing committed. That covers a nested repository that the parent ignores, a sibling repository, the inside of a submodule, and a linked worktree's file named from the main checkout (or the reverse). The message says whether the place is another repository or another checkout of this repository, names it, and prints the command that commits there:
+
+```
+Nothing was staged or committed: a commit takes only files of the checkout it runs in.
+  ui/w.txt is in another repository: /path/to/app/ui
+Commit them where they live:
+  node ~/.claude/aoforge/bin/aof-tools.cjs --cwd '/path/to/app/ui' commit 'feat: x' --files 'w.txt'
+This checkout's own files need their own call: pkg/p
+```
+
+Run that command, then commit this checkout's files on their own. A path that is only gitignored inside the same checkout behaves as before, and so does a submodule's own directory, which is a pointer update in the parent. The JSON result carries `reason` (`other_repository`, `other_checkout` or `outside_repository`), `checkouts` and `own_files`.
 
 To turn off a hook entirely, edit `~/.claude/settings.json` and remove its entry from `hooks.PreToolUse` / `hooks.UserPromptSubmit`. Reinstalling AOForge will re-add it.
 

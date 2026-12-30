@@ -254,6 +254,7 @@ const PROBES = {
   'adopt report': ['adopt', 'report'],
   'doctor': ['doctor'],
   'resources': ['resources', 'limits'],
+  'projects': ['projects', 'list'],
   'transcript-export': ['transcript-export'],
   'tokens': ['tokens', 'coverage'],
   'calibrate': ['calibrate', '--dry-run'],

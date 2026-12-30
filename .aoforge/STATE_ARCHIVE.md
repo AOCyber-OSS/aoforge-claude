@@ -31649,6 +31649,23 @@ STATE.md stays lean; this file grows over time.
 - [Objective 96]: An inline reading is taken only when there is no usable check (missing, corrupt or over 24 h); a 90 min to 24 h old check stays stale and the gate starts one detached refresh, never re-read inline
 - [Objective 96]: Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine
 - [Objective 96]: resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count
+- [Objective 97]: The commit ownership check uses the native realpath — it returns the letter case on disk, as git does, so another spelling of the same directory is not taken for another checkout
+- [Objective 97]: A path in no repository is listed in the commit refusal with root and command null — the JSON result then accounts for every named file
+- [Objective 97]: The registry stores the main checkout; a repository whose git directory is not <checkout>/.git (a submodule) stores its own checkout, because no main checkout can be derived
+- [Objective 97]: A registry that is not exactly version 1 with absolute paths is refused as a whole by list, add and remove, and is only a warning during a scan
+- [Objective 97]: The current project is excluded by real path of both cwd and its main checkout, so a linked worktree and a symlink are covered
+- [Objective 97]: roadmapObjectives gives depends_on (first line, as roadmap analyze prints it) and depends_text (the whole paragraph); links are read from depends_text
+- [Objective 97]: A Depends on text with anything in it always gives none, a link or unparsed text, so an empty result can only mean a blank text
+- [Objective 97]: A reference is never hidden in the note of a link, and a bare number after an exact reference makes the clause unparsed
+- [Objective 97]: An objective whose OBJECTIVE.md says reopened is not delivered: its passed VERIFICATION is of the earlier work
+- [Objective 97]: A list that directly follows a Depends on value is reported as unread text (depends_list), so its item is never ready
+- [Objective 97]: The step table is compared only with items whose links were read, so a failed read never looks like a wrong table
+- [Objective 97]: A table under a Depends on value is reported as unread text (depends_table), with whatever hangs on it, so its item is never ready
+- [Objective 97]: A comment after a key that opens a block is dropped by the program-file reader only; yaml-lite is unchanged, because it reads a leading # as text for colours
+- [Objective 97]: PRG-07 is not marked complete: the full suite has two failures on this machine, both of which also occur on the base commit
+- [Objective 97]: Unread frontmatter ends at a closing line wherever it stands, so an empty block does not pull the body into the search
+- [Objective 97]: A second Depends on label is reported on any line of the section, plan lines included — an over-report is preferred to a silent drop (D-97-05)
+- [Objective 97]: The section of an objective ends at a heading outside code blocks, reusing outsideFences of program/refs.cjs
 
 ## Performance Metrics
 
@@ -31977,3 +31994,9 @@ STATE.md stays lean; this file grows over time.
 | Objective 96 P04 | 20min | 3 tasks | 4 files |
 | Objective 96 P05 | 20min | 3 tasks | 7 files |
 | Objective 96 P06 | 12min | 2 tasks | 9 files |
+| Objective 97 P01 | 14min | 3 tasks | 10 files |
+| Objective 97 P02 | 12min | 3 tasks | 12 files |
+| Objective 97 P03 | 15min | 3 tasks | 11 files |
+| Objective 97 P04 | 19min | 3 tasks | 14 files |
+| Objective 97 P05 | 33min | 2 tasks | 15 files |
+| Objective 97 P06 | 9min | 2 tasks | 10 files |

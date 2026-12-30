@@ -65,8 +65,9 @@ The CLI every skill and agent calls as `node ~/.claude/aoforge/bin/aof-tools.cjs
 - **Stack packs** (objective 77) — stack-specific procedure lives in pack plugins, never core: a pack ships `aoforge-stack.json` and is active when its plugin is enabled and the project selects it; `stack discover` only proposes, `stack verify --changed|--all` merges pack results, `stack doctor` checks a pack's tools. `stack-neutrality.repo.test.cjs` guards core.
 - **Stack and merge driver** — `stack resolve|context|validate|init|verify|report|mcp|discover|doctor`; `merge-driver install|resolve`.
 - **Resources** (objective 93) — `resources check|limits|slots|schedule|install-heavy`; `docs/RESOURCES.md`.
+- **Programs** (objective 97) — `projects list|add|remove` (per-machine paths); `program check|status <file>`: links on remote main, read-only.
 - **Review** (objectives 84-92, `docs/PROPOSAL-pr-review.md`) — `review plan|run|judge|report`: PR review that runs from a checkout with no Claude Code; each exits 2 (not implemented) until its objective lands; `lib/review/` is boundary-guarded.
-- **Rename leftovers** (objective 78) — 3.1.0 reads only AOForge names. `lib/legacy-names.cjs` alone spells the pre-rename names; `lib/compat.cjs` is single-name (`.aoforge/` only, `aoforge:` agents only, no env alias, no fallback home); `lib/planning-layout.cjs`, `lib/coexistence.cjs` and `lib/legacy-layout-guard.cjs` detect the old layout and leftovers only to report them (the CLI refuses planning writes and `init` in a legacy-only project). `docs/MIGRATING-TO-AOFORGE.md` is the user guide.
+- **Rename leftovers** (objective 78) — 3.1.0 reads only AOForge names. `lib/legacy-names.cjs` alone spells the pre-rename names; `lib/compat.cjs` is single-name; `lib/planning-layout.cjs`, `lib/coexistence.cjs` and `lib/legacy-layout-guard.cjs` detect the old layout and leftovers only to report them. `docs/MIGRATING-TO-AOFORGE.md` is the user guide.
 
 ### Skills (`plugins/aoforge/skills/<name>/SKILL.md`)
 

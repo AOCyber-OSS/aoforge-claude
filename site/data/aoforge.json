@@ -1,17 +1,17 @@
 {
-  "generatedAt": "2026-10-21T10:39:15.543Z",
-  "version": "3.1.0",
-  "packageVersion": "3.1.0",
+  "generatedAt": "2026-12-30T04:18:55.303Z",
+  "version": "3.4.0",
+  "packageVersion": "3.4.0",
   "repo": "AOCyber-OSS/aoforge-claude",
   "marketplace": "aoforge@aocyber",
   "counts": {
     "skills": 32,
     "agents": 12,
-    "hooks": 24,
+    "hooks": 27,
     "workflows": 39,
     "references": 36,
     "templates": 31,
-    "dfToolsCommands": 84
+    "dfToolsCommands": 88
   },
   "skills": [
     {
@@ -569,7 +569,7 @@
       "name": "quick",
       "slug": "quick",
       "command": "/aoforge:quick",
-      "summary": "Small features (single executor, no planner, no verifier) — between micro (1-line) and build (multi-subsystem). Cutoff: <5 files, <200 LOC, no new abstractions.",
+      "summary": "Small features (one planner, skipped when the request is already a complete brief; one executor; no verifier) — between micro (1-line) and build (multi-subsystem). Cutoff: <5 files, <200 LOC, no new abstractions.",
       "notes": [
         "Use when the change is too big for /aoforge:micro but doesn't warrant full /aoforge:build planning."
       ],
@@ -582,7 +582,7 @@
         "tackle this small change",
         "make a quick pass"
       ],
-      "args": "[--full]",
+      "args": "[--full | --no-plan]",
       "tools": [
         "Read",
         "Write",
@@ -1192,10 +1192,22 @@
       "note": null
     },
     {
+      "file": "gate-agents.js",
+      "name": "gate-agents",
+      "group": "Enforcement",
+      "purpose": "Refuses a subagent when the session already runs its limit from the capacity check (1 without a check), naming the count, the limit and the reason.",
+      "escape": "AOFORGE_SKIP_AGENT_GATE=1",
+      "events": [
+        "PreToolUse (^(Agent|Task)$)"
+      ],
+      "registered": true,
+      "note": null
+    },
+    {
       "file": "gate-bash-writes.js",
       "name": "gate-bash-writes",
       "group": "Enforcement",
-      "purpose": "Denies a Bash write to a tracked source file in ambient mode (redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv`, inline python/node), the same as Edit/Write. Commands that only mention a write (heredoc bodies, quoted arguments) and writes to `.aoforge/`, `*.md`, untracked files, paths outside the project and unresolvable targets are never gated. Same escapes as the Edit gate (live skill marker, `aoforge:<name>` agent, override phrase, which only a write that would be gated consumes). Severity is the least of `gates.editGate` and `gates.bashEditGate` (`strict` deny, `warn` ask, `off`). With no `bashEditGate` key the default is `warn`, measured at 633/17,957 = 0.035251 of ambient Bash calls (an upper bound, above the 0.02 threshold), so `strict` is opt-in; `gates.editGate` `warn` softens it to ask and `off` disables it. The env escape works only in the environment Claude Code was launched from, never as an inline command prefix. Needs an installed plugin carrying objective 60.",
+      "purpose": "Denies a Bash write to a tracked source file in ambient mode (redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv`, inline python/node), the same as Edit/Write. Commands that only mention a write (heredoc bodies, quoted arguments) and writes to `.aoforge/`, `*.md`, untracked files, paths outside the project and unresolvable targets are never gated. Same escapes as the Edit gate (live skill marker, `aoforge:<name>` agent, override phrase, which only a write that would be gated consumes). Severity is the least of `gates.editGate` and `gates.bashEditGate` (`strict` deny, `warn` ask, `off`). In bypass mode (`bypassPermissions`) `warn` does not ask: the command runs and Claude gets a short notice naming the files and the tracked route. With no `bashEditGate` key the default is `warn`, measured at 633/17,957 = 0.035251 of ambient Bash calls (an upper bound, above the 0.02 threshold), so `strict` is opt-in; `gates.editGate` `warn` softens it to ask and `off` disables it. The env escape works only in the environment Claude Code was launched from, never as an inline command prefix. Needs an installed plugin carrying objective 60.",
       "escape": "AOFORGE_SKIP_EDIT_GATE=1",
       "events": [
         "PreToolUse (Bash via pre-bash.js)"
@@ -1313,10 +1325,22 @@
       "note": null
     },
     {
+      "file": "limit-heavy.js",
+      "name": "limit-heavy",
+      "group": "Enforcement",
+      "purpose": "Sends full test runs and builds through a runner (`aof-slot.cjs`) that waits for a free slot and enough memory, shared by every session on the machine. Rewrites the command; never denies or asks. The runner exits 75 without running the job when the wait runs out.",
+      "escape": "AOFORGE_LIMIT=off",
+      "events": [
+        "PreToolUse (Bash via pre-bash.js)"
+      ],
+      "registered": true,
+      "note": null
+    },
+    {
       "file": "pre-bash.js",
       "name": "pre-bash",
       "group": "Enforcement",
-      "purpose": "The PreToolUse(Bash) gates in one process: runs gate-commits, changelog-on-tag, gate-interactive, gate-bash-writes and guard-no-progress with the same stdin and merges their decisions (deny over ask, every reason kept), so a Bash call spawns one `node` instead of five. A hook that throws is skipped, never the event.",
+      "purpose": "The PreToolUse(Bash) gates in one process: runs gate-commits, changelog-on-tag, gate-interactive, gate-bash-writes, guard-no-progress and limit-heavy with the same stdin and merges their decisions (deny over ask, every reason kept), so a Bash call starts one `node` process. A hook that throws is skipped, never the event.",
       "escape": null,
       "events": [
         "PreToolUse (Bash)"
@@ -1383,10 +1407,25 @@
       "note": null
     },
     {
+      "file": "track-agents.js",
+      "name": "track-agents",
+      "group": "Observability",
+      "purpose": "Keeps the count of each session’s running subagents, which `gate-agents.js` reads.",
+      "escape": null,
+      "events": [
+        "Stop",
+        "SubagentStart",
+        "SubagentStop",
+        "PostToolUse (^(Agent|Task)$)"
+      ],
+      "registered": true,
+      "note": null
+    },
+    {
       "file": "upgrade-project.js",
       "name": "upgrade-project",
       "group": "Session context",
-      "purpose": "Upgrades a behind AOForge project in place at session start: applies the safe migrations, then commits exactly the changed files in a detached background process (nothing is applied on a feature branch, and the commit is skipped during rebase/merge/cherry-pick/bisect, on a detached HEAD, over uncommitted edits other than the gitignored runtime-state files, or if signing fails). Notices are emitted once on the next prompt. It also prunes ~/.claude/aoforge/backups at most once per 24 h (older than 14 days, keeping the newest 5 per repo). It also starts a background `aof-tools transcript-export` at most once per 24 h, in every session, which keeps the per-session index under `~/.claude/aoforge/` current before Claude Code deletes old transcripts.",
+      "purpose": "Upgrades a behind AOForge project in place at session start: applies the safe migrations, then commits exactly the changed files in a detached background process (skipped during rebase/merge/cherry-pick/bisect, on a detached HEAD, over uncommitted edits other than the gitignored runtime-state files, or if signing fails). Notices are emitted once on the next prompt. It also prunes ~/.claude/aoforge/backups at most once per 24 h (older than 14 days, keeping the newest 5 per repo). It also starts a background `aof-tools transcript-export` at most once per 24 h, in every session, which keeps the per-session index under `~/.claude/aoforge/` current before Claude Code deletes old transcripts.",
       "escape": "AOFORGE_SKIP_UPGRADE=1, AOFORGE_SKIP_PRUNE=1, AOFORGE_SKIP_TRANSCRIPT_EXPORT=1",
       "events": [
         "SessionStart"
@@ -1672,6 +1711,10 @@
       ]
     },
     {
+      "command": "program",
+      "subcommands": []
+    },
+    {
       "command": "progress",
       "subcommands": []
     },
@@ -1696,6 +1739,10 @@
       "subcommands": []
     },
     {
+      "command": "projects",
+      "subcommands": []
+    },
+    {
       "command": "quick",
       "subcommands": []
     },
@@ -1707,6 +1754,14 @@
     },
     {
       "command": "resolve-model",
+      "subcommands": []
+    },
+    {
+      "command": "resources",
+      "subcommands": []
+    },
+    {
+      "command": "review",
       "subcommands": []
     },
     {
@@ -2148,6 +2203,7 @@
       "job_check": true,
       "verifier": true,
       "auto_advance": true,
+      "auto_decisions": true,
       "verifier_checkpoints": false,
       "decision_queue": false
     },
@@ -2228,6 +2284,67 @@
       "multi_project": false,
       "cross_shell": [],
       "status_line": false
+    },
+    "decision": {
+      "enabled": false,
+      "model": "clef",
+      "baseUrl": "http://127.0.0.1:11434",
+      "timeoutMs": 5000,
+      "keepAlive": "30m",
+      "useCases": {
+        "routing": "shadow",
+        "override-intent": "shadow",
+        "auto-continue": "shadow",
+        "no-progress": "shadow",
+        "interactive-fallback": "shadow",
+        "model-tier": "shadow",
+        "change-size": "shadow",
+        "summary-evidence": "shadow",
+        "todo-dedupe": "shadow",
+        "secret-vs-fixture": "shadow"
+      }
+    },
+    "review": {
+      "enabled": false,
+      "required": false,
+      "ignore": [],
+      "max_findings": 10,
+      "models": {
+        "triage": {
+          "host": "ui",
+          "model": ""
+        },
+        "reviewer": {
+          "host": "review",
+          "model": ""
+        },
+        "refuter": {
+          "host": "review",
+          "model": ""
+        },
+        "ui-loop": {
+          "host": "ui",
+          "model": ""
+        },
+        "grounding": {
+          "host": "ui",
+          "model": ""
+        }
+      },
+      "targets": {
+        "include": [],
+        "exclude": []
+      },
+      "escalation": {
+        "enabled": false,
+        "triggers": [
+          "high-severity",
+          "disagreement",
+          "failed-postcondition",
+          "security-path"
+        ],
+        "max_hunks": 5
+      }
     }
   }
 }

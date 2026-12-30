@@ -176,7 +176,7 @@ Opt-in, disabled by default. See the
 | `peer_stale_days` | `30` | How long a peer branch counts as active |
 | `branch_patterns` | `["feature/*", "df/*", "fix/*", "proposal/*"]` | Which branches count as work in flight |
 | `org_project_id` | `""` | GitHub Projects v2 node ID for org-wide progress |
-| `sibling_repos` | `[]` | Repos to include in cross-repo awareness |
+| `sibling_repos` | `[]` | Paths of sibling projects to include in cross-repo awareness, used after the projects registered with `aof-tools projects` |
 
 ## daemon
 

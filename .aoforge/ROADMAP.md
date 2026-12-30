@@ -475,3 +475,18 @@ TRDs:
 - [x] 96-04-machine-agent-budget-TRD.md — (W4) the check derives `agents_total` and the share; state a label; agents E2E
 - [x] 96-05-inline-reading-TRD.md — (W5) a light reading on the spot instead of fixed fallback limits
 - [x] 96-06-explanations-and-docs-TRD.md — (W6) `resources limits` arithmetic; docs, site guide, help, CHANGELOG, CLAUDE.md
+
+### Objective 97: Cross-project links and program status
+
+**Goal:** An objective can name what it needs in another project, and AOForge checks those links and shows what is ready, blocked or unknown across a program of projects; the silent failures that lose or hide work in a second repository are fixed first.
+**Requirements**: PRG-01, PRG-02, PRG-03, PRG-04, PRG-05, PRG-06, PRG-07
+**Depends on:** Objective 96
+**TRDs**: 6 plans (3 waves and one gap closure; tests first for every library and CLI task, on throwaway repositories, a fake GitHub and fixture texts)
+
+TRDs:
+- [x] 97-01-commit-ownership-and-paths-TRD.md — (W1) `commit` refuses files of another checkout; the verify verbs resolve absolute paths
+- [x] 97-02-project-registry-and-siblings-TRD.md — (W1) `projects add|list|remove`; sibling scanning uses the registry, then configured paths
+- [x] 97-03-link-and-table-parsers-TRD.md — (W1) references, `needs:`, "Depends on" text, the program file and the step table as data
+- [x] 97-04-graph-remote-reader-and-program-cli-TRD.md — (W2) the link graph, the read-only GitHub reader, `program check` and `program status`
+- [x] 97-05-docs-suite-and-live-run-TRD.md — (W3) guide, reference, CLAUDE.md, CHANGELOG, full suite, recorded live run
+- [x] 97-06-near-miss-needs-and-second-label-TRD.md — (W1, gap closure) a near miss of `needs:` and a second "Depends on" label are reported, never ready

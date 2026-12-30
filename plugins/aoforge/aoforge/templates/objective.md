@@ -29,6 +29,19 @@ overrides:                 # OPTIONAL — explicit per-objective overrides for t
   depth: comprehensive     #   quick | standard | comprehensive
   model_profile: quality   #   quality | balanced | budget
 
+needs:                     # OPTIONAL — work that must be delivered before this
+                           # objective can start, in this or another project
+                           # (`aof-tools program`). Leave the key out until you
+                           # have the list.
+  - billing:12             # objective 12 of the project billing
+  - billing:12.1           # a decimal objective id
+  - billing:12@v1.4.0      # the objective, and its tag v1.4.0 published
+  - shop#208               # issue 208 of the project shop
+                           # A bare number is not a link; `needs: []` says that
+                           # nothing is needed. `needs:` replaces the roadmap's
+                           # "Depends on" text, so list this project's own
+                           # objectives too.
+
 github_issue: AOCyberAI/aoforge-claude#20    # OPTIONAL — full owner/repo#NN ref OR
                                                      #   shorthand #NN (resolved against
                                                      #   PROJECT.md github_repo).
@@ -79,6 +92,12 @@ org_project: PVT_kwDOFEhtQc4BnqOy                   # OPTIONAL — overrides PRO
 - Example: `(api, feature)` defaults to `tdd: strict + multi-tenancy assertion`, but a feature with no multi-tenancy implications could set `overrides.tdd: strict` to drop the multi-tenancy clause
 - Each field is independent — set only what differs from the default
 - TRD-level frontmatter still wins over OBJECTIVE.md `overrides`
+
+**`needs` (frontmatter, optional):**
+- What this objective needs before it can start: `<project>:<objective>`, with `@<tag>` when the tag must be published too, or `<project>#<issue>`
+- `aof-tools program check|status <file>` reads it from each project's `main` on GitHub; without it, links are only proposed from the roadmap's "Depends on" text
+- Present, it replaces that text for this objective; `needs: []` states that nothing is needed
+- The forms and what "delivered" means: the user guide, "Work across projects"
 
 **GitHub coordination fields (optional):**
 
