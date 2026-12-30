@@ -8,6 +8,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 
 const fx = require('../__fixtures__/resource-fixtures.cjs');
 
@@ -15,7 +17,7 @@ const realExecGuard = fx.forbidRealExec();
 
 const bp = require('./backpressure.cjs');
 const probe = require('./probe.cjs');
-const { RESOURCE_DEFAULTS } = require('./paths.cjs');
+const { RESOURCE_DEFAULTS, resourcePaths } = require('./paths.cjs');
 
 const GIB = fx.GIB;
 
@@ -311,7 +313,71 @@ test('98-01 12. failure: a timed-out sysctl leaves pressure and load unknown; a 
   assert.equal(old.source_text, 'reading taken now in 0 ms');
 });
 
-// Keep this case last (TRD 95-02).
+// ─── Task 3: readLiveSlots ───
+
+/** Every file under `dir` with its bytes, sorted by path. */
+function snapshot(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out.push([p, fs.readFileSync(p).toString('base64')]);
+    }
+  };
+  walk(dir);
+  return out.sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+test('98-01 16. isolation: several sessions\' waiters and holders count machine-wide, dead ones not at all; files only, nothing written', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const A = fx.SESSION_A.id;
+  const B = fx.SESSION_B.id;
+  const C = fx.SESSION_C.id;
+  fx.writeWaiters(h.stateDir, 'heavy', [
+    { pid: 7001, session_id: A },
+    { pid: 7002, session_id: B },
+    { pid: 7003, session_id: B },
+    { pid: 7004, session_id: C },
+  ]);
+  fx.writeWaiters(h.stateDir, 'light', [{ pid: 7201, session_id: B }]);
+  fx.writeHolders(h, 'heavy', [
+    { pid: 7101, session_id: A },
+    { pid: 7102, session_id: B },
+    { pid: 7103, session_id: B },
+  ]);
+  const isAlive = fx.aliveOnly([7001, 7002, 7003, 7101, 7102, 7201]);
+  const paths = resourcePaths({ home: h.home, env: {} });
+  const before = snapshot(h.home);
+  const live = bp.readLiveSlots({ paths, fs, isAlive });
+  assert.deepEqual(live, {
+    queue: { heavy: 3, light: 1 },
+    held: { heavy: 2, light: 0 },
+    waiting_by_session: { heavy: { [A]: 1, [B]: 2 }, light: { [B]: 1 } },
+  });
+  assert.deepEqual(snapshot(h.home), before, 'every file byte-identical and none added');
+
+  const saved = process.env.CLAUDE_CODE_SESSION_ID;
+  t.after(() => {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+    else process.env.CLAUDE_CODE_SESSION_ID = saved;
+  });
+  for (const id of [A, B]) {
+    process.env.CLAUDE_CODE_SESSION_ID = id;
+    assert.deepEqual(bp.readLiveSlots({ paths, fs, isAlive }), live, `the same as seen from ${id}`);
+  }
+});
+
+test('98-01 17. edge: a home with no queue or slot dirs gives zeros and creates nothing', (t) => {
+  const home = fs.mkdtempSync(path.join(fx.tmpBase(), 'aof-res-empty-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const live = bp.readLiveSlots({ paths: resourcePaths({ home, env: {} }), fs, isAlive: fx.aliveOnly([]) });
+  assert.deepEqual(live, { queue: { heavy: 0, light: 0 }, held: { heavy: 0, light: 0 }, waiting_by_session: { heavy: {}, light: {} } });
+  assert.deepEqual(fs.readdirSync(home), []);
+});
+
+// Keep this case last (TRD 98-01 case 18, the 95-02 convention).
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
