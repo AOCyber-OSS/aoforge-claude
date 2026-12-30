@@ -184,3 +184,111 @@ describe('parseNeeds: what cannot be read is malformed, never lost', () => {
     for (const value of [undefined, null, 62, {}, []]) assert.deepEqual(parseNeeds(value), { present: false, refs: [], malformed: [] });
   });
 });
+
+// TRD 97-06 (gap closure, D-97-05): a line meant as the needs: key and not read as it would lose a need without a message.
+describe('parseNeeds: a near miss of the needs: key is malformed, never lost', () => {
+  const reason = /^is not the needs: key: write needs: at the start of a line of the frontmatter/;
+  const good = 'needs: [alpha:61]\n';
+
+  /** The near miss is reported once, with its own reason, alone and after a good list whose ref is kept. */
+  function reportsOnce(raw, text, beside = raw) {
+    for (const [frontmatter, present, refs] of [[raw, false, []], [good + beside, true, ['alpha:61']]]) {
+      assert.deepEqual(needsOf(frontmatter), { present, refs, malformed: [text] }, frontmatter);
+      assert.match(parseNeeds(objectiveMd({ raw: frontmatter })).malformed[0].reason, reason);
+    }
+  }
+
+  // [what, frontmatter, the line that is shown, the frontmatter after a good list when it has to differ]
+  for (const [what, raw, text, beside] of [
+    ['a capital letter, over a list', 'Needs:\n  - beta:33', 'Needs:'],
+    ['capitals', 'NEEDS: [beta:33]', 'NEEDS: [beta:33]'],
+    ['the singular, over a list', 'need:\n  - beta:33', 'need:'],
+    ['a space before the colon', 'needs : [beta:33]', 'needs : [beta:33]'],
+    ['double quotes', '"needs": [beta:33]', '"needs": [beta:33]'],
+    ['single quotes, over a list', "'needs':\n  - beta:33", "'needs':"],
+    ['an indent, over a list', '  needs:\n    - beta:33', 'needs:', 'overrides:\n  needs:\n    - beta:33'],
+    ['a tab before it', '\tneeds: [beta:33]', 'needs: [beta:33]', 'overrides:\n\tneeds: [beta:33]'],
+    ['first under another key', 'overrides:\n  needs: [beta:33]', 'needs: [beta:33]'],
+    ['after another key under one', 'overrides:\n  depth: quick\n  needs: [beta:33]', 'needs: [beta:33]'],
+    ['in braces after a key', 'overrides: { depth: "quick", needs: [beta:33] }', 'overrides: { depth: "quick", needs: [beta:33] }'],
+    ['in braces, first', 'overrides: { needs: [beta:33] }', 'overrides: { needs: [beta:33] }'],
+    ['as a list item', '- needs: [beta:33]', '- needs: [beta:33]', 'checks:\n  - needs: [beta:33]'],
+    ['no colon, over a list', 'needs\n  - beta:33', 'needs'],
+    ['no colon, before a list in brackets', 'needs [beta:33]', 'needs [beta:33]'],
+    ['an equals sign', 'needs=beta:33', 'needs=beta:33'],
+    ['after the text of a value has ended', 'notes: |\n  some text\nNeeds: [beta:33]', 'Needs: [beta:33]'],
+  ]) {
+    test(`reports ${what}`, () => {
+      reportsOnce(raw, text, beside);
+    });
+  }
+
+  const near = 'Needs: [beta:33]';
+  for (const [what, text] of [
+    ['after a byte order mark', `\uFEFF---\nwork: feature\n${near}\n---\n\n# Item\n`],
+    ['after a blank line', `\n---\nwork: feature\n${near}\n---\n`],
+    ['with spaces after the first ---', `---  \nwork: feature\n${near}\n---\n`],
+    ['closed by ...', `---\nwork: feature\n${near}\n...\n\n# Item\n`],
+    ['not closed', `---\nwork: feature\n${near}\n`],
+    ['not closed, with CRLF line ends', `---\r\nwork: feature\r\n${near}\r\n`],
+  ]) {
+    test(`reports it in frontmatter that is not read: ${what}`, () => {
+      assert.deepEqual(needs(text), { present: false, refs: [], malformed: [near] });
+      assert.match(parseNeeds(text).malformed[0].reason, reason);
+    });
+  }
+
+  test('reports a near miss inside an exact list once, not twice', () => {
+    assert.deepEqual(needsOf('needs:\n  - alpha:61\n  needs: beta:33'), { present: true, refs: ['alpha:61'], malformed: ['needs: beta:33'] });
+  });
+
+  // ─── what is no near miss ──────────────────────────────────────────────────
+
+  for (const raw of [
+    // other keys that contain the word
+    'needs_review: true',
+    'needs-review: true',
+    'needs.review: true',
+    'needed: [beta:33]',
+    '_needs: x',
+    'special_needs: x',
+    // text of a value
+    'title: What the export needs: beta:33',
+    'title: "needs: beta:33"',
+    'tags: [needs, need]',
+    'tags:\n  - needs',
+    'tags:\n  - needs a review',
+    'tags:\n  - "needs: a format"',
+    'overrides: { note: "depth, needs: more" }',
+    // block and quoted text
+    'notes: |\n  needs: [beta:33]',
+    'notes: >-\n  needs: [beta:33]',
+    'notes: |2-   # why\n  needs: [beta:33]',
+    'overrides:\n  why: |\n    needs: [beta:33]',
+    'tags:\n  - |\n    needs: [beta:33]',
+    'title: "first\n  needs: [beta:33]"',
+    "title: 'first\n  needs: [beta:33]'",
+    // comments
+    '# needs: [beta:33]',
+    '  # needs: [beta:33]',
+  ]) {
+    test(`reports nothing for ${JSON.stringify(raw)}`, () => {
+      assert.deepEqual(needsOf(raw), { present: false, refs: [], malformed: [] });
+      assert.deepEqual(needsOf(`${raw}\n${good}`.trimEnd()), { present: true, refs: ['alpha:61'], malformed: [] });
+    });
+  }
+
+  for (const [what, text] of [
+    ['prose in the body', `${objectiveMd()}\nNeeds: a designer.\n`],
+    ['a bold label in the body', `${objectiveMd()}\n**Needs:** beta:33\n`],
+    ['a heading in the body', `${objectiveMd()}\n## Needs\n`],
+    ['a file without frontmatter', '# Item\n\nNeeds: a designer.\n'],
+    ['a file without frontmatter and a --- line in the middle', '# Item\n\n---\n\nNeeds: a designer.\n'],
+    ['the body after a byte order mark and closed frontmatter', `\uFEFF${objectiveMd()}\nNeeds: a designer.\n\n\`\`\`yaml\nNeeds: [beta:33]\n\`\`\`\n`],
+    ['the body after an empty frontmatter block', '---\n---\n\nNeeds: a designer.\n'],
+  ]) {
+    test(`reports nothing for ${what}`, () => {
+      assert.deepEqual(needs(text), { present: false, refs: [], malformed: [] });
+    });
+  }
+});

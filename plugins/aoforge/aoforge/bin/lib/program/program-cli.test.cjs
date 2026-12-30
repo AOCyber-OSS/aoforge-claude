@@ -333,3 +333,24 @@ test('a program without steps and external has no table findings, and can pass',
   assert.equal(r.lines[r.lines.length - 2], '0 problems, 0 notices');
   assert.deepEqual([json(`check ${FILE}`, spec, { yaml, plan: null }).ok, json(`status ${FILE}`, spec, { yaml, plan: null }).counts.ready], [true, 1]);
 });
+
+// ─── 9. near misses of needs: (TRD 97-06, D-97-05) ───────────────────────────
+
+const NOT_THE_KEY = 'is not the needs: key: write needs: at the start of a line of the frontmatter, in lower case, without quotes or a space before the colon';
+
+/** alpha:61 delivered, and alpha:62 with this "Depends on" text and this OBJECTIVE.md. */
+const specFor62 = (depends, objective) => ({
+  members: { alpha: { files: { ...deliveredFiles(61), ...objectiveFilesOf(62, { 'OBJECTIVE.md': objective }) }, roadmap: roadmapFor('alpha', { 62: depends }) } },
+});
+
+test('a near miss of needs: keeps an item from being ready, and check shows it (D-97-05)', () => {
+  const spec = specFor62('Nothing.', objectiveMd({ raw: 'Needs:\n  - "beta:33"' }));
+  assert.equal(itemIn(json(`status ${FILE}`, spec), 'alpha:62').state, 'unknown');
+  assert.ok(run(`check ${FILE}`, spec).lines.includes(`  malformed_reference: alpha:62: needs: "Needs:": ${NOT_THE_KEY}`));
+});
+
+test('an indented needs: beside a good one keeps the item from being ready (D-97-05)', () => {
+  const spec = specFor62('61.', objectiveMd({ needs: ['alpha:61'], raw: 'overrides:\n  needs: [beta:33]' }));
+  assert.equal(itemIn(json(`status ${FILE}`, spec), 'alpha:62').state, 'unknown');
+  assert.ok(run(`check ${FILE}`, spec).lines.includes(`  malformed_reference: alpha:62: needs: "needs: [beta:33]": ${NOT_THE_KEY}`));
+});
