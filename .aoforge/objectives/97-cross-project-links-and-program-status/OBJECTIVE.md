@@ -1,5 +1,6 @@
 ---
 work: feature
+status: verifying
 ---
 
 # Cross-project links and program status
