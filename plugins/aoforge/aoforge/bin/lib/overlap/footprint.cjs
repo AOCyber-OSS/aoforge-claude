@@ -398,23 +398,36 @@ function classesOf(classes, paths) {
   return sortedUnique(classes.filter((c) => paths.some((p) => matchAny(c.globs, p))).map((c) => c.name));
 }
 
+/** The values with a pattern of `kind` ('write' or 'read') matching any added line. */
+function valuesOnAddedLines(map, lines, kind) {
+  const added = lines.flatMap((l) => (l && Array.isArray(l.added) ? l.added : []));
+  if (added.length === 0) return [];
+  return map.values.filter((v) => v[kind].some((re) => added.some((line) => re.test(line)))).map((v) => v.name);
+}
+
 /**
- * The footprint of `paths` (repo-relative; a rename passes both its old and new path) in `repo` under `map`.
+ * The footprint of `paths` (repo-relative; a rename passes both its old and new path) in `repo` under `map`:
+ * `{repo, subsystems, barriers, risk, writes, reads, files, size: {files}, map, value_map, engine: 'plugin'}`.
+ * writes/reads are the touched subsystems' declared ones plus every value whose write (read) pattern matches an
+ * ADDED line of `lines` (`[{path, added, removed}]`, optional). Every list sorted, deduplicated, never null.
  */
 function compute(map, input = {}) {
-  const paths = sortedUnique((input.paths || []).filter((p) => typeof p === 'string' && p !== ''));
+  const lines = Array.isArray(input.lines) ? input.lines : [];
+  const given = Array.isArray(input.paths) ? input.paths : [];
+  const paths = sortedUnique([...given, ...lines.map((l) => l && l.path)].filter((p) => typeof p === 'string' && p !== ''));
   const subsystems = sortedUnique(paths.flatMap((p) => subsystemsOf(map, p)));
+  const touched = map.subsystems.filter((s) => subsystems.includes(s.name));
   return {
     repo: input.repo || null,
     subsystems,
     barriers: classesOf(map.barriers, paths),
     risk: classesOf(map.risk, paths),
-    writes: [],
-    reads: [],
+    writes: sortedUnique([...touched.flatMap((s) => s.writes), ...valuesOnAddedLines(map, lines, 'write')]),
+    reads: sortedUnique([...touched.flatMap((s) => s.reads), ...valuesOnAddedLines(map, lines, 'read')]),
     files: paths,
     size: { files: paths.length },
     map: map.source,
-    value_map: false,
+    value_map: valueMapped(map),
     engine: 'plugin',
   };
 }
