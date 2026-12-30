@@ -737,3 +737,25 @@ test('96-03 F1. sessionsWithAgents writes literal registries; SESSION_C; lockFil
   assert.ok(src.includes(JSON.stringify(path.join(__dirname, 'resources', 'owned-lock.cjs'))));
   assert.deepEqual(fx.reading().agents, { running: 0, by_session: {}, sessions: 0, dead: [] });
 });
+
+test('96-04 F1. machineCapacityFile is the 96 shape (agents_total, the share, agent_bytes, five reasons); capacityFile keeps the 3.4.0 shape; tightMachineScenario is 25% free', () => {
+  const m = fx.machineCapacityFile();
+  assert.equal(m.schema, 1);
+  assert.deepEqual(
+    { ...m.limits, admit_bytes: undefined },
+    { heavy_slots: 2, light_slots: 2, agents_total: 8, agents_per_session: 8, agent_bytes: 1073741824, admit_bytes: undefined },
+  );
+  assert.equal(m.state, 'normal');
+  assert.deepEqual(
+    m.reasons.map((r) => r.split(' ')[0]),
+    ['heavy_slots', 'light_slots', 'agents_total', 'agents_per_session', 'state'],
+  );
+  assert.equal(m.reasons[2], 'agents_total 8: free 9.0 GiB (budget 9.3 - 0.4 running jobs at admit size) / 1.0 per agent (default 1 GiB; 0 of 5 samples) = 8 more + 0 running');
+  assert.deepEqual(m.inputs.agents, { running: 0, by_session: {}, sessions: 0, dead: [] });
+  assert.deepEqual(m.inputs.agent_cost, { bytes: 1073741824, source: 'default', n: 0, needed: 5 });
+  assert.equal(fx.machineCapacityFile({ limits: { agents_total: 3 } }).limits.agents_total, 3);
+  assert.equal('agents_total' in fx.capacityFile().limits, false, 'the 3.4.0 shape has no agents_total');
+  const tight = hfx.tightMachineScenario();
+  assert.equal(tight.tools.sysctl[0].stdout, fx.sysctlText({ levelPct: 25, pressure: 1, load: [1.0, 1.2, 1.5], swapUsedMiB: 2048 }));
+  assert.equal(tight.tools.sysctl[0].stdout.split('\n')[2], '25');
+});
