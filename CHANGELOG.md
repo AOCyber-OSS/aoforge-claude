@@ -42,6 +42,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   anything, so every command waited for its time limit. It is now started as a loop that runs one NUL-terminated
   piece at a time. A command of several lines stays one piece, and one that fish cannot parse reports 127. The PTY
   mode is unchanged.
+- **`stack init` drafts the whole test command from a sharded CI step**: a step whose only `${{ }}` expression is
+  the value of `--shard` (`--shard=${{ matrix.shard }}/6`) was unverifiable, so another command took the key. It is
+  now drafted without the flag.
 
 ## [3.5.0] - 2026-12-29
 

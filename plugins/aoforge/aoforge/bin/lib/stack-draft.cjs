@@ -84,6 +84,10 @@
 // Candidates that failed before it are notes. None resolved but candidates existed ->
 // `run: discover`. A `${{ }}` command is `unverifiable` without asking `verify`.
 //
+// Sharded CI steps (quick 59). A CI step whose only `${{ }}` expression is the value of its `--shard` flag
+// (`--shard=${{ matrix.shard }}/6`, or with a space) runs one part of the whole suite: it is drafted without the flag,
+// as the command that runs all of it, and judged like any other. An expression anywhere else leaves the step as written.
+//
 // Wrapper scripts (TRD 43-12). The GOVERNING tier entry is the primary component's tier for a primary
 // candidate and the root's extends tier for a root one. A script candidate (runner `script`) whose name
 // is NOT the key's (canonicalName) and whose body runs the governing default's run, redirections aside
@@ -183,6 +187,9 @@ const WHEN_DEFAULT = Object.freeze({ codegen: 'sources_changed', deps: 'deps_cha
 const LOOP_KEYS = ['format', 'lint', 'test'];
 const RUN_FORMS = new Set(['check', 'build', 'mutate']);
 const GH_EXPR = /\$\{\{/;
+const CI_EXPR = String.raw`\$\{\{(?:(?!\}\}).)*\}\}`; // one whole `${{ ... }}`
+/** `--shard=<expr>`, `--shard <expr>/6`, `--shard="<expr>/<expr>"`: a flag that picks one part of a suite in CI. */
+const CI_SHARD_FLAG = new RegExp(String.raw`\s+--shard(?:=|\s+)(["']?)${CI_EXPR}(?:\/(?:\d+|${CI_EXPR}))?\1(?=\s|$)`, 'g');
 const MAESTRO_COMMAND = 'maestro test .maestro';
 /** Why an item's cwd (stack-evidence `cwdStatus`) keeps it out of placement (TRD 42-14). */
 const CWD_REASON = Object.freeze({
@@ -191,6 +198,14 @@ const CWD_REASON = Object.freeze({
   nested_repo: 'is inside a nested git repository',
   external: "is another repository's checkout in CI, not this repo",
 });
+
+/** A sharded CI step as the command that runs the whole suite (header, "Sharded CI steps"); any other item as it is. */
+function wholeSuite(item) {
+  if (item.source !== 'ci') return item;
+  const whole = item.command.replace(CI_SHARD_FLAG, '');
+  if (whole === item.command || GH_EXPR.test(whole)) return item;
+  return { ...item, command: whole.replace(/\s+--$/, '') }; // a `--` that passed only the shard now passes nothing
+}
 
 const runnable = (run) => typeof run === 'string' && run !== '' && run !== 'discover' && run !== 'none';
 const squash = (s) => String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
@@ -678,7 +693,7 @@ function assembleDraft({ areas = [], evidence = [], tierCommands = {}, verify = 
 
   // ── evidence preparation ────────────────────────────────────────────────
   const maestroAreas = areaList.filter((a) => Array.isArray(a.flags) && a.flags.includes('maestro'));
-  let items = evidence.filter((e) => e && e.key && e.command);
+  let items = evidence.filter((e) => e && e.key && e.command).map(wholeSuite);
   // Command cwd hygiene (TRD 42-14): an item whose cwd is not a real, tracked, non-ignored dir of
   // THIS repo is never a candidate, only a `cwd_<status>` note. `missing` stays a candidate so it
   // takes the unresolved path (check() answers cwd_missing): discover + a note.
