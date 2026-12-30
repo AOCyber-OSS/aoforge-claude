@@ -490,3 +490,18 @@ TRDs:
 - [x] 97-04-graph-remote-reader-and-program-cli-TRD.md — (W2) the link graph, the read-only GitHub reader, `program check` and `program status`
 - [x] 97-05-docs-suite-and-live-run-TRD.md — (W3) guide, reference, CLAUDE.md, CHANGELOG, full suite, recorded live run
 - [x] 97-06-near-miss-needs-and-second-label-TRD.md — (W1, gap closure) a near miss of `needs:` and a second "Depends on" label are reported, never ready
+
+### Objective 98: Agent backpressure
+
+**Goal:** A new subagent is admitted while the machine keeps up with the work already running, and refused with a stated reason when work is piling up, instead of dividing free memory by a per-agent cost. A subagent runs inside its session's Claude process and adds a few MB (measured 12-30: 2.5 MB); its real load is the jobs it runs, which the heavy and light slots govern (issue aoforge-claude#187, Mark 2026-12-30: backpressure).
+**Depends on:** Objective 96
+**Success criteria:**
+1. The agent gate admits a new subagent when every backpressure signal is clear: no backlog in the heavy queue (waiters not above the heavy slots), memory pressure not critical, no swap being written out over the window, and the 1-minute load under the core count. It refuses with the signal that failed and its numbers when one is not.
+2. Every session can always run at least 1 subagent, and a configured or override ceiling (`agents_total`, `max_agents_per_session`) still caps it.
+3. The admission uses the freshest readings: the queue and the slot holders read live at the gate, memory and load from a light reading no older than the gate's freshness window (taken on the spot when older).
+4. Per-agent memory samples stay recorded as information only; no limit divides by them. `agents_total` in capacity.json reports what the backpressure rule would admit now, with its reasons, and the schema only gains fields.
+5. `resources limits` and the gate's refusal explain the signals in plain words, and the docs, CHANGELOG and CLAUDE.md describe the rule.
+**Jobs:** 0 jobs
+
+Jobs:
+- [ ] TBD (run /aoforge:plan-objective 98 to break down)
