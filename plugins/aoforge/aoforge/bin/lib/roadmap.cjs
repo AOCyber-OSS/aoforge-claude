@@ -10,6 +10,7 @@ const { reconcile } = require('./roadmap-reconcile.cjs');
 const { isStoreMode } = require('./planning-mode.cjs');
 const { objectiveNumPattern, boldLabelPattern, milestoneHeadingPattern } = require('./text-escape.cjs');
 const { planningRoot, planningRel } = require('./compat.cjs');
+const { outsideFences } = require('./program/refs.cjs');
 
 // `**Goal:**` and `**Goal**:` (the v1.5 ROADMAP form) both read; one definition for every reader here.
 const GOAL_RE = new RegExp(boldLabelPattern('Goal') + '\\s*([^\\n]+)', 'i');
@@ -245,8 +246,12 @@ function cmdRoadmapGetObjective(cwd, objectiveNum, raw) {
  * lines (plans) and labelled fields are not part of either.
  */
 function dependsValue(section) {
-  const level = /^#+/.exec(section)[0].length;
-  const [own] = section.split(new RegExp(`\\n(?=#{2,${level}}\\s)`)); // what follows is another section, with labels of its own
+  // What follows the next heading of the objective's level or above is another section, with labels of its own. A `## `
+  // line inside a code block is no heading.
+  const heading = new RegExp(`^#{2,${/^#+/.exec(section)[0].length}}(?!\\S)`);
+  const lines = section.split('\n');
+  const next = outsideFences(lines.map((line) => line.replace(/\r$/, ''))).findIndex((line, i) => i > 0 && heading.test(line));
+  const own = lines.slice(0, next === -1 ? lines.length : next).join('\n');
   const label = DEPENDS_LABEL_RE.exec(own);
   const [first, ...rest] = label ? own.slice(label.index + label[0].length).split(/\r?\n/) : [''];
   const end = rest.findIndex((line) => DEPENDS_END_RE.test(line));
