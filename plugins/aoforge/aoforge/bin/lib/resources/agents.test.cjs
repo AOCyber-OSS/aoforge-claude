@@ -293,60 +293,160 @@ test('96-03 13. liveSessionCount: A\'s and B\'s live session files count, a dead
   assert.throws(() => agents.liveSessionCount({ fs }), /liveSessionCount: paths is required/);
 });
 
-// ─── TRD 96-03: admission against the machine total (cases 5-8) ───
+// ─── TRD 96-03 cases 5-8, moved by TRD 98-02 from machineLimit to machineCeiling and backpressure; 98-02 cases 1-6b ───
 
 const D = 'dddddddd-0000-4000-8000-00000000000d';
+const CLEAR = Object.freeze({ clear: true, failed: [] });
+const CLOSED = Object.freeze({ clear: false, failed: ['load'] });
 
+/** The backpressure path (TRD 98-02): every signal clear unless `more.backpressure` says otherwise. */
 function machineAdmit(s, sessionId, more = {}) {
-  return agents.admit({ ...s.base, now: () => NOW96, sessionId, toolUseId: `toolu_${sessionId.slice(0, 1)}`, staleMinutes: 180, ...more });
+  return agents.admit({ ...s.base, now: () => NOW96, sessionId, toolUseId: `toolu_${sessionId.slice(0, 1)}`, staleMinutes: 180, backpressure: CLEAR, ...more });
 }
 
 const lockLeft = (s) => fs.readdirSync(s.paths.agentsDir).filter((n) => n.startsWith('machine.lock'));
 
-test('96-03 5. machine rule, limit 6 with 6 running: A (2 running) is denied for the machine; a session with none is allowed first; the count is then 7', (t) => {
+// TRD 98-02 (named change, was the machine rule's limit 6 and why 'machine'): an override agents_total is a machine
+// ceiling now; the old memory-derived limit is gone.
+test('96-03 5 / 98-02 3. machine ceiling 6 with 6 running: A (2 running) is refused (machine_ceiling); a session with none is allowed first; the count is then 7', (t) => {
   const s = threeSessions(t);
-  const a = machineAdmit(s, A, { machineLimit: 6 });
+  const a = machineAdmit(s, A, { machineCeiling: 6 });
   assert.deepEqual(
-    { allowed: a.allowed, why: a.why, count: a.count, machine: a.machine, sessions: a.sessions, machineLimit: a.machineLimit, ceiling: a.ceiling },
-    { allowed: false, why: 'machine', count: 2, machine: 6, sessions: 2, machineLimit: 6, ceiling: null },
+    { allowed: a.allowed, why: a.why, count: a.count, machine: a.machine, sessions: a.sessions, machineCeiling: a.machineCeiling, ceiling: a.ceiling },
+    { allowed: false, why: 'machine_ceiling', count: 2, machine: 6, sessions: 2, machineCeiling: 6, ceiling: null },
   );
-  const d = machineAdmit(s, D, { machineLimit: 6 });
+  assert.equal('machineLimit' in a, false, 'machineLimit is gone');
+  const d = machineAdmit(s, D, { machineCeiling: 6 });
   assert.deepEqual([d.allowed, d.why, d.count, d.machine], [true, 'first', 0, 6]);
   assert.equal(s.count().total, 7);
   assert.deepEqual(lockLeft(s), [], 'the machine lock is released');
 });
 
-test('96-03 6. room: limit 8, A at 2 is allowed and its reservation carries claude_pid; B\'s file is untouched; B then sees the machine at 7', (t) => {
+// TRD 98-02 (named change, was the machine rule's limit 8): room while every signal is clear; no number caps it.
+test('96-03 6 / 98-02 1. room while clear: A at 2 is allowed and its reservation carries claude_pid; B\'s file is untouched; B then sees the machine at 7; A at 5 is allowed too', (t) => {
   const s = threeSessions(t);
   const bBefore = fs.readFileSync(s.files[B], 'utf-8');
-  const a = machineAdmit(s, A, { machineLimit: 8, claudePid: fx.SESSION_A.claudePid });
+  const a = machineAdmit(s, A, { claudePid: fx.SESSION_A.claudePid });
   assert.deepEqual([a.allowed, a.why, a.count, a.machine], [true, 'room', 2, 6]);
   const regA = s.read(A);
   assert.equal(regA.pending.length, 1);
   assert.equal(regA.claude_pid, fx.SESSION_A.claudePid);
   assert.equal(fs.readFileSync(s.files[B], 'utf-8'), bBefore);
-  const b = machineAdmit(s, B, { machineLimit: 8 });
+  const b = machineAdmit(s, B);
   assert.deepEqual([b.allowed, b.why, b.count, b.machine], [true, 'room', 4, 7]);
   assert.deepEqual(lockLeft(s), []);
+
+  const five = setup(t);
+  fx.sessionsWithAgents(five.h.stateDir, [{ sessionId: A, claudePid: fx.SESSION_A.claudePid, agents: 5 }], { now: NOW96 });
+  const r = machineAdmit(five, A, { claudePid: fx.SESSION_A.claudePid });
+  assert.deepEqual([r.allowed, r.why, r.count, r.machine, r.recent], [true, 'room', 5, 5, 0], 'agents started 5 min ago are not recent');
+  assert.equal(five.read(A).pending.length, 1);
 });
 
-test('96-03 7. ceiling: an override agents_per_session=2 as ceiling 2 with limit 20 denies A at 2 (why ceiling) and allows A at 1', (t) => {
+// TRD 98-02 (named change, was limit 20 with the ceiling): the per-session ceiling with every signal clear.
+test('96-03 7. ceiling: an override agents_per_session=2 as ceiling 2 refuses A at 2 (why ceiling) and allows A at 1', (t) => {
   const s = threeSessions(t);
-  const at2 = machineAdmit(s, A, { machineLimit: 20, ceiling: 2 });
+  const at2 = machineAdmit(s, A, { ceiling: 2 });
   assert.deepEqual([at2.allowed, at2.why, at2.ceiling], [false, 'ceiling', 2]);
   const reg = s.read(A);
   delete reg.agents[Object.keys(reg.agents)[0]];
   fx.writeAgentRegistry(s.h.stateDir, reg);
-  const at1 = machineAdmit(s, A, { machineLimit: 20, ceiling: 2 });
+  const at1 = machineAdmit(s, A, { ceiling: 2 });
   assert.deepEqual([at1.allowed, at1.why, at1.count], [true, 'room', 1]);
 });
 
-test('96-03 8. edge: machine limit 0 lets every session\'s first Agent call through and denies its second', (t) => {
+// TRD 98-02 (named change, was machine limit 0): closed signals let every first through and refuse each second.
+test('96-03 8 / 98-02 2. backpressure closed: every session\'s first Agent call is allowed and its second refused, naming the failed signal', (t) => {
   const s = setup(t);
   for (const sid of [A, B, D]) {
-    const first = machineAdmit(s, sid, { machineLimit: 0 });
+    const first = machineAdmit(s, sid, { backpressure: CLOSED });
     assert.deepEqual([first.allowed, first.why], [true, 'first'], sid);
-    const second = machineAdmit(s, sid, { machineLimit: 0 });
-    assert.deepEqual([second.allowed, second.why, second.count], [false, 'machine', 1], sid);
+    const second = machineAdmit(s, sid, { backpressure: CLOSED });
+    assert.deepEqual([second.allowed, second.why, second.count, second.failed], [false, 'backpressure', 1, ['load']], sid);
   }
+  // Session C with none is allowed its first after A's refusal: the machine count is then 4 (A, B, D, C).
+  const two = setup(t);
+  agents.onStart({ ...two.base, now: () => NOW96, sessionId: A, agentId: 'a1', agentType: 'general-purpose' });
+  const a = machineAdmit(two, A, { backpressure: CLOSED });
+  assert.deepEqual([a.allowed, a.why, a.failed], [false, 'backpressure', ['load']]);
+  const c = machineAdmit(two, C, { backpressure: CLOSED });
+  assert.deepEqual([c.allowed, c.why, c.machine], [true, 'first', 1]);
+  assert.equal(agents.machineCount({ paths: two.paths, fs, now: () => NOW96 }).total, 2);
+});
+
+/** A registry for `sessionId` whose agents and reservations started `ago` seconds before NOW96. */
+function registryAt(s, sessionId, { agentsAgo = [], pendingAgo = [], claudePid = null } = {}) {
+  const at = (sec) => new Date(NOW96 - sec * 1000).toISOString();
+  const agentsMap = {};
+  agentsAgo.forEach((sec, i) => {
+    agentsMap[`${sessionId.slice(0, 1)}${i + 1}`] = { type: 'general-purpose', started_at: at(sec), last_event_at: at(sec) };
+  });
+  const pending = pendingAgo.map((sec, i) => ({ tool_use_id: `toolu_${sessionId.slice(0, 1)}p${i + 1}`, at: at(sec) }));
+  return fx.writeAgentRegistry(s.h.stateDir, fx.agentRegistry({ sessionId, agents: agentsMap, pending, claude_pid: claudePid }));
+}
+
+test('98-02 4. order: the per-session ceiling before the burst cap before backpressure', (t) => {
+  const s = setup(t);
+  registryAt(s, A, { agentsAgo: [10, 20] });
+  const ceiling = machineAdmit(s, A, { ceiling: 2, burstCap: 2, backpressure: CLOSED });
+  assert.deepEqual([ceiling.allowed, ceiling.why, ceiling.recent], [false, 'ceiling', 2]);
+  const one = setup(t);
+  registryAt(one, A, { agentsAgo: [10] });
+  registryAt(one, B, { pendingAgo: [30], claudePid: fx.SESSION_B.claudePid });
+  const burst = machineAdmit(one, A, { burstCap: 2, backpressure: CLOSED });
+  assert.deepEqual([burst.allowed, burst.why, burst.recent, burst.burstCap], [false, 'burst', 2, 2]);
+  const closed = machineAdmit(one, A, { burstCap: 3, backpressure: CLOSED });
+  assert.deepEqual([closed.allowed, closed.why, closed.recent], [false, 'backpressure', 2]);
+});
+
+test('98-02 5. isolation: B\'s registry is byte-identical after A\'s admits; B counts in machine, never in A\'s count; dead C counts nothing', (t) => {
+  const s = threeSessions(t);
+  const before = [B, C].map((id) => fs.readFileSync(s.files[id], 'utf-8'));
+  const a = machineAdmit(s, A, { backpressure: CLOSED });
+  assert.deepEqual([a.allowed, a.why, a.count, a.machine, a.sessions], [false, 'backpressure', 2, 6, 2]);
+  const room = machineAdmit(s, A);
+  assert.deepEqual([room.allowed, room.count, room.machine], [true, 2, 6]);
+  assert.deepEqual([B, C].map((id) => fs.readFileSync(s.files[id], 'utf-8')), before);
+  assert.equal(a.recent, 1, 'B\'s reservation 30 s old is recent; dead C\'s agents are not counted at all');
+});
+
+test('98-02 6. lock busy: a live holder\'s fresh machine.lock makes admit throw LockTimeout on the backpressure path', (t) => {
+  const s = threeSessions(t);
+  const lockPath = path.join(s.paths.agentsDir, 'machine.lock');
+  const bytes = fx.lockFile(lockPath, { pid: fx.SESSION_B.claudePid, token: 'b0b0b0b0b0b0b0b0', at: new Date(NOW96).toISOString() });
+  const regBefore = fs.readFileSync(s.files[A], 'utf-8');
+  assert.throws(() => machineAdmit(s, A, { burstCap: 1, backpressure: CLOSED }), (err) => err && err.name === 'LockTimeout');
+  assert.equal(fs.readFileSync(lockPath, 'utf-8'), bytes);
+  assert.equal(fs.readFileSync(s.files[A], 'utf-8'), regBefore, 'nothing was reserved or pruned');
+});
+
+test('98-02 6b. recent admissions: reservations and starts at most 120 s old, every live session, a used reservation counted once', (t) => {
+  const s = setup(t);
+  const bFile = registryAt(s, B, { agentsAgo: [60], pendingAgo: [30, 30], claudePid: fx.SESSION_B.claudePid });
+  registryAt(s, A, { agentsAgo: [10] });
+  const bBefore = fs.readFileSync(bFile, 'utf-8');
+  const capped = machineAdmit(s, A, { burstCap: 4 });
+  assert.deepEqual([capped.allowed, capped.why, capped.recent, capped.burstCap], [false, 'burst', 4, 4]);
+  const under = machineAdmit(s, A, { burstCap: 5 });
+  assert.deepEqual([under.allowed, under.why, under.recent], [true, 'room', 4]);
+  assert.equal(fs.readFileSync(bFile, 'utf-8'), bBefore, 'B\'s file is byte-identical');
+  const count = (more) => agents.machineCount({ paths: s.paths, fs, now: () => NOW96, ...more });
+  assert.equal(count({ withRecent: true, skipSession: A }).recent_total, 3);
+  assert.equal('recent_total' in count({}), false, 'the shape is unchanged without withRecent');
+
+  // The 120 s edge: 121 s old does not count, 120 s old does.
+  const edge = setup(t);
+  registryAt(edge, B, { agentsAgo: [121, 120], pendingAgo: [121, 120], claudePid: fx.SESSION_B.claudePid });
+  assert.equal(agents.machineCount({ paths: edge.paths, fs, now: () => NOW96, withRecent: true }).recent_total, 2);
+  // A dead session's 3 fresh reservations count nothing.
+  registryAt(edge, C, { pendingAgo: [1, 2, 3], claudePid: fx.deadPid() });
+  assert.equal(agents.machineCount({ paths: edge.paths, fs, now: () => NOW96, withRecent: true }).recent_total, 2);
+
+  // reserve then onStart for the same call: the reservation is used by the agent, which counts once.
+  const used = setup(t);
+  const o = { ...used.base, now: () => NOW96, sessionId: D };
+  agents.reserve({ ...o, toolUseId: 'toolu_d1' });
+  assert.equal(agents.machineCount({ paths: used.paths, fs, now: () => NOW96, withRecent: true }).recent_total, 1);
+  agents.onStart({ ...o, agentId: 'd1', agentType: 'general-purpose' });
+  assert.equal(agents.machineCount({ paths: used.paths, fs, now: () => NOW96, withRecent: true }).recent_total, 1);
 });
