@@ -11,5 +11,5 @@ tags: [parser, roadmap, cross-project]
 
 ## Progress
 - [x] Task 1: Fixtures, the shared roadmap parser and the Depends on grammar — 400c2d30
-- [x] Task 2: References, needs: and the program file — (this commit)
-- [ ] Task 3: The step table
+- [x] Task 2: References, needs: and the program file — d9995e62
+- [x] Task 3: The step table — (this commit)
