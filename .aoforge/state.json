@@ -1,9 +1,9 @@
 {
-  "current_objective": "96",
-  "current_job": 6,
-  "total_jobs": 6,
+  "current_objective": "97",
+  "current_job": 1,
+  "total_jobs": 5,
   "progress_pct": 97,
-  "status": "ready_for_verification",
+  "status": "executing",
   "last_activity": "2026-12-29",
   "metrics": {
     "jobs_completed": 0,
@@ -2970,6 +2970,16 @@
       "objective": "96",
       "summary": "resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count",
       "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "The commit ownership check uses the native realpath",
+      "rationale": "it returns the letter case on disk, as git does, so another spelling of the same directory is not taken for another checkout"
+    },
+    {
+      "objective": "97",
+      "summary": "A path in no repository is listed in the commit refusal with root and command null",
+      "rationale": "the JSON result then accounts for every named file"
     }
   ],
   "blockers": [
