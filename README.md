@@ -42,7 +42,9 @@ The complexity is in the system, not in your workflow. Behind the scenes: contex
 
 - **Skill enforcement hooks** — `route-intent` injects skill suggestions on every prompt; `gate-commits` blocks raw `git commit` and forces atomic per-task commits via `aof-tools`; `gate-edits` **strict DENY by default** in ambient mode — allows edits only when a skill is active (`.aoforge/.skill-active` marker), user includes an override phrase, or `AOFORGE_SKIP_EDIT_GATE=1` env var is set. Hard gates with documented escape hatches (`AOFORGE_ALLOW_RAW_COMMIT=1`, `AOFORGE_SKIP_EDIT_GATE=1`).
 - **Live changes wait for you** — a plan step that changes a running system (a deploy, an apply, DNS, a restart) is a `checkpoint:live-change`. It lists the exact commands and stops for your reply in every mode, including yolo and autonomous.
-- **Machine resource limits** — many sessions on one machine share a queue for full test runs and builds, and each session has a subagent limit. Run `aof-tools resources check` once after installing or updating: without it, the limit is one subagent per session. See [Machine resources](docs/RESOURCES.md).
+- **Machine resource limits** — many sessions on one machine share a queue for full test runs and builds, and one budget for subagents. The limits come from the machine's free memory and cores; AOForge takes a reading itself when there is none from the last 24 hours. See [Machine resources](docs/RESOURCES.md).
+- **Work across projects** — an objective can name what it needs in another project (`needs:` in OBJECTIVE.md). `aof-tools program status <file>` reads every member's `main` on GitHub and lists what is done, ready, blocked or unknown. See [Work across projects](docs/USER-GUIDE.md#work-across-projects-aof-tools-program-aof-tools-projects).
+- **Merge check** — before Claude runs `gh pr merge`, a hook refuses a stale, conflicted or blocked pull request and otherwise asks you.
 - **Backend-aware functional verification** — verifier Step 8 now selects between Playwright MCP (web) and Maestro MCP (Flutter) based on stack. Web path adds three reliability fixes (curl readiness probe, `browser_wait_for` landmark, seeded `storageState`). Flutter flows live as YAML at `.aoforge/objectives/<obj>/verification/`.
 - **Confidence-tagged findings** — `codebase-mapper` and `security-auditor` now require `Confidence: VERIFIED | SUSPECTED` on every concern; downstream planners only act on VERIFIED.
 - **GitHub integration** (opt-in) — with the opt-in GitHub store (`github.store: true`) GitHub is the system of record and `.aoforge/` is a cache rebuilt from it; store-off projects keep the one-way `aof-tools gh sync --all` mirror of the roadmap to issues + a milestone. Migrate an existing project with `/aoforge:gh-sync migrate` (dry run first). `gh comment` posts verification gaps and `gh sync-release` generates release notes from SUMMARY files.
@@ -698,7 +700,7 @@ This prevents Claude from reading these files entirely, regardless of what comma
 - The machine was full and the command did not run. `node ~/.claude/aoforge/bin/aof-tools.cjs resources slots` shows what holds the slots; see [Machine resources](docs/RESOURCES.md)
 
 **"Agent limit" refusals, or waves running one agent at a time?**
-- Run `node ~/.claude/aoforge/bin/aof-tools.cjs resources check`; without a recent check each session gets one subagent
+- `node ~/.claude/aoforge/bin/aof-tools.cjs resources limits` shows the machine's subagent limit and the arithmetic behind it. Every session can always run one; more need free memory
 
 **Updating to the latest version?**
 ```

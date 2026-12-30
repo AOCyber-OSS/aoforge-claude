@@ -173,6 +173,7 @@ None
 | 57 | In bypass mode the Bash edit gate (`warn`) tells Claude and no longer prompts the user; `strict` still denies | 2026-12-28 | 5148710b | Done | [57-bash-gate-warns-in-bypass-mode](./quick/57-bash-gate-warns-in-bypass-mode/) |
 | 58 | The changelog tag gate judges the repository being tagged (`cd`, `git -C`), accepts its inline `AOFORGE_SKIP_CHANGELOG_GATE=1` prefix and leaves pre-release tags alone | 2026-12-29 | 80b777e1 | Done | [58-changelog-gate-judges-the-repository-bei](./quick/58-changelog-gate-judges-the-repository-bei/) |
 | 59 | `program check` and `status` say that a `depends_on:` key is not read; fish commands run in pipe mode; a sharded CI test step is drafted as the whole test command | 2026-12-30 | 79aff501 | Done | [59-report-an-ignored-depends-on-key-in-prog](./quick/59-report-an-ignored-depends-on-key-in-prog/) |
+| 60 | Docs match releases 3.3.0 to 3.6.0: limits text, cross-project guide on the docs site, merge check, current names in the watcher and agent pages, proposal status | 2026-12-30 | — | Done | [60-docs-match-releases-3-3-0-to-3-6-0](./quick/60-docs-match-releases-3-3-0-to-3-6-0/) |
 | 61 | The `monorepo-standards` binary-file check reads `.aoforge/no-binaries.yml` and `AOFORGE_ALLOW_BINARIES`; its tests run in `npm test`; the rename guard refuses NUL bytes in text files | 2026-12-30 | — | Done | [61-no-binaries-reads-its-documented-names](./quick/61-no-binaries-reads-its-documented-names/) |
 
 ## Accumulated Context

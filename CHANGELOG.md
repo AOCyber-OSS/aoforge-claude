@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Docs match 3.3.0 to 3.6.0** (quick 60). The README and the user guide no longer say that a session without a
+  capacity check gets one subagent: the limits come from a reading taken on the spot. The docs site gains a guide to
+  work across projects and the merge check. The handoff watcher guide and the agent spawning page use the current
+  names and paths, and the watcher guide names the fish 4.10 limit.
+
 ### Fixed
 
 - **The binary-file check of `monorepo-standards` reads its documented names** (quick 61, plugin 0.1.2). The hook still

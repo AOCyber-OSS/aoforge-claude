@@ -1158,13 +1158,13 @@ TRDs planned before 3.3.0 may still put a live step behind `checkpoint:decision`
 
 ### Machine resources
 
-Since 3.3.0 AOForge limits how many full test runs and builds happen at once across all sessions on a machine, and how many subagents each session runs. It is on by default. After installing or updating, run one check so the limits fit your machine:
+Since 3.3.0 AOForge limits how many full test runs and builds happen at once across all sessions on a machine. Since 3.5.0 the subagent limit is also one budget for the whole machine, and every session can always run at least one. It is on by default and needs no setup. To see the limits and how each was worked out:
 
 ```bash
-node ~/.claude/aoforge/bin/aof-tools.cjs resources check
+node ~/.claude/aoforge/bin/aof-tools.cjs resources limits
 ```
 
-Without a check from the last 24 hours the limits are 2 heavy jobs, 1 light job and 1 subagent per session, so parallel waves run slower. On macOS, `resources schedule install` keeps the check fresh. A command that exits 75 did not run because the wait for a slot ran out.
+The limits come from a capacity check. When there is none from the last 24 hours, AOForge takes a light reading on the spot (about 0.3 seconds) and uses that. The fixed limits (2 heavy jobs, 1 light job and 1 subagent per session) apply only when that reading fails or is turned off. On macOS, `resources schedule install` keeps the check fresh. A command that exits 75 did not run because the wait for a slot ran out.
 
 To turn the limits off, set `"resources": {"enabled": false}` in `~/.claude/aoforge/global-config.json`. Limits, permissions and troubleshooting are in [Machine resources](RESOURCES.md).
 
@@ -1514,7 +1514,7 @@ AOForge installs hooks into Claude Code's `settings.json`. Hooks run in a separa
 | `gate-edits.js` | PreToolUse (Edit/Write/MultiEdit) | **Strict DENY by default** in ambient mode. Allows edits when `.aoforge/.skill-active` marker exists (executor writes this), the editing agent is an AOForge agent (`agent_type` `aoforge:<name>`; since 3.1.0 the pre-rename namespace is not trusted), user prompt contains an override phrase (`skip aoforge`, `just edit`, `bypass aoforge`, `force edit`), or env var is set. Always permits `.aoforge/**` and `*.md` paths. (Prior `AOFORGE_STRICT_EDITS=1` behavior is now the default.) | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from disables the gate entirely (see [Bash writes and the edit gate](#bash-writes-and-the-edit-gate)) |
 | `gate-bash-writes.js` | PreToolUse (Bash) | Applies the Edit gate to Bash. In ambient mode, denies (`strict`) or asks (`warn`, the shipped default) when a command writes a tracked source file: a redirect, `tee`, `sed -i`, `perl -i`, `cp`/`mv` or inline python/node. In bypass mode `warn` does not ask: the command runs and Claude is told. Mentions, `.aoforge/`, `*.md`, untracked files and paths outside the project are never gated. Same escapes as `gate-edits.js`. Needs an installed plugin carrying objective 60. See [Bash writes and the edit gate](#bash-writes-and-the-edit-gate). | `AOFORGE_SKIP_EDIT_GATE=1` in the environment Claude Code was launched from (not as an inline prefix), `gates.bashEditGate: off` |
 | `limit-heavy.js` | PreToolUse (Bash) | Sends full test runs and builds through a runner that waits for a free slot and enough memory. Never denies or asks. See [Machine resources](#machine-resources). | `AOFORGE_LIMIT=off` in front of the command, `resources.enabled: false` in the global config |
-| `gate-agents.js` | PreToolUse (Agent) | Refuses a subagent when the session already runs its limit. | `AOFORGE_SKIP_AGENT_GATE=1` in the environment Claude Code was launched from, `resources.enabled: false` in the global config |
+| `gate-agents.js` | PreToolUse (Agent) | Refuses a subagent when the machine already runs its limit, counted over every live session. A session that runs none is always allowed one. | `AOFORGE_SKIP_AGENT_GATE=1` in the environment Claude Code was launched from, `resources.enabled: false` in the global config |
 | `track-agents.js` | SubagentStart, SubagentStop, PostToolUse (Agent), Stop | Keeps the count of running subagents that `gate-agents.js` reads. Never blocks. | n/a |
 | `gate-interactive.js` | PreToolUse (Bash) | Denies a command that needs a terminal or your shell's environment (auth logins, `passwd`, `ssh-keygen` without `-N` (or with `-y` but no `-P`), `nvm use`, `direnv allow`, ...) and queues it as `.aoforge-handoff/pending/<id>.json`, recording the session and agent that asked. Each call of a compound command is matched on its own words, so a quoted mention or heredoc data is never gated. With `aoforge-watch` running, Claude tells you in one line that the command waits in your aoforge-watch terminal, and the result comes back by itself; without it, Claude asks you to run `! cmd`. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_INTERACTIVE_GATE=1` |
 | `inject-handoff-results.js` | PostToolUse (`*`), Stop | Delivers a finished handoff result to the session and agent that queued it, once: after Claude's next tool call (PostToolUse, as added context), or when Claude ends its turn (Stop, as a block that tells Claude to continue). At Stop it waits up to 120 s for a command you are still answering in the aoforge-watch terminal; its Stop registration has a 150 s timeout. Silent when nothing is ready. See [Interactive commands and aoforge-watch](#interactive-commands-and-aoforge-watch). | `AOFORGE_SKIP_HANDOFF_INJECT=1` (this hook), `AOFORGE_SKIP_HANDOFF_RESULTS=1` (all handoff delivery), `AOFORGE_HANDOFF_STOP_WAIT_MS=0` (no Stop wait) |
@@ -1679,6 +1679,7 @@ Without a running daemon, `gate-interactive.js` still queues the command, and Cl
 
 **Known limitations.**
 
+- **fish 4.10.** In a terminal session the daemon does not start with fish 4.10. Use `--shell zsh` or `--shell bash`.
 - **fish and PowerShell.** Their daemons keep the old command wrapper, so a command there still sees files instead of a terminal on its output, and one that reads its input can swallow the daemon's own lines. bash and zsh have the fixes: use `--shell zsh` or `--shell bash`.
 - **stderr arrives with stdout.** On a bash or zsh daemon both streams are the terminal, so a result's stderr text is in its stdout and its stderr is empty.
 - **No echo.** What you type is not shown in the aoforge-watch terminal unless the tool turns echo on itself. Echo stays off so nothing you type lands in a result.

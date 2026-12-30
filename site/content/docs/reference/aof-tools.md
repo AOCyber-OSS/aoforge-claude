@@ -178,7 +178,7 @@ objectives) and each project's `main` on GitHub, and writes nothing. An objectiv
 says what it needs from this or another project with `needs:` in its
 `OBJECTIVE.md` (`<project>:<objective>`, `<project>#<issue>`). `projects` keeps a
 per-machine list of names and paths that sibling scanning reads. The program file,
-the states and the findings are in `docs/USER-GUIDE.md`, "Work across projects".
+the states and the findings are in [Work across projects](/docs/guides/cross-project/).
 
 ### Intent model
 
