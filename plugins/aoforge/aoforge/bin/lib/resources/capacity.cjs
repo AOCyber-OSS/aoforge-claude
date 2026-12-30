@@ -15,6 +15,12 @@
  * reason text (one decimal GiB). TRD 95-06 (RES-24) changed the memory rule: a pressure `warn` costs a heavy slot
  * and makes the machine busy only with swap written out at swap_growth_gib_per_hour over a 10 min to 3 h window, or
  * free memory under pressure_free_pct; otherwise the heavy reason says it was ignored and why.
+ *
+ * TRD 98-03 (RES-44): agents_total is what the backpressure rule (backpressure.cjs `evaluate`, the agent gate's own
+ * four signals) would admit at the reading: the agents running + 1 when every signal is clear, else + 0, capped by
+ * an override of agents_total. No memory is divided by a per-agent cost; the cost, the running jobs and the memory
+ * left for agents stay in `limits.agent_bytes` and `inputs` as information. The record is schema 1 and only gains
+ * fields (`inputs.backpressure`).
  */
 
 const nodeFs = require('fs');
@@ -23,8 +29,9 @@ const { resourcePaths, resourceConfig, RESOURCE_DEFAULTS } = require('./paths.cj
 const { readLight, readFull } = require('./probe.cjs');
 const { appendHistory, readHistory, pruneHistory, jobStats } = require('./history.cjs');
 const { agentCostStats, agentCost } = require('./agent-cost.cjs');
-// TRD 98-01: the 95-06 swap window rule and its two window constants live with the backpressure signals.
-const { swapWindow, PREVIOUS_WINDOW_MS, WINDOW_MIN_MS } = require('./backpressure.cjs');
+// TRD 98-01: the 95-06 swap window rule and its two window constants live with the backpressure signals; TRD 98-03:
+// the record's agents_total comes from the same four signals the agent gate evaluates.
+const { swapWindow, evaluate, PREVIOUS_WINDOW_MS, WINDOW_MIN_MS } = require('./backpressure.cjs');
 
 const GIB = 1073741824;
 const HOUR_MS = 3600000;
@@ -90,6 +97,8 @@ function ceilingOf(cfg) {
 /**
  * Replace the limits an unexpired override names; returns the applied override. An override is a human's explicit
  * choice (TRD 96-01): heavy is clamped only to a configured max_heavy_slots ceiling, never to a built-in number.
+ * TRD 98-03 (P-43): an override of agents_total is a ceiling, `min(derived, override)`, never a raise; with no
+ * derived agents_total (the fixed fallback) the override is the value.
  */
 function applyOverride(limits, reasons, override, config, nowMs) {
   const out = { ...limits };
@@ -102,10 +111,22 @@ function applyOverride(limits, reasons, override, config, nowMs) {
       reasons.push(`override heavy_slots ${value} clamped to ${ceiling.value} (max_heavy_slots)`);
       value = ceiling.value;
     }
+    if (key === 'agents_total' && Number.isFinite(limits.agents_total)) value = Math.min(limits.agents_total, value);
     out[key] = value;
   }
   reasons.push(`override by ${override.set_by} until ${hhmm(Date.parse(override.expires_at))}: ${override.reason}`);
   return { limits: out, applied: override };
+}
+
+/**
+ * TRD 98-03: the heavy slots in force for the queue signal: an unexpired override's heavy_slots (clamped to a
+ * configured max_heavy_slots, as applyOverride does), else the derived heavy.
+ */
+function heavyInForce(heavy, override, config, nowMs) {
+  if (!override || !(Date.parse(override.expires_at) > nowMs)) return heavy;
+  if (!Number.isInteger(override.heavy_slots) || override.heavy_slots < 1) return heavy;
+  const ceiling = ceilingOf(config);
+  return ceiling.value !== undefined ? Math.min(override.heavy_slots, ceiling.value) : override.heavy_slots;
 }
 
 /**
@@ -231,10 +252,11 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     if (waiting) parts.push(`${waiting} waiting`);
     why = parts.join(', ');
   }
-  // TRD 96-04 (RES-34): the machine's agent budget. Agents and jobs draw on one budget: the memory held back for
-  // pressure and the running jobs at their admit size come off it (P-33, never the heavy slots' memory), the rest is
-  // divided by the per-agent cost, and the agents already running are added back, because their memory is inside
-  // the baseline (P-34). The share per live session stays in agents_per_session for compatibility (P-36).
+  // TRD 98-03 (RES-44, objective 98): what the backpressure rule would admit at this reading. agents_total = the
+  // agents and reservations running at the reading + 1 when every signal (heavy queue, memory pressure, swap, load) is
+  // clear, else + 0; no memory is divided by a per-agent cost. The per-agent cost, the running jobs at their admit size
+  // and the memory left for agents (TRD 96-04) stay in the record as information only. The share per live session
+  // stays in agents_per_session for compatibility (P-36).
   const cost = agentCost(agentStats, cfg);
   const slotList = [...((reading.slots && reading.slots.heavy) || []), ...((reading.slots && reading.slots.light) || [])];
   const atAdmit = slotList
@@ -245,26 +267,31 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     }, 0);
   const jobs = Math.max(held, atAdmit);
   const freeForAgents = budget - heldBack - jobs;
-  const rawMore = Math.floor(freeForAgents / cost.bytes + FLOOR_EPSILON);
-  const more = pressure === 'critical' ? Math.min(rawMore, 0) : rawMore;
   const readingAgents = reading.agents || null;
   const running = readingAgents && Number.isFinite(readingAgents.running) ? readingAgents.running : 0;
   const sessions = Math.max(1, (readingAgents && readingAgents.sessions) || 0);
-  const agentsTotal = Math.max(0, running + more);
+  const liveHolders = (list) => (Array.isArray(list) ? list.filter((h) => h && h.alive !== false).length : 0);
+  const bp = evaluate({
+    queue: reading.queue || { heavy: 0, light: 0 },
+    held: { heavy: liveHolders(reading.slots && reading.slots.heavy), light: liveHolders(reading.slots && reading.slots.light) },
+    heavySlots: heavyInForce(heavy, override, cfg, nowMs),
+    pressure,
+    swap: { rate: sw.rate, minutes: sw.minutes, ignoredWhy: sw.ignoredWhy },
+    load1: reading.cpu && Number.isFinite(reading.cpu.load1) ? reading.cpu.load1 : null,
+    // The count as read: a missing one makes the load signal unknown (not the slot arithmetic's `|| 1`).
+    cpus: reading.cpu ? reading.cpu.count : null,
+    config: cfg,
+  });
+  const room = bp.clear ? 1 : 0;
+  const agentsTotal = running + room;
   const agentCeiling = Number.isInteger(cfg.max_agents_per_session) && cfg.max_agents_per_session >= 1 ? cfg.max_agents_per_session : null;
   let share = Math.max(1, Math.floor(agentsTotal / sessions + FLOOR_EPSILON));
   if (agentCeiling !== null) share = Math.min(share, agentCeiling);
-  const costText = cost.source === 'samples' ? `p90 of ${cost.n} samples` : `default ${cost.bytes / GIB} GiB; ${cost.n} of ${cost.needed} samples`;
-  const totalHead =
-    `agents_total ${agentsTotal}: free ${gib(freeForAgents)} GiB (budget ${gib(budget)}` +
-    `${heldBack ? ` - ${gib(heldBack)} held back for memory pressure` : ''} - ${gib(jobs)} running jobs at admit size)` +
-    ` / ${gib(cost.bytes)} per agent (${costText}) = `;
-  let totalReason =
-    pressure === 'critical'
-      ? `${totalHead}${rawMore} more; critical memory pressure allows ${more} more + ${running} running`
-      : `${totalHead}${more} more + ${running} running`;
-  if (cost.ignored) totalReason += `; default_agent_mem_gib ignored (${cost.ignored})`;
-  reasons.push(totalReason);
+  reasons.push(
+    bp.clear
+      ? `agents_total ${agentsTotal}: ${running} running + 1 more (every signal clear: ${bp.text})`
+      : `agents_total ${agentsTotal}: ${running} running + 0 more (held back: ${bp.failed_text}; signals: ${bp.text})`,
+  );
   reasons.push(
     `agents_per_session ${share}: share of ${agentsTotal} across ${sessions} session(s) (at least 1)` +
       (agentCeiling !== null ? `; ceiling ${agentCeiling} (max_agents_per_session)` : ''),
@@ -298,6 +325,16 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
       free_for_agents: freeForAgents,
       agents: readingAgents,
       agent_cost: cost,
+      // TRD 98-03: the one evaluate() result the agents_total reason was built from.
+      backpressure: {
+        clear: bp.clear,
+        room,
+        failed: bp.failed,
+        signals: bp.signals,
+        light: bp.light,
+        text: bp.text,
+        failed_text: bp.failed_text,
+      },
       job_mem: jobMem,
       swap_growth: swapGrowth,
       swap_rate: sw.rate,

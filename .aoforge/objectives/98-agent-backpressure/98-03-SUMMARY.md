@@ -29,6 +29,6 @@ completed: 2026-12-30
 # Objective 98 TRD 03: The capacity check reports backpressure Summary
 
 ## Progress
-- [x] Task 1: Fixture: the 98 capacity record — (this commit) (RED 75f8f5df)
-- [ ] Task 2: agents_total from backpressure in deriveLimits; the override as a ceiling — next step: add the forbidRealExec guard and case 1 to capacity.test.cjs (deriveSticky on the sticky reading equals fx.backpressureCapacityFile() limits, reasons and inputs.backpressure), run it RED, then change the agents block of deriveLimits
-- [ ] Task 3: runCheck schema and isolation; the CLI tests' numbers; samples marked information
+- [x] Task 1: Fixture: the 98 capacity record — a75f477c (RED 75f8f5df)
+- [x] Task 2: agents_total from backpressure in deriveLimits; the override as a ceiling — (this commit) (RED 099bfcd4)
+- [ ] Task 3: runCheck schema and isolation; the CLI tests' numbers; samples marked information — next step: add cases 9 and 10 (runCheck on the idle fake Mac) to capacity.test.cjs, then the named changes in resources-cli.test.cjs (15, 96-06 1, 6, 7) and the comments in agent-cost.cjs and paths.cjs
