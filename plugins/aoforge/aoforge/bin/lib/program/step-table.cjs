@@ -92,6 +92,7 @@ function parseStepTable(text, { heading, members, defaultMember = null }) {
       notes: [...items.notes, ...needs.notes],
     });
   }
+  if (!rows.length) add(`line ${delimiter}`, 'the table has no rows');
   return done(rows);
 }
 

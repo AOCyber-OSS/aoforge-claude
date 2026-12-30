@@ -126,6 +126,10 @@ describe('parseStepTable: columns and rows', () => {
     assert.deepEqual(r.rows[1].itemsUnparsed, ['The review list']);
   });
 
+  test('a table without rows is a problem', () => {
+    assert.match(problem(doc()), /^line 5: the table has no rows/);
+  });
+
   test('a bare number needs a default member', () => {
     const [row] = parse(doc('| 2 | alpha 62 | - | 61, beta 33 |'), { defaultMember: null }).rows;
     assert.deepEqual(row.needsUnparsed, ['61, beta 33']);
