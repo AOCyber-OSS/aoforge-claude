@@ -1,6 +1,6 @@
 {
   "current_objective": "97",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 5,
   "progress_pct": 97,
   "status": "executing",
@@ -3009,6 +3009,21 @@
     {
       "objective": "97",
       "summary": "A reference is never hidden in the note of a link, and a bare number after an exact reference makes the clause unparsed",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "An objective whose OBJECTIVE.md says reopened is not delivered: its passed VERIFICATION is of the earlier work",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "A list that directly follows a Depends on value is reported as unread text (depends_list), so its item is never ready",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "The step table is compared only with items whose links were read, so a failed read never looks like a wrong table",
       "rationale": null
     }
   ],

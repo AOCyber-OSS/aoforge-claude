@@ -31602,6 +31602,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 97]: roadmapObjectives gives depends_on (first line, as roadmap analyze prints it) and depends_text (the whole paragraph); links are read from depends_text
 - [Objective 97]: A Depends on text with anything in it always gives none, a link or unparsed text, so an empty result can only mean a blank text
 - [Objective 97]: A reference is never hidden in the note of a link, and a bare number after an exact reference makes the clause unparsed
+- [Objective 97]: An objective whose OBJECTIVE.md says reopened is not delivered: its passed VERIFICATION is of the earlier work
+- [Objective 97]: A list that directly follows a Depends on value is reported as unread text (depends_list), so its item is never ready
+- [Objective 97]: The step table is compared only with items whose links were read, so a failed read never looks like a wrong table
 
 ## Performance Metrics
 
@@ -31920,3 +31923,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 97 P01 | 14min | 3 tasks | 10 files |
 | Objective 97 P02 | 12min | 3 tasks | 12 files |
 | Objective 97 P03 | 15min | 3 tasks | 11 files |
+| Objective 97 P04 | 19min | 3 tasks | 14 files |
