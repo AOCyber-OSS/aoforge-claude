@@ -107,11 +107,25 @@ test('9. the engine loads the check with no contract error and never touches the
   assert.equal(path.isAbsolute(home), true);
 });
 
-test('96-05 12. the ok line of a 96 record names the machine-wide agents and the share; a 3.4.0 record keeps today\'s line', (t) => {
+// TRD 98-04 (named change, was `agents 8 machine-wide (8 per session)`): a 96 record's agents are now admitted by
+// backpressure, so its ok line says so; a 3.4.0 record keeps today's line.
+test('96-05 12. the ok line of a 96 record names agents by backpressure; a 3.4.0 record keeps today\'s line', (t) => {
   const m = setup(t, { checkedAgoMs: 3600000, record: fx.machineCapacityFile });
   const ok = check.run(m.ctx);
   assert.equal(ok.severity, 'ok');
-  assert.equal(ok.finding, `heavy 2, light 2, agents 8 machine-wide (8 per session) (normal, checked ${hhmm(NOW - 3600000)})`);
+  assert.equal(ok.finding, `heavy 2, light 2, agents by backpressure (normal, checked ${hhmm(NOW - 3600000)})`);
+  const old = setup(t, { checkedAgoMs: 3600000 });
+  assert.equal(check.run(old.ctx).finding, `heavy 2, light 1, agents 1 (busy, checked ${hhmm(NOW - 3600000)})`);
+});
+
+test('98-04 8. a 98 record names agents by backpressure at the check: every signal clear, or held back with the failed ids', (t) => {
+  const clear = setup(t, { checkedAgoMs: 3600000, record: fx.backpressureCapacityFile });
+  const ok = check.run(clear.ctx);
+  assert.equal(ok.severity, 'ok');
+  assert.equal(ok.finding, `heavy 2, light 2, agents by backpressure: every signal clear at the check (normal, checked ${hhmm(NOW - 3600000)})`);
+  const swapRecord = (over) => fx.backpressureCapacityFile({ ...over, inputs: { backpressure: { clear: false, room: 0, failed: ['swap'] } } });
+  const held = setup(t, { checkedAgoMs: 3600000, record: swapRecord });
+  assert.equal(check.run(held.ctx).finding, `heavy 2, light 2, agents by backpressure: held back at the check (swap) (normal, checked ${hhmm(NOW - 3600000)})`);
   const old = setup(t, { checkedAgoMs: 3600000 });
   assert.equal(check.run(old.ctx).finding, `heavy 2, light 1, agents 1 (busy, checked ${hhmm(NOW - 3600000)})`);
 });
