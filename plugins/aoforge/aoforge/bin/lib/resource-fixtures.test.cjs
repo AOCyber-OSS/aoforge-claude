@@ -896,3 +896,51 @@ test('98-01 F3. signalsCapacityFile is a schema-1 record whose reading is ageSec
   assert.equal(busy.reading.swap.swapouts_bytes, 190146830 * 16384);
   assert.deepEqual(busy.inputs, { swap_rate: 2.1 * fx.GIB, window_minutes: 60 });
 });
+
+// TRD 98-03 F5. The deriveLimits half of F5 ("it equals case 1's output") is in capacity.test.cjs case 1, beside the
+// rule it checks; here the record's shape and literals.
+test('98-03 F5. backpressureCapacityFile is the 98 shape: every key of the 96 record, inputs.backpressure and the reading', () => {
+  const r = fx.backpressureCapacityFile();
+  const m = fx.machineCapacityFile();
+  assert.equal(r.schema, 1);
+  for (const key of Object.keys(m)) assert.ok(key in r, `top level ${key}`);
+  for (const key of Object.keys(m.limits)) assert.ok(key in r.limits, `limits ${key}`);
+  for (const key of Object.keys(m.inputs)) assert.ok(key in r.inputs, `inputs ${key}`);
+  assert.deepEqual(Object.keys(r).filter((k) => !(k in m)), ['reading']);
+  assert.deepEqual(Object.keys(r.inputs).filter((k) => !(k in m.inputs)), ['backpressure']);
+  assert.deepEqual([r.limits.agents_total, r.limits.agents_per_session, r.limits.heavy_slots, r.limits.light_slots], [1, 1, 2, 2]);
+  assert.deepEqual(
+    r.reasons.map((x) => x.split(' ')[0]),
+    ['heavy_slots', 'light_slots', 'agents_total', 'agents_per_session', 'state'],
+  );
+  assert.deepEqual(r.reasons.slice(0, 2), m.reasons.slice(0, 2), 'the heavy and light reasons are the 96 ones');
+  assert.equal(r.reasons[4], m.reasons[4]);
+  const text =
+    'heavy queue 2 waiting for 2 slot(s) (0 held); memory pressure warn (not critical); swap rate unknown (no reading 10 min to 3 h old); ' +
+    'load1 3.18 under 10 cpus; light queue 0 waiting (not a signal)';
+  assert.equal(r.reasons[2], `agents_total 1: 0 running + 1 more (every signal clear: ${text})`);
+  assert.equal(r.reasons[3], 'agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
+  assert.deepEqual(r.inputs.backpressure, {
+    clear: true,
+    room: 1,
+    failed: [],
+    signals: [
+      { id: 'heavy_queue', ok: true, unknown: false, text: 'heavy queue 2 waiting for 2 slot(s) (0 held)', waiting: 2, slots: 2, held: 0 },
+      { id: 'memory_pressure', ok: true, unknown: false, text: 'memory pressure warn (not critical)', pressure: 'warn' },
+      { id: 'swap', ok: true, unknown: true, text: 'swap rate unknown (no reading 10 min to 3 h old)', rate: null, minutes: null, limit_gib_per_hour: 1 },
+      { id: 'load', ok: true, unknown: false, text: 'load1 3.18 under 10 cpus', load1: 3.18, cpus: 10 },
+    ],
+    light: { waiting: 0, text: 'light queue 0 waiting (not a signal)' },
+    text,
+    failed_text: '',
+  });
+  assert.deepEqual(r.reading, JSON.parse(JSON.stringify(fx.STICKY_SWAP_READING)));
+  assert.equal(r.reading_at, fx.STICKY_SWAP_READING.at);
+  // A fresh object each call, and overrides merge in.
+  r.inputs.backpressure.signals[0].waiting = 99;
+  assert.equal(fx.backpressureCapacityFile().inputs.backpressure.signals[0].waiting, 2);
+  assert.equal(fx.backpressureCapacityFile({ checked_at: '2026-12-30T12:00:00.000Z' }).checked_at, '2026-12-30T12:00:00.000Z');
+  // The 96 shape is untouched.
+  assert.equal(m.limits.agents_total, 8);
+  assert.equal('backpressure' in m.inputs, false);
+});
