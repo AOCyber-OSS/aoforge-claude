@@ -295,3 +295,81 @@ describe('8. compute output', () => {
     assert.deepEqual(f.risk, ['security', 'user', 'ux']);
   });
 });
+
+describe('9. compare', () => {
+  const at = (repo, paths, lines) => fp.compute(exampleMap(), { repo, paths, lines });
+
+  test('a billing change and a dashboard claim share subscription.status with no file in common', () => {
+    const o = fp.compare(at('o/r', fx.PATHS.billing), at('o/r', fx.PATHS.dashboard));
+    assert.deepEqual(o, { subsystems: [], values: ['subscription.status'], barriers: [], files: [], overlap: true });
+  });
+
+  test('two readers do not overlap', () => {
+    const dashboard = at('o/r', fx.PATHS.dashboard);
+    const webhooksReader = at('o/r', fx.PATHS.webhooks, [fx.LINES.statusRead]);
+    assert.deepEqual(webhooksReader.reads, ['subscription.status']);
+    assert.deepEqual(fp.compare(dashboard, webhooksReader), { subsystems: [], values: [], barriers: [], files: [], overlap: false });
+  });
+
+  test('two writers overlap on the value', () => {
+    const o = fp.compare(at('o/r', fx.PATHS.billing), at('o/r', fx.PATHS.webhooks, [fx.LINES.statusWrite]));
+    assert.deepEqual(o.values, ['subscription.status']);
+    assert.equal(o.overlap, true);
+  });
+
+  test('a migration in both shares the migrations barrier', () => {
+    const o = fp.compare(at('o/r', ['migrations/0042_a.sql']), at('o/r', ['migrations/0043_b.sql']));
+    assert.deepEqual(o.barriers, ['migrations']);
+    assert.deepEqual(o.files, []);
+    assert.equal(o.overlap, true);
+  });
+
+  test('shared exact paths appear in files and count as an overlap on their own', () => {
+    const a = fp.compute(fp.defaultMap(), { repo: 'o/r', paths: ['README.md', 'x.txt'] });
+    const b = fp.compute(fp.defaultMap(), { repo: 'o/r', paths: ['README.md'] });
+    assert.deepEqual(fp.compare(a, b), { subsystems: [], values: [], barriers: [], files: ['README.md'], overlap: true });
+  });
+
+  test('shared subsystems are listed', () => {
+    const o = fp.compare(at('o/r', ['web/trades/a.tsx']), at('o/r', ['web/home.tsx']));
+    assert.deepEqual(o.subsystems, ['web']);
+    assert.equal(o.overlap, true);
+  });
+
+  test('compare is symmetric', () => {
+    const pairs = [
+      [at('o/r', fx.PATHS.billing), at('o/r', fx.PATHS.dashboard)],
+      [at('o/r', fx.PATHS.billing), at('o/r', fx.PATHS.webhooks, [fx.LINES.statusWrite])],
+      [at('o/r', ['migrations/1.sql', 'web/a.tsx']), at('o/r', ['migrations/2.sql', 'web/trades/b.tsx'])],
+    ];
+    for (const [a, b] of pairs) assert.deepEqual(fp.compare(a, b), fp.compare(b, a));
+  });
+});
+
+describe('10. wrong-owner', () => {
+  test('wrong-owner: two repos touching billing and the same path share no subsystem, file or value', () => {
+    const a = fp.compute(exampleMap(), { repo: 'AOCyberAI/eden-biz', paths: fx.PATHS.billing });
+    const b = fp.compute(exampleMap(), { repo: 'AOCyberAI/aodex', paths: [...fx.PATHS.billing, ...fx.PATHS.dashboard] });
+    assert.deepEqual(fp.compare(a, b), { subsystems: [], values: [], barriers: [], files: [], overlap: false });
+    assert.deepEqual(fp.compare(b, a), { subsystems: [], values: [], barriers: [], files: [], overlap: false });
+  });
+
+  test('wrong-owner: repo names compare case-insensitively, as GitHub slugs do', () => {
+    const a = fp.compute(exampleMap(), { repo: 'AOCyberAI/Eden-Biz', paths: fx.PATHS.billing });
+    const b = fp.compute(exampleMap(), { repo: 'aocyberai/eden-biz', paths: fx.PATHS.billing });
+    assert.equal(fp.compare(a, b).overlap, true);
+  });
+
+  test('wrong-owner: computing B leaves A and the map unchanged (no shared mutable state)', () => {
+    const map = exampleMap();
+    const a = fp.compute(map, { repo: 'o/a', paths: fx.PATHS.billing });
+    const before = JSON.stringify(a);
+    const mapBefore = JSON.stringify(map);
+    const b = fp.compute(map, { repo: 'o/b', paths: [...fx.PATHS.dashboard, ...fx.PATHS.trades] });
+    b.subsystems.push('mutated');
+    b.files.push('mutated');
+    assert.equal(JSON.stringify(a), before);
+    assert.equal(JSON.stringify(map), mapBefore);
+    assert.deepEqual(fp.compute(map, { repo: 'o/a', paths: fx.PATHS.billing }), a);
+  });
+});
