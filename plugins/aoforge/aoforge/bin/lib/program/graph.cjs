@@ -5,11 +5,11 @@
 // D-97-08). A need counts as met only when it is known to be delivered; every other answer keeps an item from being ready.
 
 const PROBLEMS = ['unreadable', 'missing_objective', 'cycle', 'malformed_reference', 'unknown_member', 'needs_differs', 'table_item', 'table_order', 'table_omits', 'table_adds'];
-const NOTICES = ['unparsed', 'note', 'table_implied', 'table_unparsed', 'outside_program', 'cancelled'];
+const NOTICES = ['unparsed', 'ignored_depends_on', 'note', 'table_implied', 'table_unparsed', 'outside_program', 'cancelled'];
 const CODES = [...PROBLEMS, ...NOTICES];
 
 const NOT_READ = Object.freeze({
-  state: 'unknown', reason: 'not read', cause: 'read', title: null, links: [], source: null, unresolved: [], unread: [], notes: [], differs: null, links_known: false,
+  state: 'unknown', reason: 'not read', cause: 'read', title: null, links: [], source: null, unresolved: [], unread: [], notes: [], differs: null, links_known: false, ignored_depends_on: null,
 });
 
 /** Why a part of an objective's own statement leaves its needs open; `decides` is false when needs: is there. */
@@ -17,6 +17,11 @@ function openText({ code, text, reason }, decides = true) {
   if (code === 'malformed_reference') return `needs: "${text}": ${reason}`;
   if (text === null) return reason;
   return `"Depends on" text not read (${decides ? 'proposed' : 'needs: decides'}): "${text}"${reason ? `, ${reason}` : ''}`;
+}
+
+/** What is said about a depends_on: key that stands where needs: would; `value` as ignoredDependsOn gives it. */
+function ignoredDependsOnText(value) {
+  return `depends_on: "${value}" is not read, write needs: instead`;
 }
 
 /**
@@ -223,6 +228,7 @@ function checkFindings(graph) {
     }
     for (const u of fact.unresolved) add(u.code, key, null, `${key}: ${openText(u)}`);
     for (const u of fact.unread) add('unparsed', key, null, `${key}: ${openText(u, false)}`);
+    if (fact.ignored_depends_on) add('ignored_depends_on', key, null, `${key}: ${ignoredDependsOnText(fact.ignored_depends_on)}`);
     if (fact.differs) {
       const side = (name, keys) => (keys.length ? [`only in ${name}: ${keys.join(', ')}`] : []);
       add('needs_differs', key, null, `${key}: ${[...side('needs', fact.differs.needs_only), ...side('the "Depends on" text (proposed)', fact.differs.text_only)].join('; ')}`);
@@ -259,7 +265,8 @@ function longestChain({ items, edges }, cyclic) {
  * The state of every item: `{ counts, items, longest_chain: { length, items, same_length_ends } }`. An item is
  * `{ id, title, state, source, links, blocked_by, unknown, unparsed, notes }`: `links` `[{ id, tag, note, state, reason }]`;
  * `blocked_by` what is known not to be delivered, a link or an `external` blocker; `unknown` each reason why something
- * about it is not known; `unparsed` the texts that were not read; `notes` what its text says beside its needs.
+ * about it is not known; `unparsed` the texts that were not read; `notes` what its text says beside its needs;
+ * `ignored_depends_on` the value of a depends_on: key that is not read (it changes no state), or null.
  */
 function statusReport(graph) {
   const counts = { done: 0, ready: 0, blocked: 0, unknown: 0 };
@@ -284,10 +291,11 @@ function statusReport(graph) {
       ],
       unparsed: [...fact.unresolved, ...fact.unread].filter((u) => u.code === 'unparsed' && u.text !== null).map((u) => u.text),
       notes: fact.notes,
+      ignored_depends_on: fact.ignored_depends_on || null,
     };
   });
   const cyclic = new Set(cyclicGroups(graph).flatMap((g) => [...g]));
   return { counts, items, longest_chain: longestChain(graph, cyclic) };
 }
 
-module.exports = { buildGraph, checkFindings, statusReport };
+module.exports = { buildGraph, checkFindings, statusReport, ignoredDependsOnText };

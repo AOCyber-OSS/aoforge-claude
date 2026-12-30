@@ -14,7 +14,7 @@ const { findPlanFiles, trdKey, normalizeObjectiveName, objectiveDirMatches, pars
 const { extractFrontmatter } = require('../frontmatter.cjs');
 const { roadmapObjectives } = require('../roadmap.cjs');
 const { _summaryNotComplete } = require('../roadmap-reconcile.cjs');
-const { refKey, parseNeeds } = require('./refs.cjs');
+const { refKey, parseNeeds, ignoredDependsOn } = require('./refs.cjs');
 const { parseDependsOn } = require('./depends.cjs');
 
 const parsedRoadmaps = new WeakMap(); // a roadmap can be large, and every objective of a member asks for it
@@ -152,7 +152,7 @@ function roadmapStatement({ headings, self, members }) {
 /** What an objective needs; see objectiveFacts for the fields. */
 function linksOf({ member, members, headings, files, texts }) {
   if (!member.ok || (!headings.length && !files.dirs.length)) {
-    return { links: [], source: null, unresolved: [], unread: [], notes: [], differs: null, links_known: false };
+    return { links: [], source: null, unresolved: [], unread: [], notes: [], differs: null, links_known: false, ignored_depends_on: null };
   }
   const objective = files.objective ? readText(texts, files.objective) : { text: '' };
   const needs = parseNeeds(objective.text);
@@ -176,6 +176,7 @@ function linksOf({ member, members, headings, files, texts }) {
     notes: roadmap.notes,
     differs,
     links_known: !objective.error,
+    ignored_depends_on: needs.present ? null : ignoredDependsOn(objective.text),
   };
 }
 
@@ -193,6 +194,7 @@ function linksOf({ member, members, headings, files, texts }) {
  *   notes        text that states no need
  *   differs      { needs_only, text_only } keys when both statements exist and differ, or null
  *   links_known  false when the objective is missing or its files were not read: its links may not be compared
+ *   ignored_depends_on  the value of a depends_on: key of OBJECTIVE.md when there is no needs:, or null; it makes no link
  */
 function objectiveFacts({ number, member, members, texts }) {
   const headings = headingsOf(member, number);

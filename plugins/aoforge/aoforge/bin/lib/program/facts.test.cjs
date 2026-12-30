@@ -361,6 +361,28 @@ describe('objectiveFacts: what the objective needs', () => {
   });
 });
 
+// quick 59: an OBJECTIVE.md may hold a depends_on: key, which no rule reads.
+describe('objectiveFacts: a depends_on: key that is not read', () => {
+  const of = (raw, more = {}) => factsOf({ files: { 'OBJECTIVE.md': objectiveMd({ raw, ...more }) }, depends: '62.' });
+
+  test('keeps its value, and changes neither the links nor what is open', () => {
+    const f = of('depends_on: Objective 50');
+    assert.equal(f.ignored_depends_on, 'Objective 50');
+    assert.deepEqual([f.source, links(f), f.unresolved], ['proposed', ['alpha:62'], []]);
+  });
+
+  test('says nothing when needs: is there, also an empty one', () => {
+    for (const needs of [['alpha:62'], []]) assert.equal(of('depends_on: [50]', { needs }).ignored_depends_on, null);
+  });
+
+  test('says nothing without the key, without OBJECTIVE.md, or when nothing was read', () => {
+    assert.equal(factsOf({ files: { 'OBJECTIVE.md': objectiveMd() } }).ignored_depends_on, null);
+    assert.equal(factsOf().ignored_depends_on, null);
+    assert.equal(factsOf({ files: { 'OBJECTIVE.md': { error: 'timed out' } } }).ignored_depends_on, null);
+    assert.equal(factsOf({ number: '99' }).ignored_depends_on, null);
+  });
+});
+
 // ─── 11. tags and issues ─────────────────────────────────────────────────────
 
 describe('tagFacts', () => {

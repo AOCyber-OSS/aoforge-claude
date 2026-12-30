@@ -546,3 +546,29 @@ describe('stack init places commands through the primary component end to end (T
     assertNoFragments(fm.commands);
   }));
 });
+
+describe('stack init over a sharded CI test step (quick 59)', () => {
+  const sharded = () => fx.makeWhole({
+    'package.json': `${JSON.stringify({ name: 'alpha', scripts: { test: 'vitest' }, devDependencies: { vitest: '^3.0.0' } }, null, 2)}\n`,
+    '.github/workflows/ci.yml': [
+      'name: ci',
+      'on: [push]',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    strategy:',
+      '      matrix:',
+      '        shard: [1, 2, 3]',
+      '    steps:',
+      '      - run: npx vitest --run --shard=${{ matrix.shard }}/3',
+      '',
+    ].join('\n'),
+  });
+
+  test('drafts the step without --shard, as the whole suite', () => withShape(sharded, (repo) => {
+    const r = stackInit(repo, { tools: ['node', 'npm', 'npx'] });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.fm.commands.test.run, 'npx vitest --run', JSON.stringify(r.json.notes));
+    assertNoFragments(r.fm.commands);
+  }));
+});

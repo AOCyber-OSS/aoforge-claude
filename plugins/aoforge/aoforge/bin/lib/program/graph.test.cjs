@@ -253,6 +253,29 @@ describe('the state of an item', () => {
   });
 });
 
+// quick 59
+describe('a depends_on: key that is not read', () => {
+  const items = { 'alpha:61': { state: 'delivered' }, 'alpha:62': { needs: ['alpha:61'], ignored_depends_on: '[49, 50]' } };
+  const text = 'depends_on: "[49, 50]" is not read, write needs: instead';
+
+  test('is one notice of the item, and no problem', () => {
+    const findings = checkFindings(graphOf(items));
+    assert.deepEqual(findings, [{ code: 'ignored_depends_on', severity: 'notice', item: 'alpha:62', ref: null, message: `alpha:62: ${text}` }]);
+  });
+
+  test('leaves the state of the item as it was, and keeps the value beside it', () => {
+    const i = itemOf('alpha:62', items);
+    assert.deepEqual([i.state, i.ignored_depends_on, i.unknown, i.blocked_by], ['ready', '[49, 50]', [], []]);
+    assert.equal(stateOf('alpha:62', { ...items, 'alpha:61': {} }), 'blocked');
+  });
+
+  test('is null beside an item without the key, also one that was not read', () => {
+    assert.equal(itemOf('alpha:61', items).ignored_depends_on, null);
+    const unread = buildGraph({ program: { name: 'p', members: [{ name: 'alpha', objectives: ['1'] }], external: [] }, members: [], facts: {} });
+    assert.equal(statusReport(unread).items[0].ignored_depends_on, null);
+  });
+});
+
 // ─── 13. the graph ───────────────────────────────────────────────────────────
 
 describe('cycles', () => {

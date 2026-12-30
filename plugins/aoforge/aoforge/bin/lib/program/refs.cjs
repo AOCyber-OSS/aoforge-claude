@@ -22,6 +22,8 @@ const MISSPELLED = 'is not the needs: key: write needs: at the start of a line o
 const NEEDS_LIKE_RE = /^["']?needs?(?![\w.-])|^\s*(?:- +)*(?:(?:[\w-]+\s*:\s*)?\{(?:(?:[^"']|"[^"]*"|'[^']*')*,)?\s*)?(["']?)needs?\1\s*:/i;
 // A line whose value goes on in the lines indented under it: block text (`|`, `>-`) or a quote that is still open.
 const TEXT_BELOW_RE = /^\s*(?:- +)*(?:[^\s:]+\s*:\s+)?(?:[|>][\d+-]*(?:\s+#.*)?|"[^"]*|'[^']*)$/;
+const COMMENT_RE = /(?:^|\s+)#.*$/;
+const NOTHING_RE = /^(?:|none|null|~)$/i; // a value, or an item of a list, that states no dependency
 
 /**
  * Read one reference: `{ ok: true, project, kind: 'objective'|'issue', number, tag }` (`tag` null without one; the project
@@ -106,6 +108,46 @@ function misspelledKeys(lines) {
   return found;
 }
 
+/** A value as written, without the quotes around it or the comment behind it. */
+function plain(text) {
+  const s = text.trim();
+  const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(s);
+  return (quoted ? quoted[2] : s.replace(COMMENT_RE, '')).trim();
+}
+
+/**
+ * The value of the `depends_on:` key in the frontmatter of an OBJECTIVE.md, on one line (a list as `[a, b]`), or null when
+ * there is no such key or it states nothing (empty, `[]`, `none`). Nothing is linked from it: this is only so that the
+ * views can say it is not read.
+ */
+function ignoredDependsOn(objectiveText) {
+  const text = typeof objectiveText === 'string' ? objectiveText.replace(/\r\n?/g, '\n') : '';
+  const front = /^---\n([\s\S]+?)\n---/.exec(text);
+  const lines = front ? front[1].split('\n') : [];
+  const at = lines.findIndex((line) => /^depends_on:/.test(line));
+  if (at === -1) return null;
+  let end = at + 1;
+  while (end < lines.length && !/^[^\s#-]/.test(lines[end])) end++; // up to the next key
+
+  const head = plain(lines[at].slice('depends_on:'.length));
+  const under = lines.slice(at + 1, end).map((line) => line.trim()).filter(Boolean);
+  const written = under.filter((line) => !line.startsWith('#'));
+  const blockText = /^[|>][+-]?$/.test(head); // in block text a # is part of the text
+  let items = null;
+  let value = '';
+  if (!head && written.length && written.every((line) => /^-(?:\s|$)/.test(line))) {
+    items = written.map((line) => line.slice(1));
+  } else {
+    value = (blockText ? under : [head, ...written.map((line) => line.replace(COMMENT_RE, ''))]).filter(Boolean).join(' ');
+    if (value.startsWith('[') && (head === '[' || value.endsWith(']'))) items = value.replace(/^\[|\]$/g, '').split(',');
+  }
+  if (items) {
+    const named = items.map(plain).filter((item) => !NOTHING_RE.test(item));
+    return named.length ? `[${named.join(', ')}]` : null;
+  }
+  return NOTHING_RE.test(value) ? null : value;
+}
+
 /**
  * The `needs:` list of an OBJECTIVE.md: `{ present, refs: [{ project, kind, number, tag }], malformed: [{ text, reason }] }`.
  *
@@ -152,4 +194,4 @@ function parseNeeds(objectiveText) {
   return { present, refs: [...refs.values()], malformed };
 }
 
-module.exports = { parseRef, refKey, parseNeeds, outsideFences };
+module.exports = { parseRef, refKey, parseNeeds, ignoredDependsOn, outsideFences };

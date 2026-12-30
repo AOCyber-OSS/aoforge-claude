@@ -361,3 +361,55 @@ test('a second "Depends on" label keeps an item from being ready, and check show
   assert.deepEqual([i.state, i.unparsed], ['unknown', ['**Depends on:** beta 33']]);
   assert.ok(run(`check ${FILE}`, spec).lines.includes('  unparsed: alpha:62: "Depends on" text not read (proposed): "**Depends on:** beta 33", only the first **Depends on:** of a section is read'));
 });
+
+// ─── 10. a depends_on: key that is not read (quick 59) ───────────────────────
+
+describe('an OBJECTIVE.md with depends_on: and no needs:', () => {
+  const yaml = 'name: small\nmembers:\n  alpha:\n    repo: example-org/alpha\n    objectives: [61, 62]\n';
+  const spec = (objective) => ({
+    members: { alpha: { roadmap: roadmapFor('alpha', { 61: 'Nothing.' }), files: objectiveFilesOf(61, { 'OBJECTIVE.md': objective }) } },
+  });
+  const files = { yaml, plan: null };
+  const TEXT = 'depends_on: "[49, 50]" is not read, write needs: instead';
+
+  for (const [form, raw] of [['a flow list', 'depends_on: [49, 50]'], ['a block list', 'depends_on:\n  - 49\n  - "50"']]) {
+    test(`gets one notice in check and keeps the exit code, with ${form}`, () => {
+      const r = run(`check ${FILE}`, spec(objectiveMd({ raw })), files);
+      assert.equal(r.code, 0, r.stdout);
+      assert.deepEqual(group(r.lines, 'NOTICES'), [`  ignored_depends_on: alpha:61: ${TEXT}`]);
+      assert.equal(r.lines[r.lines.length - 2], '0 problems, 1 notice');
+      const report = json(`check ${FILE}`, spec(objectiveMd({ raw })), files);
+      assert.deepEqual([report.ok, report.findings.map((f) => [f.code, f.severity, f.item])], [true, [['ignored_depends_on', 'notice', 'alpha:61']]]);
+    });
+  }
+
+  test('keeps a ready item ready, and shows the line beside it in status, in text and in --json', () => {
+    const with_ = spec(objectiveMd({ raw: 'depends_on: Objective 50' }));
+    const r = run(`status ${FILE}`, with_, files);
+    assert.equal(r.code, 0);
+    assert.deepEqual(group(r.lines, 'READY'), ['  alpha:61  Item 61', '    depends_on: "Objective 50" is not read, write needs: instead']);
+    const report = json(`status ${FILE}`, with_, files);
+    assert.deepEqual([itemIn(report, 'alpha:61').state, itemIn(report, 'alpha:61').ignored_depends_on], ['ready', 'Objective 50']);
+    assert.equal(itemIn(report, 'alpha:62').ignored_depends_on, null);
+    assert.deepEqual(report.counts, json(`status ${FILE}`, spec(objectiveMd()), files).counts);
+  });
+
+  test('shows the line beside a done item as well', () => {
+    const files61 = deliveredFiles(61, { more: { 'OBJECTIVE.md': objectiveMd({ raw: 'depends_on: [50]' }) } });
+    const delivered = { members: { alpha: { roadmap: roadmapFor('alpha', { 61: 'Nothing.' }), files: files61 } } };
+    const r = run(`status ${FILE}`, delivered, files);
+    assert.deepEqual(group(r.lines, 'DONE'), ['  alpha:61  Item 61', '    depends_on: "[50]" is not read, write needs: instead']);
+  });
+
+  for (const [what, objective] of [
+    ['needs: is there', objectiveMd({ needs: [], raw: 'depends_on: [49]' })],
+    ['the value is empty', objectiveMd({ raw: 'depends_on:' })],
+    ['the value is []', objectiveMd({ raw: 'depends_on: []' })],
+    ['the value is none', objectiveMd({ raw: 'depends_on: none' })],
+  ]) {
+    test(`says nothing when ${what}`, () => {
+      assert.ok(!run(`check ${FILE}`, spec(objective), files).stdout.includes('depends_on'));
+      assert.ok(!run(`status ${FILE}`, spec(objective), files).stdout.includes('depends_on'));
+    });
+  }
+});

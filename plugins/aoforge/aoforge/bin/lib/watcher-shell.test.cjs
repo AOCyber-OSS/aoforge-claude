@@ -467,7 +467,8 @@ describe('watcher-shell — Group W: cross-shell integration (TRD 20-05)', () =>
     const session = new ShellSession({ shell: 'fish', interactive: false });
     await session.spawn();
     try {
-      const r = await session.dispatch('w-3', 'echo fish-ok');
+      // A short limit: when fish reads all of stdin before it runs anything, this fails in seconds, not minutes.
+      const r = await session.dispatch('w-3', 'echo fish-ok', { timeout_ms: 10000 });
       assert.equal(r.exit_code, 0);
       assert.match(r.stdout, /fish-ok/);
     } finally {

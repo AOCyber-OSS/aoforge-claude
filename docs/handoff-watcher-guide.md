@@ -359,6 +359,10 @@ __DFW_END_<id>__:<exit_code>
 The parser in `lib/watcher-shell.cjs` is shell-agnostic — only the
 wrapper's `wrapCommand` differs per shell.
 
+**Fish without a terminal:** plain fish reads all of a pipe before it runs
+anything, so in pipe mode it is started as `fish -c` with a loop that reads
+and runs one NUL-terminated piece at a time.
+
 **Fish 3.0+ requirement:** The wrapper uses `function fish_prompt; end`
 syntax; fish < 3.0 will fail with shell-side syntax errors captured in
 the done record's stderr.

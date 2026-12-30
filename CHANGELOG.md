@@ -26,6 +26,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reported and keep the item from being ready.
 - **`aof-tools projects list|add|remove`**: a per-machine list of project names and paths
   (`~/.claude/aoforge/projects.json`, moved by `AOFORGE_PROJECTS_FILE`).
+- **`depends_on:` is said to be unread**: an OBJECTIVE.md with a non-empty `depends_on:` in its frontmatter and no
+  `needs:` gets one notice in `program check` and one line beside the item in `program status` (text and `--json`,
+  `ignored_depends_on`). It quotes the value and says to write `needs:`. It changes neither a state nor an exit code.
 
 ### Fixed
 
@@ -35,6 +38,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   worktree's file was left out with exit 0, and a sibling's file failed after the other files were staged.
 - **`verify artifacts`, `verify key-links`, `verify references`, `verify-summary` and `verify objective-evidence` find
   files named by an absolute path**; an existing file was reported as not found.
+- **The watcher's shell session runs fish without a terminal**: in pipe mode fish read all of its input before it ran
+  anything, so every command waited for its time limit. It is now started as a loop that runs one NUL-terminated
+  piece at a time. A command of several lines stays one piece, and one that fish cannot parse reports 127. The PTY
+  mode is unchanged.
+- **`stack init` drafts the whole test command from a sharded CI step**: a step whose only `${{ }}` expression is
+  the value of `--shard` (`--shard=${{ matrix.shard }}/6`) was unverifiable, so another command took the key. It is
+  now drafted without the flag.
 
 ## [3.5.0] - 2026-12-29
 
