@@ -170,7 +170,8 @@ test('9. an override above a configured max_heavy_slots is clamped with a reason
   assert.equal(nullMemory.limits.heavy_slots, 2);
   assert.equal(nullMemory.limits.light_slots, 1);
   assert.equal(nullMemory.limits.agents_per_session, 1);
-  assert.ok(nullMemory.reasons.includes('memory reading unavailable; defaults'));
+  // TRD 96-05 (named change, was `memory reading unavailable; defaults`): the reason says which fixed numbers apply.
+  assert.ok(nullMemory.reasons.includes('memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session'));
 });
 
 // ─── Task 2: runCheck, readCapacity and overrides ───
@@ -218,7 +219,8 @@ test('10. runCheck writes capacity.json and one capacity history line without co
   assert.equal(written.limits.heavy_slots, 1, 'the 2026-12-28 reading with no running jobs');
   assert.ok(written.reasons.length >= 3);
   assert.equal(written.reading.kind, 'light');
-  assert.equal(fs.existsSync(path.join(h.stateDir, 'capacity.json.tmp')), false);
+  // TRD 96-05 (named change): the temp name is per process (capacity.json.<pid>.tmp); none is left of any name.
+  assert.deepEqual(fs.readdirSync(h.stateDir).filter((n) => n.startsWith('capacity.json') && n.endsWith('.tmp')), []);
   const lines = history.readHistory('capacity', { paths: require('./paths.cjs').resourcePaths({ home: h.home }), fs, now: () => NOW, sinceMs: HOUR });
   assert.equal(lines.length, 1);
   assert.equal(lines[0].docker.containers, 1);
@@ -782,4 +784,132 @@ test('96-04 10. isolation, runCheck: A\'s 2 and B\'s 3 agents add 5 running; 8 s
   for (const key of Object.keys(fx.capacityFile())) assert.ok(key in written, key);
   for (const key of Object.keys(fx.capacityFile().limits)) assert.ok(key in written.limits, key);
   assert.ok(Number.isInteger(written.limits.agents_per_session) && written.limits.agents_per_session >= 1);
+});
+
+// ─── TRD 96-05: readCapacity({inline}) takes a light reading when there is no usable check ───
+
+function inlineHome(t) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { resourcePaths } = require('./paths.cjs');
+  return { h, paths: resourcePaths({ home: h.home }) };
+}
+
+function readInline(h, seams, more = {}) {
+  return capacity.readCapacity({ home: h.home, env: {}, fs, now: () => NOW, inline: true, ...seams, ...more });
+}
+
+const toolCalls = (seams, cmd) => seams.calls.filter((c) => c.cmd === cmd);
+
+test('96-05 1. no file: one light reading (one sysctl, no du, no docker system df) is written as the check; limits from the idle machine', (t) => {
+  const { h, paths } = inlineHome(t);
+  const m = fx.machineSeams();
+  const rc = readInline(h, m);
+  assert.equal(toolCalls(m, 'sysctl').length, 1);
+  assert.deepEqual(toolCalls(m, 'sysctl')[0].args, fx.SYSCTL_ARGV);
+  assert.equal(toolCalls(m, 'du').length, 0);
+  assert.ok(!m.calls.some((c) => c.cmd === 'docker' && c.args.includes('df')), JSON.stringify(m.calls));
+  const written = JSON.parse(fs.readFileSync(paths.capacityFile, 'utf-8'));
+  assert.equal(written.schema, 1);
+  assert.equal(written.kind, 'light');
+  assert.equal(history.readHistory('capacity', { paths, fs, now: () => NOW, sinceMs: HOUR }).length, 1);
+  assert.deepEqual([rc.missing, rc.stale], [false, false]);
+  assert.deepEqual({ ...rc.inline, took_ms: typeof rc.inline.took_ms }, { taken: true, why: 'no capacity check', took_ms: 'number' });
+  assert.equal(rc.capacity.checked_at, written.checked_at);
+  assert.deepEqual([rc.limits.heavy_slots, rc.limits.agents_total], [4, 17]);
+});
+
+test('96-05 2. a 26 h old file is replaced by a reading (capacity check 26h old); a corrupt file reads as no capacity check', (t) => {
+  const { h, paths } = inlineHome(t);
+  fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(NOW - 26 * HOUR).toISOString() })));
+  const m = fx.machineSeams();
+  const rc = readInline(h, m);
+  assert.deepEqual([rc.inline.taken, rc.inline.why], [true, 'capacity check 26h old']);
+  assert.equal(JSON.parse(fs.readFileSync(paths.capacityFile, 'utf-8')).checked_at, new Date(NOW).toISOString());
+  fs.writeFileSync(paths.capacityFile, '{bad');
+  const again = readInline(h, fx.machineSeams());
+  assert.deepEqual([again.inline.taken, again.inline.why], [true, 'no capacity check']);
+});
+
+test('96-05 3. edge: a file 30 min or 2 h old is never re-read inline (2 h stays stale for the lazy refresh)', (t) => {
+  const { h, paths } = inlineHome(t);
+  for (const [minutes, stale] of [[30, false], [120, true]]) {
+    fs.writeFileSync(paths.capacityFile, JSON.stringify(fx.capacityFile({ checked_at: new Date(NOW - minutes * 60000).toISOString() })));
+    const m = fx.machineSeams();
+    const rc = readInline(h, m);
+    assert.equal(m.calls.length, 0, `${minutes} min`);
+    assert.deepEqual([rc.missing, rc.stale, rc.inline.taken], [false, stale, false]);
+    assert.equal(rc.limits.heavy_slots, 2);
+  }
+});
+
+test('96-05 4. edge: without inline (doctor, the slots view, the refresh) a missing file is the fixed fallback with no exec call', (t) => {
+  const { h } = inlineHome(t);
+  const m = fx.machineSeams();
+  const rc = capacity.readCapacity({ home: h.home, env: {}, fs, now: () => NOW, ...m });
+  assert.equal(m.calls.length, 0);
+  assert.equal(rc.missing, true);
+  assert.deepEqual(rc.inline, { taken: false, why: 'not asked' });
+  assert.equal(rc.limits.heavy_slots, 2);
+});
+
+test('96-05 5. AOFORGE_RESOURCES_NO_REFRESH=1 turns the reading off: no exec call, the fixed fallback with no agents_total key', (t) => {
+  const { h, paths } = inlineHome(t);
+  const m = fx.machineSeams();
+  const rc = readInline(h, m, { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } });
+  assert.equal(m.calls.length, 0);
+  const { admit_bytes, ...rest } = rc.limits;
+  assert.ok(admit_bytes);
+  assert.deepEqual(rest, { heavy_slots: 2, light_slots: 1, agents_per_session: 1 });
+  assert.equal('agents_total' in rc.limits, false);
+  assert.deepEqual(rc.inline, { taken: false, why: 'off' });
+  assert.equal(fs.existsSync(paths.capacityFile), false);
+});
+
+test('96-05 6. failure: a reading whose memory source fails is written with the fallback reason; runCheck throwing gives why failed; never a throw', (t) => {
+  const { h, paths } = inlineHome(t);
+  const rc = readInline(h, fx.failingMachineSeams());
+  const written = JSON.parse(fs.readFileSync(paths.capacityFile, 'utf-8'));
+  assert.ok(written.reasons.includes('memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session'), JSON.stringify(written.reasons));
+  assert.deepEqual([rc.limits.heavy_slots, rc.limits.light_slots, rc.limits.agents_per_session], [2, 1, 1]);
+  assert.equal('agents_total' in rc.limits, false);
+
+  const stateDir = path.dirname(paths.capacityFile);
+  fs.rmSync(stateDir, { recursive: true, force: true });
+  fs.writeFileSync(stateDir, 'not a dir');
+  let thrown = null;
+  let failed;
+  try {
+    failed = readInline(h, fx.machineSeams());
+  } catch (err) {
+    thrown = err;
+  }
+  assert.equal(thrown, null);
+  assert.equal(failed.inline.taken, false);
+  assert.equal(failed.inline.why, 'failed');
+  assert.match(failed.inline.error, /\S/);
+  assert.deepEqual([failed.limits.heavy_slots, failed.limits.light_slots, failed.limits.agents_per_session], [2, 1, 1]);
+  assert.equal('agents_total' in failed.limits, false);
+});
+
+test('96-05 7. the capacity file is written through capacity.json.<pid>.tmp and no temp file is left', (t) => {
+  const { h, paths } = inlineHome(t);
+  const renames = [];
+  const watched = { ...fs, renameSync: (from, to) => (renames.push([from, to]), fs.renameSync(from, to)) };
+  readInline(h, fx.machineSeams(), { fs: watched });
+  assert.deepEqual(
+    renames.filter(([, to]) => to === paths.capacityFile),
+    [[`${paths.capacityFile}.${process.pid}.tmp`, paths.capacityFile]],
+  );
+  assert.deepEqual(fs.readdirSync(path.dirname(paths.capacityFile)).filter((n) => n.startsWith('capacity.json') && n.endsWith('.tmp')), []);
+});
+
+test('96-05 8. session B\'s live override heavy_slots=1 applies over the inline-derived limits and names B', (t) => {
+  const { h } = inlineHome(t);
+  capacity.writeOverride({ home: h.home, env: {}, fs, now: () => NOW }, { values: { heavy_slots: 1 }, set_by: fx.SESSION_B.id, reason: 'B build' });
+  const rc = readInline(h, fx.machineSeams());
+  assert.equal(rc.inline.taken, true);
+  assert.equal(rc.capacity.derived_limits.heavy_slots, 4);
+  assert.equal(rc.limits.heavy_slots, 1);
+  assert.equal(rc.override.set_by, fx.SESSION_B.id);
 });
