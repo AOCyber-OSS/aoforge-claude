@@ -32,6 +32,9 @@ const PLANNING_MODULES = [
 // objective 51 (TRD 51-08): the backfill migration lives under migrations/; guarded by its lib-relative path.
 const MIGRATION_0011 = path.join('migrations', '0011-github-store-backfill.cjs');
 
+// objective 97 (TRD 97-04): the reader of a program's member projects, guarded by its lib-relative path.
+const PROGRAM_REMOTE = path.join('program', 'remote.cjs');
+
 const GUARDED = [
   'gh.cjs', 'gh-pull.cjs', 'gh-issue.cjs', 'gh-project.cjs', 'gh-mapping.cjs', 'gh-body.cjs',
   'gh-milestone.cjs', 'sync-state.cjs', 'conflict.cjs', 'awareness.cjs',
@@ -83,6 +86,8 @@ const GUARDED = [
   // flusher and the readers (ghRead / ghPaginate), and git only through objective-branch's runGit seam: it spawns
   // neither gh nor git and never calls ghWrite( (test 24). A path under migrations/, read relative to lib/.
   MIGRATION_0011,
+  // objective 97 (TRD 97-04): it reads other projects through gh-client.ghRead and spawns neither gh nor git.
+  PROGRAM_REMOTE,
 ];
 
 // The store modules that must never write to GitHub themselves; `gh-outbox-flush` is the one writer.
@@ -97,6 +102,7 @@ const NO_DIRECT_WRITE = [
   'gh-backfill.cjs', // objective 51 (TRD 51-03)
   MIGRATION_0011, // objective 51 (TRD 51-08)
   'gh-legacy-labels.cjs', // objective 78 (TRD 78-09): a detector, reads only
+  PROGRAM_REMOTE, // objective 97 (TRD 97-04, D-97-06): never a write of any kind to a member project
   ...PLANNING_MODULES,
 ];
 
@@ -274,5 +280,17 @@ describe('migration 0011 stays behind the seams (TRD 51-08)', () => {
     const hits = (re) => code.filter(([, l]) => re.test(l)).map(([n, l]) => `${MIGRATION_0011}:${n}: ${l.trim()}`);
     assert.deepStrictEqual(hits(/child_process|spawnSync\(|execFileSync\(|execSync\(|\bspawn\(/), [], 'no process is spawned');
     assert.deepStrictEqual(hits(/\bghWrite\(|\brunGh\(|\b_runGh\(/), [], 'no direct GitHub write and no raw gh call');
+  });
+});
+
+describe('a program is read, never written (TRD 97-04, D-97-06)', () => {
+  test('25 (97-04): program/remote.cjs reads through ghRead( only, and no program module spawns a process or reaches GitHub another way', () => {
+    assert.ok(GUARDED.includes(PROGRAM_REMOTE) && NO_DIRECT_WRITE.includes(PROGRAM_REMOTE), 'guarded, no direct write');
+    assert.match(read(PROGRAM_REMOTE), /\bghRead\(/, 'it reads through the seam (stale guard entry otherwise)');
+    const modules = fs.readdirSync(path.join(__dirname, 'program')).filter((f) => f.endsWith('.cjs') && !f.endsWith('.test.cjs'));
+    assert.ok(modules.includes('remote.cjs') && modules.includes('graph.cjs'), 'the scan sees the program modules');
+    const hits = (re, files) => files.filter((f) => re.test(read(path.join('program', f))));
+    assert.deepStrictEqual(hits(/child_process|\bghWrite\b|\bghRun\b|\bghPaginate\b|\b_?runGh\b/, modules), [], 'no process, no write, no way around ghRead');
+    assert.deepStrictEqual(hits(/gh-client|\bghRead\b/, modules), ['remote.cjs'], 'one module talks to GitHub');
   });
 });
