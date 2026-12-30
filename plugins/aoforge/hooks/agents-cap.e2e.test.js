@@ -91,6 +91,25 @@ function capacityText(record) {
   return `capacity check at ${hhmm(Date.parse(record.checked_at))}: ${record.state}, ${why}`;
 }
 
+test('98-02 F4. loaded and critical machines, live waiters for spawned hooks, and the spawned-hook env', (t) => {
+  const loaded = machine(t, hp.loadedMachineScenario());
+  assert.deepEqual([loaded.record.reading.cpu.load1, loaded.record.reading.cpu.count], [12.4, 10]);
+  assert.equal(loaded.record.reading.memory.pressure, 'normal');
+  const critical = machine(t, hp.criticalMachineScenario());
+  assert.equal(critical.record.reading.memory.pressure, 'critical');
+  assert.equal(critical.record.reading.cpu.load1, 12.4);
+  const files = hp.liveWaiters(loaded.h.stateDir, 'heavy', fx.SESSION_B.id, 2);
+  assert.deepEqual(files, [process.pid, process.ppid].map((pid) => path.join(loaded.h.stateDir, 'queue', 'heavy', `${pid}.json`)));
+  for (const f of files) {
+    const w = JSON.parse(fs.readFileSync(f, 'utf-8'));
+    assert.equal(w.session_id, fx.SESSION_B.id);
+    assert.doesNotThrow(() => process.kill(w.pid, 0), `pid ${w.pid} is alive`);
+  }
+  assert.deepEqual(hp.liveWaiters(loaded.h.stateDir, 'light', fx.SESSION_A.id, 1), [path.join(loaded.h.stateDir, 'queue', 'light', `${process.pid}.json`)]);
+  assert.deepEqual(hp.HOOK_ENV, { AOFORGE_RESOURCES_NO_REFRESH: '1' });
+  assert.ok(Object.isFrozen(hp.HOOK_ENV));
+});
+
 test('95-08 1 / 96-04 13. tight machine: agents_total 3; A launches 2 and B 1; A\'s next call is denied with the machine count, the limit and the reason', (t) => {
   const m = machine(t);
   assert.equal(m.record.state, 'idle', m.record.reasons.join('\n'));
