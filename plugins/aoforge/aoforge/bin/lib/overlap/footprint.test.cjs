@@ -152,3 +152,67 @@ describe('4. parseMap errors name the key or value at fault', () => {
     assert.match(fp.parseMap('- billing\n', 'x.yml').error, /mapping/);
   });
 });
+
+describe('5. loadMap', () => {
+  const pathMod = require('path');
+  const fsMod = require('fs');
+  const os = require('os');
+
+  test('reads <repo>/.aoforge/footprint.yml when present', () => {
+    const repo = fx.repoWithMap(fx.EDEN_BIZ_MAP);
+    try {
+      const r = fp.loadMap(repo);
+      assert.equal(r.ok, true, r.error);
+      assert.equal(r.map.source, '.aoforge/footprint.yml');
+      assert.equal(r.map.subsystems.length, 6);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  test('no file means the default map', () => {
+    const repo = fsMod.mkdtempSync(pathMod.join(os.tmpdir(), 'overlap-nomap-'));
+    try {
+      const r = fp.loadMap(repo);
+      assert.equal(r.ok, true);
+      assert.equal(r.map.source, 'default');
+    } finally {
+      fsMod.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test('an explicit mapPath wins over the repo map', () => {
+    const repo = fx.repoWithMap(fx.BAD_MAPS.unknownKey.text);
+    const other = fx.repoWithMap(fx.EDEN_BIZ_MAP);
+    try {
+      const mapPath = pathMod.join(other, '.aoforge', 'footprint.yml');
+      const r = fp.loadMap(repo, { mapPath });
+      assert.equal(r.ok, true, r.error);
+      assert.equal(r.map.source, mapPath);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  test('a present file that does not parse is {ok: false}, never the default', () => {
+    const repo = fx.repoWithMap(fx.BAD_MAPS.version2.text);
+    try {
+      const r = fp.loadMap(repo);
+      assert.equal(r.ok, false);
+      assert.match(r.error, /^\.aoforge\/footprint\.yml: .*version 2/);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  test('reads through an injected fs', () => {
+    const seen = [];
+    const fakeFs = {
+      existsSync: (f) => { seen.push(f); return true; },
+      readFileSync: () => fx.EDEN_BIZ_MAP,
+    };
+    const r = fp.loadMap('/nowhere/repo', { fs: fakeFs });
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(seen, [pathMod.join('/nowhere/repo', '.aoforge', 'footprint.yml')]);
+  });
+});
