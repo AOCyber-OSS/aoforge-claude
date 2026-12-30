@@ -35,6 +35,10 @@ const MIGRATION_0011 = path.join('migrations', '0011-github-store-backfill.cjs')
 // objective 97 (TRD 97-04): the reader of a program's member projects, guarded by its lib-relative path.
 const PROGRAM_REMOTE = path.join('program', 'remote.cjs');
 
+// objective 99 (TRD 99-03): the overlap check's GitHub reader and its claim parser, guarded by their lib-relative paths.
+const OVERLAP_GITHUB = path.join('overlap', 'github-reader.cjs');
+const OVERLAP_CLAIMS = path.join('overlap', 'claims.cjs');
+
 const GUARDED = [
   'gh.cjs', 'gh-pull.cjs', 'gh-issue.cjs', 'gh-project.cjs', 'gh-mapping.cjs', 'gh-body.cjs',
   'gh-milestone.cjs', 'sync-state.cjs', 'conflict.cjs', 'awareness.cjs',
@@ -88,6 +92,8 @@ const GUARDED = [
   MIGRATION_0011,
   // objective 97 (TRD 97-04): it reads other projects through gh-client.ghRead and spawns neither gh nor git.
   PROGRAM_REMOTE,
+  // objective 99 (TRD 99-03): one GraphQL read per repo through gh-client.ghRead; the claim parser is pure.
+  OVERLAP_GITHUB, OVERLAP_CLAIMS,
 ];
 
 // The store modules that must never write to GitHub themselves; `gh-outbox-flush` is the one writer.
@@ -103,6 +109,7 @@ const NO_DIRECT_WRITE = [
   MIGRATION_0011, // objective 51 (TRD 51-08)
   'gh-legacy-labels.cjs', // objective 78 (TRD 78-09): a detector, reads only
   PROGRAM_REMOTE, // objective 97 (TRD 97-04, D-97-06): never a write of any kind to a member project
+  OVERLAP_GITHUB, // objective 99 (TRD 99-03): the overlap check reads; approval (99-07) writes elsewhere
   ...PLANNING_MODULES,
 ];
 
@@ -292,5 +299,17 @@ describe('a program is read, never written (TRD 97-04, D-97-06)', () => {
     const hits = (re, files) => files.filter((f) => re.test(read(path.join('program', f))));
     assert.deepStrictEqual(hits(/child_process|\bghWrite\b|\bghRun\b|\bghPaginate\b|\b_?runGh\b/, modules), [], 'no process, no write, no way around ghRead');
     assert.deepStrictEqual(hits(/gh-client|\bghRead\b/, modules), ['remote.cjs'], 'one module talks to GitHub');
+  });
+});
+
+describe('the overlap check reads GitHub, never writes it (TRD 99-03)', () => {
+  test('26 (99-03): overlap/github-reader.cjs reads through ghRead( only; overlap/claims.cjs never reaches GitHub', () => {
+    assert.ok(GUARDED.includes(OVERLAP_GITHUB) && NO_DIRECT_WRITE.includes(OVERLAP_GITHUB), 'the reader is guarded, no direct write');
+    assert.ok(GUARDED.includes(OVERLAP_CLAIMS), 'the claim parser is guarded');
+    assert.match(read(OVERLAP_GITHUB), /\bghRead\(/, 'it reads through the seam (stale guard entry otherwise)');
+    for (const rel of [OVERLAP_GITHUB, OVERLAP_CLAIMS]) {
+      assert.doesNotMatch(read(rel), /child_process|\bghWrite\b|\bghRun\b|\bghPaginate\b|\b_?runGh\b|--paginate/, rel);
+    }
+    assert.doesNotMatch(read(OVERLAP_CLAIMS), /gh-client|\bghRead\b/, 'the claim parser is pure');
   });
 });
