@@ -296,6 +296,12 @@ const COMMANDS = {
     mutates: true,
     details: 'check writes ~/.claude/aoforge/state/resources/capacity.json and one history line (--full adds docker system df and worktree sizes). limits --set heavy_slots=1 --reason <text> writes a machine-wide override (keys heavy_slots, light_slots, agents_total, agents_per_session) that expires after --hours (default 4); --clear removes it. Without a check under 24 h old, the limiter takes a light reading on the spot.',
   },
+  'projects': {
+    usage: 'aof-tools projects [list [--json] | add [<name>] <path> | remove <name>]',
+    summary: 'The projects on this machine, by name and path; sibling scans read them. Bare `projects` lists them.',
+    mutates: true,
+    details: 'The registry is ~/.claude/aoforge/projects.json (AOFORGE_PROJECTS_FILE moves it). It is per machine: the paths are absolute and are never written into a project or shared. add stores the main checkout, also when it is given a linked worktree, under the directory name unless a name is given; adding a name again updates its path.',
+  },
   'telemetry': {
     usage: 'aof-tools telemetry [--scan [--limit N] [--since YYYY-MM-DD] [--root <dir>]] [--raw]',
     summary: 'One read-only view of gate overrides, stuck-loop state and documentation staleness, with advisories. `--scan` adds a session audit of blocking events (default root ~/.claude/projects, --limit 150; 0 = all).',

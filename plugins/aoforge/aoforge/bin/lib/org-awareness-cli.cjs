@@ -10,12 +10,14 @@
  */
 
 const fsBase = require('fs');
+const os = require('os');
 const pathBase = require('path');
 const oa = require('./org-awareness.cjs');
 const { output } = require('./helpers.cjs');
 const { hasHelpFlag } = require('./help.cjs');
 const { extractFrontmatter } = require('./frontmatter.cjs');
 const { planningRoot } = require('./compat.cjs');
+const { readRegistry, mainCheckout } = require('./project-registry.cjs');
 
 // Read `.aoforge/config.json` awareness block. Returns {} on any read/parse error.
 function _loadAwarenessConfig(cwd) {
@@ -27,6 +29,35 @@ function _loadAwarenessConfig(cwd) {
   } catch {
     return {};
   }
+}
+
+/**
+ * Where a sibling scan looks (TRD 97-02): the per-machine project registry, then awareness.sibling_repos. The scanners in
+ * org-awareness.cjs take these fields and read neither file. A registry that cannot be read is a warning, and the
+ * configured paths still count.
+ *
+ * @returns {{ self_root: string|null, registry_paths: Array<{name: string, path: string}>, config_paths: string[]|null, warnings: string[] }}
+ */
+function siblingSources(cwd, { home = os.homedir(), env = process.env } = {}) {
+  const registry = readRegistry({ home, env });
+  const configured = _loadAwarenessConfig(cwd).sibling_repos;
+  return {
+    self_root: mainCheckout(cwd),
+    registry_paths: registry.projects,
+    config_paths: Array.isArray(configured) ? configured : null,
+    warnings: registry.ok ? [] : [registry.error],
+  };
+}
+
+/** A scan result with the warnings of its sources in front of its own. */
+function _withSourceWarnings(result, { warnings }) {
+  return { ...result, warnings: [...warnings, ...result.warnings] };
+}
+
+/** scanSiblingTrds over this project's sibling sources (`aof-tools planning sibling-trd-scan`). */
+function siblingTrdScan(cwd, objective_id) {
+  const sources = siblingSources(cwd);
+  return _withSourceWarnings(oa.scanSiblingTrds({ objective_id, cwd, ...sources }), sources);
 }
 
 // Extract richer tokens for an objective by reading on-disk artifacts.
@@ -87,9 +118,8 @@ function cmdOrgAwarenessScanSiblings(cwd, args, raw) {
     process.exit(1);
     return;
   }
-  const cfg = _loadAwarenessConfig(cwd);
-  const result = oa.scanSiblings({ objective_id, cwd, config_paths: cfg.sibling_repos });
-  output(result, raw);
+  const sources = siblingSources(cwd);
+  output(_withSourceWarnings(oa.scanSiblings({ objective_id, cwd, ...sources }), sources), raw);
 }
 
 // ─── cmdOrgAwarenessScanLibs ──────────────────────────────────────────────────
@@ -102,8 +132,9 @@ function cmdOrgAwarenessScanLibs(cwd, args, raw) {
     return;
   }
   const current_tokens = _extractObjectiveTokens(cwd, objective_id);
-  const result = oa.scanLibs({ current_tokens, cwd });
-  output(result, raw);
+  const sources = siblingSources(cwd);
+  const result = oa.scanLibs({ current_tokens, cwd, registry_paths: sources.registry_paths });
+  output(_withSourceWarnings(result, sources), raw);
 }
 
 function cmdOrgAwarenessScanOrgOverlap(cwd, args, raw) {
@@ -188,11 +219,11 @@ function cmdOrgAwarenessConsiderations(cwd, args, raw) {
   // Run all three scanners independently (failure in one does not block others)
   const scans = {};
 
-  // Load awareness config (sibling_repos override) once for considerations
-  const considCfg = _loadAwarenessConfig(cwd);
+  // Read the sibling sources (registry and config) once for considerations
+  const sources = siblingSources(cwd);
 
   try {
-    scans.siblings = oa.scanSiblings({ objective_id, cwd, config_paths: considCfg.sibling_repos });
+    scans.siblings = _withSourceWarnings(oa.scanSiblings({ objective_id, cwd, ...sources }), sources);
   } catch (e) {
     scans.siblings = { matches: [], warnings: [`scanSiblings error: ${e.message}`], scanned_repos: 0 };
   }
@@ -201,7 +232,7 @@ function cmdOrgAwarenessConsiderations(cwd, args, raw) {
   const current_tokens = _extractObjectiveTokens(cwd, objective_id);
 
   try {
-    scans.libs = oa.scanLibs({ current_tokens, cwd });
+    scans.libs = _withSourceWarnings(oa.scanLibs({ current_tokens, cwd, registry_paths: sources.registry_paths }), sources);
   } catch (e) {
     scans.libs = { candidates: [], warnings: [`scanLibs error: ${e.message}`], scanned: false, path: null };
   }
@@ -249,7 +280,7 @@ function cmdOrgAwarenessRoute(cwd, args, raw) {
       'Usage: aof-tools org-awareness <subcommand> [args]',
       '',
       'Subcommands:',
-      '  scan-siblings <objective_id> [--raw]       Walk sibling repos under ~/Source/*/ for keyword overlap',
+      '  scan-siblings <objective_id> [--raw]       Compare with registered and configured sibling projects',
       '  scan-libs <objective_id> [--raw]           Scan eden-libs for reusable exports (TRD 03-02)',
       '  scan-org-overlap <objective_id> [--raw]    Walk org Product Roadmap for overlapping work (TRD 03-03)',
       '  considerations <objective_id> [--raw]      Run all three scans + render Markdown section (TRD 03-04+)',
@@ -269,6 +300,8 @@ function cmdOrgAwarenessRoute(cwd, args, raw) {
 }
 
 module.exports = {
+  siblingSources,
+  siblingTrdScan,
   cmdOrgAwarenessRoute,
   cmdOrgAwarenessScanSiblings,
   cmdOrgAwarenessScanLibs,

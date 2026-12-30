@@ -2980,6 +2980,21 @@
       "objective": "97",
       "summary": "A path in no repository is listed in the commit refusal with root and command null",
       "rationale": "the JSON result then accounts for every named file"
+    },
+    {
+      "objective": "97",
+      "summary": "The registry stores the main checkout; a repository whose git directory is not <checkout>/.git (a submodule) stores its own checkout, because no main checkout can be derived",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "A registry that is not exactly version 1 with absolute paths is refused as a whole by list, add and remove, and is only a warning during a scan",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "The current project is excluded by real path of both cwd and its main checkout, so a linked worktree and a symlink are covered",
+      "rationale": null
     }
   ],
   "blockers": [
