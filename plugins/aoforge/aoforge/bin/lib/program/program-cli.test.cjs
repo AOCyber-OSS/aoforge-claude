@@ -248,6 +248,13 @@ test('a list under "Depends on" keeps an item from being ready, and check shows 
   assert.ok(run(`check ${FILE}`, spec).lines.includes('  unparsed: alpha:62: "Depends on" text not read (proposed): "- beta 33", a list is not read'));
 });
 
+test('a table under "Depends on" keeps an item from being ready, and check shows it (D-97-05)', () => {
+  const spec = { members: { alpha: { files: deliveredFiles(61), roadmap: roadmapFor('alpha', { 62: '61.\n| beta 33 |' }) } } };
+  const i = itemIn(json(`status ${FILE}`, spec), 'alpha:62');
+  assert.deepEqual([i.state, i.unparsed], ['unknown', ['| beta 33 |']]);
+  assert.ok(run(`check ${FILE}`, spec).lines.includes('  unparsed: alpha:62: "Depends on" text not read (proposed): "| beta 33 |", a table is not read'));
+});
+
 test('declared links are counted and shown as declared, and a difference from the text is a problem', () => {
   const spec = { members: { alpha: { files: objectiveFilesOf(62, { 'OBJECTIVE.md': objectiveMd({ needs: ['alpha:61', 'beta:32'] }) }) } } };
   const status = run(`status ${FILE}`, spec);

@@ -288,6 +288,23 @@ describe('objectiveFacts: what the objective needs', () => {
     assert.deepEqual([f.unresolved, f.unread.map((u) => u.text)], [[], ['- beta 33']]);
   });
 
+  test('reports a table that directly follows the value (D-97-05)', () => {
+    const f = factsOf({ depends: '62.\n| beta 33 |' });
+    assert.deepEqual(links(f), ['alpha:62']);
+    assert.deepEqual(f.unresolved, [{ code: 'unparsed', text: '| beta 33 |', reason: 'a table is not read' }]);
+  });
+
+  test('reports a value that is only a table, and does not say that nothing is stated', () => {
+    const f = factsOf({ depends: '\n| beta 33 |' });
+    assert.deepEqual([f.source, links(f)], ['proposed', []]);
+    assert.deepEqual(f.unresolved.map((u) => u.text), ['| beta 33 |']);
+  });
+
+  test('takes a table as unread text only when needs: decides', () => {
+    const f = factsOf(withNeeds(['alpha:62'], { depends: '62.\n| beta 33 |' }));
+    assert.deepEqual([f.unresolved, f.unread.map((u) => u.text)], [[], ['| beta 33 |']]);
+  });
+
   describe('with two headings for the objective', () => {
     const twice = (first, second) => ({ member: { roadmap: `${first}\n### Objective 61: Item 61 again\n\n${second}\n` } });
     const heading = (text) => `### Objective 61: Item 61\n\n**Depends on:** ${text}\n`;
@@ -295,6 +312,11 @@ describe('objectiveFacts: what the objective needs', () => {
       const f = factsOf(twice(heading('62.'), '**Depends on:** beta 33.'));
       assert.deepEqual(links(f), ['alpha:62', 'beta:33']);
       assert.deepEqual(f.unresolved, [{ code: 'unparsed', text: '62. | beta 33.', reason: 'two headings of this objective differ' }]);
+    });
+    test('reports the difference when only one has a table under the value', () => {
+      const f = factsOf(twice(heading('62.'), '**Depends on:** 62.\n| beta 33 |'));
+      assert.deepEqual(f.unresolved.map((u) => [u.text, u.reason]),
+        [['62. | 62. | beta 33 |', 'two headings of this objective differ'], ['| beta 33 |', 'a table is not read']]);
     });
     test('reports nothing when they agree, or when one states nothing', () => {
       for (const second of ['**Depends on:** 62.', 'Only text.']) {

@@ -22,7 +22,7 @@ const section = (...lines) => ['### Objective 5: Item 5', '', ...lines, ''].join
 const dependsText = (...lines) => roadmapObjectives(section(...lines))[0].depends_text;
 
 describe('roadmapObjectives: the fields of each objective', () => {
-  test('gives number, name, goal, depends_on, depends_text, depends_list and roadmap_complete, in document order', () => {
+  test('gives number, name, goal, depends_on, depends_text, depends_list, depends_table and roadmap_complete, in document order', () => {
     const text = [
       '- [x] **Objective 5: Item 5**',
       '- [ ] **Objective 4.1: Item 4.1**',
@@ -35,8 +35,8 @@ describe('roadmapObjectives: the fields of each objective', () => {
       '',
     ].join('\n');
     assert.deepEqual(roadmapObjectives(text), [
-      { number: '5', name: 'Item 5', goal: 'Placeholder goal.', depends_on: '61;', depends_text: '61; beta 33.', depends_list: null, roadmap_complete: true },
-      { number: '4.1', name: 'Item 4.1', goal: 'Another goal.', depends_on: 'Objective 5', depends_text: 'Objective 5', depends_list: null, roadmap_complete: false },
+      { number: '5', name: 'Item 5', goal: 'Placeholder goal.', depends_on: '61;', depends_text: '61; beta 33.', depends_list: null, depends_table: null, roadmap_complete: true },
+      { number: '4.1', name: 'Item 4.1', goal: 'Another goal.', depends_on: 'Objective 5', depends_text: 'Objective 5', depends_list: null, depends_table: null, roadmap_complete: false },
     ]);
   });
 
@@ -68,6 +68,7 @@ describe('roadmapObjectives: the fields of each objective', () => {
         const key = `${name}:${o.number}`;
         assert.equal(o.depends_text, { ...DEPENDS, ...OUTSIDE_DEPENDS }[key], key);
         assert.equal(o.depends_list, null, key);
+        assert.equal(o.depends_table, null, key);
         assert.equal(o.name, `Item ${o.number}`);
       }
     }
@@ -167,6 +168,55 @@ describe('roadmapObjectives: depends_list, the list that directly follows the va
   test('leaves out checkbox lines: they are the plans of the objective', () => {
     assert.equal(dependsList('**Depends on:** 61.', '- [ ] 05-01: First plan', '  with a wrapped line', '- [x] 05-02: Second plan'), null);
     assert.equal(dependsList('**Depends on:** 61.', '- [ ] 05-01: First plan', '- beta 33'), '- beta 33');
+  });
+});
+
+// D-97-05: depends_text also ends at a table row, so a table that belongs to the value is given apart in the same way.
+describe('roadmapObjectives: depends_table, the table that directly follows the value', () => {
+  const valueOf = (...lines) => roadmapObjectives(section(...lines))[0];
+  const dependsTable = (...lines) => valueOf(...lines).depends_table;
+
+  test('holds every row of the table, as written', () => {
+    assert.equal(dependsTable('**Depends on:** 61.', '| Needs | Why |', '|---|---|', '  | beta 33 | format |', '**Status:** Planned'),
+      '| Needs | Why | |---|---| | beta 33 | format |');
+  });
+
+  test('holds the table of a value that is only a table', () => {
+    const o = valueOf('**Depends on:**', '| beta 33 |');
+    assert.deepEqual([o.depends_text, o.depends_list, o.depends_table], [null, null, '| beta 33 |']);
+  });
+
+  test('holds what follows the table with nothing between: a row without pipes and a list', () => {
+    const o = valueOf('**Depends on:** 61.', '| beta 33 |', 'gamma 24', '- alpha 72');
+    assert.deepEqual([o.depends_text, o.depends_list, o.depends_table], ['61.', null, '| beta 33 | gamma 24 - alpha 72']);
+  });
+
+  test('holds the table that follows the list of the value, beside the list', () => {
+    const o = valueOf('**Depends on:** 61.', '- beta 33', '| gamma 24 |');
+    assert.deepEqual([o.depends_list, o.depends_table], ['- beta 33', '| gamma 24 |']);
+  });
+
+  for (const [what, ...lines] of [
+    ['a blank line', '', '| beta 33 |'],
+    ['a heading', '#### Notes', '| beta 33 |'],
+    ['the next label', '**Status:** Planned', '| beta 33 |'],
+    ['a list item that is a field', '- **Requirements**: PRG-04', '| beta 33 |'],
+    ['checkbox lines: the table stands under the plans', '- [ ] 05-01: First plan', '| beta 33 |'],
+    ['nothing: the text wraps', 'beta 33 and', '34.'],
+  ]) {
+    test(`is null when the value is followed by ${what}`, () => {
+      assert.equal(dependsTable('**Depends on:** 61.', ...lines), null);
+    });
+  }
+
+  for (const line of ['', '#### Notes', '**Status:** Planned', '- **Requirements**: PRG-04']) {
+    test(`ends at ${line || 'a blank line'}`, () => {
+      assert.equal(dependsTable('**Depends on:** 61.', '| beta 33 |', line, '| gamma 24 |'), '| beta 33 |');
+    });
+  }
+
+  test('leaves out checkbox lines: they are the plans of the objective', () => {
+    assert.equal(dependsTable('**Depends on:** 61.', '| beta 33 |', '- [ ] 05-01: First plan', '  with a wrapped line'), '| beta 33 |');
   });
 });
 
