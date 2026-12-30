@@ -69,6 +69,39 @@ describe('parseProgram: a good file', () => {
     assert.deepEqual(program.external, [{ title: 'Approval', blocks: ['alpha:61', 'beta:33'], cleared: true }]);
   });
 
+  test('takes a comment after a key that opens a block, as the shape in the module header writes it (TRD 97-05)', () => {
+    const text = [
+      'name: small   # one line',
+      'members:   # the projects',
+      '  alpha:   # the first',
+      '    repo: example-org/alpha',
+      '    objectives:   # its own',
+      '      - 61',
+      '',
+      '      - "4.10"',
+      'external:                      # optional: blockers outside every member',
+      '  # a line of its own',
+      '  - title: Approval',
+      '    blocks:   # what it holds',
+      '    - alpha:61',
+      '    cleared: false             # optional',
+      'steps:                         # optional: a table to compare',
+      '  file: ../PLAN.md             # relative to this file',
+      '  heading: "4. Work by project"',
+      '',
+    ].join('\r\n');
+    const { program, problems: found } = parseProgram(text);
+    assert.deepEqual(found, []);
+    assert.deepEqual(program.members, [{ name: 'alpha', repo: 'example-org/alpha', objectives: ['61', '4.10'] }]);
+    assert.deepEqual(program.external, [{ title: 'Approval', blocks: ['alpha:61'], cleared: false }]);
+    assert.deepEqual(program.steps, { file: '../PLAN.md', heading: '4. Work by project', default_member: null });
+  });
+
+  test('keeps a value that starts with "#" on a key that opens no block', () => {
+    const { program } = parseProgram(`${SMALL}steps:\n  file: PLAN.md\n  heading: ## Work by project\n`);
+    assert.equal(program.steps.heading, '## Work by project');
+  });
+
   test('steps may leave out default_member', () => {
     const { program } = parseProgram(`${SMALL}steps:\n  file: PLAN.md\n  heading: Work\n`);
     assert.deepEqual(program.steps, { file: 'PLAN.md', heading: 'Work', default_member: null });
