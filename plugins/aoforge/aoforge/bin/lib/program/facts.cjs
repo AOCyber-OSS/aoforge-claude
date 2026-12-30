@@ -125,21 +125,22 @@ function uniqueLinks(refs) {
 /** What the roadmap says an objective needs: `{ stated, links, unparsed, notes }`; `stated` is false when it says nothing. */
 function roadmapStatement({ headings, self, members }) {
   const statements = new Map();
-  for (const { depends_text: text, depends_list: list } of headings) {
-    if (text !== null || list !== null) statements.set(`${text}\n${list}`, { text, list });
+  for (const { depends_text: text, depends_list: list, depends_table: table } of headings) {
+    if (text !== null || list !== null || table !== null) statements.set(`${text}\n${list}\n${table}`, { text, list, table });
   }
   const out = { stated: false, links: [], unparsed: [], notes: [] };
   const add = (text, reason) => out.unparsed.push({ code: 'unparsed', text, reason });
   if (statements.size > 1) {
-    add([...statements.values()].map((s) => [s.text, s.list].filter(Boolean).join(' ')).join(' | '), 'two headings of this objective differ');
+    add([...statements.values()].map((s) => [s.text, s.list, s.table].filter(Boolean).join(' ')).join(' | '), 'two headings of this objective differ');
   }
-  for (const { text, list } of statements.values()) {
+  for (const { text, list, table } of statements.values()) {
     const read = parseDependsOn(text || '', { self, members });
     out.links.push(...read.links);
     out.notes.push(...read.notes);
     for (const part of read.unparsed) add(part, null);
     if (list) add(list, 'a list is not read');
-    if (list || read.none || read.links.length || read.unparsed.length) out.stated = true;
+    if (table) add(table, 'a table is not read');
+    if (list || table || read.none || read.links.length || read.unparsed.length) out.stated = true;
   }
   out.links = uniqueLinks(out.links);
   return out;

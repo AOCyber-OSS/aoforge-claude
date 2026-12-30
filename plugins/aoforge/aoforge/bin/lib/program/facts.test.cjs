@@ -5,7 +5,7 @@
 //
 //   9.  objectiveFacts: each row of the delivery table; SUMMARYs that are deferred, checkpoints, unreadable or empty; decimal
 //       ids; `04` and `4`; a SUMMARY with a slug in its name; a cut file list.
-//   10. Links: a value over two lines; `needs:` against the text; malformed entries; a list after the value; two headings;
+//   10. Links: a value over two lines; `needs:` against the text; malformed entries; a list or a table after the value; two headings;
 //       no statement at all.
 //   11. Tag and issue answers.
 
