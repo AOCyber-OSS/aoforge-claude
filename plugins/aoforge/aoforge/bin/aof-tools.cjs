@@ -254,9 +254,8 @@
 // cost ~70 ms of a ~125 ms call (444 require calls, 1.4 MB of source) for commands that use one of them. `lazy`
 // returns forwarders that require the module on first call; `lazyModule` is a proxy for a module used as an
 // object (`intent.x(...)`). Modules every call needs (helpers, help, cwd-flag, flag-guard, flag-spec) stay eager;
-// compat is not among them: since 3.1 nothing calls into it at startup, and the one place that needs it in this file
-// (`planning sibling-trd-scan`, reading config.json) requires it where it runs. Every destructured name is a function
-// (checked when this block was generated); a constant must stay eager.
+// compat is not among them: since 3.1 nothing calls into it at startup, and nothing in this file needs it. Every
+// destructured name is a function (checked when this block was generated); a constant must stay eager.
 const lazyCache = new Map();
 function loadLazy(mod) {
   let m = lazyCache.get(mod);
@@ -1363,23 +1362,8 @@ async function main() {
           process.stderr.write('Usage: aof-tools planning sibling-trd-scan <objective-num> [--raw]\n');
           process.exit(1);
         }
-        const oa = require('./lib/org-awareness.cjs');
-        // Read .aoforge/config.json awareness.sibling_repos (matches org-awareness-cli.cjs pattern)
-        let config_paths = null;
-        try {
-          const fsBase = require('fs');
-          const pathBase = require('path');
-          const cfgPath = pathBase.join(require('./lib/compat.cjs').planningRoot(cwd), 'config.json');
-          const cfgRaw = fsBase.readFileSync(cfgPath, 'utf-8');
-          const cfg = JSON.parse(cfgRaw);
-          if (cfg && cfg.awareness && Array.isArray(cfg.awareness.sibling_repos)) {
-            config_paths = cfg.awareness.sibling_repos;
-          }
-        } catch {
-          // missing/malformed config — pass null, scanSiblingTrds emits the documented warning
-        }
-
-        const result = oa.scanSiblingTrds({ objective_id, cwd, config_paths });
+        const { siblingTrdScan } = require('./lib/org-awareness-cli.cjs');
+        const result = siblingTrdScan(cwd, objective_id);
 
         if (raw) {
           process.stdout.write(JSON.stringify(result, null, 2) + '\n');

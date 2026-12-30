@@ -4,7 +4,7 @@
  * Planning-time org-awareness scanner.
  *
  * Surfaces three signals into CONTEXT.md's `## Cross-Repo Considerations` section:
- *   1. Sibling repos in ~/Source/    (this TRD: scanSiblings)
+ *   1. Sibling repos: registered, then configured (scanSiblings; TRD 97-02)
  *   2. eden-libs reuse candidates    (TRD 03-02: scanLibs)
  *   3. Org Project overlap           (TRD 03-03: scanOrgOverlap)
  * Markdown rendering: TRD 03-04 (formatConsiderations).
@@ -31,7 +31,6 @@ const { planningRoot } = require('./compat.cjs');
 
 const TOP_N = 3;
 const SUMMARY_RECENCY_DAYS = 90;
-const DEFAULT_SIBLING_GLOB = '~/Source/*/';
 const DEFAULT_EDEN_LIBS_PATH = '~/Source/eden-libs';
 
 const STOP_WORDS = new Set([
@@ -49,6 +48,7 @@ const realFs = {
   readdirSync: (p, opts) => fs.readdirSync(p, opts),
   existsSync: (p) => fs.existsSync(p),
   statSync: (p) => fs.statSync(p),
+  realpathSync: (p) => fs.realpathSync(p),
 };
 
 let _runFs = realFs;
@@ -138,59 +138,60 @@ function _normalizeObjNum(s) {
 
 // ─── TRD 03-01: Sibling repo discovery ───────────────────────────────────────
 
+const NOT_CONFIGURED_WARNING =
+  'no sibling repos configured: register one with "aof-tools projects add <path>" or set awareness.sibling_repos';
+
+/** A path's identity: symlinks resolved, or the resolved path when that fails (or the mock has no realpathSync). */
+function _realPath(p) {
+  try {
+    return _runFs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/** Whether a scan was given any sibling source at all. */
+function _hasSiblingSource(registry_paths, config_paths) {
+  return [registry_paths, config_paths].some((list) => Array.isArray(list) && list.length > 0);
+}
+
 /**
- * Discover candidate sibling repo paths.
+ * Discover candidate sibling repo paths (TRD 97-02): the registered projects, then awareness.sibling_repos, each project
+ * once by real path. No directory is guessed: with neither source the result says so (`configured: false`).
  *
- * Returns { paths: string[], warnings: string[] }.
- *
- * Default: walks ~/Source/ (glob: star-slash) for dirs with both .git and .aoforge.
- * Configured: awareness.sibling_repos in config.json replaces default entirely.
- *
- * The current repo (cwd) is always excluded.
+ * The project the scan runs in is never listed. `self_root` is its main checkout, which differs from cwd in a linked
+ * worktree. This module does not read the registry: the CLI layer passes it in.
  *
  * @param {object} opts
- * @param {string}   opts.cwd             - current repo path (excluded from results)
- * @param {string[]|null} opts.config_paths - configured sibling paths (null = use default)
- * @returns {{ paths: string[], warnings: string[] }}
+ * @param {string}   opts.cwd                                   - current project path
+ * @param {string|null} opts.self_root                          - main checkout of the current project
+ * @param {Array<{name: string, path: string}>|null} opts.registry_paths - registered projects
+ * @param {string[]|null} opts.config_paths                     - configured sibling paths
+ * @returns {{ paths: string[], warnings: string[], configured: boolean }}
  */
-function _discoverSiblings({ cwd = process.cwd(), config_paths = null } = {}) {
-  const out = { paths: [], warnings: [] };
-  const currentRepoAbs = path.resolve(cwd);
-
-  let candidatePaths = [];
-
-  if (Array.isArray(config_paths) && config_paths.length > 0) {
-    // Configured paths REPLACE default (no merge) — per locked decision #5
-    for (const cp of config_paths) {
-      const expanded = _expandHome(cp);
-      if (!_runFs.existsSync(expanded)) {
-        out.warnings.push(`configured sibling path not found: ${cp}`);
-        continue;
-      }
-      candidatePaths.push(expanded);
-    }
-  } else {
-    // Default: walk ~/Source/*/ — readdir the parent
-    const sourceRoot = _expandHome('~/Source');
-    if (!_runFs.existsSync(sourceRoot)) {
-      out.warnings.push(`default sibling root not found: ${sourceRoot}`);
-      return out;
-    }
-    let entries;
-    try {
-      entries = _runFs.readdirSync(sourceRoot);
-    } catch (e) {
-      out.warnings.push(`readdir failed for ${sourceRoot}: ${e.message}`);
-      return out;
-    }
-    for (const name of entries) {
-      candidatePaths.push(path.join(sourceRoot, name));
-    }
+function _discoverSiblings({ cwd = process.cwd(), self_root = null, registry_paths = null, config_paths = null } = {}) {
+  if (!_hasSiblingSource(registry_paths, config_paths)) {
+    return { paths: [], warnings: [NOT_CONFIGURED_WARNING], configured: false };
   }
 
-  for (const p of candidatePaths) {
-    // Exclude current repo
-    if (path.resolve(p) === currentRepoAbs) continue;
+  const out = { paths: [], warnings: [], configured: true };
+  const candidates = [];
+  for (const { name, path: p } of registry_paths || []) {
+    if (_runFs.existsSync(p)) candidates.push(p);
+    else out.warnings.push(`registered project not found: ${name} (${p})`);
+  }
+  for (const cp of config_paths || []) {
+    const expanded = _expandHome(cp);
+    if (_runFs.existsSync(expanded)) candidates.push(expanded);
+    else out.warnings.push(`configured sibling path not found: ${cp}`);
+  }
+
+  // Seeded with the current project, so it is skipped the way a repeated one is.
+  const seen = new Set([cwd, self_root].filter(Boolean).map(_realPath));
+  for (const p of candidates) {
+    const real = _realPath(p);
+    if (seen.has(real)) continue;
+    seen.add(real);
 
     // Must be a directory
     try {
@@ -379,6 +380,7 @@ function _readCurrentObjectiveTokens(objective_id, cwd) {
  *     }>,
  *     warnings: string[],
  *     scanned_repos: number,
+ *     configured: boolean,   // false when neither sibling source was given
  *   }
  *
  * Top-N by score desc, tie-break by best_summary_mtime desc.
@@ -387,13 +389,17 @@ function _readCurrentObjectiveTokens(objective_id, cwd) {
  * @param {object} opts
  * @param {string}          opts.objective_id   - current objective ID (required)
  * @param {string}          [opts.cwd]          - current repo path (default: process.cwd())
- * @param {string[]|null}   [opts.config_paths] - overrides default ~/Source discovery
+ * @param {string|null}     [opts.self_root]    - main checkout of the current project (never its own sibling)
+ * @param {Array<{name: string, path: string}>|null} [opts.registry_paths] - registered projects, scanned first
+ * @param {string[]|null}   [opts.config_paths] - awareness.sibling_repos, scanned after the registered ones
  * @returns {object}
  */
-function scanSiblings({ objective_id, cwd = process.cwd(), config_paths = null } = {}) {
+function scanSiblings({
+  objective_id, cwd = process.cwd(), self_root = null, registry_paths = null, config_paths = null,
+} = {}) {
   if (!objective_id) throw new Error('scanSiblings: objective_id is required');
 
-  const out = { matches: [], warnings: [], scanned_repos: 0 };
+  const out = { matches: [], warnings: [], scanned_repos: 0, configured: true };
 
   // Get current objective tokens (for scoring against siblings)
   const currentTokens = _readCurrentObjectiveTokens(objective_id, cwd);
@@ -403,7 +409,8 @@ function scanSiblings({ objective_id, cwd = process.cwd(), config_paths = null }
   const currentOrg = currentProject ? (currentProject.org || null) : null;
 
   // Discover sibling repos
-  const disc = _discoverSiblings({ cwd, config_paths });
+  const disc = _discoverSiblings({ cwd, self_root, registry_paths, config_paths });
+  out.configured = disc.configured;
   out.warnings.push(...disc.warnings);
 
   if (disc.paths.length === 0 && disc.warnings.length === 0) {
@@ -486,13 +493,14 @@ function scanSiblings({ objective_id, cwd = process.cwd(), config_paths = null }
  * shape. Files with malformed frontmatter (e.g., files_modified non-array
  * after parse) are skipped with a warning; valid sibling TRDs continue.
  *
- * Per task spec: when no sibling repos are configured, return the documented
- * empty shape with the explicit "no sibling repos configured" warning —
- * does NOT fall through to default-glob behavior.
+ * When no sibling repo is registered or configured, returns the documented
+ * empty shape with the warning that says so (TRD 97-02).
  *
  * @param {object} opts
  * @param {string}        opts.objective_id   - objective number (required, e.g. "18" or "018")
  * @param {string}        [opts.cwd]          - current repo path (default: process.cwd())
+ * @param {string|null}   [opts.self_root]    - main checkout of the current project (never its own sibling)
+ * @param {Array<{name: string, path: string}>|null} [opts.registry_paths] - registered projects, scanned first
  * @param {string[]|null} [opts.config_paths] - configured sibling paths from .aoforge/config.json
  * @returns {{
  *   ok: boolean,
@@ -511,15 +519,16 @@ function scanSiblings({ objective_id, cwd = process.cwd(), config_paths = null }
  *   warnings: string[],
  * }}
  */
-function scanSiblingTrds({ objective_id, cwd = process.cwd(), config_paths = null } = {}) {
+function scanSiblingTrds({
+  objective_id, cwd = process.cwd(), self_root = null, registry_paths = null, config_paths = null,
+} = {}) {
   if (!objective_id) throw new Error('scanSiblingTrds: objective_id is required');
 
   const out = { ok: true, scanned: 0, siblings: [], matches: [], warnings: [] };
 
-  // No-config short-circuit: per task spec, return documented shape with
-  // explicit warning. Do NOT fall through to default-glob behavior.
-  if (!Array.isArray(config_paths) || config_paths.length === 0) {
-    out.warnings.push('no sibling repos configured');
+  // Neither source: the documented shape with the one warning, whatever the objective id is.
+  if (!_hasSiblingSource(registry_paths, config_paths)) {
+    out.warnings.push(NOT_CONFIGURED_WARNING);
     return out;
   }
 
@@ -530,7 +539,7 @@ function scanSiblingTrds({ objective_id, cwd = process.cwd(), config_paths = nul
   }
 
   // Reuse _discoverSiblings — never duplicate sibling validation.
-  const disc = _discoverSiblings({ cwd, config_paths });
+  const disc = _discoverSiblings({ cwd, self_root, registry_paths, config_paths });
   out.warnings.push(...disc.warnings);
   out.siblings = disc.paths.slice();
 
@@ -741,7 +750,8 @@ function _exportsFor(src, file, hooks) {
  * Priority (highest wins):
  *   1. opts.path (explicit override)
  *   2. awareness.eden_libs_path in .aoforge/config.json
- *   3. DEFAULT_EDEN_LIBS_PATH (~/ Source/eden-libs)
+ *   3. opts.registry_paths: a registered project named like the default path's last segment (TRD 97-02)
+ *   4. The default path constant
  *
  * All paths are home-expanded via _expandHome.
  *
@@ -761,9 +771,13 @@ function _resolveEdenLibsPath(opts = {}, cwd = process.cwd()) {
         return _expandHome(cfg.awareness.eden_libs_path);
       }
     } catch {
-      // Ignore malformed config; fall through to default
+      // Ignore malformed config; fall through to the registry and the default
     }
   }
+
+  const name = path.basename(DEFAULT_EDEN_LIBS_PATH).toLowerCase();
+  const registered = (opts.registry_paths || []).find((p) => p.name.toLowerCase() === name);
+  if (registered) return registered.path;
 
   return _expandHome(DEFAULT_EDEN_LIBS_PATH);
 }
@@ -834,11 +848,12 @@ function _entrypointsFromPackageJson(repoRoot, pkg) {
  * @param {string}      [opts.path]           - explicit eden-libs path (overrides config + default)
  * @param {Set<string>} [opts.current_tokens] - tokens from the current objective
  * @param {string}      [opts.cwd]            - working directory for config resolution
+ * @param {Array<{name: string, path: string}>|null} [opts.registry_paths] - registered projects (used after config)
  * @returns {object}
  */
-function scanLibs({ path: optPath, current_tokens, cwd = process.cwd() } = {}) {
+function scanLibs({ path: optPath, current_tokens, cwd = process.cwd(), registry_paths = null } = {}) {
   const out = { candidates: [], warnings: [], scanned: false, path: null };
-  const resolved = _resolveEdenLibsPath({ path: optPath }, cwd);
+  const resolved = _resolveEdenLibsPath({ path: optPath, registry_paths }, cwd);
   out.path = resolved;
 
   if (!_runFs.existsSync(resolved)) {
@@ -1140,7 +1155,8 @@ function _renderSiblingsSection(scans) {
   const lines = ['### Sibling repos'];
   const matches = ((scans && scans.siblings && scans.siblings.matches) || []).slice(0, TOP_N);
   if (matches.length === 0) {
-    lines.push('_(no matches)_');
+    const configured = !(scans && scans.siblings && scans.siblings.configured === false);
+    lines.push(configured ? '_(no matches)_' : '_(no sibling projects configured: aof-tools projects add <path>)_');
     return lines.join('\n');
   }
   for (const m of matches) {
@@ -1243,7 +1259,7 @@ function formatConsiderations(scans) {
   return sections.join('\n\n');
 }
 
-// ─── module.exports — LOCKED by TRD 03-07 (21-entry surface; SC-9) ───────────
+// ─── module.exports — LOCKED by TRD 03-07 (22-entry surface; SC-9) ───────────
 //
 // This block is the AUTHORITATIVE export surface for lib/org-awareness.cjs.
 // Asserted by EX1 test: Object.keys(module.exports).sort() deepStrictEqual.
@@ -1280,6 +1296,5 @@ module.exports = {
   // Constants:
   TOP_N,
   SUMMARY_RECENCY_DAYS,
-  DEFAULT_SIBLING_GLOB,
   DEFAULT_EDEN_LIBS_PATH,
 };

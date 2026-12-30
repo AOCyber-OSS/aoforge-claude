@@ -28,5 +28,5 @@ completed: 2026-12-29
 
 ## Progress
 - [x] Task 1: The registry file — 754195d6
-- [x] Task 2: The projects command — (this commit)
-- [ ] Task 3: Sibling scanning uses the registry, then configured paths, or says it has neither
+- [x] Task 2: The projects command — 4535968c
+- [x] Task 3: Sibling scanning uses the registry, then configured paths, or says it has neither — (this commit)
