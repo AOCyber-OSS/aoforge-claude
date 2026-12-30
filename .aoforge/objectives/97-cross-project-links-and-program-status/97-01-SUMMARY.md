@@ -27,6 +27,6 @@ completed: 2026-12-29
 # Objective 97 TRD 01: Refuse files of another checkout; resolve absolute paths Summary
 
 ## Progress
-- [ ] Task 1: Multi-repository fixture builders and the ownership module — next step: write plugins/aoforge/aoforge/bin/lib/repo-ownership.cjs until repo-ownership.test.cjs passes
+- [x] Task 1: Multi-repository fixture builders and the ownership module — (this commit)
 - [ ] Task 2: The commit command refuses before it stages
 - [ ] Task 3: Absolute paths in the verify verbs
