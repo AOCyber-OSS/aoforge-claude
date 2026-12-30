@@ -38,6 +38,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   worktree's file was left out with exit 0, and a sibling's file failed after the other files were staged.
 - **`verify artifacts`, `verify key-links`, `verify references`, `verify-summary` and `verify objective-evidence` find
   files named by an absolute path**; an existing file was reported as not found.
+- **The watcher's shell session runs fish without a terminal**: in pipe mode fish read all of its input before it ran
+  anything, so every command waited for its time limit. It is now started as a loop that runs one NUL-terminated
+  piece at a time. A command of several lines stays one piece, and one that fish cannot parse reports 127. The PTY
+  mode is unchanged.
 
 ## [3.5.0] - 2026-12-29
 

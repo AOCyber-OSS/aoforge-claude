@@ -15,6 +15,13 @@
  * plain ASCII identically. The parser in watcher-shell.cjs is shell-
  * agnostic.
  *
+ * Pipe mode (no terminal): plain `fish` reads all of a pipe before it runs
+ * anything, and the pipe stays open, so nothing ran. It is started as
+ * `fish -c` with a loop that reads one NUL-terminated piece at a time and
+ * evals it; lineSep, used in pipe mode only, ends each piece. A piece is run
+ * whole, so it may hold several lines. `read` resets $status between pieces:
+ * what needs a command's status is in the command's piece.
+ *
  * Fish 3.0+ required for `function ... end` syntax. Older fish would
  * fail on the init lines with a shell-side syntax error captured in the
  * sentinel stderr region.
@@ -22,12 +29,14 @@
  * Interface: { shellName, shellArgs, wrapCommand, lineSep, initLines }
  */
 
+const PIPE_LOOP = 'while read -z __dfw_piece; eval $__dfw_piece; end';
+
 module.exports = {
   shellName: 'fish',
 
-  shellArgs: (interactive) => (interactive ? ['-i'] : []),
+  shellArgs: (interactive) => (interactive ? ['-i'] : ['-c', PIPE_LOOP]),
 
-  lineSep: '\n',
+  lineSep: '\0',
 
   initLines: (mode) => {
     const base = [
@@ -42,9 +51,10 @@ module.exports = {
     const delim = `__DFW_DELIM_${id}__`;
     const end = `__DFW_END_${id}__`;
     return [
-      'set __DFW_OUT (mktemp 2>/dev/null); set __DFW_ERR (mktemp 2>/dev/null)',
-      `begin; ${cmd}; end > $__DFW_OUT 2> $__DFW_ERR`,
-      'set __DFW_RC $status',
+      // 127 stands until the command has run: fish runs nothing of a piece it cannot parse, and the status of the command
+      // before must not be reported for it.
+      'set __DFW_OUT (mktemp 2>/dev/null); set __DFW_ERR (mktemp 2>/dev/null); set __DFW_RC 127',
+      `begin; ${cmd}; end > $__DFW_OUT 2> $__DFW_ERR\nset __DFW_RC $status`,
       `echo ${begin}`,
       'cat $__DFW_OUT 2>/dev/null',
       `echo ${delim}`,
