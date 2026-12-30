@@ -6,7 +6,8 @@
  * Two rules, chosen by the capacity record:
  *   - machine (TRD 96-03, RES-33): the record has `agents_total`. The count is every live session's agents and
  *     reservations (each session's registry, read only, under `agents/machine.lock`); a session with none running
- *     is always let through, and an unexpired override `agents_per_session` is a per-session ceiling.
+ *     is always let through, and an unexpired override `agents_per_session` (else a configured
+ *     `max_agents_per_session`, TRD 96-04) is a per-session ceiling.
  *   - per session (TRD 93-06; a record with no `agents_total`, or no record): the session's own count against
  *     `agents_per_session` (1 when the machine is busy, more when it is idle; 1 when there is no capacity file).
  * The counts come from the registries (aoforge/bin/lib/resources/agents.cjs), fed by hooks/track-agents.js; only this
@@ -84,12 +85,19 @@ function machineDenyText(r, rc) {
   );
 }
 
-/** TRD 96-03: the refusal at an override's per-session ceiling. */
-function ceilingDenyText(r, rc) {
+/**
+ * TRD 96-03: the refusal at the per-session ceiling, set by an override (96-03) or by a configured
+ * max_agents_per_session (`from: 'config'`, TRD 96-04).
+ */
+function ceilingDenyText(r, rc, from = 'override') {
   const o = rc.override || {};
+  const source =
+    from === 'config'
+      ? 'max_agents_per_session in ~/.claude/aoforge/global-config.json'
+      : `override by ${o.set_by || 'unknown'} until ${hhmm(Date.parse(o.expires_at))}: ${o.reason || ''}`;
   return (
     `AOForge agent limit: this session already runs ${r.count} subagent(s); the per-session ceiling is ${r.ceiling} ` +
-    `(override by ${o.set_by || 'unknown'} until ${hhmm(Date.parse(o.expires_at))}: ${o.reason || ''}). ` +
+    `(${source}). ` +
     `Wait for one to finish (you are notified when it does), or do this work in this session. See why: ${SEE_WHY}`
   );
 }
@@ -118,7 +126,11 @@ function run(input, opts = {}) {
     // TRD 96-03: a capacity record with agents_total gates against the machine; the only per-session number left is
     // an unexpired override's agents_per_session (the ceiling). Without agents_total, per session as before.
     const machineLimit = Number.isFinite(rc.limits.agents_total) ? rc.limits.agents_total : undefined;
-    const ceiling = rc.override && Number.isInteger(rc.override.agents_per_session) ? rc.override.agents_per_session : null;
+    // The ceiling: an unexpired override's agents_per_session, else a configured max_agents_per_session (TRD 96-04).
+    const overrideCeiling = rc.override && Number.isInteger(rc.override.agents_per_session) ? rc.override.agents_per_session : null;
+    const configCeiling = Number.isInteger(config.max_agents_per_session) && config.max_agents_per_session >= 1 ? config.max_agents_per_session : null;
+    const ceiling = overrideCeiling !== null ? overrideCeiling : configCeiling;
+    const ceilingFrom = overrideCeiling !== null ? 'override' : 'config';
     const claudePid = /^\d+$/.test(String(env.CLAUDE_PID || '')) ? Number(env.CLAUDE_PID) : undefined;
     const paths = resourcePaths({ home, env });
     const request = {
@@ -146,7 +158,7 @@ function run(input, opts = {}) {
       return null;
     }
     if (r.allowed) return null;
-    const reason = machineLimit === undefined ? denyText(r.count, limit, rc) : r.why === 'ceiling' ? ceilingDenyText(r, rc) : machineDenyText(r, rc);
+    const reason = machineLimit === undefined ? denyText(r.count, limit, rc) : r.why === 'ceiling' ? ceilingDenyText(r, rc, ceilingFrom) : machineDenyText(r, rc);
     return {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
