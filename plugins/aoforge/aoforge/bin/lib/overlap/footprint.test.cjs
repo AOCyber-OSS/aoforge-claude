@@ -71,3 +71,84 @@ describe('2. defaultMap', () => {
     assert.deepEqual(barriersOf('internal/billing/x.go'), []);
   });
 });
+
+const fx = require('../__fixtures__/overlap-map-fixtures.cjs');
+
+describe('3. parseMap on the FORMAT.md example', () => {
+  const r = fp.parseMap(fx.EDEN_BIZ_MAP, '.aoforge/footprint.yml');
+
+  test('parses, with the source as given', () => {
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.map.source, '.aoforge/footprint.yml');
+    assert.equal(r.map.topLevel, false);
+  });
+
+  test('six subsystems, sorted, long and short form', () => {
+    assert.deepEqual(r.map.subsystems.map((s) => s.name), ['auth', 'billing', 'dashboard', 'trades', 'web', 'webhooks']);
+    const billing = r.map.subsystems.find((s) => s.name === 'billing');
+    assert.deepEqual(billing, {
+      name: 'billing',
+      paths: ['internal/billing/**', 'proto/billing/**'],
+      writes: ['subscription.status'],
+      reads: ['plan.price'],
+      tests: ['./internal/billing/...'],
+    });
+    const trades = r.map.subsystems.find((s) => s.name === 'trades');
+    assert.deepEqual(trades, { name: 'trades', paths: ['internal/trades/**', 'web/trades/**'], writes: [], reads: [], tests: [] });
+  });
+
+  test('three barrier classes, three risk classes, signals kept', () => {
+    assert.deepEqual(r.map.barriers.map((b) => b.name), ['ci', 'contracts', 'migrations']);
+    assert.deepEqual(r.map.barriers.find((b) => b.name === 'contracts').globs, ['proto/**', 'openapi/**', 'go.mod', 'go.sum']);
+    assert.deepEqual(r.map.risk.map((b) => b.name), ['security', 'user', 'ux']);
+    assert.deepEqual(r.map.signals, { writers: ['status', 'state'] });
+  });
+
+  test('values plan.price and subscription.status, compiled', () => {
+    assert.deepEqual(r.map.values.map((v) => v.name), ['plan.price', 'subscription.status']);
+    const price = r.map.values[0];
+    assert.equal(price.write.length, 1);
+    assert.equal(price.read.length, 0);
+    assert.ok(price.write[0] instanceof RegExp);
+    assert.ok(price.write[0].test('p.Price = 5'));
+    const status = r.map.values[1];
+    assert.equal(status.write.length, 2);
+    assert.equal(status.read.length, 2);
+    assert.ok(status.read[0].test('if sub.Status == "active" {'));
+    assert.ok(!status.write[0].test('if sub.Status == "active" {'));
+  });
+});
+
+describe('4. parseMap errors name the key or value at fault', () => {
+  for (const [name, bad] of Object.entries(fx.BAD_MAPS)) {
+    test(name, () => {
+      const r = fp.parseMap(bad.text, 'x.yml');
+      assert.equal(r.ok, false);
+      assert.equal(r.map, undefined);
+      assert.match(r.error, new RegExp(bad.names.replace(/[.]/g, '\\.')));
+    });
+  }
+
+  test('an unknown key names its line', () => {
+    assert.match(fp.parseMap(fx.BAD_MAPS.unknownKey.text, 'x.yml').error, /line 4/);
+  });
+
+  test('a lookahead is refused as something core cannot compile', () => {
+    assert.match(fp.parseMap(fx.BAD_MAPS.lookahead.text, 'x.yml').error, /lookaround/);
+  });
+
+  test('a backreference is refused too', () => {
+    const r = fp.parseMap("values:\n  plan.price: ['(a)\\1']\n", 'x.yml');
+    assert.equal(r.ok, false);
+    assert.match(r.error, /plan\.price.*backreference/);
+  });
+
+  test('an empty file is an error', () => {
+    assert.match(fp.parseMap('', 'x.yml').error, /empty/);
+    assert.match(fp.parseMap('# only a comment\n', 'x.yml').error, /empty/);
+  });
+
+  test('a top level that is not a mapping is an error', () => {
+    assert.match(fp.parseMap('- billing\n', 'x.yml').error, /mapping/);
+  });
+});
