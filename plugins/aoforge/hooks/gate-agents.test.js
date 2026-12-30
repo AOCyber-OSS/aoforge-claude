@@ -284,3 +284,33 @@ test('96-03 15. lock busy: a live process holds a fresh machine.lock; the call i
   assert.equal(fs.readFileSync(lockPath, 'utf-8'), bytes);
   assert.deepEqual(lockLeft(paths), ['machine.lock'], 'only the holder\'s lock, no aside file');
 });
+
+// ─── TRD 96-04: the configured ceiling and an override of agents_total (cases 11-12) ───
+
+test('96-04 11. a configured max_agents_per_session 1 is the ceiling with machine room left; an override agents_per_session=3 wins over it', (t) => {
+  const capacityLib = require('../aoforge/bin/lib/resources/capacity.cjs');
+  const { capacity } = machineCapacity(20);
+  const { h, base } = setup(t, { capacity, config: { resources: { max_agents_per_session: 1 } } });
+  agents.onStart({ ...base, sessionId: A, agentId: 'a1', agentType: 'general-purpose' });
+  assert.equal(
+    denyReason(runWith(h, agentPayload({ sessionId: A, toolUseId: 't1' })).out),
+    'AOForge agent limit: this session already runs 1 subagent(s); the per-session ceiling is 1 ' +
+      '(max_agents_per_session in ~/.claude/aoforge/global-config.json). ' +
+      WAIT +
+      SEE,
+  );
+  capacityLib.writeOverride({ home: h.home, env: {} }, { values: { agents_per_session: 3 }, set_by: B, reason: 'soak' });
+  assert.equal(runWith(h, agentPayload({ sessionId: A, toolUseId: 't2' })).out, null, 'the override ceiling 3 replaces the configured 1');
+});
+
+test('96-04 12. an override agents_total=4 set by session B: the machine refusal\'s capacity line names it', (t) => {
+  const capacityLib = require('../aoforge/bin/lib/resources/capacity.cjs');
+  const { capacity } = machineCapacity(20);
+  const { h, base } = setup(t, { capacity });
+  const o = capacityLib.writeOverride({ home: h.home, env: {} }, { values: { agents_total: 4 }, set_by: B, reason: 'soak' });
+  for (const id of ['b1', 'b2', 'b3']) agents.onStart({ ...base, sessionId: B, agentId: id, agentType: 'general-purpose' });
+  agents.onStart({ ...base, sessionId: A, agentId: 'a1', agentType: 'general-purpose' });
+  const reason = denyReason(runWith(h, agentPayload({ sessionId: A, toolUseId: 't1' })).out);
+  assert.match(reason, /the machine already runs 4 subagent\(s\) across 2 session\(s\), 1 of them in this session; the machine limit is 4 \(/);
+  assert.ok(reason.includes(`; override by ${B} until ${hhmmOf(Date.parse(o.expires_at))}: soak). Every session keeps at least 1.`), reason);
+});
