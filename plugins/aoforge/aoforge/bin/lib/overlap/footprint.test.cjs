@@ -216,3 +216,82 @@ describe('5. loadMap', () => {
     assert.deepEqual(seen, [pathMod.join('/nowhere/repo', '.aoforge', 'footprint.yml')]);
   });
 });
+
+const exampleMap = () => fp.parseMap(fx.EDEN_BIZ_MAP, '.aoforge/footprint.yml').map;
+
+describe('6. compute with the example map', () => {
+  test('billing paths: subsystem billing, its declared writes and reads, risk user', () => {
+    const f = fp.compute(exampleMap(), { repo: 'AOCyberAI/eden-biz', paths: fx.PATHS.billing });
+    assert.deepEqual(f.subsystems, ['billing']);
+    assert.deepEqual(f.writes, ['subscription.status']);
+    assert.deepEqual(f.reads, ['plan.price']);
+    assert.deepEqual(f.risk, ['user']);
+    assert.deepEqual(f.barriers, []);
+    assert.equal(f.map, '.aoforge/footprint.yml');
+    assert.equal(f.value_map, true);
+    assert.equal(f.engine, 'plugin');
+    assert.equal(f.repo, 'AOCyberAI/eden-biz');
+  });
+
+  test('a dashboard path reads subscription.status', () => {
+    const f = fp.compute(exampleMap(), { repo: 'o/r', paths: fx.PATHS.dashboard });
+    assert.deepEqual(f.subsystems, ['dashboard']);
+    assert.deepEqual(f.reads, ['subscription.status']);
+    assert.deepEqual(f.writes, []);
+  });
+
+  test('a root file and web/trades/x: trades and web, risk ux', () => {
+    const f = fp.compute(exampleMap(), { repo: 'o/r', paths: [...fx.PATHS.rootFile, ...fx.PATHS.trades] });
+    assert.deepEqual(f.subsystems, ['trades', 'web']);
+    assert.deepEqual(f.risk, ['ux']);
+    assert.deepEqual(f.files, ['README.md', 'web/trades/x.tsx']);
+    assert.deepEqual(f.size, { files: 2 });
+  });
+
+  test('the default map has no value map', () => {
+    assert.equal(fp.compute(fp.defaultMap(), { repo: 'o/r', paths: fx.PATHS.billing }).value_map, false);
+  });
+});
+
+describe('7. compute with lines', () => {
+  test('an added sub.Status = StatusCanceled in webhooks adds the write', () => {
+    const f = fp.compute(exampleMap(), { repo: 'o/r', paths: fx.PATHS.webhooks, lines: [fx.LINES.statusWrite] });
+    assert.deepEqual(f.subsystems, ['webhooks']);
+    assert.deepEqual(f.writes, ['subscription.status']);
+    assert.deepEqual(f.reads, []);
+  });
+
+  test('an added comparison adds a read, not a write', () => {
+    const f = fp.compute(exampleMap(), { repo: 'o/r', paths: fx.PATHS.webhooks, lines: [fx.LINES.statusRead] });
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.reads, ['subscription.status']);
+  });
+
+  test('a removed line adds nothing', () => {
+    const removed = { path: 'internal/webhooks/stripe.go', added: [], removed: ['  sub.Status = StatusCanceled'] };
+    const f = fp.compute(exampleMap(), { repo: 'o/r', paths: fx.PATHS.webhooks, lines: [removed] });
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.reads, []);
+  });
+});
+
+describe('8. compute output', () => {
+  test('an empty path list gives empty arrays, never null', () => {
+    const f = fp.compute(exampleMap(), { repo: 'o/r', paths: [] });
+    for (const k of ['subsystems', 'barriers', 'risk', 'writes', 'reads', 'files']) {
+      assert.ok(Array.isArray(f[k]), k);
+      assert.equal(f[k].length, 0, k);
+    }
+    const none = fp.compute(exampleMap(), {});
+    for (const k of ['subsystems', 'barriers', 'risk', 'writes', 'reads', 'files']) assert.deepEqual(none[k], [], k);
+    assert.equal(none.repo, null);
+  });
+
+  test('lists are sorted by bytes and deduplicated', () => {
+    const paths = ['web/b.tsx', 'internal/billing/sub.go', 'web/b.tsx', 'internal/auth/x.go', 'Z.md'];
+    const f = fp.compute(exampleMap(), { repo: 'o/r', paths });
+    assert.deepEqual(f.files, ['Z.md', 'internal/auth/x.go', 'internal/billing/sub.go', 'web/b.tsx']);
+    assert.deepEqual(f.subsystems, ['auth', 'billing', 'web']);
+    assert.deepEqual(f.risk, ['security', 'user', 'ux']);
+  });
+});
