@@ -759,3 +759,25 @@ test('96-04 F1. machineCapacityFile is the 96 shape (agents_total, the share, ag
   assert.equal(tight.tools.sysctl[0].stdout, fx.sysctlText({ levelPct: 25, pressure: 1, load: [1.0, 1.2, 1.5], swapUsedMiB: 2048 }));
   assert.equal(tight.tools.sysctl[0].stdout.split('\n')[2], '25');
 });
+
+test('96-05 F1. machineSeams answers sysctl, vm_stat, docker (down) and ps, recording each call; failingMachineSeams makes sysctl exit 1', () => {
+  const m = fx.machineSeams({ levelPct: 25 });
+  assert.equal(m.platform, 'darwin');
+  assert.equal(m.cpus(), 10);
+  assert.equal(m.procRoot, '/nonexistent-proc');
+  const r = m.exec('sysctl', fx.SYSCTL_ARGV, {});
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, fx.sysctlText({ levelPct: 25, pressure: 1, load: [1.0, 1.2, 1.5], cpus: 10, swapUsedMiB: 2048 }));
+  assert.equal(m.exec('vm_stat', [], {}).stdout, fx.vmStatText());
+  assert.equal(m.exec('docker', ['ps'], {}).status, 1);
+  assert.equal(m.exec('ps', ['-axo', 'pid=,ppid=,rss='], {}).stdout, '');
+  assert.deepEqual(
+    m.calls.map((c) => c.cmd),
+    ['sysctl', 'vm_stat', 'docker', 'ps'],
+  );
+  assert.deepEqual(m.calls[0].args, fx.SYSCTL_ARGV);
+  assert.equal(fx.machineSeams({ cpus: 4 }).cpus(), 4);
+  const bad = fx.failingMachineSeams();
+  assert.equal(bad.exec('sysctl', fx.SYSCTL_ARGV, {}).status, 1);
+  assert.equal(bad.exec('vm_stat', [], {}).status, 0);
+});
