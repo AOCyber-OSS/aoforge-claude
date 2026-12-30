@@ -93,7 +93,8 @@ mean nothing. The guard escalates on *repetition*, which is a real signal.
 | `AOFORGE_SKIP_PROGRESS_GUARD=1` | the no-progress guard |
 | `AOFORGE_SKIP_INTERACTIVE_GATE=1` | the interactive-command gate |
 | `AOFORGE_LIMIT=off` (in front of one command) | the heavy-job queue for that command |
-| `AOFORGE_SKIP_AGENT_GATE=1` | the per-session subagent limit |
+| `AOFORGE_SKIP_AGENT_GATE=1` | the machine's subagent limit |
+| `MERGE_PREFLIGHT_ACK` (in the command) or `AOFORGE_SKIP_MERGE_PREFLIGHT=1` | the merge check |
 | `AOFORGE_SKIP_CLASSIFY=1` | session classification |
 | `AOFORGE_SKIP_AWARENESS_POPULATE=1` | the awareness cache warmer |
 | `AOFORGE_SKIP_ORG_CONTEXT=1` | org-context injection |

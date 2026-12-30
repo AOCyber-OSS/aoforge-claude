@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | design, awaiting review |
+| **Status** | in progress as milestone v1.7: objectives 84 to 86 (foundations, model gateway, GitHub posting) are built, 87 to 92 are open |
 | **Date** | 2026-10-21 |
 | **Owner** | Justin Donnaruma |
 | **Reviewed against** | `main` @ `0517fc3f` (3.1.0, milestone v1.6 complete) |
 | **Relates to** | [PROPOSAL-stack-packs.md](PROPOSAL-stack-packs.md) (the pack contract this extends) · [PROPOSAL-github-system-of-record.md](PROPOSAL-github-system-of-record.md) (gh client, checks workflow, App token) |
 | **Sources** | report `/Users/justin/dev/pr-review-research/reports/Local AI PR review tool.md`; notes in `/Users/justin/dev/pr-review-research/research_notes/Local AI PR review tool/` (`github_runners.md`, `local_model_requirements.md`, `code_intelligence.md`, `app_standup_tests.md`, `mobile_ui.md`, `desktop_ui.md`, `web_agentic_ui.md`, `competitors.md`) |
-| **Next step** | `/aoforge:milestone new`: one milestone, the six objectives of §14 |
+| **Next step** | objective 87, the diff-only review pipeline (`.aoforge/ROADMAP.md`) |
 
 ## 1. Summary
 

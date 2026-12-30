@@ -1,6 +1,6 @@
 # Agent Spawning Convention
 
-DevFlow ships 12 dedicated `df-*` agents in `plugins/devflow/agents/`. Each is specialized for a specific kind of work — its prompt encodes role-specific methodology, output format, and guardrails. When a workflow spawns a Task with `subagent_type="general-purpose"` for work that matches a dedicated agent's role, the specialization is bypassed and downstream phases (verification, prompt extraction, safety nets) lose their footing.
+AOForge ships 12 dedicated agents in `plugins/aoforge/agents/`. Each is specialized for a specific kind of work — its prompt encodes role-specific methodology, output format, and guardrails. When a workflow spawns a Task with `subagent_type="general-purpose"` for work that matches a dedicated agent's role, the specialization is bypassed and downstream phases (verification, prompt extraction, safety nets) lose their footing.
 
 This document defines the rule for choosing `subagent_type` and indexes the 12 dedicated agents.
 
@@ -10,13 +10,13 @@ Background: the convention was codified in Phase E of the v1.2 milestone. See [A
 
 > When work matches a dedicated agent's role, use that agent's `subagent_type`.
 > Use `subagent_type="general-purpose"` only for:
-> - **Workflow invocations** — `Task(prompt="Run /devflow:<skill> ...")` calls that trampoline into a slash command. The slash command's body internally spawns dedicated agents; the outer Task is just a workflow runner, not agent work.
-> - **Ad-hoc Tasks** that genuinely don't fit any DevFlow agent role.
+> - **Workflow invocations** — `Task(prompt="Run /aoforge:<skill> ...")` calls that trampoline into a slash command. The slash command's body internally spawns dedicated agents; the outer Task is just a workflow runner, not agent work.
+> - **Ad-hoc Tasks** that genuinely don't fit any AOForge agent role.
 
 ## Decision tree
 
 ```
-Is the Task prompt "Run /devflow:<skill> ..."?
+Is the Task prompt "Run /aoforge:<skill> ..."?
   └── Yes → subagent_type="general-purpose"  (workflow invocation — correct as-is)
   └── No → continue
        │
@@ -97,20 +97,20 @@ Stack, features, architecture, and pitfalls research for a new project all fall 
 **Right (do not change):**
 ```python
 Task(
-    prompt="Run /devflow:execute-objective ${OBJECTIVE} --auto",
+    prompt="Run /aoforge:execute-objective ${OBJECTIVE} --auto",
     subagent_type="general-purpose",
     description="Execute Objective ${OBJECTIVE}"
 )
 ```
 
-This Task is a workflow trampoline — it invokes a slash command whose body internally spawns dedicated agents (executor, verifier, etc.). The outer Task itself does no agent-class work; it just starts a skill. There is no "skill-runner" agent, and switching to a dedicated agent would add an irrelevant preamble. General-purpose is correct for all `"Run /devflow:<skill> ..."` invocations.
+This Task is a workflow trampoline — it invokes a slash command whose body internally spawns dedicated agents (executor, verifier, etc.). The outer Task itself does no agent-class work; it just starts a skill. There is no "skill-runner" agent, and switching to a dedicated agent would add an irrelevant preamble. General-purpose is correct for all `"Run /aoforge:<skill> ..."` invocations.
 
 ### Document case — auto-advance pass-through (keep general-purpose)
 
 **Right (do not change):**
 ```python
 Task(
-    prompt="Run /devflow:plan-objective ${OBJECTIVE} --auto",
+    prompt="Run /aoforge:plan-objective ${OBJECTIVE} --auto",
     subagent_type="general-purpose",
     description="Plan Objective ${OBJECTIVE}"
 )
@@ -120,16 +120,16 @@ Same category as above: workflow trampoline, not agent work. Both `discuss-objec
 
 ## How `subagent_type` resolves to an agent
 
-The value of `subagent_type` matches the `name:` field in the agent's YAML frontmatter (which equals the filename without `.md`). Source files live at `plugins/devflow/agents/{name}.md` and are mirrored to `~/.claude/agents/` at session start by the `sync-runtime` hook. Claude Code's Task tool resolves `subagent_type="<name>"` by loading the corresponding agent from `~/.claude/agents/{name}.md`.
+The value of `subagent_type` matches the `name:` field in the agent's YAML frontmatter (which equals the filename without `.md`). Source files live at `plugins/aoforge/agents/{name}.md`. Claude Code loads them from the installed plugin and lists them as `aoforge:<name>`; nothing is copied to `~/.claude/agents/`. A stack pack ships its own agents under its own plugin name, for example `aoforge-stack-flutter:ui-judge`.
 
-Implication: if an agent file is missing from `plugins/devflow/agents/`, no amount of `subagent_type` specification will load it. The 12 entries in the index above are the complete set for this milestone.
+Implication: if an agent file is missing from `plugins/aoforge/agents/`, no amount of `subagent_type` specification will load it. The 12 entries in the index above are the complete set for this milestone.
 
 ## Adding a new dedicated agent
 
 If a recurring pattern of `general-purpose` Tasks emerges that doesn't fit any existing agent:
 
 1. Open an issue describing the work pattern, frequency, and why it doesn't fit existing agents.
-2. If approved, add `plugins/devflow/agents/{new-name}.md` with YAML frontmatter (`name`, `description`, `tools`, `color`) and an XML-structured body (`<role>`, `<process>`, etc.) following the existing agent template.
+2. If approved, add `plugins/aoforge/agents/{new-name}.md` with YAML frontmatter (`name`, `description`, `tools`, `color`) and an XML-structured body (`<role>`, `<process>`, etc.) following the existing agent template.
 3. Update this document's Agent Index.
 4. Switch the relevant Task calls from `general-purpose` to `{new-name}`.
 5. Re-run `npm test` — the test suite validates agent file structure.
@@ -138,14 +138,14 @@ Do not invent agents in this document. The index reflects what exists; forward-l
 
 ## Background
 
-The current convention was codified in [Phase E of the v1.2 milestone](../.planning/objectives/10-phase-e-agent-audit/10-RESEARCH.md), which audited every `subagent_type` call across all workflow files in `plugins/devflow/devflow/workflows/`.
+The current convention was codified in [Phase E of the v1.2 milestone](../.aoforge/objectives/10-phase-e-agent-audit/10-RESEARCH.md), which audited every `subagent_type` call across all workflow files in `plugins/aoforge/aoforge/workflows/`.
 
 **Audit summary:**
 
 - 40 total `subagent_type` spawns across 16 files
 - 17 were `general-purpose` (audit targets)
 - 14 of those 17 matched a dedicated agent's role and were switched in TRD 10-01
-- 3 of those 17 were correct workflow invocations (`"Run /devflow:<skill> ..."`) — those were documented, not changed
+- 3 of those 17 were correct workflow invocations (`"Run /aoforge:<skill> ..."`) — those were documented, not changed
 
 Pre-fix session telemetry (498 sessions): 88 `general-purpose` spawns vs 200 dedicated — approximately 30% of subagent invocations bypassed specialization.
 
