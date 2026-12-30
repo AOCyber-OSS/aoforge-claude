@@ -36,6 +36,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **New `resources limits` lines**: `agents (machine)` and `state` limit lines with their reasons, `agents now:
   <n> running across <s> session(s), <own> in this session`, `agent cost: ...` and `Agent samples, 14 days: ...`;
   `--json` adds `agents_now`, `agent_cost`, `agent_samples` and `inline`. `limits --set` takes `agents_total`.
+- **Work-ledger client** (objective 83, the TRDs built from 83-01 to 83-22): `aof-tools ledger` (claim, update,
+  release, list, board, waits, lane queue requests, `install`, `name`), a work-ledger section in `awareness show`
+  and `tui`, and two hooks: `work-ledger-hook.js` (merges and tag pushes, lease renewal at Stop, a session line
+  at SessionStart) and `work-ledger-attention.js` (journals waits on the person). **It is inert until a ledger is
+  set up**: with no `aoforge-ledger` binary (`AOFORGE_LEDGER_BIN`, `aof-tools ledger install` or PATH) and no
+  `~/.claude/aoforge/state/work-ledger/`, the views and both hooks print nothing, run nothing and write nothing,
+  and the `ledger` verbs say how to install. `AOFORGE_WORK_LEDGER=off` turns it all off.
+- **Merge preflight for everyone** (TRD 83-16): `merge-preflight.js` runs Stage A of the merge runbook before
+  every `gh pr merge` and `gh api` merge, ledger or not. It denies a stale base or a BEHIND, DIRTY or BLOCKED PR
+  and otherwise asks; it never allows. Escapes: `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
 
 ## [3.4.0] - 2026-12-29
 
