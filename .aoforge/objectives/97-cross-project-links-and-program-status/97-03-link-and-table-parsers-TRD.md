@@ -22,7 +22,7 @@ must_haves:
   truths:
     - "alpha:62 reads as an objective, zeta#1207 as an issue, alpha:4.1 as a decimal objective, alpha:61@v1.4.0 as an objective with a published tag; a bare number or any other text is reported as malformed"
     - "Every Depends on line of the 28 reference items gives exactly the links in this TRD's table, and text the grammar cannot read is returned as unparsed, never as a link and never dropped"
-    - "A text that starts with nothing or none and then names a number or a project is unparsed, not none; every sentence that makes no link is returned as a note"
+    - "A text that starts with nothing or none and then names a number or a project is unparsed, not none; a later sentence, a parenthesis or a for-phrase that may state a need is unparsed too, and only what is left is a note"
     - "The hand-written step table reads as 28 items with their steps and needs, bare numbers taking the table's default member"
     - "A program file with a mistake (absolute path, unknown key, unknown member, unquoted decimal id) is refused with a message that names the place"
     - "roadmap analyze prints byte-identical output before and after the text parser is extracted"
@@ -85,14 +85,17 @@ plugins/aoforge/aoforge/bin/lib/
 
 <codebase_examples>
 **The dependency grammar.** Planning measured this code on 274 "Depends on" texts from real roadmaps: 326 links, 39
-"none", 50 texts with an unparsed part, and no false link found when the links were read against the text. Use
+"none", 67 texts with an unparsed part, and no false link found when the links were read against the text. Use
 it as the target behaviour, written test by test. `canon` is `helpers.cjs` `canonicalObjectiveNumber`, `esc` is
 `text-escape.cjs` `escapeRegExp`.
 ```js
 const DASH_RE = /^[—–-]\.?$/;                                            // a dash means "none" only as the whole value
 const NONE_RE = /^(?:nothing(?: new)?|none|n\/a)(?=$|[\s.,;:(—–])/i;
+const NEED_RE = /\b(?:need(?:s|ed)?|require[sd]?|depend(?:s|ing)?|wait(?:s|ing)? (?:for|on)|blocked|after|once)\b/i;
 const NUM = '\\d+(?:\\.\\d+)?';
 const nameAlternation = (members) => members.slice().sort((a, b) => b.length - a.length).map(esc).join('|');
+const mayRefer = (s, members) => /\d/.test(s) || new RegExp(`(?<![\\w-])(?:${nameAlternation(members)})(?![\\w-])`, 'i').test(s);
+const mayNeed = (s, members) => NEED_RE.test(s) && mayRefer(s, members);   // may state a need the grammar cannot read
 
 // Sentences end at a period followed by a space or the end, outside parentheses. Each is { full, core, asides }:
 // core has its parentheses removed, asides holds what was in them. null when the parentheses do not balance.
@@ -134,15 +137,15 @@ function readClause(text, { own, self, members }) {
     }
     rest = rest.slice(m[0].length).trim();
     if (!rest) return { links, unparsed: null };
-    if (/^for [^,;]+$/i.test(rest)) { links[links.length - 1].note = rest; return { links, unparsed: null }; }
+    if (/^for [^,;]+$/i.test(rest)) { if (mayNeed(rest, members)) return fail; links[links.length - 1].note = rest; return { links, unparsed: null }; }
     const sep = /^(?:, ?and |, ?|and |& ?|\+ ?)/i.exec(rest);
     if (!sep) return fail;
     rest = rest.slice(sep[0].length);
   }
 }
 
-// Every part of the text ends up in links, unparsed or notes. `none` is true only when the text says so and nothing
-// in that sentence could be a reference.
+// Every part of the text ends up in links, unparsed or notes, except a parenthesis with no digit or project name.
+// `none` is true only when the first sentence says so and holds nothing that could be a reference.
 function parseDependsOn(raw, { self, members, own = self }) {
   const out = { none: false, links: [], unparsed: [], notes: [] };
   const plain = String(raw).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
@@ -152,12 +155,10 @@ function parseDependsOn(raw, { self, members, own = self }) {
   const [first, ...later] = parts;
   if (!first) return out;
   const ctx = { own, self, members };
-  const named = new RegExp(`(?<![\\w-])(?:${nameAlternation(members)})(?![\\w-])`, 'i');
-  const mayRefer = (s) => /\d/.test(s) || named.test(s);
   const none = NONE_RE.exec(first.core);
   if (none) {
-    const rest = first.full.slice(none[0].length).trim();
-    if (mayRefer(rest)) out.unparsed.push(first.full);
+    const rest = [first.core.slice(none[0].length), ...first.asides].join(' ').trim();   // core, not full: "Nothing (3) new."
+    if (mayRefer(rest, members)) out.unparsed.push(first.full);
     else { out.none = true; if (rest) out.notes.push(first.full); }
   } else {
     for (const clause of first.core.split(';').map((s) => s.trim()).filter(Boolean)) {
@@ -171,11 +172,12 @@ function parseDependsOn(raw, { self, members, own = self }) {
         out.unparsed.push(...bad.map((p) => p.unparsed));
       } else out.unparsed.push(clause);
     }
-    out.notes.push(...first.asides.filter(mayRefer).map((s) => `(${s})`));
+    for (const s of first.asides) if (mayRefer(s, members)) (mayNeed(s, members) ? out.unparsed : out.notes).push(`(${s})`);
   }
   for (const s of later) {                     // a later sentence never makes a link
     const refers = s.core.split(';').some((x) => !readClause(x.trim(), ctx).unparsed);
-    (refers ? out.unparsed : out.notes).push(s.full);
+    const need = mayNeed(s.full, members) || (out.none && mayRefer(s.full, members));
+    (refers || need ? out.unparsed : out.notes).push(s.full);
   }
   return out;
 }
@@ -202,6 +204,11 @@ returns null for empty text and an array for a list. `frontmatter.cjs` `extractF
 - No early exit on "nothing" or "none". "Nothing new; alpha 61." once read as none, with the reference lost: the item would
   have been shown as ready. Whatever follows the word goes to `unparsed` or `notes`.
 - No link from a later sentence. "Pairs well with beta 36." is a note; "Objective 20 for private sites only." is unparsed.
+- No note that may state a need. "Nothing. Waits for alpha 72." and "alpha 61. Also needs alpha 72." once left only a note,
+  and the item would have become ready. After "nothing" or "none", any later sentence with a digit or a member name is
+  unparsed. After a link, one with a digit or name and a word from `NEED_RE` is.
+- No exemption for "does not need". A sentence can deny one need and state another; unparsed is the safe reading, and the
+  owner settles it with `needs:`.
 - No import of `gh-client.cjs`, `child_process` or `fs` in these four modules: they take text and return data.
 - No property-based tests and no generated sample data: the fixtures are the lines below.
 </anti_patterns>
@@ -267,12 +274,12 @@ invented. Each line must give these links.
 | epsilon-app 3 | Objective 2; alpha 69 (shared rules). | epsilon-app:2 alpha:69 |
 | epsilon-app 4 | Objective 2; alpha 69 and 70. | epsilon-app:2 alpha:69 alpha:70 |
 | epsilon-app 5 | Objective 2; \*\*outside approval\*\*. Wait for it before starting. | epsilon-app:2; unparsed "outside approval"; one note |
-| alpha-node 28 | Objective 18; alpha 69 (shared rules); epsilon-app 2. It does not need Objective 14, which is on hold. | alpha-node:18 alpha:69 epsilon-app:2; one note |
+| alpha-node 28 | Objective 18; alpha 69 (shared rules); epsilon-app 2. It does not need Objective 14, which is on hold. | alpha-node:18 alpha:69 epsilon-app:2; unparsed the last sentence |
 | zeta 1207 | The review list (plan-home X5) and delta objective 5 (follow-up steps). | delta:5; unparsed "The review list"; one note "(plan-home X5)" |
 | eta 25 | Objective 22 (web pages); alpha 62 and 71; delta 4. Objective 20 for private sites only. | eta:22 alpha:62 alpha:71 delta:4; unparsed the second sentence |
 
-The total is 45 links and 11 notes. A note is a later sentence that makes no link, or a parenthesis that holds a digit or a
-project name. Three links point outside the 28 items; the fixture roadmaps need those objectives too: beta 31
+The total is 45 links, 10 notes and 5 items with unparsed text. A note is a later sentence that makes no link, or a
+parenthesis that holds a digit or a project name, when neither may state a need. Three links point outside the 28 items; the fixture roadmaps need those objectives too: beta 31
 (`Objective 30`), alpha-node 18 (`Objective 11 (from the first release)`), eta 22 (`Objective 21`).
 
 The step table, under the heading `## 4. Work by project`, columns `Step | Project and objective | What | Needs`:
@@ -312,10 +319,18 @@ Each `item = needs` above is one table row (24 rows, 28 items).
    unparsed: `Nothing new; alpha 61.` · `None beyond alpha 62.` · `Nothing, except objective 5.` · `Nothing beyond delta.` ·
    `Nothing (except alpha 62).` · `none (runs in parallel with 35).` · `none, but it comes first — 46, 48 and 49 wait for it.`
    · `- alpha 61`. `Nothing. alpha 61.` is none with "alpha 61" unparsed, so a caller must look at `unparsed`, not at `none`.
-   For every string in tests 5 to 7, check that no word is lost: each is in a link, `unparsed`, a note, or a parenthesis
+   The same for `Nothing. Waits for alpha 72.` · `Nothing. Blocked until objective 5 lands.` ·
+   `Nothing new. Also needs alpha 72 to ship.`: the second sentence is in `unparsed`, not in `notes`. A parenthesis in front
+   or in the middle: `Nothing (3) new.` and `(3) Nothing.` are unparsed, not none.
+8. `parseDependsOn`, a need behind a real link. The link stays and the rest is unparsed: `alpha 61. Also needs alpha 72.` ·
+   `alpha 61. Still waiting on alpha 72.` · `alpha 61. Blocked by objective 5.` · `alpha 61 (also needs alpha 72).` No link,
+   all unparsed: `gamma 24 for senders once alpha 72 lands.` The other direction, link and one note: `alpha 61. Works with
+   beta 36.` · `alpha 61. The last check runs against a stand-in until delta 5.` (a reference, no need word) ·
+   `alpha 61. Waits for the vendor contract.` (a need word, no reference).
+   For every string in tests 5 to 8, check that no word is lost: each is in a link, `unparsed`, a note, or a parenthesis
    without a digit or project name.
-8. `parseProgram`: the good file; each refusal in the task below, several problems reported together.
-9. `parseStepTable`: 24 rows and 28 items with the needs above; "Later" has `order: null`; `—` means no needs; `Outside
+9. `parseProgram`: the good file; each refusal in the task below, several problems reported together.
+10. `parseStepTable`: 24 rows and 28 items with the needs above; "Later" has `order: null`; `—` means no needs; `Outside
    approval` is unparsed; heading matched with or without `#` and by its full text; a missing heading, no table under it or no
    Step, Objective or Needs column is a problem that names what was found; the table ends before the next heading.
 
@@ -336,7 +351,7 @@ Each `item = needs` above is one table row (24 rows, 28 items).
 3. `program/depends.cjs`: `parseDependsOn(raw, { self, members, own })` and `readClause`, as in the excerpt.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/roadmap-objectives.test.cjs plugins/aoforge/aoforge/bin/lib/program/depends.test.cjs plugins/aoforge/aoforge/bin/lib/roadmap.test.cjs</verify>
-  <done>Tests 1, 2, 5, 6 and 7 pass; the 28 lines give 45 links and 11 notes; the existing roadmap tests pass unchanged</done>
+  <done>Tests 1, 2 and 5 to 8 pass; the 28 lines give 45 links, 10 notes and 5 items with unparsed text; the existing roadmap tests pass unchanged</done>
   <recovery>If an existing roadmap test changes, restore the first-line `depends_on` field: only `depends_text` is new.</recovery>
 </task>
 
@@ -372,7 +387,7 @@ unknown key at any level, and for `path` say that local paths belong in `aof-too
 Return ids in canonical form and members in file order.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/program/refs.test.cjs plugins/aoforge/aoforge/bin/lib/program/program-file.test.cjs</verify>
-  <done>Tests 3, 4 and 8 pass; no input makes either function throw</done>
+  <done>Tests 3, 4 and 9 pass; no input makes either function throw</done>
   <recovery>If `extractFrontmatter` behaves differently from the table, trust the test run, fix the handling in `parseNeeds`, and note it in the SUMMARY.</recovery>
 </task>
 
@@ -390,7 +405,7 @@ a number, else null; `items` come from `parseDependsOn(cell, { own: null, self: 
 `line` is the 1-based line in the document. A row whose item cell gives no item is a problem, not a silent skip.
   </action>
   <verify>node --test plugins/aoforge/aoforge/bin/lib/program/step-table.test.cjs; node --test plugins/aoforge/aoforge/bin/lib/rename-guard.repo.test.cjs plugins/aoforge/aoforge/bin/lib/stack-neutrality.repo.test.cjs plugins/aoforge/aoforge/bin/lib/regex-escape.repo.test.cjs</verify>
-  <done>Test 9 passes with 24 rows and 28 items; the three repo guards pass with the new files in place</done>
+  <done>Test 10 passes with 24 rows and 28 items; the three repo guards pass with the new files in place</done>
   <recovery>If a guard flags a fixture line, reword the line and keep its shape; do not add an exemption.</recovery>
 </task>
 

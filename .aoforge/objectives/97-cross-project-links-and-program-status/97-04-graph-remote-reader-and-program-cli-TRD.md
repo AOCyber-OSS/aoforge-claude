@@ -199,8 +199,8 @@ the state: it is printed under the item, a ready one included, so a person can s
 | table_order (4) | delta:4 → gamma:24 (step 1) · beta:34 → beta:33 (2) · alpha:63 → beta:35 (3) · beta:36 → alpha:72 (3) |
 | table_omits (7) | beta:34 → beta:31 · beta:36 → alpha:72 · delta:5 → epsilon-app:2 · alpha-node:28 → alpha-node:18 · eta:25 → eta:22 · delta:6 → delta:4 · epsilon-app:5 → epsilon-app:2 |
 | table_implied (2) | alpha:66 → alpha:61 (through beta:33) · epsilon-app:4 → alpha:70 (through alpha:69) |
-| unparsed (4) | delta:6 · epsilon-app:5 · zeta:1207 · eta:25 |
-| note (11) | alpha:61 · alpha:67 · alpha:71 · alpha:72 · gamma:24 · delta:4 · delta:6 · epsilon-app:2 · epsilon-app:5 · alpha-node:28 · zeta:1207 |
+| unparsed (5) | delta:6 · epsilon-app:5 · alpha-node:28 · zeta:1207 · eta:25 |
+| note (10) | alpha:61 · alpha:67 · alpha:71 · alpha:72 · gamma:24 · delta:4 · delta:6 · epsilon-app:2 · epsilon-app:5 · zeta:1207 |
 | table_unparsed (1), outside_program (3) | the "Later" row; beta:31, alpha-node:18, eta:22 |
 
 Status: ready 5 (alpha:61, alpha:70, alpha:71, beta:32, gamma:24; none of them has unparsed text), blocked 23, unknown 0, done 0. Longest chain: 4, first in program
@@ -241,8 +241,8 @@ Pure modules:
 11. Tag published, not published, unreadable. Issue: each state above.
 12. States: an item whose only need is missing, is of a non-member, is cancelled, or is unreadable is never `ready`: unknown,
     unknown, blocked, unknown. The same four beside a delivered need. An item with one delivered need and an unparsed
-    remainder is unknown. `Nothing new; alpha 61.` is unknown and `Nothing. Waits for the vendor contract.` is ready with its
-    note shown.
+    remainder is unknown: `alpha 61. Also needs alpha 72.` with alpha:61 delivered. `Nothing new; alpha 61.` and
+    `Nothing. Waits for alpha 72.` are unknown. `Nothing. Waits for the vendor contract.` is ready with its note shown.
 13. Graph: a cycle of two, a cycle of three, a self link, two separate cycles; missing target; non-member target; a needed
     item in a later step; omitted, added and implied links; the chain with ties and with a cycle beside it.
 14. Reader: batches of at most 50 paths; a truncated file read again raw; a tag with a slash encoded; the needs of items
