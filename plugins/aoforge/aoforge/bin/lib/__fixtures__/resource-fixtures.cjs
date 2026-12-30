@@ -628,6 +628,65 @@ function machineCapacityFile(overrides = {}) {
   );
 }
 
+/** TRD 98-03: every signal's text on the sticky 12-29 reading, as backpressure.cjs `evaluate` joins them. */
+const STICKY_BACKPRESSURE_TEXT =
+  'heavy queue 2 waiting for 2 slot(s) (0 held); memory pressure warn (not critical); swap rate unknown (no reading 10 min to 3 h old); ' +
+  'load1 3.18 under 10 cpus; light queue 0 waiting (not a signal)';
+
+/**
+ * TRD 98-03: a capacity file of the 98 shape. `machineCapacityFile()`'s keys and literal heavy and light reasons, with
+ * agents_total = 0 running + 1 more (every signal clear on the sticky 12-29 reading), the share 1, `inputs.backpressure`
+ * (the literal `evaluate` result plus `room`) and the reading itself. Schema 1 that only gains fields:
+ * `machineCapacityFile()` stays the 96 shape, a valid input for the gate, the CLI and doctor 40.
+ */
+function backpressureCapacityFile(overrides = {}) {
+  return deepMerge(
+    {
+      schema: 1,
+      checked_at: '2026-12-29T14:47:00.000Z',
+      kind: 'light',
+      limits: {
+        heavy_slots: 2,
+        light_slots: 2,
+        agents_total: 1,
+        agents_per_session: 1,
+        agent_bytes: 1073741824,
+        admit_bytes: { '*heavy': 4591894528, '*light': 2235170816 },
+      },
+      state: 'normal',
+      reasons: [
+        'heavy_slots 2: budget 9.3 GiB (32.0 total - 17.9 baseline - 4.8 reserve) - 1.1 light = 8.3 / 3.3 per heavy job = 2; memory pressure warn ignored (no reading 10 min to 3 h old; 43% free); at most 10 cpus',
+        'light_slots 2: budget 9.3 GiB - 2 x 3.3 per heavy job = 2.8 / 1.1 per light job = 2; at most 8 (10 cpus - 2 heavy)',
+        `agents_total 1: 0 running + 1 more (every signal clear: ${STICKY_BACKPRESSURE_TEXT})`,
+        'agents_per_session 1: share of 1 across 1 session(s) (at least 1)',
+        'state normal: 2 waiting (a label; no limit depends on it)',
+      ],
+      override: null,
+      inputs: {
+        agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
+        agent_cost: { bytes: 1073741824, source: 'default', n: 0, needed: 5 },
+        backpressure: {
+          clear: true,
+          room: 1,
+          failed: [],
+          signals: [
+            { id: 'heavy_queue', ok: true, unknown: false, text: 'heavy queue 2 waiting for 2 slot(s) (0 held)', waiting: 2, slots: 2, held: 0 },
+            { id: 'memory_pressure', ok: true, unknown: false, text: 'memory pressure warn (not critical)', pressure: 'warn' },
+            { id: 'swap', ok: true, unknown: true, text: 'swap rate unknown (no reading 10 min to 3 h old)', rate: null, minutes: null, limit_gib_per_hour: 1 },
+            { id: 'load', ok: true, unknown: false, text: 'load1 3.18 under 10 cpus', load1: 3.18, cpus: 10 },
+          ],
+          light: { waiting: 0, text: 'light queue 0 waiting (not a signal)' },
+          text: STICKY_BACKPRESSURE_TEXT,
+          failed_text: '',
+        },
+      },
+      reading_at: STICKY_SWAP_READING.at,
+      reading: clone(STICKY_SWAP_READING),
+    },
+    overrides,
+  );
+}
+
 // ─── Fake home, slot dirs and queue entries ───
 
 /**
@@ -1079,6 +1138,8 @@ module.exports = {
   jobRecord,
   capacityFile,
   machineCapacityFile,
+  backpressureCapacityFile,
+  STICKY_BACKPRESSURE_TEXT,
   tmpBase,
   makeResourceHome,
   writeSlotDir,
