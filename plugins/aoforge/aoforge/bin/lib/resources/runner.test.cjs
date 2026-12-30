@@ -16,6 +16,9 @@ const { resourcePaths } = require('./paths.cjs');
 const history = require('./history.cjs');
 const capacity = require('./capacity.cjs');
 const runner = require('./runner.cjs');
+// TRD 96-05 case 13: session A's agent gate takes the reading that B's runner then reads.
+const gate = require('../../../../hooks/gate-agents.js');
+const { agentPayload } = require('../../../../hooks/__fixtures__/resource-hook-fixtures.js');
 
 // TRD 95-02: every poll and heartbeat reaches `ps`/`lsof`; a case that forgets its exec seam fails here instead.
 const realExecGuard = fx.forbidRealExec();
@@ -216,6 +219,8 @@ function jobOpts(h, more = {}) {
       exec: fx.fakeExec(fx.quietCpuScenario()),
       // The heartbeat's output lookup follows the platform: lsof (answered by the fake exec), never a real /proc.
       platform: 'darwin',
+      // TRD 96-05 (named change): an inline reading never asks the real machine for its CPU count.
+      cpus: () => 10,
       sleep: async () => {},
       stderr: (s) => lines.push(s),
       stdio: 'ignore',
@@ -268,7 +273,10 @@ test('17. peak RSS is the largest tree sample while the job runs', async (t) => 
     return { status: 0, stdout: fx.psText([{ pid: child.pid, ppid: 1, rssKiB: mib * 1024 }]), stderr: '', timedOut: false };
   };
   const { opts } = jobOpts(h, { exec, sampleFirstMs: 5, sampleEveryMs: 20, onSpawn: (c) => { child = c; } });
-  const code = await runner.runJob({ ...opts, argv: [fakeJob, '--ms', '400'] });
+  // TRD 96-05 (named change): this exec answers only the job's ps samples, so the inline capacity reading is switched
+  // off; with no capacity file it would spend the samples on sysctl and vm_stat.
+  const env = { ...opts.env, AOFORGE_RESOURCES_NO_REFRESH: '1' };
+  const code = await runner.runJob({ ...opts, env, argv: [fakeJob, '--ms', '400'] });
   assert.equal(code, 0);
   assert.equal(jobs(h)[0].peak_rss_bytes, 300 * MIB);
 });
@@ -774,6 +782,72 @@ test('95-07 2. labelOf skips env and its assignments: env TMPDIR=/x npm test is 
 });
 
 // Keep this case last (TRD 95-02).
+// ─── TRD 96-05: the runner reads inline when there is no capacity check ───
+
+test('96-05 9. runner: no capacity file; one inline reading for the whole wait names the limits; with NO_REFRESH the why is fixed fallback (off)', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  // The tight machine (25 % free) gives heavy 1. B's override 2 holds while B and C fill both slots; it is cleared
+  // during the first sleep (the limits line names the inline check), and the slots free during the second.
+  const m = fx.machineSeams({ levelPct: 25 });
+  capacity.writeOverride({ home: h.home, now: () => T0 }, { values: { heavy_slots: 2 }, hours: 1, set_by: fx.SESSION_B.id, reason: 'soak' });
+  sessionHolder(h, 1, { pid: 6101 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  const freeBoth = () => ['slot1', 'slot2'].forEach((d) => fs.rmSync(path.join(h.heavyDir, d), { recursive: true, force: true }));
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => capacity.clearOverride({ home: h.home }), 2: freeBoth } });
+  const seams = { exec: m.exec, platform: m.platform, cpus: m.cpus, procRoot: m.procRoot };
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, ...seams });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 0, lines.join(''));
+  assert.equal(m.calls.filter((x) => x.cmd === 'sysctl').length, 1, 'one reading across the polls');
+  assert.equal(c.polls, 2, 'three looks: the first, then one after each sleep');
+  assert.ok(lines.includes(`[aoforge] heavy slots now 1 (was 2; capacity check ${hhmmLocal(T0)})\n`), lines.join(''));
+  assert.equal(JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8')).checked_at, new Date(T0).toISOString());
+
+  // Switched off: no reading, the fixed fallback (heavy 2) named as such once the override (3) is cleared.
+  const off = shimSetup(t);
+  const m2 = fx.machineSeams({ levelPct: 25 });
+  capacity.writeOverride({ home: off.h.home, now: () => T0 }, { values: { heavy_slots: 3 }, hours: 1, set_by: fx.SESSION_B.id, reason: 'soak' });
+  for (const n of [1, 2, 3]) sessionHolder(off.h, n, { pid: 6100 + n });
+  const freeAll = () => ['slot1', 'slot2', 'slot3'].forEach((d) => fs.rmSync(path.join(off.h.heavyDir, d), { recursive: true, force: true }));
+  const c2 = fx.scriptedClock({ start: T0, actions: { 1: () => capacity.clearOverride({ home: off.h.home }), 2: freeAll } });
+  const job2 = jobOpts(off.h, { now: c2.now, sleep: c2.sleep, isAlive: () => true, exec: m2.exec, platform: m2.platform, cpus: m2.cpus, procRoot: m2.procRoot });
+  const env = { ...job2.opts.env, AOFORGE_RESOURCES_NO_REFRESH: '1' };
+  assert.equal(await runner.runJob({ ...job2.opts, env, argv: [off.fakeJob] }), 0, job2.lines.join(''));
+  assert.equal(m2.calls.filter((x) => x.cmd === 'sysctl').length, 0);
+  assert.ok(job2.lines.includes('[aoforge] heavy slots now 2 (was 3; fixed fallback (off))\n'), job2.lines.join(''));
+});
+
+test('96-05 13. isolation: A\'s gate takes the reading; B\'s runner then starts with zero exec calls and the same checked_at; the record names no session', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const mA = fx.machineSeams();
+  const gateA = gate.run(agentPayload({ sessionId: fx.SESSION_A.id, toolUseId: 'a1' }), { home: h.home, env: {}, stderr: () => {}, sleepSync: () => {}, ...mA });
+  assert.equal(gateA, null);
+  assert.equal(mA.calls.filter((x) => x.cmd === 'sysctl').length, 1, 'A took the reading');
+  const file = resourcePaths({ home: h.home }).capacityFile;
+  const bytes = fs.readFileSync(file, 'utf-8');
+  const rec = JSON.parse(bytes);
+
+  const mB = fx.machineSeams();
+  const seen = [];
+  const readCap = (o) => {
+    const rc = capacity.readCapacity(o);
+    seen.push(rc);
+    return rc;
+  };
+  const envB = { PATH: path.dirname(process.execPath), CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id, CLAUDE_PID: String(process.ppid) };
+  const { opts, lines } = jobOpts(h, { env: envB, readCapacity: readCap, exec: mB.exec, platform: mB.platform, cpus: mB.cpus, procRoot: mB.procRoot });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 0, lines.join(''));
+  assert.deepEqual(mB.calls, [], 'B made no exec call');
+  assert.equal(seen[0].capacity.checked_at, rec.checked_at);
+  assert.deepEqual(seen[0].inline, { taken: false, why: 'fresh' });
+  assert.equal(fs.readFileSync(file, 'utf-8'), bytes, 'B never rewrote the record');
+
+  const scrubbed = JSON.parse(bytes);
+  if (scrubbed.reading && scrubbed.reading.agents) delete scrubbed.reading.agents.by_session;
+  if (scrubbed.override) delete scrubbed.override.set_by;
+  const text = JSON.stringify(scrubbed);
+  for (const s of [fx.SESSION_A.id, fx.SESSION_B.id]) assert.ok(!text.includes(s.slice(0, 8)), `the record names ${s.slice(0, 8)}`);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

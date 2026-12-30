@@ -260,7 +260,12 @@ function disposeWorld(world) {
   fs.rmSync(world.base, { recursive: true, force: true });
 }
 
-/** A minimal env: nothing inherited, so a developer's AOFORGE_SKIP_* can never mask a write. */
+/**
+ * A minimal env: nothing inherited, so a developer's AOFORGE_SKIP_* can never mask a write.
+ * AOFORGE_RESOURCES_NO_REFRESH=1 (TRD 96-05): with no capacity check in the world, gate-agents.js would take a light
+ * reading of the real machine (sysctl, vm_stat, ps); it decides on the fixed fallback instead. The reading writes only
+ * under the runtime home (capacity.json, history), never into the project.
+ */
 function hookEnv(world) {
   return {
     PATH: process.env.PATH,
@@ -272,6 +277,7 @@ function hookEnv(world) {
     AOFORGE_AWARENESS_DIR: path.join(world.home, 'awareness'),
     AOFORGE_AUDIT_LOG_PATH: path.join(world.home, 'audit.log'),
     AOFORGE_HANDOFF_PID_FILE: path.join(world.home, 'aoforge-watch.pid'),
+    AOFORGE_RESOURCES_NO_REFRESH: '1',
   };
 }
 

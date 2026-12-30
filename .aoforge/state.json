@@ -1,7 +1,7 @@
 {
-  "current_objective": "95",
-  "current_job": 9,
-  "total_jobs": 9,
+  "current_objective": "96",
+  "current_job": 6,
+  "total_jobs": 6,
   "progress_pct": 97,
   "status": "ready_for_verification",
   "last_activity": "2026-12-29",
@@ -2894,6 +2894,81 @@
     {
       "objective": "95",
       "summary": "The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "Heavy slots are bounded by the CPU count only; max_heavy_slots is null by default and counts only as an integer >= 1 (P-30)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "Light slots take the budget left after the final heavy count and, under a counted warn or swapping, one heavy job's memory held back (P-31, P-32)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "An override is applied as given unless a max_heavy_slots ceiling is configured",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "The tracker samples only from CLAUDE_PID and only when the pid's session file, if any, names the same session (P-35)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "claude_pid is recorded in the registry only from a successful sample, so another session's pid is never stored",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "A stop is sampled only for an agent the registry knows (agents.hasAgent, read only), so internal and unseen agents cost no ps",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "The machine rule is chosen by the capacity record alone",
+      "rationale": "agents_total finite gives the machine rule; without it the per-session path runs and never takes the machine lock"
+    },
+    {
+      "objective": "96",
+      "summary": "agents/machine.lock is an owned lock (pid + token, wx create)",
+      "rationale": "a dead owner is taken over at once, a live one only after 60 s with the same token on two reads; removals move aside and check the token"
+    },
+    {
+      "objective": "96",
+      "summary": "A busy machine lock (500 ms) admits the call with the session's own reservation and one stderr line",
+      "rationale": "one more fail-open path"
+    },
+    {
+      "objective": "96",
+      "summary": "agents_total = max(0, running + floor((budget - held back - running jobs at admit size) / per-agent cost)); running agents are added, never subtracted (P-34); the heavy slots' memory is not subtracted (P-33)",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "agents_per_session stays in capacity.json as the share max(1, floor(agents_total / live sessions)); the state is a label with its own reason line",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "max_agents_per_session is unset by default (was 3); configured, it is a per-session ceiling for the gate and the share",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "An inline reading is taken only when there is no usable check (missing, corrupt or over 24 h); a 90 min to 24 h old check stays stale and the gate starts one detached refresh, never re-read inline",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count",
       "rationale": null
     }
   ],

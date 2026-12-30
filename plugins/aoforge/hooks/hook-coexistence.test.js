@@ -639,7 +639,8 @@ const RUNS = {
   // TRD 93-06: the agent limit and its tracker. Their registry lives under the world's HOME
   // (.claude/aoforge/state/resources/agents/), which stateFilesOf scans.
   'gate-agents.js@PreToolUse': {
-    label: 'Agent call while one subagent already runs (no capacity file: limit 1)',
+    // TRD 96-05: no capacity file and no reading (hookEnv switches the reading off), so the fixed 1 per session.
+    label: 'Agent call while one subagent already runs (no capacity file, no reading: limit 1)',
     expect: 'deny',
     writesState: true, // the session's registry, seeded below
     payload: (ctx) => {

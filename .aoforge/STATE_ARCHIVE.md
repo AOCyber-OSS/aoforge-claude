@@ -31579,6 +31579,21 @@ STATE.md stays lean; this file grows over time.
 - [Objective 95]: A second mutation set (M2) covered the cases M1 cannot reach — the agent_id and escape skips, the override, SubagentStop and the Stop trim
 - [Objective 95]: The settings had no list in RESOURCES.md; one paragraph under Limits now lists every resources key the doc uses, with its default
 - [Objective 95]: The doctor-checks README row 40-49 already said what the TRD asks (95-05 updated it), so it was left unchanged
+- [Objective 96]: Heavy slots are bounded by the CPU count only; max_heavy_slots is null by default and counts only as an integer >= 1 (P-30)
+- [Objective 96]: Light slots take the budget left after the final heavy count and, under a counted warn or swapping, one heavy job's memory held back (P-31, P-32)
+- [Objective 96]: An override is applied as given unless a max_heavy_slots ceiling is configured
+- [Objective 96]: The tracker samples only from CLAUDE_PID and only when the pid's session file, if any, names the same session (P-35)
+- [Objective 96]: claude_pid is recorded in the registry only from a successful sample, so another session's pid is never stored
+- [Objective 96]: A stop is sampled only for an agent the registry knows (agents.hasAgent, read only), so internal and unseen agents cost no ps
+- [Objective 96]: The machine rule is chosen by the capacity record alone — agents_total finite gives the machine rule; without it the per-session path runs and never takes the machine lock
+- [Objective 96]: agents/machine.lock is an owned lock (pid + token, wx create) — a dead owner is taken over at once, a live one only after 60 s with the same token on two reads; removals move aside and check the token
+- [Objective 96]: A busy machine lock (500 ms) admits the call with the session's own reservation and one stderr line — one more fail-open path
+- [Objective 96]: agents_total = max(0, running + floor((budget - held back - running jobs at admit size) / per-agent cost)); running agents are added, never subtracted (P-34); the heavy slots' memory is not subtracted (P-33)
+- [Objective 96]: agents_per_session stays in capacity.json as the share max(1, floor(agents_total / live sessions)); the state is a label with its own reason line
+- [Objective 96]: max_agents_per_session is unset by default (was 3); configured, it is a per-session ceiling for the gate and the share
+- [Objective 96]: An inline reading is taken only when there is no usable check (missing, corrupt or over 24 h); a 90 min to 24 h old check stays stale and the gate starts one detached refresh, never re-read inline
+- [Objective 96]: Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine
+- [Objective 96]: resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count
 
 ## Performance Metrics
 
@@ -31888,3 +31903,9 @@ STATE.md stays lean; this file grows over time.
 | Objective 95 P07 | 15min | 3 tasks | 10 files |
 | Objective 95 P08 | 13min | 2 tasks | 2 files |
 | Objective 95 P09 | 11min | 3 tasks | 5 files |
+| Objective 96 P01 | 18min | 3 tasks | 7 files |
+| Objective 96 P02 | 12min | 3 tasks | 10 files |
+| Objective 96 P03 | 33min | 4 tasks | 6 files |
+| Objective 96 P04 | 20min | 3 tasks | 4 files |
+| Objective 96 P05 | 20min | 3 tasks | 7 files |
+| Objective 96 P06 | 12min | 2 tasks | 9 files |

@@ -476,6 +476,7 @@ module.exports = {
   treeOf,
   outputFiles,
   attributeSession,
+  readClaudeSession,
   advanceEntry,
   verdict,
   observe,

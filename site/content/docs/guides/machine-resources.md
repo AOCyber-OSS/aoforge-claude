@@ -10,15 +10,15 @@ machine and holds heavy work back until there is room. It is on by default.
 
 ## Set it up
 
-Run one check after you install or update:
+You can run a check after you install or update:
 
 ```bash
 aof-tools resources check
 ```
 
-Until a check exists, or when the last one is over 24 hours old, the limits are
-cautious: 2 heavy jobs, 1 light job and **1 subagent per session**. That slows
-parallel waves, so run the check first.
+You do not have to. When there is no check, or the last one is over 24 hours old,
+the next heavy job or Agent call takes a light reading on the spot (about 0.3 s)
+and uses it as the check. Every limit comes from what the machine has free.
 
 On macOS, install the schedule to keep the limits fresh:
 
@@ -37,7 +37,7 @@ in the background.
 |---|---|
 | heavy slots | full test suites and builds, across every session |
 | light slots | narrow test runs, such as `go test` of one package or `node --test` of one to five named files |
-| agents per session | subagents one session runs at once: 1 on a busy machine, 2 normally, 3 when idle |
+| agents | subagents running at once on the whole machine (`agents_total`), shared by every session; each session keeps at least 1 |
 
 A heavy command is rewritten to go through a small runner, which waits for a slot
 and for enough free memory:
@@ -94,7 +94,7 @@ allows any command written through it.
 | To | Do this |
 |---|---|
 | See how each limit was worked out | `aof-tools resources limits` |
-| Override a limit for a few hours | `aof-tools resources limits --set heavy_slots=2 --reason "..."` |
+| Override a limit for a few hours | `aof-tools resources limits --set heavy_slots=2 --reason "..."` (keys `heavy_slots`, `light_slots`, `agents_total`, `agents_per_session`) |
 | Run one command unrouted | put `AOFORGE_LIMIT=off` in front of it |
 | Turn off only the subagent limit | set `AOFORGE_SKIP_AGENT_GATE=1` before you start Claude Code |
 | Turn everything off | `"resources": {"enabled": false}` in `~/.claude/aoforge/global-config.json` |

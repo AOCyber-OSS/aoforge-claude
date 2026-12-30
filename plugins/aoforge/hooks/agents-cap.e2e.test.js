@@ -1,10 +1,18 @@
 'use strict';
 
 /**
- * The agents-per-session refusal, end to end (TRD 95-08, RES-26, RES-27). The real gate-agents.js and
- * track-agents.js processes run in the order Claude Code runs them (PreToolUse(Agent), then SubagentStart, ...,
- * SubagentStop or Stop), with the limit derived by the real capacity rule (capacity.runCheck) on a fake machine in a
- * temp home. Every registry entry comes from a spawned hook; nothing reads or writes the real home.
+ * The machine-wide agent refusal, end to end (TRD 95-08, RES-26, RES-27; rewritten by TRD 96-04, RES-34, RES-37).
+ * The real gate-agents.js and track-agents.js processes run in the order Claude Code runs them (PreToolUse(Agent),
+ * then SubagentStart, ..., SubagentStop or Stop), with agents_total derived by the real capacity rule
+ * (capacity.runCheck) on a fake machine in a temp home. Every registry entry comes from a spawned hook, except the one
+ * dead session's registry in case 19, which is written with fx.writeAgentRegistry because a spawned hook cannot carry
+ * a dead Claude pid. The spawned hooks get HOME = the temp home and no CLAUDE_PID; nothing reads or writes the real
+ * home.
+ *
+ * Named changes from 95-08 (one per session, from a state table): case 1 is now the tight machine's 3 machine-wide
+ * across two sessions; case 4's override agents_per_session is a per-session ceiling; case 5 now says B's agents count
+ * toward the machine total but never as A's own; case 7 (busy) is agents_total 0 with every session's first allowed.
+ * Cases 2, 3, 6, 8 and 9 keep their meaning on the tight machine.
  */
 
 const { test } = require('node:test');
@@ -20,6 +28,7 @@ const { resourcePaths } = require('../aoforge/bin/lib/resources/paths.cjs');
 const GATE = path.join(__dirname, 'gate-agents.js');
 const TRACK = path.join(__dirname, 'track-agents.js');
 const DENY_PREFIX = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",';
+const C = fx.SESSION_C.id;
 
 /** HH:MM in local time, as gate-agents.js formats a capacity check's time. */
 function hhmm(ms) {
@@ -27,8 +36,8 @@ function hhmm(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** A temp home whose capacity check comes from the real rule on `scenario`. */
-function machine(t, scenario = hp.idleMachineScenario()) {
+/** A temp home whose capacity check comes from the real rule on `scenario` (the tight machine: agents_total 3). */
+function machine(t, scenario = hp.tightMachineScenario()) {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   const record = hp.capacityFromScenario(h.home, scenario);
@@ -76,114 +85,143 @@ function assertDenied(r, what) {
   return r.json.hookSpecificOutput.permissionDecisionReason;
 }
 
+/** `capacity check at HH:MM: <state>, <the agents_total reason>`, built from the record as gate-agents.js prints it. */
 function capacityText(record) {
-  const why = record.reasons.find((x) => x.startsWith('agents_per_session'));
-  return `capacity check at ${hhmm(Date.parse(record.checked_at))}: ${record.state}, ${why.slice(0, why.indexOf('(') + 1)}`;
+  const why = record.reasons.find((x) => x.startsWith('agents_total'));
+  return `capacity check at ${hhmm(Date.parse(record.checked_at))}: ${record.state}, ${why}`;
 }
 
-test('95-08 1. idle machine: agents 3 from the real rule; three Agent calls are allowed, the fourth is denied with the count, the limit and the capacity reason', (t) => {
+test('95-08 1 / 96-04 13. tight machine: agents_total 3; A launches 2 and B 1; A\'s next call is denied with the machine count, the limit and the reason', (t) => {
   const m = machine(t);
-  assert.equal(m.record.state, 'idle');
-  assert.equal(m.record.limits.agents_per_session, 3);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3', 'a4']);
-  for (const id of ['a1', 'a2', 'a3']) a.launch(id);
-  const reason = assertDenied(a.gate(), 'the fourth Agent call');
-  assert.ok(reason.includes('already runs 3 subagent(s)'), reason);
-  assert.ok(reason.includes('the limit is 3'), reason);
-  const expected = `capacity check at ${hhmm(Date.parse(m.record.checked_at))}: idle, agents_per_session 3: state idle (`;
-  assert.equal(capacityText(m.record), expected);
+  assert.equal(m.record.state, 'idle', m.record.reasons.join('\n'));
+  assert.equal(m.record.limits.agents_total, 3);
+  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3']);
+  const b = session(m, fx.SESSION_B.id, ['b1']);
+  a.launch('a1');
+  a.launch('a2');
+  b.launch('b1');
+  const reason = assertDenied(a.gate(), 'A at machine 3 of 3');
+  const expected =
+    'the machine already runs 3 subagent(s) across 2 session(s), 2 of them in this session; the machine limit is 3 ' +
+    `(capacity check at ${hhmm(Date.parse(m.record.checked_at))}: idle, agents_total 3: free 3.2 GiB`;
   assert.ok(reason.includes(expected), reason);
-  assert.deepEqual(Object.keys(a.registry().agents).sort(), ['a1', 'a2', 'a3']);
+  assert.ok(reason.includes(`(${capacityText(m.record)}). Every session keeps at least 1.`), reason);
+  assert.deepEqual(Object.keys(a.registry().agents).sort(), ['a1', 'a2']);
   assert.deepEqual(a.registry().pending, [], 'a denied call reserves nothing');
 });
 
-test('95-08 2. after a SubagentStop of one agent, the next Agent call is allowed', (t) => {
+test('96-04 14. session C, with none running, is allowed its first at 3 of 3 (machine 4); its second is denied', (t) => {
   const m = machine(t);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3', 'a4']);
-  for (const id of ['a1', 'a2', 'a3']) a.launch(id);
-  assertDenied(a.gate(), 'at the cap');
-  const st = a.stop('a2');
-  assert.equal(st.status, 0, st.stderr);
-  assertAllowed(a.gate(), 'after a2 stopped');
-});
-
-test('95-08 3. two Agent calls in one message at 2 of 3: the first is allowed and its reservation counts, the second is denied', (t) => {
-  const m = machine(t);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3']);
+  const a = session(m, fx.SESSION_A.id, ['a1', 'a2']);
+  const b = session(m, fx.SESSION_B.id, ['b1']);
+  const c = session(m, C, ['c1', 'c2']);
   a.launch('a1');
   a.launch('a2');
+  b.launch('b1');
+  c.launch('c1');
+  const reason = assertDenied(c.gate(), 'C at machine 4 of 3');
+  assert.ok(reason.includes('the machine already runs 4 subagent(s) across 3 session(s), 1 of them in this session; the machine limit is 3 '), reason);
+});
+
+test('95-08 2 / 96-04 15. after a SubagentStop of A\'s and C stopping too, the next call by A is allowed (machine back under 3)', (t) => {
+  const m = machine(t);
+  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3']);
+  const b = session(m, fx.SESSION_B.id, ['b1']);
+  const c = session(m, C, ['c1']);
+  a.launch('a1');
+  a.launch('a2');
+  b.launch('b1');
+  c.launch('c1');
+  assertDenied(a.gate(), 'A at machine 4 of 3');
+  assert.equal(a.stop('a1').status, 0);
+  assertDenied(a.gate(), 'A at machine 3 of 3 after one stop');
+  assert.equal(c.stop('c1').status, 0);
+  assertAllowed(a.gate(), 'A at machine 2 of 3');
+});
+
+test('95-08 3 / 96-04 16. two Agent calls in one message from A at machine 2 of 3: the first is allowed and its reservation counts, the second is denied', (t) => {
+  const m = machine(t);
+  const a = session(m, fx.SESSION_A.id, ['a1', 'a2']);
+  const b = session(m, fx.SESSION_B.id, ['b1']);
+  a.launch('a1');
+  b.launch('b1');
   assertAllowed(a.gate(), 'the first call of the message');
   const reason = assertDenied(a.gate(), 'the second call, before any SubagentStart');
-  assert.ok(reason.includes('already runs 3 subagent(s)'), reason);
+  assert.ok(reason.includes('the machine already runs 3 subagent(s) across 2 session(s), 2 of them in this session'), reason);
   assert.equal(a.registry().pending.length, 1);
 });
 
-test('95-08 4. an override agents_per_session=2 set by session B refuses A at 3 running, naming B as the setter', (t) => {
+test('95-08 4 / 96-04 17. an override agents_per_session=1 set by B is a per-session ceiling: A at 1 is denied naming B; B at 0 is allowed its first', (t) => {
   const m = machine(t);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3']);
-  for (const id of ['a1', 'a2', 'a3']) a.launch(id);
-  const o = capacity.writeOverride({ home: m.h.home, env: {} }, { values: { agents_per_session: 2 }, hours: 4, set_by: fx.SESSION_B.id, reason: 'B load test' });
+  const a = session(m, fx.SESSION_A.id, ['a1', 'a2']);
+  const b = session(m, fx.SESSION_B.id, ['b1']);
+  a.launch('a1');
+  const o = capacity.writeOverride({ home: m.h.home, env: {} }, { values: { agents_per_session: 1 }, hours: 4, set_by: fx.SESSION_B.id, reason: 'B load test' });
   const reason = assertDenied(a.gate(), 'A under B\'s override');
-  assert.ok(reason.includes('already runs 3 subagent(s)'), reason);
-  assert.ok(reason.includes('the limit is 2'), reason);
-  assert.ok(reason.includes(`override by ${fx.SESSION_B.id} until ${hhmm(Date.parse(o.expires_at))}: B load test`), reason);
-  assert.equal(fs.existsSync(path.join(m.paths.agentsDir, `${fx.SESSION_B.id}.json`)), false, 'the setter B has no registry: only A was refused');
+  assert.ok(
+    reason.includes(`this session already runs 1 subagent(s); the per-session ceiling is 1 (override by ${fx.SESSION_B.id} until ${hhmm(Date.parse(o.expires_at))}: B load test)`),
+    reason,
+  );
+  assert.equal(fs.existsSync(b.registryFile), false, 'the setter B has no registry yet: only A was refused');
+  assertAllowed(b.gate(), 'B\'s first under its own override');
 });
 
-test('95-08 5. isolation: with A at its cap, B is allowed; B\'s three running agents never count against A', (t) => {
-  const m = machine(t);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3', 'a4']);
-  const b = session(m, fx.SESSION_B.id, ['b1', 'b2', 'b3']);
-  for (const id of ['a1', 'a2', 'a3']) a.launch(id);
-  assertDenied(a.gate(), 'A at its cap');
-  for (const id of ['b1', 'b2', 'b3']) b.launch(id);
-  assert.equal(a.stop('a1').status, 0);
-  assertAllowed(a.gate(), 'A at 2 of 3 with B running 3');
-  assert.deepEqual(Object.keys(b.registry().agents).sort(), ['b1', 'b2', 'b3']);
-  assert.deepEqual(Object.keys(a.registry().agents).sort(), ['a2', 'a3']);
-});
-
-test('95-08 6. a subagent\'s own Agent call at A\'s cap is allowed and writes nothing to A\'s registry', (t) => {
-  const m = machine(t);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3']);
-  for (const id of ['a1', 'a2', 'a3']) a.launch(id);
-  const before = fs.readFileSync(a.registryFile, 'utf-8');
-  assertAllowed(a.gate({ agentId: 'a1' }), 'a1\'s own Agent call');
-  assert.equal(fs.readFileSync(a.registryFile, 'utf-8'), before);
-});
-
-test('95-08 7. busy machine (a counted warn under 95-06): agents 1; the second Agent call is denied with the busy reason', (t) => {
+test('95-08 7 / 96-04 18. busy machine (a counted warn): agents_total 0; A\'s and B\'s first calls are allowed, each second is denied with the machine limit 0', (t) => {
   const m = machine(t, hp.busyMachineScenario());
   assert.equal(m.record.state, 'busy');
-  assert.equal(m.record.limits.agents_per_session, 1);
+  assert.equal(m.record.limits.agents_total, 0);
   const a = session(m, fx.SESSION_A.id, ['a1', 'a2']);
+  const b = session(m, fx.SESSION_B.id, ['b1', 'b2']);
   a.launch('a1');
-  const reason = assertDenied(a.gate(), 'the second Agent call');
-  assert.ok(reason.includes('already runs 1 subagent(s)'), reason);
-  assert.ok(reason.includes('the limit is 1'), reason);
-  assert.ok(reason.includes(`capacity check at ${hhmm(Date.parse(m.record.checked_at))}: busy, agents_per_session 1: state busy (`), reason);
+  b.launch('b1');
+  const ra = assertDenied(a.gate(), 'A\'s second');
+  const rb = assertDenied(b.gate(), 'B\'s second');
+  for (const r of [ra, rb]) {
+    assert.ok(r.includes('1 of them in this session; the machine limit is 0 '), r);
+    assert.ok(r.includes(`(${capacityText(m.record)}). Every session keeps at least 1.`), r);
+  }
 });
 
-test('95-08 8. a Stop whose background_tasks lists one running subagent trims the registry, and the next Agent call is allowed', (t) => {
+test('96-04 19. a dead session\'s 3 agents (claude_pid gone) never count: on the tight machine A still launches 3', (t) => {
   const m = machine(t);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3']);
+  const now = new Date().toISOString();
+  const deadAgents = {};
+  for (const id of ['c1', 'c2', 'c3']) deadAgents[id] = { type: 'general-purpose', started_at: now, last_event_at: now };
+  // Written directly: a spawned hook cannot carry a dead Claude pid (the hooks get no CLAUDE_PID).
+  fx.writeAgentRegistry(m.h.stateDir, fx.agentRegistry({ sessionId: C, agents: deadAgents, claude_pid: fx.deadPid() }));
+  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3', 'a4']);
   for (const id of ['a1', 'a2', 'a3']) a.launch(id);
-  assertDenied(a.gate(), 'at the cap');
-  const st = a.stopHook([{ id: 'a3', type: 'subagent', status: 'running', agent_type: 'general-purpose' }]);
-  assert.equal(st.status, 0, st.stderr);
-  assert.equal(Object.keys(a.registry().agents).length, 1);
-  assertAllowed(a.gate(), 'after the Stop trim');
+  const reason = assertDenied(a.gate(), 'A at machine 3 of 3');
+  assert.ok(reason.includes('the machine already runs 3 subagent(s) across 1 session(s), 3 of them in this session'), reason);
 });
 
-test('95-08 9. the escapes: AOFORGE_SKIP_AGENT_GATE=1 or resources.enabled false allow the fourth call and write nothing', (t) => {
+test('95-08 5, 6, 8, 9 / 96-04 20. isolation and escapes: B\'s registry is untouched by A\'s hooks; a subagent\'s own call, the escapes and a Stop trim', (t) => {
   const m = machine(t);
-  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3']);
-  for (const id of ['a1', 'a2', 'a3']) a.launch(id);
-  const before = fs.readFileSync(a.registryFile, 'utf-8');
+  const a = session(m, fx.SESSION_A.id, ['a1', 'a2', 'a3', 'a4']);
+  const b = session(m, fx.SESSION_B.id, ['b1']);
+  b.launch('b1');
+  const bBefore = fs.readFileSync(b.registryFile, 'utf-8');
+  a.launch('a1');
+  a.launch('a2');
+  // 95-08 5: B's agent counts toward the machine total, never as A's own.
+  const reason = assertDenied(a.gate(), 'A at machine 3 of 3');
+  assert.ok(reason.includes('across 2 session(s), 2 of them in this session'), reason);
+  // 95-08 6: a subagent's own Agent call is never gated and writes nothing.
+  const aBefore = fs.readFileSync(a.registryFile, 'utf-8');
+  assertAllowed(a.gate({ agentId: 'a1' }), 'a1\'s own Agent call');
+  assert.equal(fs.readFileSync(a.registryFile, 'utf-8'), aBefore);
+  // 95-08 9: the escapes allow and write nothing.
   assertAllowed(a.gate({ env: { AOFORGE_SKIP_AGENT_GATE: '1' } }), 'with AOFORGE_SKIP_AGENT_GATE=1');
-  assert.equal(fs.readFileSync(a.registryFile, 'utf-8'), before);
+  assert.equal(fs.readFileSync(a.registryFile, 'utf-8'), aBefore);
   fs.mkdirSync(path.dirname(m.paths.globalConfigFile), { recursive: true });
   fs.writeFileSync(m.paths.globalConfigFile, JSON.stringify({ resources: { enabled: false } }));
   assertAllowed(a.gate(), 'with resources.enabled false');
-  assert.equal(fs.readFileSync(a.registryFile, 'utf-8'), before);
+  assert.equal(fs.readFileSync(a.registryFile, 'utf-8'), aBefore);
+  fs.writeFileSync(m.paths.globalConfigFile, JSON.stringify({ resources: { enabled: true } }));
+  // 95-08 8: a Stop listing one running subagent trims A's registry, and the next call is allowed (machine 2 of 3).
+  const st = a.stopHook([{ id: 'a2', type: 'subagent', status: 'running', agent_type: 'general-purpose' }]);
+  assert.equal(st.status, 0, st.stderr);
+  assert.deepEqual(Object.keys(a.registry().agents), ['a2']);
+  assertAllowed(a.gate(), 'after the Stop trim');
+  assert.equal(fs.readFileSync(b.registryFile, 'utf-8'), bBefore, 'A\'s gate and tracker calls never wrote B\'s registry');
 });
