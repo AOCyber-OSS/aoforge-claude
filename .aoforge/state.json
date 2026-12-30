@@ -1,9 +1,9 @@
 {
   "current_objective": "96",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 6,
   "progress_pct": 97,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-29",
   "metrics": {
     "jobs_completed": 0,
@@ -2964,6 +2964,11 @@
     {
       "objective": "96",
       "summary": "Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count",
       "rationale": null
     }
   ],

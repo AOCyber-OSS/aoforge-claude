@@ -31593,6 +31593,7 @@ STATE.md stays lean; this file grows over time.
 - [Objective 96]: max_agents_per_session is unset by default (was 3); configured, it is a per-session ceiling for the gate and the share
 - [Objective 96]: An inline reading is taken only when there is no usable check (missing, corrupt or over 24 h); a 90 min to 24 h old check stays stale and the gate starts one detached refresh, never re-read inline
 - [Objective 96]: Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine
+- [Objective 96]: resources limits prints the record's reasons as they are and adds only what it counts now (agents now, agent samples); the agents now line is read at view time and marks the caller's own count
 
 ## Performance Metrics
 
@@ -31907,3 +31908,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 96 P03 | 33min | 4 tasks | 6 files |
 | Objective 96 P04 | 20min | 3 tasks | 4 files |
 | Objective 96 P05 | 20min | 3 tasks | 7 files |
+| Objective 96 P06 | 12min | 2 tasks | 9 files |
