@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The binary-file check of `monorepo-standards` reads its documented names** (quick 61, plugin 0.1.2). The hook still
+  used the names from before the 3.0.0 rename, so `.aoforge/no-binaries.yml` and `AOFORGE_ALLOW_BINARIES=1` did nothing.
+  A project that kept `no-binaries.yml` in its old planning directory moves the file to `.aoforge/`: the old place is no
+  longer read, so its allowed paths are blocked until then.
+- **The plugin's tests run in `npm test` and CI**, and the rename guard refuses a NUL byte in a text file. One such byte
+  had hidden the hook from the guard.
+
 ## [3.6.0] - 2026-12-30
 
 ### Changed
