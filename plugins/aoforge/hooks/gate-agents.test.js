@@ -17,6 +17,10 @@ const { resourcePaths } = require('../aoforge/bin/lib/resources/paths.cjs');
 const agents = require('../aoforge/bin/lib/resources/agents.cjs');
 const gate = require('./gate-agents.js');
 
+// TRD 96-05: the gate can now take a light reading; every in-process case passes fake machine seams or a fresh
+// capacity file, and this guard records any call that would have reached the real machine.
+const realExecGuard = fx.forbidRealExec();
+
 const HOOK = path.join(__dirname, 'gate-agents.js');
 const A = fx.SESSION_A.id;
 const B = fx.SESSION_B.id;
@@ -110,9 +114,19 @@ test('13. isolation: session B at its limit never stops session A; A\'s deny cou
 });
 
 test('14. no capacity file means 1; an idle capacity of 3 allows a third; resources.enabled false never denies', (t) => {
+  // TRD 96-05 (named change, was `the limit is 1 (no capacity check yet: default 1)`): no file means a light reading
+  // on the spot, here the idle fake Mac (agents_total 17), so the second call is allowed and the reading is taken
+  // once; with the reading switched off it is 1 per session, said as such.
   const none = setup(t);
-  assert.equal(none.run(agentPayload({ toolUseId: 't1' })).out, null);
-  assert.match(denyReason(none.run(agentPayload({ toolUseId: 't2' })).out), /the limit is 1 \(no capacity check yet: default 1\)/);
+  const m = fx.machineSeams();
+  const seamed = (p) => gate.run(p, { home: none.h.home, env: {}, stderr: () => {}, sleepSync: () => {}, ...m });
+  assert.equal(seamed(agentPayload({ toolUseId: 't1' })), null);
+  assert.equal(seamed(agentPayload({ toolUseId: 't2' })), null);
+  assert.equal(m.calls.filter((c) => c.cmd === 'sysctl').length, 1);
+  const noRead = setup(t);
+  const offRun = (p) => gate.run(p, { home: noRead.h.home, env: { AOFORGE_RESOURCES_NO_REFRESH: '1' }, stderr: () => {} });
+  assert.equal(offRun(agentPayload({ toolUseId: 't1' })), null);
+  assert.match(denyReason(offRun(agentPayload({ toolUseId: 't2' }))), /the limit is 1 \(no capacity check and no reading \(off\): 1 per session\)/);
 
   const idle = setup(t, { capacity: fresh({ agents_per_session: 3 }) });
   agents.onStart({ ...idle.base, sessionId: A, agentId: 'a1', agentType: 'general-purpose' });
@@ -313,4 +327,81 @@ test('96-04 12. an override agents_total=4 set by session B: the machine refusal
   const reason = denyReason(runWith(h, agentPayload({ sessionId: A, toolUseId: 't1' })).out);
   assert.match(reason, /the machine already runs 4 subagent\(s\) across 2 session\(s\), 1 of them in this session; the machine limit is 4 \(/);
   assert.ok(reason.includes(`; override by ${B} until ${hhmmOf(Date.parse(o.expires_at))}: soak). Every session keeps at least 1.`), reason);
+});
+
+// ─── TRD 96-05: the gate reads inline when there is no check, and refreshes a stale one (cases 10-11) ───
+
+function runSeamed(h, payload, seams, more = {}) {
+  const err = [];
+  const out = gate.run(payload, { home: h.home, env: {}, stderr: (s) => err.push(s), isAlive: liveAB, sleepSync: () => {}, ...seams, ...more });
+  return { out, err: err.join('') };
+}
+
+test('96-05 10. no capacity file: the gate takes the reading (agents_total 3); three calls from A and B pass, the fourth is refused naming that check; switched off, 1 per session', (t) => {
+  const { h, paths } = setup(t);
+  const m = fx.machineSeams({ levelPct: 25 });
+  assert.equal(runSeamed(h, agentPayload({ sessionId: A, toolUseId: 'a1' }), m).out, null);
+  assert.equal(runSeamed(h, agentPayload({ sessionId: B, toolUseId: 'b1' }), m).out, null);
+  assert.equal(runSeamed(h, agentPayload({ sessionId: A, toolUseId: 'a2' }), m).out, null);
+  const reason = denyReason(runSeamed(h, agentPayload({ sessionId: B, toolUseId: 'b2' }), m).out);
+  const rec = JSON.parse(fs.readFileSync(paths.capacityFile, 'utf-8'));
+  assert.equal(rec.limits.agents_total, 3);
+  assert.ok(
+    reason.startsWith(
+      'AOForge agent limit: the machine already runs 3 subagent(s) across 2 session(s), 1 of them in this session; the machine limit is 3 ' +
+        `(capacity check at ${hhmmOf(Date.parse(rec.checked_at))}: idle, agents_total 3: free 3.2 GiB`,
+    ),
+    reason,
+  );
+  assert.equal(m.calls.filter((c) => c.cmd === 'sysctl').length, 1, 'one reading for the four calls');
+
+  const off = setup(t);
+  const env = { AOFORGE_RESOURCES_NO_REFRESH: '1' };
+  const m2 = fx.machineSeams({ levelPct: 25 });
+  assert.equal(runSeamed(off.h, agentPayload({ sessionId: A, toolUseId: 'a1' }), m2, { env }).out, null);
+  assert.equal(
+    denyReason(runSeamed(off.h, agentPayload({ sessionId: A, toolUseId: 'a2' }), m2, { env }).out),
+    'AOForge agent limit: this session already runs 1 subagent(s); the limit is 1 (no capacity check and no reading (off): 1 per session). ' +
+      WAIT +
+      SEE,
+  );
+  assert.equal(m2.calls.length, 0);
+});
+
+test('96-05 11. a 2 h old check starts one detached refresh and the decision uses its limits; fresh or locked starts none; a throwing spawn changes nothing', (t) => {
+  const twoHoursOld = () => fx.machineCapacityFile({ checked_at: new Date(Date.now() - 2 * 3600000).toISOString() });
+  const { h, paths } = setup(t, { capacity: twoHoursOld() });
+  const spawns = [];
+  const spawnDetached = (cmd, args, o) => spawns.push({ cmd, args, home: o.env.HOME });
+  const m = fx.machineSeams();
+  assert.equal(runSeamed(h, agentPayload({ sessionId: A, toolUseId: 't1' }), m, { spawnDetached }).out, null);
+  assert.equal(spawns.length, 1);
+  assert.deepEqual(spawns[0].args.slice(-2), ['resources', 'check']);
+  assert.equal(spawns[0].home, h.home);
+  assert.equal(m.calls.length, 0, 'a stale check is never re-read inline');
+  assert.equal(JSON.parse(fs.readFileSync(paths.capacityFile, 'utf-8')).limits.agents_total, 8, 'the file is left for the refresh');
+
+  const fresh96 = setup(t, { capacity: fx.machineCapacityFile({ checked_at: new Date(Date.now() - 10 * 60000).toISOString() }) });
+  const none = [];
+  runSeamed(fresh96.h, agentPayload({ sessionId: A, toolUseId: 't1' }), m, { spawnDetached: (...a) => none.push(a) });
+  assert.equal(none.length, 0, 'a fresh check starts nothing');
+
+  const locked = setup(t, { capacity: twoHoursOld() });
+  fs.writeFileSync(locked.paths.checkLock, JSON.stringify({ pid: process.pid, started_at: new Date().toISOString() }));
+  runSeamed(locked.h, agentPayload({ sessionId: A, toolUseId: 't1' }), m, { spawnDetached: (...a) => none.push(a) });
+  assert.equal(none.length, 0, 'a held check.lock starts nothing');
+
+  const throwing = setup(t, { capacity: twoHoursOld() });
+  agents.onStart({ ...throwing.base, sessionId: A, agentId: 'a1', agentType: 'general-purpose' });
+  const r = runSeamed(throwing.h, agentPayload({ sessionId: A, toolUseId: 't2' }), m, {
+    spawnDetached: () => {
+      throw new Error('spawn EAGAIN');
+    },
+  });
+  assert.equal(r.out, null, 'machine 1 of 8: allowed whatever the refresh did');
+  assert.equal(r.err, '');
+});
+
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });
