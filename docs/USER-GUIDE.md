@@ -604,6 +604,8 @@ needs:
 
 A bare number (`- 12`) is not a link; it is reported as a malformed reference. So is a key that is almost `needs:`, such as `Needs:`, `need:`, `needs :`, `"needs":`, or `needs:` indented under another key: what it lists is not read, and the item is never ready. `needs: []` states that nothing is needed. Once an objective has `needs:`, it replaces the roadmap's "Depends on" text for that objective, so list this project's own objectives there too (`shop:6`, not only other projects'). If the text and the list still name different things, `check` reports the difference.
 
+`depends_on:` is not the key. An `OBJECTIVE.md` that has it and no `needs:` gets a notice in `check` and a line beside the objective in `status` that quotes the value and says to write `needs:`. Nothing is read from it, and it changes neither the objective's state nor the exit code; an empty value, `[]` and `none` say nothing.
+
 #### Without `needs:` yet
 
 Until an objective has `needs:`, its links are **proposed** from the "Depends on" line of its roadmap section, and every output says `proposed`. The reader understands a clause that is only references (`Objective 5`, `billing 12 and 13`, `billing:12`, `shop#208`, `billing 12 for the export`), a dash and "Nothing". What it does not understand is shown as unparsed, and an item with unparsed text is never ready. A list or a table directly under the line is not read and is shown the same way. A section that states no dependencies at all is unknown until it gets `needs:`.
@@ -690,6 +692,7 @@ Notices:
 | Code | What it says |
 |---|---|
 | `unparsed` | Dependency text that was not read |
+| `ignored_depends_on` | A `depends_on:` key in an `OBJECTIVE.md` without `needs:`: it is not read |
 | `note` | Text beside the needs that states none |
 | `table_implied` | The table and the links differ, but the need follows through another one |
 | `table_unparsed` | A table cell that was not read |

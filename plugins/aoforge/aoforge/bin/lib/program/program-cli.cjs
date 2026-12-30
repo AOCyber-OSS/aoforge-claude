@@ -11,7 +11,7 @@ const path = require('path');
 const { parseProgram } = require('./program-file.cjs');
 const { parseStepTable } = require('./step-table.cjs');
 const { readProgram } = require('./remote.cjs');
-const { buildGraph, checkFindings, statusReport } = require('./graph.cjs');
+const { buildGraph, checkFindings, statusReport, ignoredDependsOnText } = require('./graph.cjs');
 
 const USAGE = 'usage: aof-tools program check|status <file> [--json]';
 const HOUR = 3600000;
@@ -86,6 +86,7 @@ function itemLines(item) {
     for (const { external, reason } of item.blocked_by) if (external) add(`waits for ${external}: ${reason}`);
   }
   if (item.source === 'declared') for (const text of item.unparsed) add(`text not read, but needs: decides: "${text}"`);
+  if (item.ignored_depends_on) add(ignoredDependsOnText(item.ignored_depends_on));
   for (const note of item.notes) add(`note: ${note}`);
   return lines;
 }

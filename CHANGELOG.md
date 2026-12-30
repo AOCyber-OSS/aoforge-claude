@@ -26,6 +26,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reported and keep the item from being ready.
 - **`aof-tools projects list|add|remove`**: a per-machine list of project names and paths
   (`~/.claude/aoforge/projects.json`, moved by `AOFORGE_PROJECTS_FILE`).
+- **`depends_on:` is said to be unread**: an OBJECTIVE.md with a non-empty `depends_on:` in its frontmatter and no
+  `needs:` gets one notice in `program check` and one line beside the item in `program status` (text and `--json`,
+  `ignored_depends_on`). It quotes the value and says to write `needs:`. It changes neither a state nor an exit code.
 
 ### Fixed
 

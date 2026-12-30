@@ -395,7 +395,8 @@ describe('an OBJECTIVE.md with depends_on: and no needs:', () => {
   });
 
   test('shows the line beside a done item as well', () => {
-    const delivered = { members: { alpha: { files: deliveredFiles(61, { more: { 'OBJECTIVE.md': objectiveMd({ raw: 'depends_on: [50]' }) } }) } } };
+    const files61 = deliveredFiles(61, { more: { 'OBJECTIVE.md': objectiveMd({ raw: 'depends_on: [50]' }) } });
+    const delivered = { members: { alpha: { roadmap: roadmapFor('alpha', { 61: 'Nothing.' }), files: files61 } } };
     const r = run(`status ${FILE}`, delivered, files);
     assert.deepEqual(group(r.lines, 'DONE'), ['  alpha:61  Item 61', '    depends_on: "[50]" is not read, write needs: instead']);
   });
