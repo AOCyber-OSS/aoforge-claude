@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-30
+
 ### Changed
 
 - **Sibling scanning uses your project list** (objective 97): `org-awareness` and `planning sibling-trd-scan` no
