@@ -1,6 +1,6 @@
 {
   "current_objective": "96",
-  "current_job": 4,
+  "current_job": 5,
   "total_jobs": 6,
   "progress_pct": 97,
   "status": "executing",
@@ -2954,6 +2954,16 @@
     {
       "objective": "96",
       "summary": "max_agents_per_session is unset by default (was 3); configured, it is a per-session ceiling for the gate and the share",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "An inline reading is taken only when there is no usable check (missing, corrupt or over 24 h); a 90 min to 24 h old check stays stale and the gate starts one detached refresh, never re-read inline",
+      "rationale": null
+    },
+    {
+      "objective": "96",
+      "summary": "Spawned-hook test matrices set AOFORGE_RESOURCES_NO_REFRESH=1 in their shared env so no spawned gate reads the real machine",
       "rationale": null
     }
   ],
