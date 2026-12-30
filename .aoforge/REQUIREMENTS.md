@@ -104,6 +104,16 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 - [ ] **DESK-04**: A fixed tool-call suite shows zero malformed calls over a stated number of runs, and loop fingerprinting stops a scripted looping model within a stated step count.
 - [ ] **DESK-05**: A watchdog marks a stuck review check as error after a timeout rather than leaving it pending.
 
+### Cross-project links and program status (PRG)
+
+- [ ] **PRG-01**: `aof-tools commit` given a file that lives in another checkout exits 1 with nothing staged, names that checkout, says whether it is another repository or another checkout of this one, and prints the command to use, for the nested-ignored, the sibling and the linked-worktree layout
+- [ ] **PRG-02**: `verify artifacts`, `verify key-links` and `verify objective-evidence` resolve absolute paths; relative paths behave as before
+- [ ] **PRG-03**: Sibling scanning uses the per-machine registry, then configured paths; with neither it says so and does not assume `~/Source`
+- [ ] **PRG-04**: `program check <file>` reports missing objectives, cycles, malformed references, and links that differ between `needs:` and "Depends on" text, and between a hand-written step table and the links
+- [ ] **PRG-05**: `program status <file>` lists done, ready, blocked (by what) and unknown, the longest chain and the age of what it read, with the same data as `--json`; it reads remote `main` and writes nothing to any member
+- [ ] **PRG-06**: On the reference program it finds, without being told, that `beta:36` needs `alpha:72` although both are in step 3, and that the step table omits `epsilon-app:2` for `delta:5`; the hermetic test uses fixtures with invented names and the live run on a real program is recorded separately, as counts and pass or fail
+- [ ] **PRG-07**: A project with no `needs:` and no registry behaves as before, and the full test suite passes
+
 ## Future Requirements
 
 - GitHub App as trigger plane with a polling daemon, `requested_action` buttons and JIT scale sets via `actions/scaleset` (proposal Phase 6).
@@ -187,3 +197,10 @@ Scope: a PR in an AOForge-managed repo triggers a review on self-hosted GitHub A
 | DESK-03 | Objective 92 | Pending |
 | DESK-04 | Objective 92 | Pending |
 | DESK-05 | Objective 92 | Pending |
+| PRG-01 | Objective 97 | Pending |
+| PRG-02 | Objective 97 | Pending |
+| PRG-03 | Objective 97 | Pending |
+| PRG-04 | Objective 97 | Pending |
+| PRG-05 | Objective 97 | Pending |
+| PRG-06 | Objective 97 | Pending |
+| PRG-07 | Objective 97 | Pending |
