@@ -1,6 +1,6 @@
 {
   "current_objective": "99",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 10,
   "progress_pct": 96,
   "status": "executing",
@@ -3429,6 +3429,26 @@
     {
       "objective": "99",
       "summary": "which is private and keeps AOForge projects only",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The issue query also reads createdAt",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "so an Owner line in the issue body is dated for the latest-claim rule",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The fake's default request is github-reader's queryFor",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "one copy of the query text",
       "rationale": null
     }
   ],

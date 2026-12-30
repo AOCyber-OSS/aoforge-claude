@@ -31686,6 +31686,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: Repo discovery is its own (main checkout via --git-common-dir)
 - [Objective 99]: not org-awareness._discoverSiblings
 - [Objective 99]: which is private and keeps AOForge projects only
+- [Objective 99]: The issue query also reads createdAt
+- [Objective 99]: so an Owner line in the issue body is dated for the latest-claim rule
+- [Objective 99]: The fake's default request is github-reader's queryFor
+- [Objective 99]: one copy of the query text
 
 ## Performance Metrics
 
@@ -32026,3 +32030,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 98 P04 | 24min | 3 tasks | 17 files |
 | Objective 99 P01 | 23min | 3 tasks | 7 files |
 | Objective 99 P02 | 60min | 3 tasks | 6 files |
+| Objective 99 P03 | 45min | 3 tasks | 9 files |
