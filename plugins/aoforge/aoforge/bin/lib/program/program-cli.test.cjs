@@ -354,3 +354,10 @@ test('an indented needs: beside a good one keeps the item from being ready (D-97
   assert.equal(itemIn(json(`status ${FILE}`, spec), 'alpha:62').state, 'unknown');
   assert.ok(run(`check ${FILE}`, spec).lines.includes(`  malformed_reference: alpha:62: needs: "needs: [beta:33]": ${NOT_THE_KEY}`));
 });
+
+test('a second "Depends on" label keeps an item from being ready, and check shows it (D-97-05)', () => {
+  const spec = { members: { alpha: { files: deliveredFiles(61), roadmap: roadmapFor('alpha', { 62: '61.\n\n**Depends on:** beta 33' }) } } };
+  const i = itemIn(json(`status ${FILE}`, spec), 'alpha:62');
+  assert.deepEqual([i.state, i.unparsed], ['unknown', ['**Depends on:** beta 33']]);
+  assert.ok(run(`check ${FILE}`, spec).lines.includes('  unparsed: alpha:62: "Depends on" text not read (proposed): "**Depends on:** beta 33", only the first **Depends on:** of a section is read'));
+});

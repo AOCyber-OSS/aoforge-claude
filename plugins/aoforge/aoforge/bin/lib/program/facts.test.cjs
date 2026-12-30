@@ -305,6 +305,27 @@ describe('objectiveFacts: what the objective needs', () => {
     assert.deepEqual([f.unresolved, f.unread.map((u) => u.text)], [[], ['| beta 33 |']]);
   });
 
+  // TRD 97-06: only the first label of a section is read, so another one leaves the needs open.
+  const secondLabel = 'only the first **Depends on:** of a section is read';
+
+  test('reports a second label, and keeps the links of the first (D-97-05)', () => {
+    const f = factsOf({ depends: '62.\n\n**Depends on:** beta 33' });
+    assert.deepEqual(links(f), ['alpha:62']);
+    assert.deepEqual(f.unresolved, [{ code: 'unparsed', text: '**Depends on:** beta 33', reason: secondLabel }]);
+  });
+
+  test('takes a second label as unread text only when needs: decides', () => {
+    const f = factsOf(withNeeds(['alpha:62'], { depends: '62.\n\n**Depends on:** beta 33' }));
+    assert.deepEqual([f.unresolved, f.unread.map((u) => u.text)], [[], ['**Depends on:** beta 33']]);
+  });
+
+  test('does not say that nothing is stated when the only label is one that is not read', () => {
+    const roadmap = '### Objective 61: Item 61\n\nDepends on: beta 33\n';
+    const f = factsOf({ member: { roadmap } });
+    assert.deepEqual([f.source, links(f)], ['proposed', []]);
+    assert.deepEqual(f.unresolved, [{ code: 'unparsed', text: 'Depends on: beta 33', reason: secondLabel }]);
+  });
+
   describe('with two headings for the objective', () => {
     const twice = (first, second) => ({ member: { roadmap: `${first}\n### Objective 61: Item 61 again\n\n${second}\n` } });
     const heading = (text) => `### Objective 61: Item 61\n\n**Depends on:** ${text}\n`;
@@ -317,6 +338,11 @@ describe('objectiveFacts: what the objective needs', () => {
       const f = factsOf(twice(heading('62.'), '**Depends on:** 62.\n| beta 33 |'));
       assert.deepEqual(f.unresolved.map((u) => [u.text, u.reason]),
         [['62. | 62. | beta 33 |', 'two headings of this objective differ'], ['| beta 33 |', 'a table is not read']]);
+    });
+    test('reports the difference and the label when one has only a label that is not read', () => {
+      const f = factsOf(twice(heading('Nothing.'), 'Depends on: beta 33'));
+      assert.deepEqual(f.unresolved.map((u) => [u.text, u.reason]),
+        [['Nothing. | Depends on: beta 33', 'two headings of this objective differ'], ['Depends on: beta 33', secondLabel]]);
     });
     test('reports nothing when they agree, or when one states nothing', () => {
       for (const second of ['**Depends on:** 62.', 'Only text.']) {

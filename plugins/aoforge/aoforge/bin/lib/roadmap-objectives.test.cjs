@@ -22,7 +22,7 @@ const section = (...lines) => ['### Objective 5: Item 5', '', ...lines, ''].join
 const dependsText = (...lines) => roadmapObjectives(section(...lines))[0].depends_text;
 
 describe('roadmapObjectives: the fields of each objective', () => {
-  test('gives number, name, goal, depends_on, depends_text, depends_list, depends_table and roadmap_complete, in document order', () => {
+  test('gives number, name, goal, depends_on, depends_text, depends_list, depends_table, depends_other and roadmap_complete, in document order', () => {
     const text = [
       '- [x] **Objective 5: Item 5**',
       '- [ ] **Objective 4.1: Item 4.1**',
@@ -35,8 +35,8 @@ describe('roadmapObjectives: the fields of each objective', () => {
       '',
     ].join('\n');
     assert.deepEqual(roadmapObjectives(text), [
-      { number: '5', name: 'Item 5', goal: 'Placeholder goal.', depends_on: '61;', depends_text: '61; beta 33.', depends_list: null, depends_table: null, roadmap_complete: true },
-      { number: '4.1', name: 'Item 4.1', goal: 'Another goal.', depends_on: 'Objective 5', depends_text: 'Objective 5', depends_list: null, depends_table: null, roadmap_complete: false },
+      { number: '5', name: 'Item 5', goal: 'Placeholder goal.', depends_on: '61;', depends_text: '61; beta 33.', depends_list: null, depends_table: null, depends_other: null, roadmap_complete: true },
+      { number: '4.1', name: 'Item 4.1', goal: 'Another goal.', depends_on: 'Objective 5', depends_text: 'Objective 5', depends_list: null, depends_table: null, depends_other: null, roadmap_complete: false },
     ]);
   });
 
@@ -69,6 +69,7 @@ describe('roadmapObjectives: the fields of each objective', () => {
         assert.equal(o.depends_text, { ...DEPENDS, ...OUTSIDE_DEPENDS }[key], key);
         assert.equal(o.depends_list, null, key);
         assert.equal(o.depends_table, null, key);
+        assert.equal(o.depends_other, null, key);
         assert.equal(o.name, `Item ${o.number}`);
       }
     }
@@ -217,6 +218,90 @@ describe('roadmapObjectives: depends_table, the table that directly follows the 
 
   test('leaves out checkbox lines: they are the plans of the objective', () => {
     assert.equal(dependsTable('**Depends on:** 61.', '| beta 33 |', '- [ ] 05-01: First plan', '  with a wrapped line'), '| beta 33 |');
+  });
+});
+
+// D-97-05 (TRD 97-06): only the first label of a section is read, so every other one is given apart for a caller to report.
+describe('roadmapObjectives: depends_other, every other "Depends on" label of the section', () => {
+  const valueOf = (...lines) => roadmapObjectives(section(...lines))[0];
+  const textAndOther = (...lines) => {
+    const o = valueOf(...lines);
+    return [o.depends_text, o.depends_other];
+  };
+
+  for (const form of [
+    '**Depends on:** beta 33',
+    '**Depends on**: beta 33',
+    '- **Depends on:** beta 33',
+    '**Depends on:**',
+    '**Depends on:** Nothing.',
+    '**Depends on :** beta 33',
+    '**Depends on** beta 33',
+    '**Depends on (other projects):** beta 33',
+    '__Depends on:__ beta 33',
+    '*Depends-on:* beta 33',
+    'Depends on: beta 33',
+    '#### Depends on',
+    '| **Depends on** | beta 33 |',
+  ]) {
+    test(`gives ${form} after the value, as written`, () => {
+      assert.deepEqual(textAndOther('**Depends on:** Nothing.', '', form), ['Nothing.', form]);
+    });
+  }
+
+  test('gives only the part from the label of a line that says other things first', () => {
+    assert.deepEqual(textAndOther('**Goal:** Placeholder goal (Depends on: beta 33).', '**Depends on:** Nothing.'),
+      ['Nothing.', 'Depends on: beta 33).']);
+  });
+
+  test('gives a form that is not read as the value, standing before the first label', () => {
+    assert.deepEqual(textAndOther('Depends on: beta 33', '', '**Depends on:** 61.'), ['61.', 'Depends on: beta 33']);
+  });
+
+  test('gives two more labels, one directly under the value, joined by a space', () => {
+    assert.deepEqual(textAndOther('**Depends on:** 61.', '**Depends on:** beta 33', '', 'Depends on: gamma 24'),
+      ['61.', '**Depends on:** beta 33 Depends on: gamma 24']);
+  });
+
+  test('gives the label of a section without a first label', () => {
+    assert.deepEqual(textAndOther('Depends on: beta 33'), [null, 'Depends on: beta 33']);
+  });
+
+  test('reads the same from CRLF text as from LF text', () => {
+    const text = section('**Goal:** Placeholder goal.', '**Depends on:** 61.', '**Status:** Planned', '', '**Depends on:** beta 33', 'Depends on: gamma 24');
+    assert.equal(roadmapObjectives(text)[0].depends_other, '**Depends on:** beta 33 Depends on: gamma 24');
+    assert.deepEqual(roadmapObjectives(text.replace(/\n/g, '\r\n')), roadmapObjectives(text));
+  });
+
+  test('gives a label under a lower heading of the same objective', () => {
+    assert.deepEqual(textAndOther('**Depends on:** 61.', '', '#### Notes', '', '**Depends on:** beta 33'), ['61.', '**Depends on:** beta 33']);
+    const [o] = roadmapObjectives(['## Objective 5: Item 5', '', '**Depends on:** 61.', '', '### Notes', '', '**Depends on:** beta 33', ''].join('\n'));
+    assert.deepEqual([o.depends_text, o.depends_other], ['61.', '**Depends on:** beta 33']);
+  });
+
+  for (const heading of ['## Later', '### Idea: Item']) {
+    test(`takes no label under ${heading}, which is another section`, () => {
+      assert.deepEqual(textAndOther('**Depends on:** 61.', '', heading, '', '**Depends on:** beta 33'), ['61.', null]);
+      assert.deepEqual(textAndOther('Only text.', '', heading, '', '**Depends on:** Nothing.'), [null, null]);
+    });
+  }
+
+  for (const line of [
+    'It depends on the format.',
+    'depends on the export of beta 33',
+    'Depends on beta 33 for its examples.',
+    '**Depends on the vendor** for now.',
+    '- [ ] 05-01: First plan, "Depends on" text',
+  ]) {
+    test(`is null for ${line}`, () => {
+      assert.equal(valueOf('**Depends on:** 61.', '', line).depends_other, null);
+    });
+  }
+
+  test('is null for what the value already holds: a second label on its line, or in its list', () => {
+    assert.equal(valueOf('**Depends on:** 61. **Depends on:** beta 33').depends_other, null);
+    const o = valueOf('**Depends on:** 61.', '- Depends on: beta 33');
+    assert.deepEqual([o.depends_list, o.depends_other], ['- Depends on: beta 33', null]);
   });
 });
 
