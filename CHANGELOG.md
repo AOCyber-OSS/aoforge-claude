@@ -8,6 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Sibling scanning uses your project list** (objective 97): `org-awareness` and `planning sibling-trd-scan` no
+  longer walk `~/Source` for sibling projects. They read the projects registered on this machine, then config
+  `awareness.sibling_repos`; with neither they say that none is configured. A machine that relied on the walk
+  registers each project once: `aof-tools projects add <path>`.
 - **Heavy slots have no fixed cap** (objective 96): heavy is what the memory budget allows, bounded by the CPU
   count (a heavy job keeps a core busy). The cap of 4 and `floor(cpus / 2)` are gone; `resources.max_heavy_slots`
   is now an opt-in ceiling, unset by default. The heavy reason ends `at most <cpus> cpus`.
@@ -27,6 +31,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Work across projects** (objective 97): `aof-tools program check|status <file> [--json]` reads a program file
+  (members, their GitHub repositories, blockers outside every member and an optional hand-written step table) and each
+  member's `main` on GitHub, and writes nothing. `check` reports missing objectives, cycles, malformed references, and
+  links that differ from the "Depends on" text or from the step table. `status` lists done, ready, blocked (by what)
+  and unknown (why), and the longest chain. Whatever cannot be read is unknown, never ready.
+- **`needs:` in OBJECTIVE.md**: `<project>:<objective>`, with `@<tag>` when a tag must be published too, or
+  `<project>#<issue>`. Until an objective has it, its links are proposed from the roadmap's "Depends on" text and
+  labelled `proposed`.
+- **`aof-tools projects list|add|remove`**: a per-machine list of project names and paths
+  (`~/.claude/aoforge/projects.json`, moved by `AOFORGE_PROJECTS_FILE`).
 - **`agents_total` in `capacity.json`** (schema 1, fields only added), with `agent_bytes` and the inputs `jobs`,
   `free_for_agents`, `agents` and `agent_cost`. A reader that enforces limits must admit against `agents_total`
   and must not assume `heavy_slots <= 4` (`docs/RESOURCES.md`, Other readers of capacity.json).
@@ -36,6 +50,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **New `resources limits` lines**: `agents (machine)` and `state` limit lines with their reasons, `agents now:
   <n> running across <s> session(s), <own> in this session`, `agent cost: ...` and `Agent samples, 14 days: ...`;
   `--json` adds `agents_now`, `agent_cost`, `agent_samples` and `inline`. `limits --set` takes `agents_total`.
+
+### Fixed
+
+- **`commit` refuses a file of another checkout** (objective 97). Naming a file of a nested or sibling repository, the
+  inside of a submodule, or a linked worktree's file from the main checkout (or the reverse) now exits 1 with nothing
+  staged, names that checkout and prints the `--cwd` command. Before, a nested ignored repository's file or a
+  worktree's file was left out with exit 0, and a sibling's file failed after the other files were staged.
+- **`verify artifacts`, `verify key-links`, `verify references`, `verify-summary` and `verify objective-evidence` find
+  files named by an absolute path**; an existing file was reported as not found.
 
 ## [3.4.0] - 2026-12-29
 
