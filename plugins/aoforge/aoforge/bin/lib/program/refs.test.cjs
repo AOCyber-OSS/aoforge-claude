@@ -1,0 +1,186 @@
+'use strict';
+
+// refs.test.cjs (TRD 97-03) — one reference (`alpha:62`, `zeta#1207`, `alpha:61@v1.4.0`) and the `needs:` list of an
+// OBJECTIVE.md. A need that is lost in reading would show an item as ready, so every odd way to write the list must end in
+// `refs` or in `malformed`.
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const { parseRef, refKey, parseNeeds } = require('./refs.cjs');
+const { objectiveMd } = require('../__fixtures__/program-fixtures.cjs');
+
+describe('parseRef', () => {
+  for (const [text, expected] of [
+    ['alpha:62', { project: 'alpha', kind: 'objective', number: '62', tag: null }],
+    ['alpha:4.1', { project: 'alpha', kind: 'objective', number: '4.1', tag: null }],
+    ['alpha:4.10', { project: 'alpha', kind: 'objective', number: '4.10', tag: null }],
+    ['zeta#1207', { project: 'zeta', kind: 'issue', number: '1207', tag: null }],
+    ['alpha:61@v1.4.0', { project: 'alpha', kind: 'objective', number: '61', tag: 'v1.4.0' }],
+    ['alpha:61@alpha/v1.4.0', { project: 'alpha', kind: 'objective', number: '61', tag: 'alpha/v1.4.0' }],
+    ['Epsilon-App:02', { project: 'epsilon-app', kind: 'objective', number: '2', tag: null }],
+    ['  alpha:62 ', { project: 'alpha', kind: 'objective', number: '62', tag: null }],
+  ]) {
+    test(`reads ${JSON.stringify(text)}`, () => {
+      assert.deepEqual(parseRef(text), { ok: true, ...expected });
+    });
+  }
+
+  for (const [text, reason] of [
+    ['61', /names no project/],
+    ['alpha', /names no objective or issue/],
+    ['alpha:', /names no objective or issue/],
+    ['alpha:x', /not an objective number/],
+    ['alpha:-1', /not an objective number/],
+    ['alpha:4.1.2', /not an objective number/],
+    ['alpha#4.1', /not an issue number/],
+    ['zeta#12@v1', /an issue has no tag/],
+    ['alpha:61@', /no tag after the @/],
+    ['alpha:61@v1 beta', /not a tag name/],
+    ['alpha:61@../v1', /not a tag name/],
+    [':61', /names no project/],
+    ['alpha beta:61', /not a project name/],
+    ['alpha: 62', /not an objective number/],
+    ['', /empty/],
+  ]) {
+    test(`refuses ${JSON.stringify(text)} with a reason`, () => {
+      const r = parseRef(text);
+      assert.deepEqual(Object.keys(r), ['ok', 'text', 'reason']);
+      assert.equal(r.ok, false);
+      assert.equal(r.text, text);
+      assert.match(r.reason, reason);
+    });
+  }
+
+  test('refuses anything that is not text, without throwing', () => {
+    for (const value of [undefined, null, 62, {}, [], Object.create(null)]) {
+      const r = parseRef(value);
+      assert.equal(r.ok, false);
+      assert.equal(typeof r.text, 'string');
+      assert.equal(typeof r.reason, 'string');
+    }
+  });
+});
+
+describe('refKey', () => {
+  test('is the reference without its tag', () => {
+    assert.equal(refKey(parseRef('Alpha:062')), 'alpha:62');
+    assert.equal(refKey(parseRef('zeta#1207')), 'zeta#1207');
+    assert.equal(refKey(parseRef('alpha:61@v1.4.0')), 'alpha:61');
+  });
+});
+
+/** parseNeeds as { present, refs: ['alpha:61@v1.4.0', ...], malformed: ['text', ...] }. */
+function needs(text) {
+  const r = parseNeeds(text);
+  for (const m of r.malformed) assert.ok(m.reason, `a reason for ${m.text}`);
+  return { present: r.present, refs: r.refs.map((x) => refKey(x) + (x.tag ? `@${x.tag}` : '')), malformed: r.malformed.map((m) => m.text) };
+}
+const needsOf = (raw) => needs(objectiveMd({ raw }));
+
+describe('parseNeeds: ways to write the list', () => {
+  test('reads a list with one quoted reference per line', () => {
+    assert.deepEqual(needs(objectiveMd({ needs: ['alpha:62', 'zeta#1207'] })), { present: true, refs: ['alpha:62', 'zeta#1207'], malformed: [] });
+  });
+
+  test('reads an item with a comment after it', () => {
+    assert.deepEqual(needsOf('needs:\n  - "alpha:61@v1.4.0"   # why'), { present: true, refs: ['alpha:61@v1.4.0'], malformed: [] });
+    assert.deepEqual(needsOf('needs:\n  - zeta#1207 # why'), { present: true, refs: ['zeta#1207'], malformed: [] });
+  });
+
+  test('reads a list with comment lines and blank lines in it', () => {
+    assert.deepEqual(needsOf('needs:   # what it waits for\n  # the export\n  - alpha:61\n\n# the format\n  - beta:33\nowner: none'),
+      { present: true, refs: ['alpha:61', 'beta:33'], malformed: [] });
+  });
+
+  test('reads a list on one line', () => {
+    assert.deepEqual(needsOf('needs: [alpha:62, zeta#1207]'), { present: true, refs: ['alpha:62', 'zeta#1207'], malformed: [] });
+    assert.deepEqual(needsOf('needs: ["alpha:62"]   # why'), { present: true, refs: ['alpha:62'], malformed: [] });
+  });
+
+  test('reads a single reference as one item', () => {
+    assert.deepEqual(needsOf('needs: alpha:62'), { present: true, refs: ['alpha:62'], malformed: [] });
+  });
+
+  test('reads an empty list as present without needs', () => {
+    assert.deepEqual(needs(objectiveMd({ needs: [] })), { present: true, refs: [], malformed: [] });
+    assert.deepEqual(needsOf('needs: []   # none'), { present: true, refs: [], malformed: [] });
+  });
+
+  test('reads CRLF text like LF text', () => {
+    const text = objectiveMd({ needs: ['alpha:62', 'beta:33'] });
+    assert.deepEqual(parseNeeds(text.replace(/\n/g, '\r\n')), parseNeeds(text));
+  });
+
+  test('collapses duplicates, but not two tags of one objective', () => {
+    assert.deepEqual(needsOf('needs: [alpha:62, Alpha:062, alpha:62@v1, alpha:62@v1, alpha:62@v2]'),
+      { present: true, refs: ['alpha:62', 'alpha:62@v1', 'alpha:62@v2'], malformed: [] });
+  });
+
+  test('gives present: false without a needs: key or without frontmatter', () => {
+    assert.deepEqual(needs(objectiveMd()), { present: false, refs: [], malformed: [] });
+    assert.deepEqual(needs('# Item\n\nText.\n'), { present: false, refs: [], malformed: [] });
+    assert.deepEqual(needs(''), { present: false, refs: [], malformed: [] });
+  });
+});
+
+describe('parseNeeds: what cannot be read is malformed, never lost', () => {
+  test('a bare number is malformed beside good references', () => {
+    assert.deepEqual(needsOf('needs: [61, alpha:62]'), { present: true, refs: ['alpha:62'], malformed: ['61'] });
+  });
+
+  test('a key with nothing under it, or a list that is not indented, says how to write it', () => {
+    for (const raw of ['needs:', 'needs:   # later', 'needs:\n- alpha:62', 'needs:\n- alpha:62\n- beta:33']) {
+      const r = parseNeeds(objectiveMd({ raw }));
+      assert.deepEqual(r, { present: true, refs: [], malformed: [{ text: 'needs:', reason: 'indent the list, or write needs: [] for none' }] }, raw);
+    }
+  });
+
+  for (const [what, raw, refs, malformed] of [
+    ['a list over several lines in brackets', 'needs: [\n  alpha:62,\n  "beta:33"\n]', [], ['alpha:62,', '"beta:33"']],
+    ['brackets that are not closed', 'needs: [alpha:62,\n  beta:33]', [], ['[alpha:62,', 'beta:33]']],
+    ['a line without a dash inside the list', 'needs:\n  - alpha:62\n  beta:33', ['alpha:62'], ['beta:33']],
+    ['another bullet inside the list', 'needs:\n  - alpha:62\n  * beta:33', ['alpha:62'], ['* beta:33']],
+    ['a tab after the dash', 'needs:\n  - alpha:62\n  -\tbeta:33', ['alpha:62'], ['-\tbeta:33']],
+    ['an item that is not indented, and the ones it hides', 'needs: [\n- gamma:24\n  - alpha:61', [], ['- gamma:24', '- alpha:61']],
+    ['an empty item', 'needs:\n  - alpha:62\n  -', ['alpha:62'], ['-']],
+    ['a list under a value on the line', 'needs: alpha:62\n  - beta:33', ['alpha:62'], ['- beta:33']],
+    ['a list under brackets', 'needs: [alpha:62]\n  - beta:33', ['alpha:62'], ['- beta:33']],
+    ['two references in one item', 'needs: alpha:62, beta:33', [], ['alpha:62, beta:33']],
+    ['the word none', 'needs: none', [], ['none']],
+  ]) {
+    test(`${what}`, () => {
+      assert.deepEqual(needsOf(raw), { present: true, refs, malformed });
+    });
+  }
+
+  test('a mapping is malformed', () => {
+    const r = needsOf('needs:\n  alpha: 62');
+    assert.deepEqual(r.refs, []);
+    assert.ok(r.present && r.malformed.length);
+  });
+
+  test('a second needs: key is malformed, and both lists are read', () => {
+    assert.deepEqual(needsOf('needs: [alpha:62]\nowner: none\nneeds: []'), { present: true, refs: ['alpha:62'], malformed: ['needs:'] });
+  });
+
+  test('a needs: line in the body is malformed when the frontmatter has none', () => {
+    const r = parseNeeds(`${objectiveMd()}\nneeds: [alpha:62]\n`);
+    assert.equal(r.present, false);
+    assert.deepEqual(r.refs, []);
+    assert.equal(r.malformed.length, 1);
+    assert.equal(r.malformed[0].text, 'needs: [alpha:62]');
+    assert.match(r.malformed[0].reason, /found in the body/);
+    assert.equal(parseNeeds('# Item\n\nneeds:\n  - alpha:62\n').malformed.length, 1);
+  });
+
+  test('a needs: line in the body is ignored inside a code fence, or when the frontmatter has the key', () => {
+    assert.deepEqual(needs(`${objectiveMd()}\n\`\`\`yaml\nneeds: [alpha:62]\n\`\`\`\n`), { present: false, refs: [], malformed: [] });
+    assert.deepEqual(needs(`${objectiveMd()}\n~~~~\n\`\`\`\nneeds: [alpha:62]\n~~~~\n`), { present: false, refs: [], malformed: [] });
+    assert.deepEqual(needs(`${objectiveMd({ needs: [] })}\nneeds: [alpha:62]\n`), { present: true, refs: [], malformed: [] });
+  });
+
+  test('anything that is not text gives present: false, without throwing', () => {
+    for (const value of [undefined, null, 62, {}, []]) assert.deepEqual(parseNeeds(value), { present: false, refs: [], malformed: [] });
+  });
+});

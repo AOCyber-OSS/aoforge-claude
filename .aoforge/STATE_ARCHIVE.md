@@ -31599,6 +31599,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 97]: The registry stores the main checkout; a repository whose git directory is not <checkout>/.git (a submodule) stores its own checkout, because no main checkout can be derived
 - [Objective 97]: A registry that is not exactly version 1 with absolute paths is refused as a whole by list, add and remove, and is only a warning during a scan
 - [Objective 97]: The current project is excluded by real path of both cwd and its main checkout, so a linked worktree and a symlink are covered
+- [Objective 97]: roadmapObjectives gives depends_on (first line, as roadmap analyze prints it) and depends_text (the whole paragraph); links are read from depends_text
+- [Objective 97]: A Depends on text with anything in it always gives none, a link or unparsed text, so an empty result can only mean a blank text
+- [Objective 97]: A reference is never hidden in the note of a link, and a bare number after an exact reference makes the clause unparsed
 
 ## Performance Metrics
 
@@ -31916,3 +31919,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 96 P06 | 12min | 2 tasks | 9 files |
 | Objective 97 P01 | 14min | 3 tasks | 10 files |
 | Objective 97 P02 | 12min | 3 tasks | 12 files |
+| Objective 97 P03 | 15min | 3 tasks | 11 files |

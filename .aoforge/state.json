@@ -2995,6 +2995,21 @@
       "objective": "97",
       "summary": "The current project is excluded by real path of both cwd and its main checkout, so a linked worktree and a symlink are covered",
       "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "roadmapObjectives gives depends_on (first line, as roadmap analyze prints it) and depends_text (the whole paragraph); links are read from depends_text",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "A Depends on text with anything in it always gives none, a link or unparsed text, so an empty result can only mean a blank text",
+      "rationale": null
+    },
+    {
+      "objective": "97",
+      "summary": "A reference is never hidden in the note of a link, and a bare number after an exact reference makes the clause unparsed",
+      "rationale": null
     }
   ],
   "blockers": [
