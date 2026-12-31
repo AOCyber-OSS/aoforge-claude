@@ -82,23 +82,48 @@ early warning:
   delivery  once per session while at most 30 min old: UserPromptSubmit (route-results.js) and the limiter's routing
             note (limit-heavy.js), framed as information; `resources` and `resources limits` show it
 
-hung helper processes (report, never kill another session's):
+hung helper processes (own helpers and orphans heal; another live session's are never touched; Mark 12-30):
   read      the hourly light check: one `ps -axww -o pid=,ppid=,etime=,time=,rss=,command=`, parse bounded (20000
-            lines, 512 chars a command); not on the pulse refresh
+            lines, 512 chars a command); not on the pulse refresh, never on an inline reading
   flagged   fsmonitor  `git ... fsmonitor--daemon run` older than hung_age_minutes (60), age only (long-lived by
                        design); its `/bin/sh -c exec 3<&0; "$@" & watcher=...` wrapper folds into it
-            repeat     more than hung_same_shape_min (10) processes of one command shape in one session's subtree,
-                       each older than 60 min, no CPU growth (< 0.5 s) since the previous check's reading
-            orphan     build_runner, flutter_tester or dartaotruntime older than 60 min with no owning live session
-            shell      sh, zsh or bash in a session's tree older than hung_shell_age_hours (24), with a `sleep` child
-                       or no CPU growth in its subtree since the previous check, and no agent in the session's
-                       registry that started before it (its launching agent has finished): polling loops left by
-                       finished background agents, a hung `cat` under its shell
+            self_wait  sh, zsh or bash older than 60 min whose command holds `pgrep -f <pattern>` and no process
+                       outside its own chain matches the pattern (`waits on itself: pgrep -f matches its own command`)
+            dead_wait  sh, zsh or bash `while`/`until` loop older than 60 min polling a Claude task output file
+                       (`.../tasks/<id>.output`) or a scratchpad file unchanged for 60 min (`waits for output from a
+                       job that already ended`)
+            shell      sh, zsh or bash older than hung_shell_age_hours (24), with a `sleep` child or no CPU growth
+                       in its subtree since the previous check, and no agent in the session's registry that started
+                       before it: polling loops left by finished background agents, a hung `cat` under its shell
+            repeat     more than hung_same_shape_min (10) processes of one shape in one session's subtree, each
+                       older than 60 min, no CPU growth (< 0.5 s) since the previous check (reported, never healed)
+            orphan     the fsmonitor, self_wait, dead_wait and shell shapes and the Dart/Flutter tools
+                       (build_runner, flutter_tester, dartaotruntime, 60 min) with no live session up the chain, whose
+                       chain root (the child of pid 1) is a Claude Code command (the fsmonitor wrapper or a
+                       `.claude/shell-snapshots/` shell) or, for a Dart/Flutter tool, the tool reparented to pid 1
   owner     the Claude pid up the ppid chain that has a session file (~/.claude/sessions/<pid>.json), as 95-02 does
+  healed    own: each session's UserPromptSubmit hook (route-results) stops that session's own fsmonitor,
+            self_wait, dead_wait and shell helpers, at most once per 10 min per session, from a fresh `ps`, only
+            processes whose owner is its own Claude pid (CLAUDE_PID ancestry; the session file's id must be the
+            payload's), never one under 60 min old; TERM, KILL after 5 s; one line `stopped N hung helpers of this
+            session (...)`. orphans: the hourly check (not inline) stops them, TERM then KILL after 5 s.
+            `resources.autoheal`: own (default) | off (nothing is stopped automatically; reports only)
+  stalled   a Claude session (busy in its session file, or pegged) with no transcript write and flat (< 0.5 s) or
+            pegged (>= 90 % of a core) CPU for 30 min since the previous check, while no tool runs (no agent or
+            pending entry, no Claude Code shell child); a terminal app (Terminal, iTerm2, Ghostty, WezTerm,
+            Alacritty, kitty, Warp) pegged for 30 min: detected, never stopped
   written   reading.hung in capacity.json (additive) and <stateDir>/hung.json (with the CPU baseline)
-  shown     `resources`, `resources check`, doctor check 42 hung-helpers (report only), the early-warning notice
-            (sessions and counts); each session's own notice (UserPromptSubmit, once per 6 h or +10) names only its
-            own and the command to stop them, and says Claude Code starts a new fsmonitor on demand
+  told      self-aware, no storm (Mark 12-30): the hourly check writes hung.json and one inbox per live session
+            with findings, `<stateDir>/notices/<session_id>.json` (that session's own findings only, harness-neutral,
+            as 99's overlap inbox); it sends nothing itself. Each session's UserPromptSubmit hook reads only its own
+            inbox and tells its own Claude what it healed (`stopped 3 hung helpers: 2 git file-watchers over 60 min,
+            1 loop waiting on itself`) and what still needs it (`your loop 18151 (2 d) waits for output from a job
+            that already ended; stop it if not needed`). A finding's fingerprint (session, shape, pid) is announced
+            once (a stalled session again after 6 h); at most one notice per session per 30 min, every new finding
+            in one batch; healed items are announced once, then dropped. No session reads or announces another's.
+  shown     `resources`, `resources check`, doctor check 45 hung-helpers (report only) and the early warning carry
+            one machine-wide summary (`3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: <name>`);
+            `resources reap --mine` stays for manual use
   reap      `resources reap --mine` (opt-in): the calling session's own flagged processes only, read fresh; TERM,
             then KILL after 5 s; --dry-run lists them; never another session's, never an orphan
 ```
@@ -112,7 +137,7 @@ hung helper processes (report, never kill another session's):
 | RES-52 | A job whose label's light-asked runs measure (p90, n >= 5, 14 days) above the light budget runs in the heavy lane whatever its command shape, with the reason in the capacity record, `resources slots`, the limiter's note and the waiting line; job records keep the asked lane so the measure goes on. | 100-02, 100-05 |
 | RES-53 | Containers a container-creating job starts are sampled with the docker CLI and charged to the job (slot meta, job record, the job's measured size, the capacity reading's held memory, each container once) by async exec that never holds up the runner's event loop; a container labelled for another session or created before the job is never charged; the light reading finds docker when launchd's PATH lacks it. | 100-03 |
 | RES-54 | When the bad signals persist for 180 s, one early-warning notice per episode (at most one per 30 min) is written to a harness-neutral file naming the top jobs and their sessions; each session receives it once, as information, through UserPromptSubmit and the limiter's note; `resources` shows it. | 100-04, 100-05 |
-| RES-57 | Hung helper processes are caught on the hourly check from one `ps` read: `git fsmonitor--daemon run` older than 60 min (with its wrapper), more than 10 same-shape processes older than 60 min with no CPU growth in one session's subtree, orphaned build_runner, flutter_tester or dartaotruntime, and shells over 24 h old with a `sleep` child or a flat subtree whose launching agent has left the registry; each is attributed to its owning Claude session, written additively in the reading, shown in `resources`, a doctor check and the early warning; each session is told only of its own, with the command to stop them; `resources reap --mine` (TERM, KILL after 5 s) stops only the calling session's own; AOForge never stops another session's processes; a busy healthy tree and a long-running dev server or watcher are not flagged. | 100-06 |
+| RES-57 | Hung helper processes are caught on the hourly check from one `ps` read: `git fsmonitor--daemon run` older than 60 min (with its wrapper), self-matching `pgrep -f` wait loops and loops waiting on a finished job's output older than 60 min, more than 10 same-shape processes older than 60 min with no CPU growth in one session's subtree, shells over 24 h old with a `sleep` child or a flat subtree whose launching agent has left the registry, and orphans of those shapes and of build_runner, flutter_tester or dartaotruntime whose session is gone; each is attributed to its owning Claude session and written additively in the reading. With `resources.autoheal` own (default), each session's own hook stops that session's own fsmonitor, wait-loop and shell helpers (at most once per 10 min, TERM then KILL after 5 s, never under 60 min old, never outside its own tree) and the hourly check stops the orphans; `off` stops nothing. Stalled Claude sessions and pegged terminal apps are detected and reported, never stopped. Shown in `resources`, doctor and the early warning; `resources reap --mine` stays; a process with a live session ancestor is never touched by another session or the check; healthy trees, young watchers and dev servers are spared. | 100-06 |
 | RES-55 | Nothing an operator set is loosened: an override `heavy_slots`, `max_heavy_slots`, the `heavy` shim, `AOFORGE_LIMIT=off`, `resources.enabled: false` and the agent gate behave as before; `capacity.json` stays schema 1 and only gains fields; docs, CHANGELOG and CLAUDE.md (no net growth) describe the rule. | 100-05 |
 | RES-56 | Wrong-session isolation in every TRD (another session's holder counts for the floor, its waiters are never a signal, its slot meta and queue entries are never written, its containers are never charged, its notice marker never suppresses this session's); tests never read the real machine, `~/.claude`, `~/.cache/heavy-slots` or `~/.local/bin`; `forbidRealExec` stays; spawned hooks get `HOOK_ENV`; temp homes under `/private/tmp`; the full suite runs in CI (`test (npm test, gated)`), never locally. | 100-01..100-06 |
 
@@ -183,7 +208,7 @@ hung helper processes (report, never kill another session's):
   and the agent gate are unchanged. The `heavy` shim (`bin/heavy`, installed as `~/.local/bin/heavy`) stays the
   AOForge shim, unchanged: every rule lives in the runner it calls, and no rule is ever written into the shim by hand
   (Mark 12-30). The new settings are `resources.swap_free_floor_gib` (P-60), `resources.hung_age_minutes` (60),
-  `resources.hung_same_shape_min` (10) and `resources.hung_shell_age_hours` (24) (P-62). `capacity.json` stays schema 1 and gains `limits.light_to_heavy`,
+  `resources.hung_same_shape_min` (10), `resources.hung_shell_age_hours` (24) and `resources.autoheal` (own) (P-62). `capacity.json` stays schema 1 and gains `limits.light_to_heavy`,
   `inputs.light_budget` and `reading.hung`; job records gain `requested_kind`, `promoted` and
   `containers_peak_bytes`; slot meta gains `promoted`, `requested_kind`, `rss_sample_bytes` and `containers`.
 - **P-60 The free-swap floor (Mark 12-30), heavy jobs only.** A heavy job also waits while free swap (`vm.swapusage`
@@ -206,7 +231,7 @@ hung helper processes (report, never kill another session's):
 - **P-61 The full suite runs in CI only (review).** No TRD runs a full local `npm test`: the executor pushes the
   branch and updates the draft PR, and CI's `test (npm test, gated)` is the full-suite gate. Scoped
   `~/.local/bin/heavy --light node --test <files>` runs stay the local gates.
-- **P-62 Hung helpers: report, never kill another session's (Mark 12-30).** Evidence: 204 `git fsmonitor--daemon run`
+- **P-62 Hung helpers: own helpers and orphans heal, another live session's are never touched (Mark 12-30).** Evidence: 204 `git fsmonitor--daemon run`
   processes machine-wide (about 430 MB), one per repo or worktree a session touched, each under Claude Code's
   `/bin/sh -c exec 3<&0; "$@" & watcher=...` wrapper, never cleaned up; their `-c core.alternateRefsCommand=...` prefix
   holds the text `for-each-ref`, which is how they were first misread. A second cleanup found 8 shells 11-15 days old in
@@ -221,6 +246,32 @@ hung helper processes (report, never kill another session's):
   opt-in, reads ps fresh, and stops only processes whose owner is the caller's own Claude pid (TERM, then KILL after
   5 s); it refuses when it cannot tell its own session. Orphans are reported with their pids for the user, never
   stopped. Alternative: also reap on `doctor --fix` (rejected: doctor runs for every session).
+  **Scope change (Mark 12-30, chosen first-hand): auto-heal own helpers and orphans.** (1) Each session's own hook
+  (route-results at UserPromptSubmit, at most once per 10 min per session) stops that session's own fsmonitor
+  wrappers over 60 min, wait loops (self_wait, dead_wait) and stale shell loops (the 24 h rule): TERM, then KILL after
+  5 s, one line `stopped N hung helpers of this session (...)` in that prompt's context, never a process outside the
+  calling session's own tree (CLAUDE_PID ancestry, checked against the payload's session id) and never one under 60
+  min old; `resources.autoheal`: own|off, default own (any other value is off). (2) The hourly light check stops
+  orphans of the same shapes and the Dart/Flutter tools whose owning session is gone. Executor's tightening: an
+  orphan's chain root must be a Claude Code command (the fsmonitor wrapper, a `.claude/shell-snapshots/` shell) or the
+  Dart/Flutter tool reparented to pid 1, because "no live claude ancestor" alone also matches a user's terminal jobs
+  and LaunchAgents. (3) A stalled session or terminal is detected, never killed: written into hung.json, doctor and
+  the early warning, and one notice machine-wide per stalled session per 6 h naming it and the safe step (restart it).
+  "Unresponsive" is not readable from `ps`; only "pegged" is detected for terminal apps. (4) `reap --mine` stays for
+  manual use. Live findings (12-30): `while pgrep -f "<pattern>"; do sleep N; done` matches its own `zsh -c` command
+  line and never ends (self_wait, `waits on itself: pgrep -f matches its own command`); `until grep -E '^(ok|FAIL)'
+  .../tasks/<id>.output` waits on a job that exited without the line (dead_wait, `waits for output from a job that
+  already ended`). The heal runs in the UserPromptSubmit hook, so a helper that ignores TERM costs that prompt up to
+  5 s, once per 10 min at most; under `AOFORGE_RESOURCES_NO_REFRESH=1` (tests) the heal takes no `ps`.
+  **Owning sessions are told (Mark 12-30: "Ideally sessions would be self-aware and we don't want a communication
+  storm but we do need awareness").** Self-aware first: a session's own hooks read only its own findings and tell its
+  own Claude; a session that is not prompting finds them in its inbox `<stateDir>/notices/<session_id>.json` at its
+  next hook (AOForge never writes into another program's message socket). No storm: fingerprints (session, shape, pid)
+  announced once, a new finding only when it differs; one notice per session per 30 min with every new finding; the
+  hourly check only writes hung.json and the inboxes; healed items once, then dropped. Awareness for Mark: one
+  machine-wide summary in `resources`, doctor and the early warning; a hung session hears of it through its own inbox
+  at most once per 6 h, and sessions never message each other. Executor's reading: the hooks are UserPromptSubmit
+  (route-results); SessionStart and Stop are not wired, because a session's first prompt reads the inbox anyway.
 - **P-63 Hung read on the hourly check only.** The pulse cache refresh (P-52) does not run the hung `ps`: a full
   command-line `ps` over ~1500 processes is 30-60 ms and about 0.5 MB, and processes judged by hours gain nothing from
   a 120 s cadence. One `ps` per check, separate from `readSlots`' `ps -axo pid=,ppid=,rss=` (sharing it would change
@@ -240,7 +291,7 @@ clock; HOME is a temp dir under `/private/tmp`. Each TRD ends green locally on i
 | 3 | 100-03 | containers charged to their job; the docker path fix in the light reading |
 | 4 | 100-04 | the early warning: episodes, the notice file, `resources` and `resources limits` |
 | 5 | 100-05 | the hooks deliver it and name the lane; compatibility end to end; docs, CHANGELOG, CLAUDE.md |
-| 6 | 100-06 | hung helper processes are caught: the detector, the reading, `resources`, doctor, the notices, `reap --mine` |
+| 6 | 100-06 | hung helper processes are caught and healed: the detector, own-session heal, orphan stop, stalled sessions, the reading, `resources`, doctor, the notices, `reap --mine` |
 
 ## Success criteria
 
@@ -249,7 +300,7 @@ clock; HOME is a temp dir under `/private/tmp`. Each TRD ends green locally on i
 3. Containers a job starts (docker run, compose, testcontainers) are charged to that job's slot while they run, and the capacity reading counts running containers correctly.
 4. When the signals stay bad (for example load over 2x cores or swap-out above the rule for a few minutes), every session gets one early-warning notice naming the top jobs, through the harness-neutral notice path, and `resources` shows it.
 5. Nothing an operator already set is loosened: overrides, ceilings and the `heavy` shim keep working, and the docs, CHANGELOG and CLAUDE.md describe the rule.
-6. Hung helper processes (old `git fsmonitor--daemon run`, large idle same-shape groups, orphaned Dart/Flutter tools) are counted per owning session on each check, shown in `resources`, doctor and the early warning, and each session is told of its own with the command to stop them; AOForge never stops another session's processes.
+6. Hung helper processes (old `git fsmonitor--daemon run`, self-matching and dead wait loops, stale shell loops, large idle same-shape groups, orphaned Dart/Flutter tools) are counted per owning session on each check and shown in `resources`, doctor and the early warning; each session's own hook stops its own (autoheal own, the default), the hourly check stops orphans, and a stalled session or terminal is reported with the safe step; AOForge never stops a process that has another live session up its chain.
 
 ---
 *Created: 2026-12-30 (auto-scaffold); rule, requirements and design calls by the planner from aoforge-claude#195.*
