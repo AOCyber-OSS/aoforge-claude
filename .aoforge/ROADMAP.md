@@ -543,5 +543,5 @@ TRDs:
 - [x] 100-02-large-light-jobs-run-heavy-TRD.md — (W2) job_mem by asked lane, the light budget, `light_to_heavy`; the runner moves listed light jobs; `resources slots`
 - [x] 100-03-containers-charged-TRD.md — (W3) a job's containers sampled with the docker CLI and charged to it; docker found under launchd
 - [x] 100-04-early-warning-TRD.md — (W4) episodes, the notice file, observers in the runner; `resources` and `resources limits`
-- [ ] 100-05-hooks-compat-and-docs-TRD.md — (W5) the limiter's note and UserPromptSubmit deliver once per session; shim E2E; docs, CHANGELOG, CLAUDE.md
+- [x] 100-05-hooks-compat-and-docs-TRD.md — (W5) the limiter's note and UserPromptSubmit deliver once per session; shim E2E; docs, CHANGELOG, CLAUDE.md
 - [ ] 100-06-hung-helpers-caught-TRD.md — (W6) hung helper processes counted per session; `resources`, doctor, the notices; `reap --mine`

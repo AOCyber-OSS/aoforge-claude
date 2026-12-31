@@ -31693,6 +31693,8 @@ STATE.md stays lean; this file grows over time.
 - [Objective 100]: Cooldown and once-per-episode are read from the notice file itself (its episode and at), so a lost strain.json write can never cause a second notice; the O_EXCL claim settles a race
 - [Objective 100]: topJobs leaves out holders with no size (no tree sample and no fresh containers), e.g. an old-script holder
 - [Objective 100]: Pruning goes by the episode key in the file name (claim-<key>, <key>--<session>), never by mtime, so a fake clock and a real one agree
+- [Objective 100]: limit-heavy reads the capacity record only (readCapacity, never inline) for the moved-lane text; the command keeps --kind light and the runner moves the job
+- [Objective 100]: route-results reads stdin only when it is not a TTY, and validates the session id before any marker is written
 
 ## Performance Metrics
 
@@ -32035,3 +32037,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 100 P02 | 9min | 3 tasks | 12 files |
 | Objective 100 P03 | 15min | 3 tasks | 13 files |
 | Objective 100 P04 | 13min | 3 tasks | 10 files |
+| Objective 100 P05 | 12min | 3 tasks | 12 files |

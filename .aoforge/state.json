@@ -1,6 +1,6 @@
 {
   "current_objective": "100",
-  "current_job": 4,
+  "current_job": 5,
   "total_jobs": 6,
   "progress_pct": 97,
   "status": "executing",
@@ -3464,6 +3464,16 @@
     {
       "objective": "100",
       "summary": "Pruning goes by the episode key in the file name (claim-<key>, <key>--<session>), never by mtime, so a fake clock and a real one agree",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "limit-heavy reads the capacity record only (readCapacity, never inline) for the moved-lane text; the command keeps --kind light and the runner moves the job",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "route-results reads stdin only when it is not a TTY, and validates the session id before any marker is written",
       "rationale": null
     }
   ],
