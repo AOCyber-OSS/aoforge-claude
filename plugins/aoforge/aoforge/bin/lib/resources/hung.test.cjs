@@ -1,0 +1,361 @@
+'use strict';
+
+/**
+ * Hung helper processes (TRD 100-06, cases 1-14). Every process table is literal `ps` lines (fx.procTable); the
+ * Claude session files, agent registries and transcripts sit in a temp home. A = Claude pid 7001, B = 7002. Every
+ * kill is a fake: the real one throws (fx.forbidRealExec).
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const fx = require('../__fixtures__/resource-fixtures.cjs');
+// No case here may reach a real ps or a real kill.
+const realExecGuard = fx.forbidRealExec();
+const { resourcePaths } = require('./paths.cjs');
+const hung = require('./hung.cjs');
+
+const NOW = Date.parse('2026-12-30T12:00:00.000Z');
+const MIN = 60000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const A = fx.SESSION_A;
+const B = fx.SESSION_B;
+const iso = (ms) => new Date(ms).toISOString();
+
+// The two terminals and the two Claude processes every table starts with: none of them has an owning session.
+const BASE = [
+  { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+  { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+  { pid: 6001, ppid: 1, elapsedS: 30 * 86400, cpuS: 11, rssKiB: 4000, command: '-zsh' },
+  { pid: 7002, ppid: 6001, elapsedS: 20 * 86400, cpuS: 800, rssKiB: 500000, command: 'claude' },
+];
+
+function home(t, { registryA = { agents: {} }, statusA = 'busy', statusB = 'busy' } = {}) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  fx.writeClaudeSession(h.home, { pid: 7001, sessionId: A.id, name: 'Biz org API', cwd: '/tmp/wt-a', fields: { status: statusA } });
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: B.id, name: 'B session', cwd: '/tmp/wt-b', fields: { status: statusB } });
+  if (registryA) fx.writeAgentRegistry(paths.stateDir, fx.agentRegistry({ sessionId: A.id, ...registryA }));
+  return { h, paths, projectsDir: path.join(h.home, '.claude', 'projects') };
+}
+
+function detect(s, rows, { baseline = {}, baselineAt = null, nowMs = NOW, config } = {}) {
+  return hung.detect({
+    procs: hung.parseProcs(fx.procTable(rows)),
+    nowMs,
+    baseline,
+    baselineAt,
+    config,
+    fs,
+    sessionsDir: s.paths.claudeSessionsDir,
+    projectsDir: s.projectsDir,
+    readRegistry: hung.registryReader({ paths: s.paths, fs }),
+  });
+}
+
+const pick = (g) => ({ rule: g.rule, shape: g.shape, count: g.count, rss_bytes: g.rss_bytes, oldest_s: g.oldest_s });
+const sessionOf = (d, claudePid) => d.sessions.find((x) => x.claude_pid === claudePid);
+const groupOf = (d, claudePid, rule) => (sessionOf(d, claudePid) || { groups: [] }).groups.find((g) => g.rule === rule);
+
+/** One baseline entry per row: the same start, `cpuS` (and `treeCpuS`) at the previous check. */
+function baselineOf(rows, { cpuS, treeCpuS, shiftMs = 0 } = {}) {
+  const out = {};
+  for (const r of rows) {
+    const cpu = cpuS === undefined ? r.cpuS : cpuS;
+    out[r.pid] = { start_ms: NOW - r.elapsedS * 1000 + shiftMs, cpu_s: cpu, tree_cpu_s: treeCpuS === undefined ? cpu : treeCpuS };
+  }
+  return out;
+}
+
+function workers(claudePid, n, { firstPid = 2000, cpuS = 3.1 } = {}) {
+  return [...Array(n).keys()].map((i) => ({ pid: firstPid + i, ppid: claudePid, elapsedS: 7200, cpuS, rssKiB: 51200, command: 'node /w/worker.js' }));
+}
+
+/** A's 21 fsmonitor pairs aged 61 to 1560 min (pids 1000-1041). */
+function fsmonitorA() {
+  const ages = [...Array(20).keys()].map((i) => 61 + 75 * i).concat([1560]);
+  return ages.flatMap((ageMin, i) => fx.fsmonitorRows({ claudePid: 7001, n: 1, firstPid: 1000 + 2 * i, ageMin }));
+}
+
+/** Write a file whose mtime is `ageMs` before NOW. */
+function writeAged(file, ageMs) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'line\n');
+  const t = (NOW - ageMs) / 1000;
+  fs.utimesSync(file, t, t);
+  return file;
+}
+
+test('100-06 1. fsmonitor: A\'s 21 pairs aged 61 to 1560 min are one group of 21 (rss of 42 processes, oldest 93600 s); the 59 min pair is not counted; the wrappers are in pids, not in count', (t) => {
+  const s = home(t);
+  const rows = [...BASE, ...fsmonitorA(), ...fx.fsmonitorRows({ claudePid: 7001, n: 1, firstPid: 1100, ageMin: 59 })];
+  const d = detect(s, rows);
+  assert.equal(d.sessions.length, 1);
+  const a = d.sessions[0];
+  assert.deepEqual([a.claude_pid, a.session_id, a.session_name, a.count], [7001, A.id, 'Biz org API', 21]);
+  assert.equal(a.groups.length, 1);
+  const g = a.groups[0];
+  assert.deepEqual(pick(g), { rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', count: 21, rss_bytes: 42 * 2048 * 1024, oldest_s: 93600 });
+  assert.equal(g.pids.length, 42, 'git and wrapper pids');
+  assert.equal(g.flagged.length, 21);
+  assert.ok([1000, 1001, 1040, 1041].every((p) => g.pids.includes(p)));
+  assert.ok(!g.pids.includes(1100) && !g.pids.includes(1101), 'the 59 min pair');
+  assert.equal(d.orphaned.count, 0);
+  assert.deepEqual(d.total, { count: 21, rss_bytes: 42 * 2048 * 1024, sessions: 1 });
+
+  const rec = hung.toRecord(d, { at: iso(NOW) });
+  assert.equal(rec.schema, 1);
+  assert.equal(rec.sessions[0].groups[0].pids.length, 20, 'at most 20 pids per group in the record');
+  assert.deepEqual(Object.keys(rec.sessions[0].groups[0]).sort(), ['count', 'oldest_s', 'pids', 'rss_bytes', 'rule', 'shape']);
+  assert.equal(rec.baseline, undefined);
+});
+
+test('100-06 2. misread guard: no shape is `git for-each-ref`; a real `git for-each-ref --format=x` child of A, 2 min old, is not flagged', (t) => {
+  const s = home(t);
+  assert.equal(hung.shapeOf(fx.FSMONITOR_GIT), 'git fsmonitor--daemon run');
+  assert.equal(hung.shapeOf(fx.FSMONITOR_WRAPPER), 'sh -c');
+  assert.equal(hung.shapeOf('node /w/worker.js --port 9'), 'node worker.js');
+  const rows = [...BASE, ...fx.fsmonitorRows({ claudePid: 7001, n: 3, firstPid: 1000, ageMin: 90 }), { pid: 1200, ppid: 7001, elapsedS: 120, cpuS: 0.01, rssKiB: 3000, command: 'git for-each-ref --format=x' }];
+  const d = detect(s, rows);
+  const groups = d.sessions.flatMap((x) => x.groups);
+  assert.ok(groups.every((g) => g.shape !== 'git for-each-ref'), JSON.stringify(groups.map((g) => g.shape)));
+  assert.ok(groups.every((g) => !g.pids.includes(1200)));
+  assert.equal(sessionOf(d, 7001).count, 3);
+});
+
+test('100-06 3. repeat: 12 idle `node /w/worker.js` in B (3.10 s now, 3.00 s at the last check) are one group; the first check flags nothing and records them; 10 of them are not enough', (t) => {
+  const s = home(t);
+  const twelve = workers(7002, 12);
+  const d = detect(s, [...BASE, ...twelve], { baseline: baselineOf(twelve, { cpuS: 3.0 }) });
+  assert.deepEqual(pick(groupOf(d, 7002, 'repeat')), { rule: 'repeat', shape: 'node worker.js', count: 12, rss_bytes: 12 * 51200 * 1024, oldest_s: 7200 });
+  assert.equal(sessionOf(d, 7001), undefined);
+
+  const first = detect(s, [...BASE, ...twelve], { baseline: {} });
+  assert.deepEqual(first.sessions, []);
+  for (const w of twelve) assert.deepEqual(first.baseline[w.pid], { start_ms: NOW - 7200000, cpu_s: 3.1, tree_cpu_s: 3.1 });
+
+  const ten = workers(7002, 10);
+  assert.deepEqual(detect(s, [...BASE, ...ten], { baseline: baselineOf(ten, { cpuS: 3.0 }) }).sessions, []);
+});
+
+test('100-06 4. healthy: 30 busy `compile` processes in A (40 s more CPU each) and 6 distinct idle MCP servers are not flagged', (t) => {
+  const s = home(t);
+  const compile = [...Array(30).keys()].map((i) => ({ pid: 3000 + i, ppid: 7001, elapsedS: 4200, cpuS: 50, rssKiB: 80000, command: 'compile --task' }));
+  const mcp = ['a', 'b', 'c', 'd', 'e', 'f'].map((n, i) => ({ pid: 3100 + i, ppid: 7001, elapsedS: 5 * 3600, cpuS: 2, rssKiB: 60000, command: `node /mcp/${n}.js` }));
+  const baseline = { ...baselineOf(compile, { cpuS: 10 }), ...baselineOf(mcp, { cpuS: 2 }) };
+  assert.deepEqual(detect(s, [...BASE, ...compile, ...mcp], { baseline }).sessions, []);
+});
+
+test('100-06 5. pid reuse: a baseline entry for pid 777 whose start differs by 300 s is not compared, so 777 is not flagged', (t) => {
+  const s = home(t);
+  const rows = [...workers(7002, 11), { pid: 777, ppid: 7002, elapsedS: 7200, cpuS: 3.1, rssKiB: 51200, command: 'node /w/worker.js' }];
+  const baseline = { ...baselineOf(rows.slice(0, 11), { cpuS: 3.0 }), ...baselineOf([rows[11]], { cpuS: 3.0, shiftMs: 300000 }) };
+  const g = groupOf(detect(s, [...BASE, ...rows], { baseline }), 7002, 'repeat');
+  assert.equal(g.count, 11);
+  assert.ok(!g.pids.includes(777));
+});
+
+test('100-06 6. orphans: Claude Code\'s wrapper, a shell-snapshot loop and Dart/Flutter tools under pid 1 are orphaned; git\'s own daemon, a terminal\'s tool, a LaunchAgent loop, a tool under A and a young one are not', (t) => {
+  const s = home(t);
+  const tester = '/opt/flutter/bin/cache/artifacts/engine/darwin-x64/flutter_tester --non-interactive';
+  const rows = [
+    ...BASE,
+    { pid: 900, ppid: 1, elapsedS: 5400, cpuS: 0.01, rssKiB: 2048, command: fx.FSMONITOR_WRAPPER },
+    { pid: 901, ppid: 900, elapsedS: 5400, cpuS: 0.4, rssKiB: 2048, command: fx.FSMONITOR_GIT },
+    { pid: 910, ppid: 1, elapsedS: 2 * 86400, cpuS: 1.5, rssKiB: 1600, command: fx.claudeShell('while true; do gh pr checks 9; sleep 30; done') },
+    { pid: 911, ppid: 910, elapsedS: 12, cpuS: 0, rssKiB: 800, command: 'sleep 30' },
+    { pid: 4000, ppid: 1, elapsedS: 10800, cpuS: 4, rssKiB: 90000, command: tester },
+    { pid: 4001, ppid: 1, elapsedS: 10800, cpuS: 9, rssKiB: 300000, command: 'dart /x/build_runner.dart.snapshot watch' },
+    // Not orphans:
+    { pid: 4002, ppid: 7001, elapsedS: 10800, cpuS: 4, rssKiB: 90000, command: tester },
+    { pid: 4003, ppid: 1, elapsedS: 1200, cpuS: 4, rssKiB: 90000, command: tester },
+    { pid: 4004, ppid: 1, elapsedS: 5 * 86400, cpuS: 30, rssKiB: 9000, command: 'git fsmonitor--daemon run' },
+    { pid: 4005, ppid: 6000, elapsedS: 10800, cpuS: 4, rssKiB: 90000, command: tester },
+    { pid: 4006, ppid: 1, elapsedS: 9 * 86400, cpuS: 3, rssKiB: 1500, command: 'bash -c while true; do /usr/local/bin/backup.sh; sleep 60; done' },
+    { pid: 4007, ppid: 4006, elapsedS: 20, cpuS: 0, rssKiB: 700, command: 'sleep 60' },
+  ];
+  const d = detect(s, rows);
+  assert.equal(d.orphaned.count, 4);
+  assert.deepEqual(d.orphaned.flagged, [901, 910, 4000, 4001]);
+  assert.deepEqual(d.orphaned.pids, [900, 901, 910, 4000, 4001], 'the wrapper is folded in; the 12 s old sleep is not a target');
+  assert.deepEqual(d.orphaned.groups.map((g) => [g.rule, g.count]).sort(), [['dart', 2], ['fsmonitor', 1], ['shell', 1]]);
+  assert.deepEqual(d.sessions, [], 'the tool under A is not flagged');
+  assert.equal(hung.toRecord(d, { at: iso(NOW) }).orphaned.count, 4);
+});
+
+test('100-06 7. shells, flagged: A\'s 12-day loop shell with a sleep child and its 11-day `bash -c cat /tmp/fifo` (flat subtree) are flagged in A only', (t) => {
+  const s = home(t, { registryA: { agents: { 'agent-1': { type: 'general-purpose', started_at: iso(NOW - HOUR), last_event_at: iso(NOW - MIN) } } } });
+  const loop = fx.loopShellRows({ claudePid: 7001, pid: 600, ageDays: 12, child: 'sleep' });
+  const cat = fx.loopShellRows({ claudePid: 7001, pid: 610, ageDays: 11, child: 'cat' });
+  const baseline = { 610: { start_ms: NOW - 11 * DAY, cpu_s: 0.02, tree_cpu_s: 0.01 } };
+  const d = detect(s, [...BASE, ...loop, ...cat], { baseline });
+  assert.equal(d.sessions.length, 1);
+  const a = sessionOf(d, 7001);
+  const zsh = a.groups.find((g) => g.shape === 'zsh -c');
+  const bash = a.groups.find((g) => g.shape === 'bash -c');
+  assert.deepEqual([zsh.rule, zsh.count, zsh.pids], ['shell', 1, [600]], 'the 12 s old sleep child is not a target');
+  assert.deepEqual([bash.rule, bash.count, bash.pids], ['shell', 1, [610, 611]]);
+  assert.equal(a.count, 2);
+});
+
+test('100-06 8. shells, healthy: a growing dev server in A, a terminal dev server, an older agent, 20 h, an unreadable registry: none flagged', (t) => {
+  const s = home(t);
+  const dev = [
+    { pid: 620, ppid: 7001, elapsedS: 3 * 86400, cpuS: 0.5, rssKiB: 2000, command: 'zsh -c npm run dev' },
+    { pid: 621, ppid: 620, elapsedS: 3 * 86400, cpuS: 103.7, rssKiB: 300000, command: 'node /app/node_modules/.bin/next dev' },
+  ];
+  const terminal = [
+    { pid: 6100, ppid: 1, elapsedS: 4 * 86400, cpuS: 1, rssKiB: 3000, command: '-zsh' },
+    { pid: 6101, ppid: 6100, elapsedS: 3 * 86400, cpuS: 0.5, rssKiB: 2000, command: 'zsh -c npm run dev' },
+    { pid: 6102, ppid: 6101, elapsedS: 3 * 86400, cpuS: 0.2, rssKiB: 200000, command: 'node /app/server.js' },
+  ];
+  const baseline = { 620: { start_ms: NOW - 3 * DAY, cpu_s: 0.5, tree_cpu_s: 100 }, ...baselineOf([terminal[1]], { cpuS: 0.5, treeCpuS: 0.7 }) };
+  const d = detect(s, [...BASE, ...dev, ...terminal], { baseline });
+  assert.deepEqual(d.sessions, []);
+  assert.equal(d.orphaned.count, 0, 'the terminal dev server is the user\'s');
+
+  const loop = fx.loopShellRows({ claudePid: 7001, pid: 600, ageDays: 12, child: 'sleep' });
+  const older = home(t, { registryA: { agents: { 'agent-0': { type: 'general-purpose', started_at: iso(NOW - 13 * DAY), last_event_at: iso(NOW - MIN) } } } });
+  assert.deepEqual(detect(older, [...BASE, ...loop]).sessions, [], 'an agent that started before the shell may still own it');
+
+  const young = fx.loopShellRows({ claudePid: 7001, pid: 600, ageDays: 20 / 24, child: 'sleep' });
+  assert.deepEqual(detect(s, [...BASE, ...young]).sessions, [], '20 h old');
+
+  const bad = home(t, { registryA: null });
+  fs.mkdirSync(bad.paths.agentsDir, { recursive: true });
+  fs.writeFileSync(path.join(bad.paths.agentsDir, `${A.id}.json`), '{"schema": 1, "agents": ');
+  assert.deepEqual(detect(bad, [...BASE, ...loop]).sessions, [], 'cannot tell: nothing flagged');
+});
+
+test('100-06 9. bounded: 25000 lines parse 20000 (truncated); a 5000-char command is cut to 512; a line with 4 fields is skipped', () => {
+  const rows = [...Array(25000).keys()].map((i) => ({ pid: 10000 + i, ppid: 1, elapsedS: 60, cpuS: 0, rssKiB: 10, command: 'idle' }));
+  const big = hung.parseProcs(fx.procTable(rows));
+  assert.equal(big.procs.size, 20000);
+  assert.equal(big.truncated, true);
+  const long = hung.parseProcs(fx.procTable([{ pid: 5, ppid: 1, elapsedS: 60, cpuS: 0, rssKiB: 10, command: `node ${'x'.repeat(4995)}` }]));
+  assert.equal(long.procs.get(5).command.length, 512);
+  assert.equal(long.truncated, false);
+  const four = hung.parseProcs(`  123     1      00:10   0:00.01\n${fx.procTable([{ pid: 9, ppid: 1, elapsedS: 5, cpuS: 0, rssKiB: 1, command: 'sleep 1' }])}`);
+  assert.deepEqual([...four.procs.keys()], [9]);
+  assert.deepEqual(four.procs.get(9), { pid: 9, ppid: 1, elapsed_s: 5, cpu_s: 0, rss_bytes: 1024, command: 'sleep 1' });
+});
+
+test('100-06 10. self_wait: a `while pgrep -f "<pattern>"` loop that only matches itself is flagged with its reason; not while the pattern\'s process runs; not at 40 min', (t) => {
+  const s = home(t);
+  const loopCmd = fx.claudeShell('while pgrep -f "vite --port 5173"; do sleep 5; done');
+  const loop = (ageS) => [
+    { pid: 18000, ppid: 7001, elapsedS: ageS, cpuS: 0.8, rssKiB: 1600, command: loopCmd },
+    { pid: 18001, ppid: 18000, elapsedS: 3, cpuS: 0, rssKiB: 700, command: 'sleep 5' },
+  ];
+  const d = detect(s, [...BASE, ...loop(7200)]);
+  const g = groupOf(d, 7001, 'self_wait');
+  assert.deepEqual([g.count, g.pids], [1, [18000]]);
+  assert.equal(g.items[0].reason, 'waits on itself: pgrep -f matches its own command');
+  assert.equal(groupOf(d, 7001, 'shell'), undefined, 'counted once');
+
+  const vite = { pid: 18100, ppid: 6000, elapsedS: 9000, cpuS: 40, rssKiB: 90000, command: 'node /app/node_modules/.bin/vite --port 5173' };
+  assert.deepEqual(detect(s, [...BASE, ...loop(7200), vite]).sessions, [], 'a real wait');
+  assert.deepEqual(detect(s, [...BASE, ...loop(2400)]).sessions, [], 'a young watcher is spared');
+});
+
+test('100-06 11. dead_wait: a loop polling a task output file or a scratchpad log unchanged for 60 min is flagged with its reason; not when the file is fresh or the loop young', (t) => {
+  const s = home(t);
+  const out = writeAged(path.join(s.h.home, 'tmp', 'claude-501', 'x', 'tasks', 'b3k9.output'), 3 * HOUR);
+  const row = (ageS, file, pid = 18151) => ({ pid, ppid: 7001, elapsedS: ageS, cpuS: 0.4, rssKiB: 1500, command: fx.claudeShell(`until grep -E '^(ok|FAIL)' ${file}; do sleep 10; done`) });
+  const d = detect(s, [...BASE, row(7200, out)]);
+  const g = groupOf(d, 7001, 'dead_wait');
+  assert.deepEqual([g.count, g.pids], [1, [18151]]);
+  assert.equal(g.items[0].reason, 'waits for output from a job that already ended');
+
+  writeAged(out, 5 * MIN);
+  assert.deepEqual(detect(s, [...BASE, row(7200, out)]).sessions, [], 'the job still writes');
+  writeAged(out, 3 * HOUR);
+  assert.deepEqual(detect(s, [...BASE, row(1800, out)]).sessions, [], 'the loop is 30 min old');
+
+  const log = writeAged(path.join(s.h.home, 'scratchpad', 'run.log'), 2 * HOUR);
+  assert.equal(groupOf(detect(s, [...BASE, row(7200, log, 18200)]), 7001, 'dead_wait').count, 1);
+  assert.deepEqual(detect(s, [...BASE, row(7200, path.join(s.h.home, 'tmp', 'nowhere', 'tasks', 'zz.output'))]).sessions, [], 'a file that is not there: cannot tell');
+});
+
+test('100-06 12. stalled: a busy session with no transcript write and flat CPU, a pegged one, a pegged terminal; not idle, not with a tool running, not with a fresh transcript, not on a young baseline', (t) => {
+  const s = home(t);
+  writeAged(path.join(s.projectsDir, '-tmp-wt-a', `${A.id}.jsonl`), 45 * MIN);
+  writeAged(path.join(s.projectsDir, '-tmp-wt-b', `${B.id}.jsonl`), 50 * MIN);
+  const iterm = { pid: 500, ppid: 1, elapsedS: 9 * 86400, cpuS: 99000, rssKiB: 900000, command: '/Applications/iTerm.app/Contents/MacOS/iTerm2' };
+  const term = { pid: 501, ppid: 1, elapsedS: 9 * 86400, cpuS: 5000, rssKiB: 300000, command: '/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal' };
+  const rows = [...BASE, iterm, term];
+  const prev = { 7001: { start_ms: NOW - 20 * DAY, cpu_s: 899.8, tree_cpu_s: 899.8 }, 7002: { start_ms: NOW - 20 * DAY, cpu_s: 800 - 3550, tree_cpu_s: 0 }, 500: { start_ms: NOW - 9 * DAY, cpu_s: 99000 - 3560, tree_cpu_s: 0 }, 501: { start_ms: NOW - 9 * DAY, cpu_s: 5000, tree_cpu_s: 5000 } };
+  const d = detect(s, rows, { baseline: prev, baselineAt: NOW - HOUR });
+  assert.deepEqual(d.stalled.map((x) => [x.kind, x.pid]), [['session', 7001], ['session', 7002], ['terminal', 500]]);
+  const a = d.stalled[0];
+  assert.deepEqual([a.session_id, a.session_name, a.minutes, a.why], [A.id, 'Biz org API', 45, 'busy with no transcript write for 45 min and no CPU while no tool runs']);
+  assert.equal(d.stalled[1].why, 'pegged at 99% of a core with no transcript write for 50 min');
+  assert.deepEqual([d.stalled[2].app, d.stalled[2].why], ['iTerm2', 'pegged at 99% of a core for 60 min']);
+
+  assert.deepEqual(detect(s, rows, { baseline: prev, baselineAt: NOW - 20 * MIN }).stalled, [], 'a baseline 20 min old judges nothing');
+  const idle = home(t, { statusA: 'idle' });
+  writeAged(path.join(idle.projectsDir, '-tmp-wt-a', `${A.id}.jsonl`), 45 * MIN);
+  assert.deepEqual(detect(idle, BASE, { baseline: prev, baselineAt: NOW - HOUR }).stalled.map((x) => x.pid), [], 'idle is waiting for the user; B has no transcript here');
+  const tool = { pid: 18300, ppid: 7001, elapsedS: 3000, cpuS: 0.1, rssKiB: 1500, command: fx.claudeShell('npm test') };
+  assert.deepEqual(detect(s, [...BASE, tool], { baseline: prev, baselineAt: NOW - HOUR }).stalled.map((x) => x.pid), [7002], 'A waits on a running tool');
+  writeAged(path.join(s.projectsDir, '-tmp-wt-a', `${A.id}.jsonl`), 5 * MIN);
+  assert.deepEqual(detect(s, BASE, { baseline: prev, baselineAt: NOW - HOUR }).stalled.map((x) => x.pid), [7002], 'A wrote 5 min ago');
+});
+
+test('100-06 13. isolation and the plans: planReap and planHeal hold only A\'s targets (never B\'s, an orphan\'s or 7001); planOrphans holds no pid with a live session up its chain; no session is refused', (t) => {
+  const s = home(t);
+  const aWorkers = workers(7001, 11, { firstPid: 2100 });
+  const rows = [
+    ...BASE,
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 3, firstPid: 1000, ageMin: 90 }),
+    ...fx.loopShellRows({ claudePid: 7001, pid: 600, ageDays: 12, child: 'cat' }),
+    ...aWorkers,
+    ...fx.fsmonitorRows({ claudePid: 7002, n: 2, firstPid: 1500, ageMin: 3 * 24 * 60 }),
+    ...fx.loopShellRows({ claudePid: 7002, pid: 700, ageDays: 12, child: 'sleep' }),
+    { pid: 4000, ppid: 1, elapsedS: 10800, cpuS: 4, rssKiB: 90000, command: 'flutter_tester' },
+  ];
+  const baseline = { 600: { start_ms: NOW - 12 * DAY, cpu_s: 0.02, tree_cpu_s: 0.03 }, ...baselineOf(aWorkers, { cpuS: 3.0 }) };
+  const d = detect(s, rows, { baseline });
+  assert.equal(sessionOf(d, 7002).count, 3, 'B has its own');
+  const aPids = [600, 601, 1000, 1001, 1002, 1003, 1004, 1005];
+  const reap = hung.planReap(d, 7001);
+  assert.deepEqual(reap.pids, [...aPids, ...aWorkers.map((w) => w.pid)].sort((x, y) => x - y));
+  const heal = hung.planHeal(d, 7001);
+  assert.deepEqual(heal.pids, aPids);
+  assert.deepEqual(heal.flagged, [600, 1001, 1003, 1005]);
+  for (const plan of [reap, heal]) for (const p of [1500, 1501, 1502, 1503, 700, 701, 4000, 7001, 7002]) assert.ok(!plan.pids.includes(p), `pid ${p}`);
+  assert.deepEqual(hung.planOrphans(d).pids, [4000]);
+  assert.deepEqual(hung.planReap(d, null), { refused: 'no session' });
+  assert.deepEqual(hung.planHeal(d, 7999), { pids: [], flagged: [], items: [] });
+});
+
+test('100-06 14. stopPids TERMs every pid and KILLs what is left after 5 s, counted by flagged process; healLine and machineSummary', () => {
+  const alive = new Set([10, 11, 12, 13, 14]);
+  const calls = [];
+  let clock = NOW;
+  const stubborn = new Set([12, 13]);
+  const kill = (pid, sig) => {
+    calls.push([pid, sig]);
+    if (pid === 14) throw Object.assign(new Error('not permitted'), { code: 'EPERM' });
+    if (!alive.has(pid)) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+    if (sig === 'SIGKILL' || !stubborn.has(pid)) alive.delete(pid);
+  };
+  const r = hung.stopPids({ pids: [10, 11, 12, 13, 14, 15], flagged: [10, 12, 13, 14, 15], kill, isAlive: (p) => alive.has(p), sleepSync: (ms) => { clock += ms; }, now: () => clock });
+  assert.deepEqual(r, { stopped: 4, on_term: 2, on_kill: 2, not_permitted: [14], left: [14] });
+  assert.deepEqual(calls.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p), [10, 11, 12, 13, 14, 15]);
+  assert.deepEqual(calls.filter(([, sig]) => sig === 'SIGKILL').map(([p]) => p), [12, 13]);
+  assert.ok(clock - NOW >= 5000 && clock - NOW <= 5250, `waited ${clock - NOW} ms`);
+
+  assert.equal(hung.healLine([{ rule: 'fsmonitor' }, { rule: 'fsmonitor' }, { rule: 'self_wait' }]), 'stopped 3 hung helpers: 2 git file-watchers over 60 min, 1 loop waiting on itself');
+  assert.equal(hung.healLine([{ rule: 'dead_wait' }]), 'stopped 1 hung helper: 1 loop waiting for a job that ended');
+  assert.equal(hung.machineSummary(fx.hungRecord({ at: iso(NOW) }), { healed: 9 }), '3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+  assert.equal(hung.machineSummary(fx.hungRecord({ at: iso(NOW), stalled: [] }), { healed: 0 }), '3 sessions held 9 stuck helpers, 0 healed');
+});
+
+test('no test in this file called the real exec or the real kill', () => {
+  assert.deepEqual(realExecGuard.calls, []);
+});

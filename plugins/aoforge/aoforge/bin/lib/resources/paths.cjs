@@ -55,6 +55,9 @@ const RESOURCE_DEFAULTS = deepFreeze({
   hung_age_minutes: 60,
   hung_same_shape_min: 10,
   hung_shell_age_hours: 24,
+  // TRD 100-06 (Mark 12-30): own: each session's hook stops its own hung helpers and the hourly check stops orphans;
+  // off: nothing is stopped automatically. Any other value is off.
+  autoheal: 'own',
 });
 
 function checkKind(kind) {
@@ -89,7 +92,9 @@ function resourcePaths({ home, env = {} } = {}) {
     earlyWarningSeenDir: path.join(stateDir, 'early-warning-seen'),
     // TRD 100-06: the hung helper summary and CPU baseline, and the per-session notice markers.
     hungFile: path.join(stateDir, 'hung.json'),
-    hungSeenDir: path.join(stateDir, 'hung-seen'),
+    // TRD 100-06 (Mark 12-30): each session's inbox (check-written) and its seen file (hook-written), and the heal marker.
+    noticesDir: path.join(stateDir, 'notices'),
+    hungHealDir: path.join(stateDir, 'hung-heal'),
     claudeSessionsDir: path.join(home, '.claude', 'sessions'),
     heavySlotsDir,
     lightSlotsDir,

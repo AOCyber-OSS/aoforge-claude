@@ -1216,8 +1216,12 @@ test('100-06 F3. loopShellRows gives the loop shell and its sleep (or cat) child
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
   const cfg = paths.resourceConfig({ home: h.home });
-  assert.deepEqual([cfg.hung_age_minutes, cfg.hung_same_shape_min, cfg.hung_shell_age_hours], [60, 10, 24]);
+  assert.deepEqual([cfg.hung_age_minutes, cfg.hung_same_shape_min, cfg.hung_shell_age_hours, cfg.autoheal], [60, 10, 24, 'own']);
   const p = paths.resourcePaths({ home: h.home });
   assert.equal(p.hungFile, path.join(p.stateDir, 'hung.json'));
-  assert.equal(p.hungSeenDir, path.join(p.stateDir, 'hung-seen'));
+  assert.equal(p.noticesDir, path.join(p.stateDir, 'notices'));
+  assert.equal(p.hungHealDir, path.join(p.stateDir, 'hung-heal'));
+  assert.match(fx.claudeShell('sleep 5'), /^\/bin\/zsh -c source \S+\/\.claude\/shell-snapshots\/snapshot-zsh-\w+\.sh .* eval 'sleep 5' /);
+  const rec = fx.hungRecord({ at: '2026-12-30T12:00:00.000Z' });
+  assert.deepEqual([rec.schema, rec.total.count, rec.total.sessions, rec.sessions.reduce((n, x) => n + x.count, 0), rec.stalled.length], [1, 9, 3, 9, 1]);
 });

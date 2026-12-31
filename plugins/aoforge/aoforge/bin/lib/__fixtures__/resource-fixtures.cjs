@@ -1474,6 +1474,33 @@ function loopShellRows({ claudePid, pid, ageDays, child = 'sleep', cpuS }) {
   ];
 }
 
+/** A command as Claude Code's Bash tool runs it (checked 12-30): a zsh that sources its shell snapshot, then evals. */
+function claudeShell(command) {
+  return `/bin/zsh -c source /Users/test/.claude/shell-snapshots/snapshot-zsh-tbklly.sh 2>/dev/null || true && eval '${command}' < /dev/null && pwd -P >| /private/tmp/claude-7c1e-cwd`;
+}
+
+/**
+ * A literal hung.json body (TRD 100-06): A (7001, "Biz org API") holds 2 fsmonitor helpers and a dead-wait loop, B
+ * (7002) 4 fsmonitor helpers, C (7003) 2 stale shells; 9 helpers in 3 sessions; A looks stalled.
+ */
+function hungRecord({ at, sessions, orphaned, stalled, orphans_stopped } = {}) {
+  const fsm = (count, firstPid) => ({ rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', count, rss_bytes: count * 4 * MIB, oldest_s: 7200, pids: [...Array(count * 2).keys()].map((i) => firstPid + i) });
+  return {
+    schema: 1,
+    at,
+    sessions: sessions || [
+      { claude_pid: 7002, session_id: SESSION_B.id, session_name: 'B session', count: 4, rss_bytes: 16 * MIB, groups: [fsm(4, 1500)] },
+      { claude_pid: 7001, session_id: SESSION_A.id, session_name: 'Biz org API', count: 3, rss_bytes: 10 * MIB, groups: [fsm(2, 1000), { rule: 'dead_wait', shape: 'zsh -c', count: 1, rss_bytes: 2 * MIB, oldest_s: 172800, pids: [18151] }] },
+      { claude_pid: 7003, session_id: SESSION_C.id, session_name: null, count: 2, rss_bytes: 4 * MIB, groups: [{ rule: 'shell', shape: 'zsh -c', count: 2, rss_bytes: 4 * MIB, oldest_s: 1036800, pids: [3600, 3602] }] },
+    ],
+    orphaned: orphaned || { count: 0, rss_bytes: 0, oldest_s: 0, pids: [], groups: [] },
+    stalled: stalled || [{ kind: 'session', pid: 7001, session_id: SESSION_A.id, session_name: 'Biz org API', app: null, why: 'busy with no transcript write for 45 min and no CPU while no tool runs', minutes: 45 }],
+    total: { count: 9, rss_bytes: 30 * MIB, sessions: 3 },
+    truncated: false,
+    orphans_stopped: orphans_stopped || { count: 0, pids: [] },
+  };
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -1572,4 +1599,6 @@ module.exports = {
   procTable,
   fsmonitorRows,
   loopShellRows,
+  claudeShell,
+  hungRecord,
 };
