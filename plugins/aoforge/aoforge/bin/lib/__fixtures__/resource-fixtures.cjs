@@ -1032,18 +1032,27 @@ function aliveOnly(pids) {
  * per call in `calls` and advances the clock (`now`, from `start`) by `stepMs`. `sysctl` or `vmStat` set to
  * `'timeout'` answers a timed-out run, `'fail'` an exit 1. Any other command throws: a pulse runs only those two.
  */
-function pulseSeams({
-  levelPct = 70,
-  pressure = 1,
-  load = [1.0, 1.2, 1.5],
-  cpus = 10,
-  swapouts = 190277902,
-  stepMs = 0,
-  start = Date.parse('2026-12-30T12:00:00.000Z'),
-  sysctl = 'ok',
-  vmStat = 'ok',
-} = {}) {
+function pulseSeams(opts = {}) {
+  return pulseSeamsWith(opts, (load) => load);
+}
+
+/** pulseSeams with the load of the i-th sysctl answer from `loadAt(load, i)` (pulseSequence, TRD 100-01). */
+function pulseSeamsWith(
+  {
+    levelPct = 70,
+    pressure = 1,
+    load = [1.0, 1.2, 1.5],
+    cpus = 10,
+    swapouts = 190277902,
+    stepMs = 0,
+    start = Date.parse('2026-12-30T12:00:00.000Z'),
+    sysctl = 'ok',
+    vmStat = 'ok',
+  } = {},
+  loadAt,
+) {
   let clock = start;
+  let sysctlCalls = 0;
   const calls = [];
   const answer = (mode, cmd, stdout) => {
     if (mode === 'timeout') return { status: null, stdout: '', stderr: '', timedOut: true };
@@ -1054,11 +1063,150 @@ function pulseSeams({
     const name = path.basename(String(cmd));
     calls.push({ cmd: name, args: (args || []).map(String), timeout: opts ? opts.timeout : undefined });
     clock += stepMs;
-    if (name === 'sysctl') return answer(sysctl, name, sysctlText({ levelPct, pressure, load, cpus, swapUsedMiB: 2048 }));
+    if (name === 'sysctl') {
+      const l = loadAt(load, sysctlCalls);
+      sysctlCalls += 1;
+      return answer(sysctl, name, sysctlText({ levelPct, pressure, load: l, cpus, swapUsedMiB: 2048 }));
+    }
     if (name === 'vm_stat') return answer(vmStat, name, vmStatText({ swapouts }));
     throw new Error(`unexpected command in a pulse: ${name}`);
   };
   return { exec, platform: 'darwin', cpus: () => cpus, procRoot: '/nonexistent-proc', now: () => clock, calls };
+}
+
+/**
+ * TRD 100-01: `pulseSeams(opts)` whose i-th sysctl answer carries `loads[i]` as load1 (the last repeats); load5 and
+ * load15 stay pulseSeams' (1.2, 1.5). Every sysctl call counts, a readMemory's as a pulse's.
+ */
+function pulseSequence(loads, opts = {}) {
+  return pulseSeamsWith(opts, (load, i) => [loads[Math.min(i, loads.length - 1)], load[1], load[2]]);
+}
+
+const PRESSURE_WORDS = Object.freeze({
+  normal: 'memory pressure normal',
+  warn: 'memory pressure warn (not critical)',
+  critical: 'memory pressure critical',
+});
+
+/**
+ * The jobSignals-shaped result of one machine state (TRD 100-01), its texts typed here as jobSignals prints them
+ * (never by calling it): memory_pressure, swap (limit 1 GiB/h), swap_free (Mark's option 1: under the floor fails only
+ * with swap written out) and load. A null number is unknown.
+ */
+function stateSignals({
+  load1,
+  cpus = 10,
+  pressure = 'normal',
+  swapRateGibH = 0,
+  minutes = 62,
+  swapFreeGib = 6,
+  swapTotalGib = 8,
+  floorGib = 3,
+  sourceText = 'reading taken now in 0 ms',
+} = {}) {
+  const p = PRESSURE_WORDS[pressure] ? pressure : null;
+  const memory = { id: 'memory_pressure', ok: p !== 'critical', unknown: p === null, text: p === null ? 'memory pressure unknown' : PRESSURE_WORDS[p], pressure: p };
+
+  const rate = swapRateGibH === null ? null : swapRateGibH * GIB;
+  const swapOk = rate === null || swapRateGibH < 1;
+  let swapText = 'swap rate unknown (no reading 10 min to 3 h old)';
+  if (rate !== null) {
+    const head = `swap written out at ${swapRateGibH.toFixed(1)} GiB/h over ${minutes}m`;
+    swapText = swapOk ? `${head}, under 1 GiB/h` : `${head} (limit 1 GiB/h)`;
+  }
+  const swap = { id: 'swap', ok: swapOk, unknown: rate === null, text: swapText, rate, minutes: rate === null ? null : minutes, limit_gib_per_hour: 1 };
+
+  const free = swapFreeGib === null ? null : swapFreeGib * GIB;
+  const total = swapTotalGib === null ? null : swapTotalGib * GIB;
+  let freeOk = true;
+  let freeUnknown = false;
+  let freeText;
+  const under = () => `free swap ${swapFreeGib.toFixed(1)} GiB under the ${floorGib} GiB floor`;
+  if (total === 0) freeText = 'no swap configured (free swap ignored)';
+  else if (!(floorGib > 0)) freeText = 'free swap floor off';
+  else if (free === null || total === null) {
+    freeUnknown = true;
+    freeText = 'free swap unknown';
+  } else if (swapFreeGib >= floorGib) freeText = `free swap ${swapFreeGib.toFixed(1)} GiB, at or over the ${floorGib} GiB floor`;
+  else if (rate === null) {
+    freeUnknown = true;
+    freeText = `${under()}, swap rate unknown`;
+  } else if (swapOk) freeText = `${under()}, swap not being written out`;
+  else {
+    freeOk = false;
+    freeText = `${under()} and swap is being written out`;
+  }
+  const swapFree = { id: 'swap_free', ok: freeOk, unknown: freeUnknown, text: freeText, free_bytes: free, total_bytes: total, floor_gib: floorGib };
+
+  const l1 = load1 === null || load1 === undefined ? null : load1;
+  const loadOk = l1 === null || l1 < cpus;
+  const load = {
+    id: 'load',
+    ok: loadOk,
+    unknown: l1 === null,
+    text: l1 === null ? 'load1 unknown' : `load1 ${l1.toFixed(2)} ${loadOk ? 'under' : 'at or above'} ${cpus} cpus`,
+    load1: l1,
+    cpus,
+  };
+
+  const signals = [memory, swap, swapFree, load];
+  const failing = signals.filter((s) => !s.ok);
+  return {
+    clear: failing.length === 0,
+    failed: failing.map((s) => s.id),
+    signals,
+    text: signals.map((s) => s.text).join('; '),
+    failed_text: failing.map((s) => s.text).join('; '),
+    source_text: sourceText,
+  };
+}
+
+/**
+ * TRD 100-01: a `readMachine({signals})` seam for waitForSlot. Each call takes the next of `states` (the last
+ * repeats) and returns `{memory, signals}`: memory a readMemory-shaped reading of 32 GiB with `availGiB` free and the
+ * state's pressure; signals the state's jobSignals-shaped result, or null when called with `{signals: false}`. A state
+ * `'throw'` throws `machine read failed`. `seq.calls` counts every call, `seq.signalCalls` those asking for signals.
+ */
+function machineSequence(states, { availGiB = 16 } = {}) {
+  let i = 0;
+  const seq = function readMachine({ signals } = {}) {
+    seq.calls += 1;
+    if (signals) seq.signalCalls += 1;
+    const state = states[Math.min(i, states.length - 1)];
+    i += 1;
+    if (state === 'throw') throw new Error('machine read failed');
+    const pressure = state.pressure === undefined ? 'normal' : state.pressure;
+    return {
+      memory: { memory: { total_bytes: 32 * GIB, available_bytes: availGiB * GIB, available_pct: null, pressure }, swap: null, cpu: {}, errors: [] },
+      signals: signals ? stateSignals(state) : null,
+    };
+  };
+  seq.calls = 0;
+  seq.signalCalls = 0;
+  return seq;
+}
+
+/**
+ * TRD 100-01: write a calm shared pulse cache `<stateDir>/pulse.json` taken `ageSec` before `now`: the pulse
+ * pulseSeams' defaults give (32 GiB at 70 % free, 10 cpus, load5 1.2, load15 1.5, 13 GiB of swap with `swapUsedMiB`
+ * used, the 12-29 swap counters), with `load1` and the sysctl pressure level `pressure` (1 normal, 2 warn, 4 critical).
+ * The cache names no session, job or pid. Returns its path.
+ */
+function pulseCacheFile(h, { now, ageSec = 0, load1 = 1.2, pressure = 1, swapUsedMiB = 2048 } = {}) {
+  const file = path.join(h.stateDir, 'pulse.json');
+  fs.mkdirSync(h.stateDir, { recursive: true });
+  const levels = { 1: 'normal', 2: 'warn', 4: 'critical' };
+  const body = {
+    schema: 1,
+    at: new Date(now - ageSec * 1000).toISOString(),
+    took_ms: 30,
+    memory: { total_bytes: 34359738368, available_bytes: 24051816858, available_pct: 70, pressure: levels[pressure] || null },
+    swap: { total_bytes: 13958643712, used_bytes: swapUsedMiB * MIB, swapouts_bytes: 190277902 * 16384, swapins_bytes: 181003761 * 16384 },
+    cpu: { count: 10, load1, load5: 1.2, load15: 1.5 },
+    errors: [],
+  };
+  fs.writeFileSync(file, JSON.stringify(body) + '\n');
+  return file;
 }
 
 /**
@@ -1188,4 +1336,7 @@ module.exports = {
   aliveOnly,
   pulseSeams,
   signalsCapacityFile,
+  pulseSequence,
+  machineSequence,
+  pulseCacheFile,
 };
