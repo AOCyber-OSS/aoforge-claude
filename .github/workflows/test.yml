@@ -63,8 +63,11 @@ permissions:
 jobs:
   test:
     name: test (npm test, gated)
-    runs-on: ubuntu-latest
-    # MEASURED on this runner (run 35893407704, the green run of this PR):
+    # Self-hosted: a fresh container per job on the homelab Linux runner (AOCyberAI/ci-runners), which uses no Actions
+    # minutes. It takes one job at a time, so a second run queues. If it is down this required check waits: set
+    # `runs-on: ubuntu-latest` in a PR, which then runs on GitHub's machines.
+    runs-on: [self-hosted, Linux, X64, homelab]
+    # MEASURED on ubuntu-latest (run 35893407704, the green run of this PR):
     # checkout 1s, setup-node 1s, `npm ci` 7s with the npm cache warm, gate
     # self-test <1s, the suite itself 181s — 3m17s for the whole job. The
     # preamble is ~15s, so the gate's own 22-minute SUITE_TIMEOUT_MS fires around
