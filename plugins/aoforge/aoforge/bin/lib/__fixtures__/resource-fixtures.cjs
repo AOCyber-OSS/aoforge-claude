@@ -1536,6 +1536,34 @@ function crossSessionRows({ parentPid, pid = 600, otherClaudePid = 7003, shell }
   ];
 }
 
+/**
+ * A `claude --bg` session as the live tree had it (12-31): the background launcher `claude --bg-pt` (launcherPid,
+ * under `launcherParent`, no session file) runs the session's Claude (claudePid, its session file the caller writes),
+ * and that Claude holds three fsmonitor pairs 20 to 22 h old, wrapper then git: 34904/34906, 49560/49562, 64872/64873
+ * (the pids `reap --mine --dry-run` listed as guarded). With `selfPid`, this command's own shell and node under the
+ * session (selfPid - 1, selfPid), as `reap --mine` runs.
+ */
+function bgSessionRows({ launcherPid = 20385, claudePid = 20420, launcherParent = 1, selfPid = null } = {}) {
+  const pair = (wrapper, git, ageH) => [
+    { pid: wrapper, ppid: claudePid, elapsedS: ageH * 3600, cpuS: 0.01, rssKiB: 2048, command: FSMONITOR_WRAPPER },
+    { pid: git, ppid: wrapper, elapsedS: ageH * 3600, cpuS: 0.4, rssKiB: 2048, command: FSMONITOR_GIT },
+  ];
+  const rows = [
+    { pid: launcherPid, ppid: launcherParent, elapsedS: 23 * 3600, cpuS: 40, rssKiB: 180000, command: 'claude --bg-pt' },
+    { pid: claudePid, ppid: launcherPid, elapsedS: 22 * 3600 + 600, cpuS: 700, rssKiB: 500000, command: 'claude' },
+    ...pair(34904, 34906, 22),
+    ...pair(49560, 49562, 21),
+    ...pair(64872, 64873, 20),
+  ];
+  if (Number.isInteger(selfPid)) {
+    rows.push(
+      { pid: selfPid - 1, ppid: claudePid, elapsedS: 2, cpuS: 0.01, rssKiB: 1600, command: claudeShell('node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine') },
+      { pid: selfPid, ppid: selfPid - 1, elapsedS: 1, cpuS: 0.1, rssKiB: 40000, command: 'node /Users/test/.claude/aoforge/bin/aof-tools.cjs resources reap --mine' },
+    );
+  }
+  return rows;
+}
+
 /** A command as Claude Code's Bash tool runs it (checked 12-30): a zsh that sources its shell snapshot, then evals. */
 function claudeShell(command) {
   return `/bin/zsh -c source /Users/test/.claude/shell-snapshots/snapshot-zsh-tbklly.sh 2>/dev/null || true && eval '${command}' < /dev/null && pwd -P >| /private/tmp/claude-7c1e-cwd`;
@@ -1664,6 +1692,7 @@ module.exports = {
   fsmonitorRows,
   loopShellRows,
   crossSessionRows,
+  bgSessionRows,
   claudeShell,
   hungRecord,
 };

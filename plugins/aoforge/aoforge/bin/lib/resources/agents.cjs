@@ -13,11 +13,14 @@
  * Fed by hooks/track-agents.js (SubagentStart adds, SubagentStop and a `completed` PostToolUse(Agent) remove, Stop
  * trims to the running `subagent` background tasks) and read by hooks/gate-agents.js, which reserves a `pending`
  * entry when it lets an Agent call through so two calls in one message cannot both pass. Every Agent call is worth
- * exactly one: a reservation until its agent first appears, then the agent until it ends.
+ * exactly one: a reservation until its agent first appears, then the agent until it ends. Quick 63 (#197): one
+ * reservation per tool_use_id; a call never counts its own, and a refused call keeps none.
  *
- * Liveness: the subagent transcript's mtime is the primary signal (`stale_agent_minutes`); `finished: true` in its
- * meta file is only a fast prune, since some ended agents never get it (93-RESEARCH section 1). Anything started
- * over 24 h ago and any reservation over 120 s old is dropped.
+ * Liveness: the subagent transcript's mtime is the primary signal (`stale_agent_minutes`); with no transcript found,
+ * the task output file a background launch named (`output_file`), else the agent's last registry event (quick 63: an
+ * agent stopped by TaskStop gets no SubagentStop). `finished: true` in its meta file is only a fast prune, since some
+ * ended agents never get it (93-RESEARCH section 1). Anything started over 24 h ago and any reservation over 120 s old
+ * is dropped.
  *
  * A function only ever writes the file of the session it is given. `machineCount` (TRD 96-03) reads every other
  * session's file for the machine-wide total, read only, and never writes one. Writes are lock-guarded (`agents/<session_id>.lock`, a mkdir) and atomic (tmp + rename). A lock that is
@@ -38,6 +41,7 @@ const LOCK_RETRY_MS = 25;
 const LOCK_GIVE_UP_MS = 500;
 const TERMINAL = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled', 'canceled', 'done', 'error']);
 const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const TASK_OUTPUT_RE = /\/tasks\/[A-Za-z0-9_.-]+\.output$/;
 
 function realSleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -166,11 +170,39 @@ function addAgent(reg, s, agentId, agentType) {
   return true;
 }
 
-/** Reserve one place for an Agent call the gate lets through. */
+/**
+ * Quick 63 (#197): the reservations of the call `toolUseId` and the rest. Two gate instances can run on one Agent call
+ * (a session that loaded hooks from two plugin copies): the second must not count the first's reservation for the
+ * same call. With no id, every reservation is the rest.
+ */
+function splitOwn(pending, toolUseId) {
+  if (!toolUseId) return { own: [], rest: pending };
+  const own = [];
+  const rest = [];
+  for (const p of pending) (p && p.tool_use_id === toolUseId ? own : rest).push(p);
+  return { own, rest };
+}
+
+/** The call's one reservation: its first existing one kept (later copies dropped), else a new one at `nowMs`. */
+function reserveIn(reg, toolUseId, nowMs) {
+  if (toolUseId && reg.pending.some((p) => p && p.tool_use_id === toolUseId)) {
+    let kept = false;
+    reg.pending = reg.pending.filter((p) => {
+      if (!p || p.tool_use_id !== toolUseId) return true;
+      if (kept) return false;
+      kept = true;
+      return true;
+    });
+    return;
+  }
+  reg.pending.push({ tool_use_id: toolUseId || null, at: new Date(nowMs).toISOString() });
+}
+
+/** Reserve one place for an Agent call the gate lets through; the same call twice is still one reservation. */
 function reserve(o) {
   return update(o, (reg, s) => {
     noteTranscript(reg, o.transcriptPath);
-    reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(s.now()).toISOString() });
+    reserveIn(reg, o.toolUseId, s.now());
   });
 }
 
@@ -237,13 +269,26 @@ function onPostAgent(o) {
     });
   }
   if (o.status === 'async_launched' && o.agentId) {
+    const outputFile = taskOutputPath(o.outputFile);
     return update(o, (reg, s) => {
-      if (reg.agents[o.agentId]) return false;
+      const known = reg.agents[o.agentId];
+      if (known) {
+        if (!outputFile || known.output_file === outputFile) return false;
+        known.output_file = outputFile;
+        return undefined;
+      }
       addAgent(reg, s, o.agentId, o.agentType);
+      if (outputFile) reg.agents[o.agentId].output_file = outputFile;
       return undefined;
     });
   }
   return false;
+}
+
+/** Quick 63 (#197): a background agent's task output file (`/.../tasks/<id>.output`, only ever stat'ed), or null. */
+function taskOutputPath(file) {
+  if (typeof file !== 'string' || file.length > 4096 || !path.isAbsolute(file)) return null;
+  return TASK_OUTPUT_RE.test(file) ? file : null;
 }
 
 function transcriptOf(reg, id) {
@@ -271,12 +316,23 @@ function finished(s, reg, id) {
   }
 }
 
-function lastActivity(s, reg, id) {
+/**
+ * Quick 63 (#197): an agent's last activity, the first found of its transcript's mtime, its task output file's mtime
+ * (a background agent's `<id>.output`, a link to the transcript), then its last registry event; null when none is
+ * known.
+ */
+function activityOf(s, reg, id, a) {
   const m = mtimeOf(s, transcriptOf(reg, id));
   if (m !== null) return m;
-  const a = reg.agents[id] || {};
-  const t = Date.parse(a.last_event_at || a.started_at);
-  return Number.isFinite(t) ? t : 0;
+  const out = mtimeOf(s, taskOutputPath(a && a.output_file));
+  if (out !== null) return out;
+  const t = Date.parse((a && (a.last_event_at || a.started_at)) || '');
+  return Number.isFinite(t) ? t : null;
+}
+
+function lastActivity(s, reg, id) {
+  const t = activityOf(s, reg, id, reg.agents[id]);
+  return t === null ? 0 : t;
 }
 
 /**
@@ -305,14 +361,16 @@ function reconcile(o) {
 
 /**
  * The liveness rule every count uses (liveCount, admit, machineCount): an agent is gone when its transcript is idle
- * over `staleMs`, when it started over 24 h ago, or when its meta says finished.
+ * over `staleMs`, when it started over 24 h ago, or when its meta says finished. Quick 63 (#197): an agent stopped by
+ * TaskStop gets no SubagentStop, so with no transcript found its task output file, else its last registry event, idle
+ * over `staleMs` is gone too (activityOf).
  */
 function agentGone(s, reg, id, a, nowMs, staleMs) {
-  const mtime = mtimeOf(s, transcriptOf(reg, id));
   const started = Date.parse(a.started_at);
-  const stale = mtime !== null && nowMs - mtime > staleMs;
-  const tooOld = Number.isFinite(started) && nowMs - started > AGENT_MAX_MS;
-  return stale || tooOld || finished(s, reg, id);
+  if (Number.isFinite(started) && nowMs - started > AGENT_MAX_MS) return true;
+  if (finished(s, reg, id)) return true;
+  const last = activityOf(s, reg, id, a);
+  return last !== null && nowMs - last > staleMs;
 }
 
 /** A reservation is live for 120 s. */
@@ -419,8 +477,10 @@ function admitMachine(o) {
         if (agentGone(s, reg, id, a, nowMs, staleMs)) delete reg.agents[id];
       }
       reg.pending = reg.pending.filter((p) => pendingLive(p, nowMs));
+      // Quick 63 (#197): this call's own reservation (another gate instance's, for the same tool_use_id) never counts.
+      const { rest } = splitOwn(reg.pending, o.toolUseId);
       out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
-      out.pending = reg.pending.length;
+      out.pending = rest.length;
       const own = out.agents.length + out.pending;
       const others = machineCount({
         paths: s.paths,
@@ -434,7 +494,7 @@ function admitMachine(o) {
       out.count = own;
       out.machine = own + others.total;
       out.sessions = others.sessions.length + (own > 0 ? 1 : 0);
-      out.recent = recentIn(s, reg, nowMs, staleMs) + others.recent_total;
+      out.recent = recentIn(s, { ...reg, pending: rest }, nowMs, staleMs) + others.recent_total;
       if (own === 0) out.why = 'first';
       else if (ceiling !== null && own >= ceiling) out.why = 'ceiling';
       else if (machineCeiling !== null && out.machine >= machineCeiling) out.why = 'machine_ceiling';
@@ -445,7 +505,10 @@ function admitMachine(o) {
       if (out.allowed) {
         noteTranscript(reg, o.transcriptPath);
         if (Number.isInteger(o.claudePid) && o.claudePid > 1) reg.claude_pid = o.claudePid;
-        reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(nowMs).toISOString() });
+        reserveIn(reg, o.toolUseId, nowMs);
+      } else {
+        // Quick 63 (#197): a refused call keeps no reservation, not even one another gate instance wrote for it.
+        reg.pending = rest;
       }
     });
   } finally {
@@ -471,13 +534,17 @@ function admit(o) {
       if (agentGone(s, reg, id, a, nowMs, staleMs)) delete reg.agents[id];
     }
     reg.pending = reg.pending.filter((p) => pendingLive(p, nowMs));
+    // Quick 63 (#197): as admitMachine, this call's own reservation never counts against it.
+    const { rest } = splitOwn(reg.pending, o.toolUseId);
     out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
-    out.pending = reg.pending.length;
+    out.pending = rest.length;
     out.count = out.agents.length + out.pending;
     if (out.count < o.limit) {
       out.allowed = true;
       noteTranscript(reg, o.transcriptPath);
-      reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(nowMs).toISOString() });
+      reserveIn(reg, o.toolUseId, nowMs);
+    } else {
+      reg.pending = rest; // quick 63 (#197): a refused call keeps no reservation
     }
   });
   return out;

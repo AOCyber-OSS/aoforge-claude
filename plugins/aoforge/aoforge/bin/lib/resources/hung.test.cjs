@@ -588,6 +588,123 @@ test('100-06 27. autoHeal runs no ps and writes no marker when no session file n
   assert.deepEqual(execs, [['ps', 3000]]);
 });
 
+// ─── Quick 63 (12-31): a background session (launcher claude --bg-pt -> session claude) heals its own helpers ───
+
+const BG_PAIRS = [34904, 34906, 49560, 49562, 64872, 64873];
+
+/** A home whose session files are the background session's Claude (20420, A) and, when asked, B's. */
+function bgHome(t, { withB = false } = {}) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  fx.writeClaudeSession(h.home, { pid: 20420, sessionId: A.id, name: 'bg session' });
+  if (withB) fx.writeClaudeSession(h.home, { pid: 7003, sessionId: B.id, name: 'B session' });
+  fx.writeAgentRegistry(paths.stateDir, fx.agentRegistry({ sessionId: A.id }));
+  return { h, paths, projectsDir: path.join(h.home, '.claude', 'projects') };
+}
+
+test('quick 63 1b. a background session: planHeal and planReap hold its own fsmonitor wrappers and gits, none guarded; the launcher above it never counts against them', (t) => {
+  const s = bgHome(t);
+  const d = detect(s, fx.bgSessionRows());
+  assert.deepEqual(pick(groupOf(d, 20420, 'fsmonitor')), { rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', count: 3, rss_bytes: 6 * 2048 * 1024, oldest_s: 22 * 3600 });
+  for (const plan of [hung.planHeal(d, 20420), hung.planReap(d, 20420)]) {
+    assert.deepEqual([plan.pids, plan.flagged, plan.guarded], [BG_PAIRS, [34906, 49562, 64873], undefined]);
+  }
+});
+
+test('quick 63 1c. a background session A: B\'s Claude under A\'s flagged shell, B\'s helper, a claude binary and its child stay out (by the walk, and by the guard when put in A\'s groups by hand, with the launcher and A\'s Claude)', (t) => {
+  const s = bgHome(t, { withB: true });
+  const d = detect(s, [...fx.bgSessionRows(), ...fx.crossSessionRows({ parentPid: 20420 })]);
+  const shell = groupOf(d, 20420, 'shell');
+  assert.deepEqual([shell.count, shell.flagged, shell.pids], [1, [600], [600, 630]]);
+  const want = [600, 630, ...BG_PAIRS];
+  for (const plan of [hung.planHeal(d, 20420), hung.planReap(d, 20420)]) {
+    assert.deepEqual([plan.pids, plan.guarded], [want, undefined], 'kept out by the walk');
+  }
+  shell.pids.push(20385, 20420, 7003, 7010, 7020, 7021);
+  shell.flagged.push(7003, 7010);
+  shell.items.push({ pid: 7003, age_s: 3 * 86400, reason: 'x', rss_bytes: 0 }, { pid: 7010, age_s: 3 * 86400, reason: 'x', rss_bytes: 0 });
+  for (const plan of [hung.planHeal(d, 20420), hung.planReap(d, 20420)]) {
+    assert.deepEqual([plan.pids, plan.flagged, plan.guarded], [want, [600, 34906, 49562, 64873], [7003, 7010, 7020, 7021, 20385, 20420]]);
+  }
+});
+
+test('quick 63 1d. a launcher whose child is a session is never the caller\'s: ownClaude names the session (CLAUDE_PID naming the launcher is refused); the launcher\'s plans refuse the session\'s helpers, with or without session files of their own', (t) => {
+  const s = bgHome(t);
+  const procs = hung.parseProcs(fx.procTable(fx.bgSessionRows({ selfPid: 9100 })));
+  const own = hung.ownClaude({ procs, selfPid: 9100, fs, sessionsDir: s.paths.claudeSessionsDir, env: {} });
+  assert.deepEqual([own.claude_pid, own.session_id], [20420, A.id]);
+  assert.deepEqual(hung.ownClaude({ procs, selfPid: 9100, fs, sessionsDir: s.paths.claudeSessionsDir, env: { CLAUDE_PID: '20385' } }), { refused: "CLAUDE_PID 20385 is not this command's Claude process (20420)" });
+
+  // The launcher with a session file of its own: the helpers are still the session's, and its plans hold none of them.
+  fx.writeClaudeSession(s.h.home, { pid: 20385, sessionId: fx.SESSION_C.id, name: 'launcher' });
+  const d = detect(s, fx.bgSessionRows());
+  assert.deepEqual(d.sessions.map((x) => x.claude_pid), [20420]);
+  assert.deepEqual(hung.planHeal(d, 20385), { pids: [], flagged: [], items: [] });
+  d.sessions.push({ ...sessionOf(d, 20420), claude_pid: 20385, session_id: fx.SESSION_C.id });
+  for (const plan of [hung.planHeal(d, 20385), hung.planReap(d, 20385)]) {
+    assert.deepEqual([plan.pids, plan.flagged, plan.guarded], [[], [], BG_PAIRS], 'the session sits between them');
+  }
+
+  // The session's file gone, the launcher's kept: the helpers fall to the launcher by the file walk, and the live
+  // claude binary between them still refuses every one (reap --mine from under the session then names the launcher).
+  fs.rmSync(path.join(s.paths.claudeSessionsDir, '20420.json'));
+  const lost = detect(s, fx.bgSessionRows());
+  assert.equal(groupOf(lost, 20385, 'fsmonitor').count, 3);
+  for (const plan of [hung.planHeal(lost, 20385), hung.planReap(lost, 20385)]) {
+    assert.deepEqual([plan.pids, plan.flagged, plan.guarded], [[], [], BG_PAIRS]);
+  }
+});
+
+test('quick 63 1e. planOrphans keeps its rule (no live session anywhere up the chain): a helper under a live session under the launcher is never an orphan, with the session\'s file or with only its claude binary', (t) => {
+  const s = bgHome(t);
+  const d = detect(s, fx.bgSessionRows());
+  assert.equal(d.orphaned.count, 0);
+  fs.rmSync(path.join(s.paths.claudeSessionsDir, '20420.json'));
+  const bare = detect(s, fx.bgSessionRows());
+  assert.deepEqual([bare.sessions, bare.orphaned.count], [[], 0], 'its only Claude ancestors are a claude binary and the launcher, neither with a file');
+  for (const r of [d, bare]) {
+    r.orphaned.pids.push(...BG_PAIRS);
+    r.orphaned.flagged.push(34906, 49562, 64873);
+    const o = hung.planOrphans(r);
+    assert.deepEqual([o.pids, o.flagged, o.guarded], [[], [], BG_PAIRS]);
+  }
+});
+
+test('quick 63 1f. autoHeal in a background session stops its own 3 fsmonitor pairs (TERM) from one ps, and never the launcher, the session or the hook', (t) => {
+  const s = bgHome(t);
+  const rows = [...fx.bgSessionRows(), { pid: 9000, ppid: 20420, elapsedS: 1, cpuS: 0.05, rssKiB: 40000, command: 'node /plugins/aoforge/hooks/route-results.js' }];
+  const alive = new Set(rows.map((r) => r.pid));
+  const kills = [];
+  const execs = [];
+  const r = hung.autoHeal({
+    paths: s.paths,
+    fs,
+    nowMs: NOW,
+    sessionId: A.id,
+    env: {},
+    config: {},
+    exec: (cmd, args, o) => {
+      execs.push([cmd, o.timeout]);
+      return { status: 0, stdout: fx.procTable(rows), stderr: '' };
+    },
+    kill: (pid, sig) => {
+      kills.push([pid, sig]);
+      alive.delete(pid);
+    },
+    isAlive: (pid) => alive.has(pid),
+    sleepSync: () => {},
+    now: () => 0,
+    selfPid: 9000,
+    sessionsDir: s.paths.claudeSessionsDir,
+    projectsDir: s.projectsDir,
+  });
+  assert.equal(r.ran, true);
+  assert.deepEqual(execs, [['ps', 3000]]);
+  assert.deepEqual(kills.map(([p, sig]) => `${p} ${sig}`), BG_PAIRS.map((p) => `${p} SIGTERM`));
+  assert.equal(hung.healLine(r.healed), 'stopped 3 hung helpers: 3 git file-watchers over 60 min');
+});
+
 test('no test in this file called the real exec or the real kill', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
