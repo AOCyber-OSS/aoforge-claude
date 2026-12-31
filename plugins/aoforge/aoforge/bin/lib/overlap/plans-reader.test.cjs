@@ -16,6 +16,9 @@
 //      skipped in every copy, its TRDs never read; `Objective 1` marks only objective 1 (10-01 stays) and a ticked TRD
 //      line is no objective mark (83-02 stays). wrong-owner: b7's stale ROADMAP does not bring alpha's 18 back, beta's
 //      mark for its own 83 never skips alpha's 83, and alpha's mark for 18 never skips beta's 18.
+//   9. An archived objective (a directory of that name under `.aoforge/milestones/v<N>-objectives/`, as `milestone
+//      complete` leaves it) is skipped, with its copy left in `.aoforge/objectives/` never read and the archive's own
+//      TRDs never plans. wrong-owner: alpha's archive never skips another repo's directory of the same name.
 
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -138,5 +141,23 @@ describe('readPlans', () => {
     assert.equal(planOf(r, 'o/alpha#plan:83-04').owner, null);
     assert.equal(planOf(r, 'o/alpha#plan:83-05').owner, 'b7');
     assert.ok(keys.includes('o/beta#plan:18-01'), 'alpha\'s mark for 18 never skips beta\'s');
+  });
+
+  test('9. an archived objective is skipped and its leftover copy never read; wrong-owner: an archive covers only its own repo', () => {
+    const d = px.doneWorld();
+    const reads = [];
+    const spy = { ...fs, readFileSync: (f, ...a) => { reads.push(String(f)); return fs.readFileSync(f, ...a); } };
+    const r = pr.readPlans({ repos: d.repos, fs: spy });
+    assert.ok(!keysOf(r).includes('o/alpha#plan:06-01'), 'archived in milestones/v1.1-objectives');
+    assert.ok(!reads.some((f) => f.endsWith('06-01-aggregator-TRD.md')), reads.join('\n'));
+
+    // wrong-owner: gamma has a 06-checks of its own and no archive; alpha's archive never skips it
+    const gamma = path.join(d.base, 'gamma');
+    const dir = path.join(gamma, '.aoforge', 'objectives', '06-checks');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '06-01-aggregator-TRD.md'), px.trdText({ objective: '06-checks', trd: '01', slug: 'aggregator', files: ['lib/todos.cjs'] }));
+    const both = pr.readPlans({ repos: [...d.repos, { repo: 'o/gamma', root: gamma, worktrees: [] }] });
+    assert.ok(keysOf(both).includes('o/gamma#plan:06-01'));
+    assert.ok(!keysOf(both).includes('o/alpha#plan:06-01'));
   });
 });
