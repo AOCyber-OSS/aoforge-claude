@@ -1517,6 +1517,25 @@ function loopShellRows({ claudePid, pid, ageDays, child = 'sleep', cpuS }) {
   ];
 }
 
+/**
+ * A flagged shell that holds other Claude sessions (100-06 verifier finding, 12-30): shell `pid` (12 d, a 12 s sleep
+ * child pid+1, under `parentPid`: a Claude pid, or 1 for an orphan) with its own stuck `cat /tmp/fifo` (pid+30, 12 d);
+ * another session's Claude `otherClaudePid` (a session file the caller writes) with its 3 d helper otherClaudePid+7;
+ * and a `claude bg-spare` binary with no session file, otherClaudePid+17, with its 3 d child otherClaudePid+18.
+ */
+function crossSessionRows({ parentPid, pid = 600, otherClaudePid = 7003, shell } = {}) {
+  const age = 12 * 86400;
+  return [
+    { pid, ppid: parentPid, elapsedS: age, cpuS: 2.5, rssKiB: 1600, command: shell || 'zsh -c while true; do ...; sleep 30; done' },
+    { pid: pid + 1, ppid: pid, elapsedS: 12, cpuS: 0, rssKiB: 800, command: 'sleep 30' },
+    { pid: pid + 30, ppid: pid, elapsedS: age, cpuS: 0.01, rssKiB: 600, command: 'cat /tmp/fifo' },
+    { pid: otherClaudePid, ppid: pid, elapsedS: 3 * 86400, cpuS: 400, rssKiB: 500000, command: 'claude --resume cccccccc-0000-4000-8000-00000000000c' },
+    { pid: otherClaudePid + 7, ppid: otherClaudePid, elapsedS: 3 * 86400, cpuS: 2, rssKiB: 90000, command: 'node /w/mcp-server.js' },
+    { pid: otherClaudePid + 17, ppid: pid, elapsedS: 3 * 86400, cpuS: 5, rssKiB: 200000, command: 'claude bg-spare --bg-spare /tmp/cc-daemon-501/spare.sock' },
+    { pid: otherClaudePid + 18, ppid: otherClaudePid + 17, elapsedS: 3 * 86400, cpuS: 1, rssKiB: 40000, command: 'node /w/helper.js' },
+  ];
+}
+
 /** A command as Claude Code's Bash tool runs it (checked 12-30): a zsh that sources its shell snapshot, then evals. */
 function claudeShell(command) {
   return `/bin/zsh -c source /Users/test/.claude/shell-snapshots/snapshot-zsh-tbklly.sh 2>/dev/null || true && eval '${command}' < /dev/null && pwd -P >| /private/tmp/claude-7c1e-cwd`;
@@ -1644,6 +1663,7 @@ module.exports = {
   procTable,
   fsmonitorRows,
   loopShellRows,
+  crossSessionRows,
   claudeShell,
   hungRecord,
 };

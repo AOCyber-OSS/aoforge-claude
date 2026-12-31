@@ -1226,6 +1226,24 @@ test('100-06 F3. loopShellRows gives the loop shell and its sleep (or cat) child
   assert.deepEqual([rec.schema, rec.total.count, rec.total.sessions, rec.sessions.reduce((n, x) => n + x.count, 0), rec.stalled.length], [1, 9, 3, 9, 1]);
 });
 
+test('100-06 F4. crossSessionRows: a 12 d shell with its sleep and cat, another Claude and its helper, and a claude binary with no session file and its child, all under the shell', () => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  const rows = fx.crossSessionRows({ parentPid: 7001 });
+  assert.deepEqual(rows.map((r) => [r.pid, r.ppid, r.command.split(' ')[0]]), [
+    [600, 7001, 'zsh'],
+    [601, 600, 'sleep'],
+    [630, 600, 'cat'],
+    [7003, 600, 'claude'],
+    [7010, 7003, 'node'],
+    [7020, 600, 'claude'],
+    [7021, 7020, 'node'],
+  ]);
+  assert.deepEqual(rows.filter((r) => r.elapsedS >= 3600).map((r) => r.pid), [600, 630, 7003, 7010, 7020, 7021], 'every process but the sleep is over 60 min');
+  const orphan = fx.crossSessionRows({ parentPid: 1, pid: 910, otherClaudePid: 7004, shell: fx.claudeShell('while true; do gh pr checks 9; sleep 30; done') });
+  assert.deepEqual(orphan.map((r) => [r.pid, r.ppid]), [[910, 1], [911, 910], [940, 910], [7004, 910], [7011, 7004], [7021, 910], [7022, 7021]]);
+  assert.match(orphan[0].command, /shell-snapshots/);
+});
+
 // ─── TRD 100-07: the priority and memory-hold fixtures ───
 
 test('100-07 F1-F4. writeQueueEntry takes priority (absent: no key); vmStatText takes inactive and speculative (absent: no line); stateSignals takes holds (absent: four signals); the four new defaults', (t) => {
