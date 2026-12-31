@@ -27,5 +27,5 @@ completed: 2026-12-31
 # Objective 99 TRD 10: Skill, plan check and docs Summary
 
 ## Progress
-- [ ] Task 1: Surfacing test, the skill and the workflow steps (test list 1-7) — next step: write plugins/aoforge/skills/overlap/SKILL.md, then plan-objective.md step 13.4 (routes from steps 10, 12 and 13 point to it) and the 13.5 plan bullet, then build.md step 5's sentence; run overlap-surfacing.repo.test.cjs
+- [x] Task 1: Surfacing test, the skill and the workflow steps (test list 1-7) — (this commit)
 - [ ] Task 2: Docs, CLAUDE.md, the full suite and a read-only live run
