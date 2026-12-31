@@ -393,6 +393,7 @@ async function cmdLedgerRoute(cwd, args, raw) {
   if ((raw || parsed.json) && result.json && typeof result.stdout === 'string') {
     process.stdout.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`);
     if (after.err.length) process.stderr.write(`${after.err.join('\n')}\n`);
+    overlapAfter(parsed, spec, cwd, result);
     return;
   }
   // Core's answers (success, a refusal, offline) go to stdout; errors and usage, the client's own included, to stderr.
@@ -408,6 +409,25 @@ async function cmdLedgerRoute(cwd, args, raw) {
   if (after.err.length) process.stderr.write(`${after.err.join('\n')}\n`);
   const hint = noWaitsHint(result);
   if (hint) process.stderr.write(`${hint}\n`);
+  overlapAfter(parsed, spec, cwd, result);
+}
+
+/**
+ * TRD 99-08 (OVL-04): after core said yes to `claim` or `submit`, the overlaps that touch that work, on stderr only,
+ * once the verb's own output is written. Never stdout, never the exit code; any failure is one stderr line.
+ */
+function overlapAfter(parsed, spec, cwd, result) {
+  if ((parsed.verb !== 'claim' && parsed.verb !== 'submit') || result.code !== 0) return;
+  try {
+    const { scopedCheck } = require('./overlap/scoped.cjs');
+    const { lines } = scopedCheck({
+      verb: parsed.verb, positional: positionals(parsed.forward, spec.forwardValues), forward: parsed.forward,
+      cwd: cwd || process.cwd(), env: process.env, home: require('os').homedir(), now: Date.now(),
+    });
+    if (lines.length) process.stderr.write(`${lines.join('\n')}\n`);
+  } catch (err) {
+    process.stderr.write(`overlap check skipped: ${String((err && err.message) || err).split('\n')[0]}\n`);
+  }
 }
 
 // ─── Explicit waits (TRD 83-21) ──────────────────────────────────────────────

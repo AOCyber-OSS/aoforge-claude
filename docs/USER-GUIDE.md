@@ -724,6 +724,60 @@ The list is `~/.claude/aoforge/projects.json` (`AOFORGE_PROJECTS_FILE` moves it)
 
 Sibling scanning (the cross-project checks in planning: `org-awareness scan-siblings` and `org-awareness considerations`, `planning sibling-trd-scan`) reads the registered projects first, then the paths in config `awareness.sibling_repos`. It no longer walks `~/Source` for sibling projects: with neither source it says that none is configured. `program check` and `program status` do not use the registry; they read GitHub.
 
+### Overlapping work (`aof-tools overlap`)
+
+Objective 99. Several sessions on one machine, and several people across repos, can start the same change from different ends. The overlap check finds that before the branches conflict, and proposes a way to combine the work. It never combines anything itself.
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs overlap                          # this checkout and every repo it knows
+node ~/.claude/aoforge/bin/aof-tools.cjs overlap --for https://github.com/o/alpha/pull/7
+node ~/.claude/aoforge/bin/aof-tools.cjs overlap --plan 43                # objective 43's TRDs against active work
+node ~/.claude/aoforge/bin/aof-tools.cjs overlap show                     # the last report, with its age
+```
+
+**What it reads.** Each source is read once, within one time budget (`--budget`, default 120 s):
+- **Claims, PRs and branches.** Claimed issues, open and draft PRs (with their files) and pushed branches from GitHub, in one capped request per repo: at most 12 repos, 50 issues and 50 PRs each. `--no-github` skips GitHub.
+- **Worktrees.** Every worktree of every repo on this machine (at most 40), read only: `git diff-index` with the file-system monitor and the untracked cache off, and `--no-optional-locks`. It never fetches, never takes a lock and never runs a write.
+- **Session names.** The session name files, so each piece of work has an owner.
+- **Plans.** The planned TRDs of every checkout (their `files_modified` and objective): a TRD with no SUMMARY, in an objective the repo's ROADMAP.md does not mark complete (`- [x] Objective N:`) and that is not archived under `.aoforge/milestones/v<N>-objectives/`.
+- **Core footprints.** When `aoforge-ledger` is installed, core's footprint of up to 10 PRs.
+
+The repos come from this checkout, the project registry (`aof-tools projects`) and config `awareness.sibling_repos`. Whatever the check cannot read is listed under **Skipped**, and the report still prints.
+
+**What it reports.** Two sections:
+- **Conflicts in active work.** Two units (a PR, a branch, a worktree, a claim) that share a barrier (a migration, a lockfile), a value (an enum or status), files or a subsystem are scored and ranked `conflict`, `watch` or `info` (info only with `--all`). Work of the same owner is never above `watch`. Each conflict comes with a proposed **bundle**:
+  - one PR (fold the smaller change into the owner's),
+  - a ledger batch, when the work ledger is set up,
+  - or a sequence (one lands first).
+- **Streamline opportunities in planned work.** TRDs that duplicate each other, could be merged, or should wait for active work, with the proposal for each. The text lists the first 10 and a `+N more (--all)` line; `--all` lists every one, and `--json` always holds them all.
+
+Subsystems come from `.aoforge/footprint.yml` when a repo has one (core's format, the same file the ledger reads), which names real subsystems. Without it, every top-level directory is a subsystem.
+
+**When it runs.**
+- **On demand:** `aof-tools overlap`, or `/aoforge:overlap`. The skill shows the report and asks you, one conflict at a time, whether to approve its bundle.
+- **Before planning:** plan-objective step 13.4 runs `overlap --plan` on the new TRDs, and `/aoforge:build` runs the same step. Its result goes into the plan you review. It never blocks planning.
+- **At claim and submit:** `aof-tools ledger claim` and `submit` run a scoped check (20 s, capped GitHub reads) on what they touch. It prints at most three `overlap:` lines on stderr and never changes their result.
+- **Daily:** `aof-tools overlap sweep` reads every repo this machine knows (the registry, the repos earlier runs saw and the cwds of live sessions). `aof-tools overlap schedule install` adds a user LaunchAgent that runs it at 04:00 (`schedule status` and `schedule uninstall` show and remove it; macOS only, use cron elsewhere).
+  - With the work ledger set up and a person known (`AOFORGE_HUMAN`), the sweep's result is one review wait on you, in the waiting-on-you digest, and is replaced when the findings change.
+  - With no ledger or no person, it is `digest.json` in the overlap state dir.
+
+**Approval.** Nothing is created until you approve one bundle: `aof-tools overlap approve <id> --yes` (`--owner <session>` picks another owner). It approves what the saved report shows, if that report is under 24 hours old, and tells the sessions involved, in this order:
+1. an inbox notice per unit, a file under `<state>/overlap/inbox/` that any tool can read (format: [OVERLAP-INBOX.md](OVERLAP-INBOX.md)). In Claude Code the `overlap-inbox.js` hook shows it to the session in that worktree at session start or its next prompt, as data, until the session acknowledges it with `aof-tools overlap inbox --ack <id>`. Each finding is announced once, and a session gets at most one notice per 30 minutes;
+2. the ledger item: a batch, or a wait on the owner;
+3. at most 6 GitHub comments on the PRs and issues involved.
+
+It never messages a session directly. Running approve again retries only the steps that failed.
+
+**With no ledger.** There is no ledger item and no ledger batch vehicle, and the sweep writes `digest.json`. Everything else works: GitHub and local reads, the report, the inbox and the comments.
+
+**State and switches.** Every file lives in `~/.claude/aoforge/state/overlap/` (`AOFORGE_OVERLAP_DIR` moves it), never in a repo:
+- the reports: `last.json`, `sweep.json` and `sweep.md`;
+- `seen-repos.json`: at most 30 repos, none older than 30 days;
+- the inbox and each session's `inbox-seen/` file;
+- the sweep's `digest.json`, `digest-wait.json`, `sweep-session.json`, `sweep.lock` and `logs/sweep.log`.
+
+`AOFORGE_OVERLAP=off` silences the claim/submit check and the inbox hook. `AOFORGE_OVERLAP_REMIND_EVERY` (default 20 prompts) sets how often the hook repeats a notice that is still unacknowledged.
+
 ### Parallel wave merges (`aof-tools merge-driver`)
 
 Executors in one wave each write `.aoforge/state.json` and `.aoforge/STATE_ARCHIVE.md` on their own branch, so the merges back would conflict on both. `/aoforge:execute-objective` installs a merge driver once per run, before the first parallel wave's worktrees, so they merge without a conflict.

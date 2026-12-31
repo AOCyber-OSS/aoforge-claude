@@ -238,12 +238,18 @@ function resolveIdentity({ flags, env, home } = {}) {
 }
 
 /**
- * The child env: the caller's env plus AOFORGE_HARNESS=claude and this session's id and name when known.
- * Nothing else is added or removed, with one exception inside those keys: a caller's AOFORGE_SESSION_ID
- * that resolveIdentity rejected (not a UUID) is not passed on as this session's id.
+ * The harnesses the client may name to core (protocol.md §6). `human` is not one of them: it changes core's token
+ * rule, and the plugin never claims to be a person.
  */
-function childEnv(env, identity) {
-  const out = { ...env, AOFORGE_HARNESS: 'claude' };
+const HARNESSES = Object.freeze(['claude', 'oc', 'term', 'aoforged']);
+
+/**
+ * The child env: the caller's env plus AOFORGE_HARNESS (`harness`, default claude) and this session's id and
+ * name when known. Nothing else is added or removed, with one exception inside those keys: a caller's
+ * AOFORGE_SESSION_ID that resolveIdentity rejected (not a UUID) is not passed on as this session's id.
+ */
+function childEnv(env, identity, harness = 'claude') {
+  const out = { ...env, AOFORGE_HARNESS: harness };
   if (identity.sessionId) out.AOFORGE_SESSION_ID = identity.sessionId;
   else delete out.AOFORGE_SESSION_ID;
   if (identity.name) out.AOFORGE_SESSION_NAME = identity.name;
@@ -459,7 +465,8 @@ function resolveTimeout(opts, env) {
  * opts: `env`, `home` (default process.env, its HOME or os.homedir()); `flags` `{sessionId, session}`;
  * `needsIdentity` (refuse before any spawn without a session id); `binary` (default aoforge-ledger);
  * `timeoutMs` (0 = none, core's stderr shown as it is printed); `passthrough` (no --json, stdio
- * inherited, no timeout, nothing parsed; returns `{code}`). Never throws.
+ * inherited, no timeout, nothing parsed; returns `{code}`); `harness` (one of HARNESSES, default claude;
+ * anything else, `human` included, is code 1 before any spawn). Never throws.
  */
 function run(verb, args = [], opts = {}) {
   try {
@@ -470,6 +477,9 @@ function run(verb, args = [], opts = {}) {
 }
 
 function runUnguarded(verb, args, opts) {
+  if (opts.harness !== undefined && !HARNESSES.includes(opts.harness)) {
+    return { code: 1, message: `harness "${opts.harness}" refused: the client names one of ${HARNESSES.join(', ')}` };
+  }
   const env = opts.env || process.env;
   const home = opts.home || env.HOME || os.homedir();
   const name = opts.binary || DEFAULT_BINARY;
@@ -492,7 +502,7 @@ function runUnguarded(verb, args, opts) {
   if (!hs.ok) return { ...where, code: 1, message: hs.message };
 
   const argv = [...String(verb).split(' ').filter(Boolean), ...(args || [])];
-  const child = childEnv(env, identity);
+  const child = childEnv(env, identity, opts.harness);
 
   // Passthrough: the binary's own long-running loop (heartbeat --every). Its lines reach the caller as
   // they are printed; no --json, no timeout, nothing parsed.
@@ -611,5 +621,7 @@ module.exports = {
   isSignInError, installHint, signInHint, SUPPORTED_CONTRACT_MAJOR,
   // The handshake's contract rule, also applied by `aof-tools ledger install` (83-15) before a binary counts.
   checkContract,
+  // The harnesses run's `harness` option accepts (TRD 99-07: approve writes as `term`).
+  HARNESSES,
   _setRunner, _resetClient,
 };

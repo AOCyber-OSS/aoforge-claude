@@ -188,7 +188,8 @@ test('17. hooks.json registers both hooks and leaves every existing entry as it 
     );
   const NEW = /gate-agents\.js|track-agents\.js/;
   // Objective 83's work-ledger hooks are registered beside these; work-ledger-attention.cost.test.js row 13 pins them.
-  const LEDGER = /work-ledger-(?:hook|attention)\.js/;
+  // TRD 99-08's overlap-inbox.js too: overlap-inbox.test.js case 8 pins it.
+  const LEDGER = /work-ledger-(?:hook|attention)\.js|overlap-inbox\.js/;
   const ours = (event) => flat(event).filter((x) => !LEDGER.test(x));
   const before = {
     SessionStart: ['- sync-runtime.js', '- upgrade-project.js', '- awareness-cache-populate.js', '- classify-session.js', '- coexistence-guard.js'],

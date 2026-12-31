@@ -599,6 +599,7 @@ const GROUPS = {
       'gh-sync',
       'doctor',
       'awareness',
+      'overlap',
       'initiatives',
       'sync-roadmap',
       'tui',

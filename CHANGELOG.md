@@ -8,6 +8,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Overlapping work is found before it conflicts** (objective 99, aoforge-claude#193). `aof-tools overlap` reads
+  these sources and shows two sections: conflicts in active work, and streamline opportunities in planned work.
+  - **Sources:** claimed issues, open and draft PRs and pushed branches on GitHub; every local worktree, read only
+    (`git diff-index`, no fetch, no lock); the session names; and the planned TRDs.
+  - **Scoring:** units are scored by shared barriers, values, files and subsystems.
+  - **Plans:** a TRD with no SUMMARY (slugged SUMMARY names count), outside objectives the ROADMAP marks complete or a
+    milestone archived. The text lists the first 10 opportunities and `+N more (--all)`; `--json` holds them all.
+  - **Bundles:** each conflict comes with a proposed bundle (one PR, a ledger batch or a sequence).
+  - **Approval:** it creates nothing until Mark approves one bundle with `aof-tools overlap approve <id> --yes`. That
+    writes, in order, a harness-neutral inbox notice per unit (`docs/OVERLAP-INBOX.md`; the new `overlap-inbox.js`
+    hook shows it in Claude Code, at most one notice per session per 30 minutes), the ledger item (none without a
+    ledger) and at most 6 GitHub comments.
+  - **Where it runs:**
+    - `/aoforge:overlap` asks per conflict.
+    - plan-objective step 13.4 and `/aoforge:build` check new TRDs and never block.
+    - `ledger claim` and `submit` print a scoped check.
+    - `aof-tools overlap sweep` reads every repo the machine knows; `overlap schedule install` runs it daily at 04:00
+      as a LaunchAgent. Its result reaches the waiting-on-you digest as one review wait, or `digest.json` with no
+      ledger.
+  - **Switches:** `AOFORGE_OVERLAP=off` silences the claim/submit check and the hook; `AOFORGE_OVERLAP_DIR` moves its
+    state.
 - **You see the work ledger's status when a session starts** (quick 62). `work-ledger-hook.js` told only Claude what
   the session holds; it now also shows you a status line, such as `work ledger (AOCyberAI/aoforge-ledger, session
   a5): 2 claims, 1 wait on you`, with at most 5 entries under it, waits on you first, then `+N more`. The line names

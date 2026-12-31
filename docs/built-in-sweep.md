@@ -157,9 +157,9 @@ Every scanned file with no row above. Each was read for prompts and has none the
 - **milestone** (2): `skills/milestone/SKILL.md`, `aoforge/workflows/audit-milestone.md`
 - **execute-and-map** (4): `skills/adopt/SKILL.md`, `skills/discuss-objective/SKILL.md`, `skills/execute-objective/SKILL.md`, `aoforge/workflows/adopt.md`
 - **todo-status-objective** (9): `skills/objective/SKILL.md`, `skills/status/SKILL.md`, `skills/todo/SKILL.md`, `skills/workstreams/SKILL.md`, `aoforge/workflows/add-objective.md`, `aoforge/workflows/add-todo.md`, `aoforge/workflows/progress.md`, `aoforge/workflows/workstreams-run.md`, `aoforge/workflows/workstreams-status.md`
-- **remaining** (12): `skills/awareness/SKILL.md`, `skills/cleanup/SKILL.md`, `skills/flow/SKILL.md`, `skills/help/SKILL.md`, `skills/initiatives/SKILL.md`, `skills/list-objective-assumptions/SKILL.md`, `skills/security-audit/SKILL.md`, `skills/set-profile/SKILL.md`, `skills/settings/SKILL.md`, `skills/sync-roadmap/SKILL.md`, `skills/tui/SKILL.md`, `aoforge/workflows/set-profile.md` (`ui-eval` and `design-review` moved to the Flutter stack pack, objective 77)
+- **remaining** (13): `skills/awareness/SKILL.md`, `skills/cleanup/SKILL.md`, `skills/flow/SKILL.md`, `skills/help/SKILL.md`, `skills/initiatives/SKILL.md`, `skills/list-objective-assumptions/SKILL.md`, `skills/overlap/SKILL.md`, `skills/security-audit/SKILL.md`, `skills/set-profile/SKILL.md`, `skills/settings/SKILL.md`, `skills/sync-roadmap/SKILL.md`, `skills/tui/SKILL.md`, `aoforge/workflows/set-profile.md` (`ui-eval` and `design-review` moved to the Flutter stack pack, objective 77)
 
-Scan set check: 35 files with rows + 35 files with no prompt = 70 (32 skills + 38 active workflows).
+Scan set check: 35 files with rows + 36 files with no prompt = 71 (33 skills + 38 active workflows).
 
 ## Progress (BLTN-01)
 

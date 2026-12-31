@@ -543,6 +543,12 @@ const RUNS = {
       payload: prompt('the first one'),
     },
   ],
+  // overlap-inbox.js (TRD 99-08): its only write is its seen file in the overlap state dir under HOME, never `.aoforge/`;
+  // with an empty inbox it writes nothing at all.
+  'overlap-inbox.js': [
+    { label: 'session start, empty inbox', payload: sessionStart },
+    { label: 'a typed prompt, empty inbox', payload: prompt('go on') },
+  ],
   // todo-sync.js (TRD 63-03): at Stop it merges the session's todos into `.aoforge/todos/` through the todo verbs, so
   // this run DOES write files under `.aoforge/`: todo files (`pending/<stem>.md`, then `completed/<stem>.md`), never a
   // dotfile. It keeps no state of its own, which is what this entry pins; there is deliberately no `expectChanged`.
