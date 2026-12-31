@@ -9,7 +9,8 @@
  *   Streamline opportunities in planned work (<n>)   each with its saving and proposal
  *   Claims with no footprint, Sources, Skipped, and the no-ledger line
  *
- * Info-level conflicts are hidden unless `all` (the count of hidden ones is printed).
+ * Info-level conflicts are hidden unless `all` (the count of hidden ones is printed). Opportunities past the first 10
+ * are one `+N more (--all)` line unless `all`; the header keeps the total and toJson keeps every one.
  */
 
 const path = require('path');
@@ -92,6 +93,8 @@ function sourcesLine(r) {
 }
 
 const MAX_SKIPPED_GROUPS = 10;
+// Opportunities the text lists before `+N more (--all)`; `all` and the JSON keep every one, in report order.
+const MAX_OPPORTUNITIES = 10;
 
 function skippedLine(r) {
   const groups = new Map();
@@ -114,7 +117,7 @@ function skippedLine(r) {
   return `Skipped: ${shown.join('; ')}${words.length > shown.length ? `; and ${words.length - shown.length} more` : ''}`;
 }
 
-/** The report as text. `all` (default: the report's scope.all) shows info-level conflicts. */
+/** The report as text. `all` (default: the report's scope.all) shows info-level conflicts and every opportunity. */
 function renderText(report, { all } = {}) {
   const r = normalize(report);
   const showAll = all != null ? Boolean(all) : Boolean(r.scope.all);
@@ -141,11 +144,13 @@ function renderText(report, { all } = {}) {
 
   lines.push(`Streamline opportunities in planned work (${r.opportunities.length})`);
   if (r.opportunities.length === 0) lines.push('  none');
-  for (const o of r.opportunities) {
+  const listed = showAll ? r.opportunities : r.opportunities.slice(0, MAX_OPPORTUNITIES);
+  for (const o of listed) {
     lines.push(`  ${o.id}  ${o.kind}  ${describeMembers(o.members || [], units, o)}`);
     if (o.saving) lines.push(`    saving  ${o.saving}`);
     if (o.proposal) lines.push(`    propose ${o.proposal}`);
   }
+  if (listed.length < r.opportunities.length) lines.push(`  +${r.opportunities.length - listed.length} more (--all)`);
 
   if (r.unmatched_claims.length) lines.push(`Claims with no footprint (${r.unmatched_claims.length}): ${r.unmatched_claims.map((c) => c.key).join(', ')}`);
   lines.push(sourcesLine(r));

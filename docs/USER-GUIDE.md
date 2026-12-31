@@ -739,7 +739,7 @@ node ~/.claude/aoforge/bin/aof-tools.cjs overlap show                     # the 
 - **Claims, PRs and branches.** Claimed issues, open and draft PRs (with their files) and pushed branches from GitHub, in one capped request per repo: at most 12 repos, 50 issues and 50 PRs each. `--no-github` skips GitHub.
 - **Worktrees.** Every worktree of every repo on this machine (at most 40), read only: `git diff-index` with the file-system monitor and the untracked cache off, and `--no-optional-locks`. It never fetches, never takes a lock and never runs a write.
 - **Session names.** The session name files, so each piece of work has an owner.
-- **Plans.** The planned TRDs of every checkout (their `files_modified` and objective).
+- **Plans.** The planned TRDs of every checkout (their `files_modified` and objective): a TRD with no SUMMARY, in an objective the repo's ROADMAP.md does not mark complete (`- [x] Objective N:`) and that is not archived under `.aoforge/milestones/v<N>-objectives/`.
 - **Core footprints.** When `aoforge-ledger` is installed, core's footprint of up to 10 PRs.
 
 The repos come from this checkout, the project registry (`aof-tools projects`) and config `awareness.sibling_repos`. Whatever the check cannot read is listed under **Skipped**, and the report still prints.
@@ -749,7 +749,7 @@ The repos come from this checkout, the project registry (`aof-tools projects`) a
   - one PR (fold the smaller change into the owner's),
   - a ledger batch, when the work ledger is set up,
   - or a sequence (one lands first).
-- **Streamline opportunities in planned work.** TRDs that duplicate each other, could be merged, or should wait for active work, with the proposal for each.
+- **Streamline opportunities in planned work.** TRDs that duplicate each other, could be merged, or should wait for active work, with the proposal for each. The text lists the first 10 and a `+N more (--all)` line; `--all` lists every one, and `--json` always holds them all.
 
 Subsystems come from `.aoforge/footprint.yml` when a repo has one (core's format, the same file the ledger reads), which names real subsystems. Without it, every top-level directory is a subsystem.
 
