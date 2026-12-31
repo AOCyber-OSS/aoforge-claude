@@ -99,6 +99,16 @@ for it. The mark names the job's session, worktree and process id. AOForge never
 stops another session's job: ask its owner to stop it. Change the time with
 `stuck_minutes` under `"resources"` in `~/.claude/aoforge/global-config.json`.
 
+## Hung helpers
+
+Git file-watchers over an hour old, loops waiting on themselves or on a job that already
+ended, and shell loops whose agent finished are flagged by the hourly check. Each session's
+own hook stops its own (at most once every 10 minutes; never another session's, never a
+process under an hour old) and tells it once at its next prompt. A session that looks hung is
+reported, never stopped. `aof-tools resources` and `aof-tools doctor` show the summary for
+the whole machine; `aof-tools resources reap --mine` stops your session's own by hand. Turn
+the automatic stop off with `"autoheal": "off"` under `"resources"`.
+
 ## If you use the old `heavy` script
 
 A `~/.local/bin/heavy` script from before 3.3.0 keeps its own slot count. Replace it

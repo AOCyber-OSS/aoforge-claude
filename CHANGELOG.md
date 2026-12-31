@@ -17,6 +17,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   machine's held memory, and the launchd check finds `docker` at its known install paths. When the machine stays
   overloaded for three minutes, every session gets one early warning naming the largest jobs, at its next prompt or in
   the limiter's note; `resources limits` shows `heavy jobs now`, `light to heavy` and `early warning`.
+  Hung helpers are caught: git file-watchers over an hour, loops that wait on themselves or on a job that ended, and
+  shell loops whose agent finished. Each session's own hook stops its own (at most once per 10 minutes, never another
+  session's, never a process under an hour old; `resources.autoheal: off` turns it off), the hourly check stops
+  orphans whose session is gone, and a session that looks hung is reported, never stopped. Each session hears about
+  its own findings once, at its next prompt; `resources`, doctor check 45 and the early warning show the machine-wide
+  summary, and `resources reap --mine` stops one session's own by hand.
 - **Subagents are admitted by backpressure** (objective 98, #187). A session's second or later subagent starts only
   while four signals are clear: no more live heavy waiters than heavy slots, memory pressure not critical, swap
   written out under 1 GiB an hour, and load under the core count; the refusal names the signal and its numbers. Every

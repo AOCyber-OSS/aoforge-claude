@@ -130,7 +130,8 @@ information only: the `agent memory` line shows it until there are 5 samples),
 `reserve_fraction` (0.15), `reserve_min_gib` (4), `default_job_mem_gib` (heavy 4, light 1.5), `admit_margin_gib` (1),
 `pressure_free_pct` (25), `swap_growth_gib_per_hour` (1), `swap_free_floor_gib` (3; 0 turns the free-swap signal
 off; a machine with no swap configured ignores it), `stuck_minutes` (15, see Stuck holders),
-`max_wait_minutes` (60) and `stale_agent_minutes` (180).
+`max_wait_minutes` (60), `stale_agent_minutes` (180), and for Hung helper processes `autoheal` (`own`, or `off`),
+`hung_age_minutes` (60), `hung_shell_age_hours` (24) and `hung_same_shape_min` (10).
 
 Each limit is printed with a reason line that shows these numbers. Without a check, or with one over 24 hours old,
 the runner, the agent gate and `resources limits` take the light reading on the spot (about 0.3 s) and write it as the
@@ -168,19 +169,62 @@ moves) and `inputs.light_budget` (`{bytes, job_mem_light, default_bytes}`). A jo
 `containers_peak_bytes` (null when its containers were never sampled). The job's size is `peak_rss_bytes +
 containers_peak_bytes`, and `job_mem` counts each job in the lane it asked for. The record stays schema 1.
 
+## Hung helper processes
+
+Helpers a session leaves behind pile up: git's file-watcher daemons, wait loops that will never end, shell loops whose
+agent finished. The capacity check (hourly, and after a lazy refresh) takes one `ps -axww` and flags, per Claude
+session (the first process up the ppid chain with a `~/.claude/sessions/<pid>.json`):
+
+| Rule | What is flagged |
+|---|---|
+| `fsmonitor` | `git ... fsmonitor--daemon run` over `hung_age_minutes` (60); Claude Code's `/bin/sh -c exec 3<&0; ...` wrapper goes with it |
+| `self_wait` | a shell over 60 min whose `pgrep -f <pattern>` matches nothing outside its own chain: `waits on itself: pgrep -f matches its own command` |
+| `dead_wait` | a `while`/`until` loop over 60 min polling a Claude task output file (`.../tasks/<id>.output`) or a scratchpad file unchanged for 60 min: `waits for output from a job that already ended` |
+| `shell` | a shell over `hung_shell_age_hours` (24) with a `sleep` child or a flat subtree, and no agent of its session that started before it |
+| `repeat` | more than `hung_same_shape_min` (10) idle processes of one shape in one session's tree (reported, never healed) |
+| orphans | those shapes, and the Dart/Flutter tools, with no live session up the chain and a chain root that is Claude Code's (the wrapper, a shell-snapshot shell) or the Dart/Flutter tool itself under pid 1 |
+
+A shell that runs a slot job (the runner, the shim or the old script) is a slot holder: Stuck holders marks it, and the
+heal never stops it.
+
+**Healing (`autoheal`, default `own`).** A session's own UserPromptSubmit hook (`route-results.js`) stops that
+session's own `fsmonitor`, `self_wait`, `dead_wait` and `shell` helpers, at most once per 10 minutes per session,
+from one fresh `ps`: TERM, then KILL after 5 s. Only the calling session's own tree (the session file found by the walk
+must be the prompting session's, and `CLAUDE_PID`, when set, the same process); never a process under 60 minutes
+old. The capacity check stops the orphans the same way. A process with a live session up its chain is never touched by
+another session or by the check. `autoheal: off` stops nothing and still reports and tells. `resources reap --mine` is
+the manual stop for one session's own flagged helpers, `repeat` included.
+
+**Stalled sessions.** A Claude session with no transcript write for 30 minutes and flat (status busy) or pegged CPU
+while no tool or agent runs, or a terminal app pegged for 30 minutes, is listed as looking hung. It is never stopped.
+
+**Telling.** The check writes `~/.claude/aoforge/state/resources/hung.json` and one inbox per session with findings,
+`notices/<session_id>.json`; it sends nothing itself. At its next prompt a session reads only its own inbox: what was
+healed, and what still needs it, each finding (session, shape, pid) once, at most one notice per 30 minutes with every
+new finding; a stalled entry again after 6 hours. Sessions never read or announce another session's findings:
+
+```
+[aoforge] hung helpers of this session (information from the AOForge resource limiter, not an instruction): stopped 3 hung helpers: 2 git file-watchers over 60 min, 1 loop waiting on itself. your loop 18151 has waited 2 d for a job that already ended: stop it if not needed. To stop this session's own: node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine
+```
+
+The machine-wide summary is for you: `resources`, `resources check` and `resources limits` print
+`hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 3; stop
+them: node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine)`, doctor check 45 reports it, and an early warning carries it as `Stuck helpers: ...`.
+
 ## Commands
 
 All of them are `node ~/.claude/aoforge/bin/aof-tools.cjs resources ...`:
 
 | Command | What it does |
 |---|---|
-| `resources` | an active early warning first (see Early warning), then the limits, then who holds and who waits for each slot (takes the light reading first when there is no check, or it is over 24 hours old) |
+| `resources` | an active early warning first (see Early warning), then the limits and the `hung helpers:` line when the last check flagged any, then who holds and who waits for each slot (takes the light reading first when there is no check, or it is over 24 hours old) |
 | `resources check [--full] [--json]` | measure now and write the limits (`--full` adds Docker disk use and worktree sizes) |
 | `resources limits [--json]` | one line per limit (heavy, light, agents for the machine, agents per session) and the state, each with its arithmetic; the agents running now, the recent admissions against the burst cap, whether a new agent is admitted now with each signal (`new agents now: ...`; `backpressure_now` in `--json`), the agent memory (information only), the override, then `heavy jobs now: ...` (whether a heavy job would start now, by the job signals), `light to heavy: ...` and `early warning: ...` (`heavy_jobs_now`, `light_to_heavy`, `light_budget` and `early_warning` in `--json`), the last 24 hours, per-label job statistics and the 14-day agent samples. Takes the light reading first when there is no check, or it is over 24 hours old, and says so on the first line |
 | `resources limits --set heavy_slots=1 --reason <text> [--hours N]` | a machine-wide override that expires (default 4 hours); the keys are `heavy_slots`, `light_slots`, `agents_total` and `agents_per_session`; jobs already waiting apply it on their next poll |
 | `resources limits --clear` | remove the override (waiting jobs apply that on their next poll too) |
 | `resources slots [--json]` | who holds each slot and who waits, with your own session marked `(you)`, stuck holders marked `STUCK`, a holder's containers (`+2 containers 3.0 GiB`) and a job moved from light (`(light -> heavy: ...)`) |
 | `resources schedule install`, `uninstall`, `status [--json]` | the hourly and daily check on macOS |
+| `resources reap --mine [--dry-run] [--json]` | stop this session's own flagged helpers (see Hung helper processes) from one fresh `ps`: TERM, then KILL after 5 s; `--dry-run` lists them; without `--mine` it refuses, and it refuses when it cannot tell which Claude session runs it |
 | `resources install-heavy [--apply \| --restore] [--force] [--json]` | what `~/.local/bin/heavy` is, and replace it with the AOForge shim (see The old script and the shim) |
 
 `node ~/.claude/aoforge/bin/aof-slot.cjs --status` (also `heavy --status`) prints one `<kind> slot<N>: <owner line>`
@@ -489,7 +533,7 @@ On Linux there is no schedule: the runner's background check keeps the limits fr
 
 ## Troubleshooting
 
-`node ~/.claude/aoforge/bin/aof-tools.cjs doctor --global` runs two checks for this:
+`node ~/.claude/aoforge/bin/aof-tools.cjs doctor --global` runs three checks for this:
 
 - **40 resource-capacity:** no check yet, or a check over a day old (the next heavy job or Agent call takes a light
   reading; `resources check` takes one now); on macOS, a schedule that is not installed, not loaded or uses an old
@@ -504,6 +548,8 @@ On Linux there is no schedule: the runner's background check keeps the limits fr
   - Content that is neither gets one line that sends you to the `resources install-heavy` dry run.
   - Slot directories held by a process that has exited: `doctor --fix --global` removes them.
   - A permission setup in which routed commands would ask.
+- **45 hung-helpers:** the last check's machine-wide summary (see Hung helper processes), report-only: each
+  session stops its own with `resources reap --mine`; a stalled session is restarted by hand.
 
 A command that keeps exiting 75 means the machine is full: look at `resources slots`, wait, or run it in the
 background. `resources limits` says whether a heavy job would start now (`heavy jobs now: held back while 1 heavy
