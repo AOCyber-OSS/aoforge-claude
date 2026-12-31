@@ -15,8 +15,11 @@
 //  8. Dispatch: node aof-tools.cjs overlap --no-github --json in the world exits 0 with JSON; overlap --help prints the
 //     usage.
 //  9. wrong-owner: a5's units say (you), b7's and c1's never do; no file in any fixture repo or worktree changed.
+// 15 (99-09). `overlap sweep [--json]` and `overlap schedule install|uninstall|status [--json]` (launchctl through the
+//     seam, a fake home); an unknown schedule action exits 1 before any call; help's usage lists them.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { describe, test, before, after } = require('node:test');
@@ -35,7 +38,7 @@ let w;
 const runCli = (argv, o = {}) => {
   const world = o.world || w;
   ghClient._setRunGh(world.fake.gh.run);
-  return cli.runOverlapCli({ argv, cwd: o.cwd || world.cwd, home: world.home, env: o.env || world.env, now: o.now || NOW });
+  return cli.runOverlapCli({ argv, cwd: o.cwd || world.cwd, home: world.home, env: o.env || world.env, now: o.now || NOW, deps: o.deps });
 };
 const json = (r) => JSON.parse(r.stdout);
 
@@ -171,5 +174,55 @@ describe('aof-tools overlap', () => {
     assert.deepEqual(j.units.filter((u) => u.you).map((u) => u.owner.name), j.units.filter((u) => u.you).map(() => 'a5'));
     assert.ok(j.units.filter((u) => u.you).length > 0);
     assert.deepEqual(w.changedSince(before), []);
+  });
+
+  test('15 (99-09). sweep and schedule: the subcommands, the launchctl seam, an unknown action refused first', () => {
+    const sx = require('../__fixtures__/overlap-sweep-fixtures.cjs');
+    const schedule = require('./schedule.cjs');
+    const sw = sx.sweepWorld({ ledger: false });
+    const r = runCli(['sweep'], { world: sw, cwd: os.tmpdir() });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^Overlap sweep, /);
+    assert.match(r.stdout, /digest: no ledger set up/);
+    const j = json(runCli(['sweep', '--json'], { world: sw }));
+    assert.equal(j.mode, 'file');
+    assert.match(j.fingerprint, /^[0-9a-f]{64}$/);
+
+    const exec = sx.execRecorder();
+    schedule._setRunExec((cmd, args) => exec.run(cmd, args));
+    try {
+      const sched = { schedule: { platform: 'darwin', uid: 501 } };
+      const plist = path.join(sw.home, 'Library', 'LaunchAgents', `${schedule.LABEL}.plist`);
+      const inst = runCli(['schedule', 'install'], { world: sw, deps: sched });
+      assert.equal(inst.code, 0, inst.stderr);
+      assert.ok(fs.existsSync(plist), 'under the fake home');
+      const st = json(runCli(['schedule', 'status', '--json'], { world: sw, deps: sched }));
+      assert.equal(st.installed, true);
+      assert.equal(st.loaded, true);
+      assert.match(runCli(['schedule', 'status'], { world: sw, deps: sched }).stdout, /installed.*loaded/s);
+      assert.equal(runCli(['schedule', 'uninstall'], { world: sw, deps: sched }).code, 0);
+      assert.equal(fs.existsSync(plist), false);
+
+      exec.answer('bootstrap', { status: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error' });
+      const bad = runCli(['schedule', 'install'], { world: sw, deps: sched });
+      assert.equal(bad.code, 1);
+      assert.match(bad.stderr, /Bootstrap failed: 5/);
+
+      const calls = exec.calls.length;
+      for (const argv of [['schedule', 'start'], ['schedule'], ['schedule', 'status', '--now'], ['sweep', '--all']]) {
+        const u = runCli(argv, { world: sw, deps: sched });
+        assert.equal(u.code, 1, argv.join(' '));
+        assert.match(u.stderr, /usage: aof-tools overlap/);
+      }
+      assert.equal(exec.calls.length, calls, 'refused before any launchctl call');
+    } finally {
+      schedule._setRunExec(null);
+    }
+    const help = require('../help.cjs');
+    const usage = help.COMMANDS ? help.COMMANDS.overlap.usage : cli.USAGE;
+    for (const word of ['overlap sweep', 'overlap schedule install|uninstall|status']) {
+      assert.ok(usage.includes(word), word);
+      assert.ok(cli.USAGE.includes(word), word);
+    }
   });
 });
