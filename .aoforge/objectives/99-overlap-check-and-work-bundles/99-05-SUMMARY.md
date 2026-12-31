@@ -27,6 +27,6 @@ completed: 2026-12-30
 # Objective 99 TRD 05: Units, scoring and bundles Summary
 
 ## Progress
-- [x] Task 1: Unit fixtures (sources in the shapes of 99-02 to 99-04) — (this commit)
-- [ ] Task 2: assemble.cjs, units of work and claim matching (test list 1-9) — next step: footprint.cjs intentFootprint is committed (shared with 99-08, checker warning 8). Move /private/tmp/overlap-check-resume-99-05/assemble.test.cjs (RED captured, not committed) and assemble.cjs (an untested draft) into plugins/aoforge/aoforge/bin/lib/overlap/, run `heavy --light node --test` on assemble.test.cjs, then commit test(99-05), then feat(99-05). If /private/tmp was cleared, rewrite both from test list 1-9.
-- [ ] Task 3: score.cjs and bundle.cjs (test list 10-19)
+- [x] Task 1: Unit fixtures (sources in the shapes of 99-02 to 99-04) — e9f687bc
+- [x] Task 2: assemble.cjs, units of work and claim matching (test list 1-9) — (this commit)
+- [ ] Task 3: score.cjs and bundle.cjs (test list 10-19) — next step: write lib/overlap/score.test.cjs cases 10-14 on ux.unit(), RED, then score.cjs findings(); then bundle.test.cjs 15-19 and bundle.cjs propose()/findingId
