@@ -390,7 +390,7 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
     let unitBase = base;
     let committed = [];
     if (base) {
-      const d = call(wt.root, ['diff', '--name-status', '-z', '-M', `${base}...HEAD`]);
+      const d = call(wt.root, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '-z', '-M', `${base}...HEAD`]);
       if (stopped(d)) return skip(key, wt.root, stopped(d));
       if (ok(d)) committed = parseNameStatus(d.stdout);
       else {
@@ -462,7 +462,7 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
         continue;
       }
       read += 1;
-      const d = call(repo.root, ['diff', '--name-status', '-z', '-M', `${base}...${short}`]);
+      const d = call(repo.root, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '-z', '-M', `${base}...${short}`]);
       if (stopped(d)) {
         skip(key, short, stopped(d));
         continue;
@@ -477,7 +477,7 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
         kind: 'branch', repo: key, repo_root: repo.root, root: null, branch, base, head: head || null,
         files: mergeFiles(files), dirty: false, updated_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
       };
-      if (wantLines(unit)) addLines(unit, repo.root, ['diff', '--no-color', '--unified=0', '-M', `${base}...${short}`], key);
+      if (wantLines(unit)) addLines(unit, repo.root, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=0', '-M', `${base}...${short}`], key);
       out.units.push(unit);
     }
     return undefined;
