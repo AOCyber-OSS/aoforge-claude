@@ -1141,3 +1141,34 @@ test('100-03 F2. containerScenario answers the job ps and any stats argv; fakeEx
   await assert.rejects(missing('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 }), (err) => err.code === 'ENOENT');
   assert.equal((await missing('/x/bin/docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 })).stdout, ps, 'only the names listed are missing');
 });
+
+test('100-04 F1. sampledHolder writes a slot dir whose meta carries rss_sample_bytes and containers; earlyWarningNotice is a schema-1 notice', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const sampledAt = Date.parse('2026-12-28T12:32:30.000Z');
+  const dir = fx.sampledHolder(h, 'heavy', 1, {
+    pid: 7101,
+    session_id: fx.SESSION_A.id,
+    claude_pid: 9101,
+    label: 'go test',
+    rssGib: 5.7,
+    containers: { items: [{ id: 'c1', gib: 1.7 }, { id: 'c2', gib: 1.7 }], sampledAt },
+  });
+  assert.equal(dir, path.join(h.heavyDir, 'slot1'));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf-8'));
+  assert.deepEqual([meta.pid, meta.session_id, meta.claude_pid, meta.label, meta.kind], [7101, fx.SESSION_A.id, 9101, 'go test', 'heavy']);
+  assert.equal(meta.rss_sample_bytes, Math.round(5.7 * fx.GIB));
+  assert.deepEqual(meta.containers, fx.containersMeta({ items: [{ id: 'c1', gib: 1.7 }, { id: 'c2', gib: 1.7 }], sampledAt }));
+  assert.match(fs.readFileSync(path.join(dir, 'owner'), 'utf-8'), /^pid 7101 /);
+  const light = fx.sampledHolder(h, 'light', 1, { pid: 7104, session_id: fx.SESSION_B.id, label: 'dart analyze', rssGib: 0.1 });
+  assert.equal(light, path.join(h.lightDir, 'slot1'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(light, 'meta.json'), 'utf-8')).containers, undefined, 'no containers unless given');
+
+  const n = fx.earlyWarningNotice();
+  assert.equal(n.schema, 1);
+  assert.equal(n.kind, 'early_warning');
+  assert.equal(typeof n.episode, 'number');
+  assert.equal(new Date(n.at).toISOString(), n.at);
+  assert.deepEqual(Object.keys(n), ['schema', 'kind', 'episode', 'since', 'at', 'parts', 'text', 'top_jobs', 'running', 'waiting']);
+  assert.equal(fx.earlyWarningNotice({ at: '2026-12-28T13:00:00.000Z' }).at, '2026-12-28T13:00:00.000Z');
+});
