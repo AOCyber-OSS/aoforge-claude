@@ -1246,7 +1246,7 @@ test('100-07 F1-F4. writeQueueEntry takes priority (absent: no key); vmStatText 
   const four = fx.stateSignals({ load1: 3 });
   assert.deepEqual(four.signals.map((x) => x.id), ['memory_pressure', 'swap', 'swap_free', 'load']);
   const six = fx.stateSignals({ load1: 3, holds: { swapUsedGib: 10.4, memFreePct: 14 } });
-  assert.deepEqual(six.signals.map((x) => [x.id, x.ok]), [['memory_pressure', true], ['swap', true], ['swap_free', true], ['load', true], ['swap_used', false], ['mem_free', false]]);
+  assert.deepEqual(six.signals.map((x) => [x.id, x.ok]), [['memory_pressure', true], ['swap', true], ['swap_free', true], ['swap_used', false], ['mem_free', false], ['load', true]]);
   assert.equal(six.failed_text, 'swap used 10.4 GiB > 10; free memory 14% < 20%');
 
   const cfg = paths.resourceConfig({ home: h.home });

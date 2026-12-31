@@ -147,18 +147,44 @@ function swapFreeSignal({ free, total, floorGib, swapSig }) {
   return out(false, false, `${under} and swap is being written out`);
 }
 
+/** TRD 100-07 (RES-59): holds when swap used is over the ceiling (GiB); unknown is clear; a ceiling of 0 is off. */
+function swapUsedSignal(used, ceilingGib) {
+  const u = Number.isFinite(used) ? used : null;
+  const ceil = Number.isFinite(ceilingGib) && ceilingGib > 0 ? ceilingGib : null;
+  const out = (ok, unknown, text) => ({ id: 'swap_used', ok, unknown, text, used_bytes: u, ceiling_gib: Number.isFinite(ceilingGib) ? ceilingGib : null });
+  if (ceil === null) return out(true, false, 'swap used ceiling off');
+  if (u === null) return out(true, true, 'swap used unknown');
+  if (u > ceil * GIB) return out(false, false, `swap used ${gib(u)} GiB > ${ceil}`);
+  return out(true, false, `swap used ${gib(u)} GiB, at or under the ${ceil} GiB ceiling`);
+}
+
+/** TRD 100-07 (RES-59): holds when free memory (percent of the total) is under the floor; unknown is clear; 0 is off. */
+function memFreeSignal(pct, floorPct) {
+  const p = Number.isFinite(pct) ? pct : null;
+  const floor = Number.isFinite(floorPct) && floorPct > 0 ? floorPct : null;
+  const out = (ok, unknown, text) => ({ id: 'mem_free', ok, unknown, text, free_pct: p, floor_pct: Number.isFinite(floorPct) ? floorPct : null });
+  const shown = (x) => String(Math.round(x * 10) / 10);
+  if (floor === null) return out(true, false, 'free memory floor off');
+  if (p === null) return out(true, true, 'free memory unknown');
+  if (p < floor) return out(false, false, `free memory ${shown(p)}% < ${floor}%`);
+  return out(true, false, `free memory ${shown(p)}%, at or over the ${floor}% floor`);
+}
+
 /**
  * The four job signals (TRD 100-01, P-51, P-60) for heavy admission, from a machineSignals result: memory_pressure,
  * swap, swap_free and load, in that order. No heavy-queue signal: a waiter would count against itself (P-51).
+ * TRD 100-07: with `holds` ({swap_used_bytes, mem_free_pct} of the same reading, memHoldsOf), swap_used and mem_free
+ * come before load (load stays last, as every reason and line ends with it); without it the result is the 100-01 one.
  * -> {clear, failed, signals, text, failed_text, source_text}
  */
-function jobSignals({ pressure, swap, swap_free_bytes, swap_total_bytes, load1, cpus, config, source_text } = {}) {
+function jobSignals({ pressure, swap, swap_free_bytes, swap_total_bytes, load1, cpus, config, source_text, holds } = {}) {
   const cfg = config || RESOURCE_DEFAULTS;
   const swapSig = swapRateSignal(swap, cfg.swap_growth_gib_per_hour);
   const signals = [
     pressureSignal(pressure),
     swapSig,
     swapFreeSignal({ free: swap_free_bytes, total: swap_total_bytes, floorGib: cfg.swap_free_floor_gib, swapSig }),
+    ...(holds && typeof holds === 'object' ? [swapUsedSignal(holds.swap_used_bytes, cfg.swap_used_ceiling_gib), memFreeSignal(holds.mem_free_pct, cfg.mem_free_floor_pct)] : []),
     loadSignal(load1, cpus),
   ];
   const failing = signals.filter((s) => !s.ok);
@@ -271,7 +297,9 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
   const ageMs = reading ? nowMs - readingMs : null;
   // TRD 100-01: free and total swap of the reading used, for the job signals. Only a caller that passes a pulseCache
   // (the runner) gets them, so the agent gate's and `resources limits`' result stays the 98-01 one, key for key.
-  const withSwapFree = (out, src) => (pulseCache ? { ...out, ...swapFreeOf(src) } : out);
+  // TRD 100-07: and the memory holds of the same reading (swap used, free memory), the runner only too.
+  // With no reading at all there is nothing to hold on (the four signals are unknown, as in 100-01).
+  const withSwapFree = (out, src) => (pulseCache ? { ...out, ...swapFreeOf(src), ...(src ? { holds: memHoldsOf(src) } : {}) } : out);
   const fromRecord = (why) =>
     withSwapFree(
       {
@@ -376,6 +404,17 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
     }
   }
   return fromPulse(p);
+}
+
+/**
+ * TRD 100-07: `{swap_used_bytes, mem_free_pct}` of a reading, pulse or cache: swap used as read; free memory from vm_stat
+ * (memory.vm_free_pct: free + inactive + speculative over the total on macOS, MemAvailable over MemTotal on Linux).
+ */
+function memHoldsOf(src) {
+  const sw = src && src.swap;
+  const m = (src && src.memory) || {};
+  const pct = Number.isFinite(m.vm_free_pct) ? m.vm_free_pct : null;
+  return { swap_used_bytes: sw && Number.isFinite(sw.used_bytes) ? sw.used_bytes : null, mem_free_pct: pct };
 }
 
 /** `{swap_free_bytes, swap_total_bytes}` of a reading, pulse or cache (total - used), null when either is unknown. */
@@ -501,4 +540,6 @@ module.exports = {
   readLiveSlots,
   // TRD 100-04: `resources limits` sizes free swap from the reading it used, as the runner does.
   swapFreeOf,
+  // TRD 100-07: and the memory holds.
+  memHoldsOf,
 };

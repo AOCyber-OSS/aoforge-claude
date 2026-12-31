@@ -680,6 +680,9 @@ test('100-07 12. vm_stat free 10000, inactive 50000, speculative 2000 pages of 1
   const partial = probe.readPulse({ exec: answer(fx.vmStatText({ free: 10000, speculative: 2000 })), platform: 'darwin', now: () => NOW, cpus: () => 10 });
   assert.equal('vm_free_bytes' in partial.memory, false);
   assert.equal('vm_free_pct' in partial.memory, false);
+  const root = fx.writeProcRoot(path.join(h.home, 'proc'), fx.procFiles({ memTotalKiB: 32768000, memAvailableKiB: 4096000 }));
+  const lin = probe.readPulse({ exec: () => { throw new Error('no exec on linux'); }, platform: 'linux', procRoot: root, cpus: () => 8, now: () => NOW });
+  assert.equal(lin.memory.vm_free_pct, 12.5, 'Linux: MemAvailable over MemTotal');
 });
 
 test('no test in this file called the real exec', () => {

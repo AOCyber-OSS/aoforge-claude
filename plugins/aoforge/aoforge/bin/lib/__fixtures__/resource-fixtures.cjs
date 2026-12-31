@@ -1182,9 +1182,8 @@ function stateSignals({
     cpus,
   };
 
-  const signals = [memory, swap, swapFree, load];
-  // TRD 100-07: the two memory holds after the four, only with `holds` (as jobSignals with its holds input).
-  if (holds) signals.push(...holdSignals(holds));
+  // TRD 100-07: the two memory holds before load, only with `holds` (as jobSignals with its holds input).
+  const signals = [memory, swap, swapFree, ...(holds ? holdSignals(holds) : []), load];
   const failing = signals.filter((s) => !s.ok);
   return {
     clear: failing.length === 0,

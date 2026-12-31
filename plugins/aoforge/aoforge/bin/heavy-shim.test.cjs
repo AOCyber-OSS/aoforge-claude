@@ -295,11 +295,20 @@ test('100-05 9. free swap (Mark\'s call, P-60): 1.6 of 14 GiB free while swap is
   assert.ok(line.includes('free swap 1.6 GiB under the 3 GiB floor and swap is being written out'), line);
   assert.ok(line.includes('swap written out at 2.0 GiB/h over 60m (limit 1 GiB/h)'), line);
 
+  // TRD 100-07 (named change, Mark 12-30): 12.4 GiB of swap used is over the new 10 GiB swap-used ceiling, so the
+  // free-swap rule is checked alone with that hold off; with the default ceiling the same reading holds the job.
   const s2 = live(t);
   bHolder(s2.h);
   writeRecord(s2.h, record(0.2));
+  const cfg2 = require('./lib/resources/paths.cjs').resourcePaths({ home: s2.h.home }).globalConfigFile;
+  fs.mkdirSync(path.dirname(cfg2), { recursive: true });
+  fs.writeFileSync(cfg2, JSON.stringify({ resources: { swap_used_ceiling_gib: 0 } }));
   const calm = s2.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
   assert.equal(calm.status, 0, calm.stderr);
+  fs.rmSync(cfg2);
+  const ceiling = s2.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(ceiling.status, 75, ceiling.stderr);
+  assert.ok(ceiling.stderr.includes('machine busy: swap used 12.4 GiB > 10 ('), ceiling.stderr);
 
   const s3 = live(t);
   bHolder(s3.h);

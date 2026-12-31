@@ -262,7 +262,8 @@ function machineNow(ctx, paths, rc, config) {
     (pulsed = require('./probe.cjs').readPulse({ exec: ctx.exec, platform: ctx.platform, procRoot: ctx.procRoot, cpus: ctx.cpus, now: ctx.now, fs: ctx.fs }));
   const sig = bp.machineSignals({ record: rc.capacity, nowMs: ctx.now(), env: ctx.env, config, pulse });
   const src = sig.source === 'pulse' ? pulsed : sig.source === 'record' ? rc.capacity.reading : null;
-  return { sig, swapFree: bp.swapFreeOf(src), live };
+  // TRD 100-07: the memory holds of the same reading (none without one).
+  return { sig, swapFree: bp.swapFreeOf(src), holds: src ? bp.memHoldsOf(src) : null, live };
 }
 
 function backpressureNow(ctx, paths, rc, config, mNow) {
@@ -298,7 +299,7 @@ function backpressureNow(ctx, paths, rc, config, mNow) {
 function heavyJobsNow(mNow, config) {
   if (!mNow) return null;
   const bp = require('./backpressure.cjs');
-  const js = bp.jobSignals({ ...mNow.sig, ...mNow.swapFree, config, source_text: mNow.sig.source_text });
+  const js = bp.jobSignals({ ...mNow.sig, ...mNow.swapFree, ...(mNow.holds ? { holds: mNow.holds } : {}), config, source_text: mNow.sig.source_text });
   const running = mNow.live.held.heavy;
   return {
     clear: js.clear,

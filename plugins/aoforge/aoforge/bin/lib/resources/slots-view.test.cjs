@@ -296,7 +296,7 @@ test('100-03 13. a holder\'s fresh containers end its row (after STUCK, before t
 // ─── TRD 100-07: the high mark and the priority order ───
 
 test('100-07 16a. heavy waiters in priority order: high (env), high (path) and high (waited 30 min) marks end their rows; a normal row has none', (t) => {
-  const { h, now, view } = setup(t);
+  const { h, now, view } = setup(t, { isAlive: () => true });
   pluginSlot(h, 1, { now });
   pluginSlot(h, 2, { now, session: B, pid: B.claudePid });
   const q = (pid, minutes, more) => fx.writeQueueEntry(h.stateDir, 'heavy', { pid, session_id: B.id, label: 'go test', since: new Date(now - minutes * 60000).toISOString(), reason: 'slots: 2/2 held', ...more });

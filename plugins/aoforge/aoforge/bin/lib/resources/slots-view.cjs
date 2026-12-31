@@ -15,7 +15,8 @@
  */
 
 const nodeFs = require('fs');
-const { resourcePaths } = require('./paths.cjs');
+const { resourcePaths, resourceConfig } = require('./paths.cjs');
+const priority = require('./priority.cjs');
 const slotDirs = require('./slot-dirs.cjs');
 const { readCapacity } = require('./capacity.cjs');
 const { ageText, holderAgeMs, stuckIdle } = require('./runner.cjs');
@@ -60,9 +61,10 @@ function kindView(kind, limit, paths, you, s, verdicts) {
   const holders = all.filter((h) => h.slot >= 1 && h.slot <= limit).map(mark);
   const overLimit = all.filter((h) => h.slot > limit).map(mark);
   const waitersAll = slotDirs.listWaiters(paths.queueDir(kind), { fs: s.fs, isAlive: s.isAlive });
-  const waiters = waitersAll
-    .filter((w) => w.alive)
-    .map((w, i) => ({ ...w, position: i + 1, you: Boolean(you && w.session_id === you) }));
+  // TRD 100-07: heavy waiters in the order the runner admits them (high and starved first), each with its class.
+  const live = waitersAll.filter((w) => w.alive);
+  const ordered = kind === 'heavy' ? priority.orderWaiters(live, { nowMs: s.now(), starveMs: s.starveMs }) : live;
+  const waiters = ordered.map((w, i) => ({ ...w, position: i + 1, you: Boolean(you && w.session_id === you), mark: w.effective ? priority.markOf(w.effective, s.starveMs) : '' }));
   return {
     limit,
     // One count (RES-23): a live holder above the limit takes a place too; its row stays under "Over the limit".
@@ -80,6 +82,11 @@ function slotsView(opts = {}) {
   const paths = resourcePaths({ home: opts.home, env });
   const rc = readCapacity({ home: opts.home, env, fs: s.fs, now: s.now });
   const you = env.CLAUDE_CODE_SESSION_ID || null;
+  try {
+    s.starveMs = priority.starveMsOf(resourceConfig({ home: opts.home, fs: s.fs, env }));
+  } catch {
+    s.starveMs = priority.starveMsOf(null);
+  }
   // One stuck check over every holder of both kinds (TRD 95-02); it never throws, never signals.
   const verdicts = new Map();
   let stuckError = null;
@@ -158,10 +165,12 @@ function waiterRows(list, nowMs) {
     age: ageText(nowMs - Date.parse(x.since)),
     reason: cut(x.reason || '', REASON_MAX),
     moved: movedText(x.promoted),
+    // TRD 100-07: `high (env)`, `high (path)` or `high (waited 30 min)`.
+    mark: x.mark ? `  ${x.mark}` : '',
   }));
   const w = (k) => Math.max(0, ...rows.map((r) => r[k].length));
   const [ww, wl, wa] = [w('who'), w('label'), w('age')];
-  return rows.map((r) => `  ${r.pos} ${r.who.padEnd(ww)} ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.reason}`.trimEnd() + r.moved);
+  return rows.map((r) => `  ${r.pos} ${r.who.padEnd(ww)} ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.reason}`.trimEnd() + r.mark + r.moved);
 }
 
 function formatKind(kind, k, view, nowMs) {

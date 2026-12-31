@@ -214,13 +214,34 @@ function parseMemUsage(text) {
 }
 
 /** `vm_stat` text -> `{page_size, swapins, swapouts}` (pages), or null without a page size or a Swapouts line. */
+/** TRD 100-07: the memory reading plus vm_free_bytes and vm_free_pct (one decimal), when vm_stat had all three lines. */
+function withVmFree(memory, counters) {
+  const free = counters && counters.vm_free_bytes;
+  if (!memory || !Number.isFinite(free) || !Number.isFinite(memory.total_bytes) || memory.total_bytes <= 0) return memory;
+  return { ...memory, vm_free_bytes: free, vm_free_pct: Math.round((free / memory.total_bytes) * 1000) / 10 };
+}
+
+const PAGES_RE = Object.freeze({
+  free: /^Pages free:\s+(\d+)\.?\s*$/m,
+  inactive: /^Pages inactive:\s+(\d+)\.?\s*$/m,
+  speculative: /^Pages speculative:\s+(\d+)\.?\s*$/m,
+});
+
 function parseVmStat(text) {
   const s = String(text || '');
   const ps = /page size of (\d+) bytes/.exec(s);
   const out = /^Swapouts:\s+(\d+)\.?\s*$/m.exec(s);
   const inn = /^Swapins:\s+(\d+)\.?\s*$/m.exec(s);
   if (!ps || !out) return null;
-  return { page_size: Number(ps[1]), swapins: inn ? Number(inn[1]) : null, swapouts: Number(out[1]) };
+  // TRD 100-07: free + inactive + speculative pages (the free-memory hold), only when all three lines are there.
+  const parts = Object.values(PAGES_RE).map((re) => {
+    const m = re.exec(s);
+    return m ? Number(m[1]) : null;
+  });
+  const freePages = parts.every((x) => x !== null) ? parts.reduce((a, b) => a + b, 0) : null;
+  const v = { page_size: Number(ps[1]), swapins: inn ? Number(inn[1]) : null, swapouts: Number(out[1]) };
+  if (freePages !== null) v.free_pages = freePages;
+  return v;
 }
 
 /**
@@ -242,7 +263,10 @@ function readSwapCounters(o, errors) {
       errors.push({ source: 'vm_stat', message: 'no page size or Swapouts line' });
       return none;
     }
-    return { swapouts_bytes: v.swapouts * v.page_size, swapins_bytes: v.swapins === null ? null : v.swapins * v.page_size };
+    const c = { swapouts_bytes: v.swapouts * v.page_size, swapins_bytes: v.swapins === null ? null : v.swapins * v.page_size };
+    // TRD 100-07: not a swap counter (not enumerable, so the swap object is unchanged): withVmFree moves it to memory.
+    if (Number.isFinite(v.free_pages)) Object.defineProperty(c, 'vm_free_bytes', { value: v.free_pages * v.page_size, enumerable: false });
+    return c;
   }
   if (o.platform === 'linux') {
     let text;
@@ -357,6 +381,8 @@ function readLinux(o, errors) {
     if (total && avail !== null) {
       const pct = Math.round((avail / total) * 1000) / 10;
       memory = { total_bytes: total * 1024, available_bytes: avail * 1024, available_pct: pct, pressure: null };
+      // TRD 100-07: the free-memory hold's percent; on Linux it is MemAvailable over MemTotal.
+      memory.vm_free_pct = pct;
       const psi = read('pressure/memory');
       const pm = psi && /^some avg10=[\d.]+ avg60=([\d.]+)/m.exec(psi);
       if (pm) {
@@ -444,6 +470,7 @@ function readPulse(opts = {}) {
     if (o.platform === 'darwin' || o.platform === 'linux') {
       const c = readSwapCounters(o, errors);
       pulse.swap = { ...(pulse.swap || { total_bytes: null, used_bytes: null }), ...c };
+      pulse.memory = withVmFree(pulse.memory, c);
     }
   } catch (err) {
     errors.push({ source: 'swap-counters', message: err.message });
@@ -675,6 +702,7 @@ function readLight(opts = {}) {
     if (o.platform !== 'darwin' && o.platform !== 'linux') return;
     const c = readSwapCounters(o, errors);
     reading.swap = { ...(reading.swap || { total_bytes: null, used_bytes: null }), ...c };
+    reading.memory = withVmFree(reading.memory, c);
   });
   step('docker', () => {
     reading.docker = readDocker(o, errors, config);
