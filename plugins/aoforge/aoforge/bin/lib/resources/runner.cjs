@@ -10,6 +10,15 @@
  *
  * Fail open (93-CONTEXT P-6): any error of the limiter before the job starts runs the job without a slot and says
  * so on stderr. A nested runner (AOFORGE_SLOT already set) runs straight through. Silent unless it waits or fails.
+ *
+ * Live heavy admission (TRD 100-01, OBJECTIVE.md P-51..P-54, P-60): on every 2 s poll a heavy waiter also needs the
+ * four job signals clear (backpressure.jobSignals: memory pressure not critical, swap written out under
+ * swap_growth_gib_per_hour, free swap not under swap_free_floor_gib while swap is written out, load1 under the cores),
+ * unless no heavy job runs (the floor: no live holder that is not 95-02 stuck, any session or old script); then the
+ * signals are not read and the claim re-checks the floor under the claim lock (claimSlot requireNoHeavyHolder), so
+ * of several waiters exactly one starts. runJob reads the signals from the capacity record when at most 120 s old,
+ * else from the pulse every waiter on the machine shares through <stateDir>/pulse.json (one pulse per 120 s, taken by
+ * the winner of its O_EXCL lock). The light lane keeps memory and slots only; nothing here pauses or signals a job.
  */
 
 const nodeFs = require('fs');
@@ -25,6 +34,7 @@ const { appendHistory } = require('./history.cjs');
 const refresh = require('./refresh.cjs');
 const { classifyArgv, stripProgramPrefixes } = require('./classify-command.cjs');
 const stuck = require('./stuck.cjs');
+const bp = require('./backpressure.cjs');
 
 const GIB = 1073741824;
 const POLL_MS = 2000;
@@ -164,6 +174,8 @@ async function waitForSlot(o) {
   let lastPrint = null;
   let lastStuck = '';
   let lastHeld = null;
+  let lastWhy = null;
+  let machineError = false;
   let waited = false;
   // The limits in force (TRD 95-03): fixed `count`/`admitBytes`, or re-read through `readLimits` at the top of every
   // poll after the first (the caller's first read is this poll's). A failed read keeps the previous limits.
@@ -198,7 +210,29 @@ async function waitForSlot(o) {
       }
     }
     polls += 1;
-    const reading = s.readMemory();
+    // TRD 100-01: a heavy waiter with a readMachine seam is gated by the job signals unless no heavy job runs (the
+    // floor). The holders and their stuck verdicts come first (one markStuck per poll), because the floor decides
+    // whether the signals are read at all. Without the seam, or for a light job, the poll is the 95-03 one.
+    const gated = typeof o.readMachine === 'function' && o.kind === 'heavy';
+    let free = null;
+    let heldNow = null;
+    let running = [];
+    let stuckHeld = [];
+    let machine = null;
+    if (gated) {
+      free = slots.freeSlots({ ...base, kind: o.kind, count: limits.count });
+      heldNow = free.held.length ? markStuck(o, s, free.held) : [];
+      running = heldNow.filter((h) => !(h.stuck && h.stuck.stuck));
+      stuckHeld = heldNow.filter((h) => h.stuck && h.stuck.stuck);
+      try {
+        machine = o.readMachine({ signals: running.length > 0 }) || {};
+      } catch (err) {
+        if (!machineError) s.stderr(`[aoforge] could not read the machine signals (${err.message}); admitting on memory and slots\n`);
+        machineError = true;
+        machine = { memory: s.readMemory(), signals: null };
+      }
+    }
+    const reading = gated ? machine.memory : s.readMemory();
     const m = reading && reading.memory;
     const recent = recentAdmissions(s, o.pid);
     const known = m && Number.isFinite(m.available_bytes);
@@ -206,14 +240,17 @@ async function waitForSlot(o) {
     const critical = known && m.pressure === 'critical';
     const memOk = !known || (effective >= limits.admitBytes && !critical);
 
-    const free = slots.freeSlots({ ...base, kind: o.kind, count: limits.count });
+    if (!gated) free = slots.freeSlots({ ...base, kind: o.kind, count: limits.count });
     slots.pruneDeadWaiters({ ...base, kind: o.kind });
     const waiters = slots.liveWaiters({ ...base, kind: o.kind });
     const mine = waiters.findIndex((w) => w.pid === o.pid);
     const ahead = mine === -1 ? waiters.length : mine;
+    const sig = gated && machine.signals ? machine.signals : null;
+    const busy = gated && running.length > 0 && sig !== null && !sig.clear;
+    let claimRefused = false;
 
-    if (memOk && ahead < free.free) {
-      const claimed = slots.claimSlot({
+    if (memOk && !busy && ahead < free.free) {
+      const claimOpts = {
         ...base,
         kind: o.kind,
         count: limits.count,
@@ -221,21 +258,46 @@ async function waitForSlot(o) {
         cwd: o.cwd,
         command: o.command,
         meta: { session_id: o.session_id, agent_id: o.agent_id, claude_pid: o.claude_pid, label: o.label, admit_bytes: limits.admitBytes },
-      });
+      };
+      // A floor admission (no heavy job running, the signals not read) is re-checked under the claim lock (P-53).
+      if (gated && running.length === 0) {
+        claimOpts.requireNoHeavyHolder = true;
+        claimOpts.stuckKeys = new Set(stuckHeld.map((h) => `${h.slot}:${h.pid}`));
+      }
+      const claimed = slots.claimSlot(claimOpts);
       if (claimed) {
         slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
         // A claim on the first try took no waiting, however long the reads took.
         return { claimed, waitedMs: waited ? s.now() - start : 0, waited };
       }
+      // Gated: a null claim with a free slot means another heavy job started first; the next poll reads the signals.
+      claimRefused = gated;
     }
 
-    const heldNow = markStuck(o, s, slots.freeSlots({ ...base, kind: o.kind, count: limits.count }).held);
+    if (!gated) heldNow = markStuck(o, s, slots.freeSlots({ ...base, kind: o.kind, count: limits.count }).held);
     let reason;
+    let why;
     if (!memOk) {
+      why = 'memory';
       reason = critical
         ? `memory: pressure critical, ${gib(effective)} GiB free`
         : `memory: ${gib(effective)} GiB free (after ${gib(recent)} GiB just admitted), this job needs ${gib(limits.admitBytes)} GiB`;
+    } else if (gated && ahead >= free.free) {
+      why = 'slots';
+      reason = `slots: ${heldNow.length}/${limits.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
+    } else if (gated && (busy || claimRefused)) {
+      why = 'busy';
+      let runningN = running.length;
+      let failing = busy ? `${sig.failed_text} (${sig.source_text})` : null;
+      if (!busy) {
+        // The holder that beat us to the claim, counted the way the claim lock did.
+        const stuckKeys = new Set(stuckHeld.map((h) => `${h.slot}:${h.pid}`));
+        runningN = slots.freeSlots({ ...base, kind: o.kind, count: limits.count }).held.filter((h) => !stuckKeys.has(`${h.slot}:${h.pid}`)).length;
+        failing = 'another heavy job is starting';
+      }
+      reason = `machine busy: ${failing}; ${runningN} heavy running${stuckHeld.length ? `, ${stuckHeld.length} stuck not counted` : ''}`;
     } else {
+      why = 'slots';
       reason = `slots: ${heldNow.length}/${limits.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
     }
     if (!enqueued && mine === -1) {
@@ -251,13 +313,16 @@ async function waitForSlot(o) {
     // a changed set of holders (95-03). Otherwise one line a minute.
     const stuckNow = heldNow.filter((h) => h.stuck && h.stuck.stuck).map((h) => `${h.slot}:${h.pid}`).join(',');
     const heldKey = heldNow.map((h) => `${h.slot}:${h.pid}`).join(',');
-    const news = countChanged || stuckNow !== lastStuck || (lastHeld !== null && heldKey !== lastHeld);
+    // TRD 100-01: on a gated poll, a change of what holds the job back (memory, slots, machine busy) is news too.
+    const whyChanged = gated && lastWhy !== null && why !== lastWhy;
+    const news = countChanged || stuckNow !== lastStuck || (lastHeld !== null && heldKey !== lastHeld) || whyChanged;
     if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS || news) {
       s.stderr(`[aoforge] waiting for a ${o.kind} slot: ${reason}; ${Math.max(0, position)} ahead; waited ${waitedText(waitedMs)}\n`);
       lastPrint = s.now();
       lastStuck = stuckNow;
     }
     lastHeld = heldKey;
+    lastWhy = why;
     if (waitedMs >= o.waitS * 1000) {
       slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
       return { gaveUp: true, reason, waitedMs, waited, held: heldNow };
@@ -479,6 +544,29 @@ async function runJob(o) {
     }
     label = labelOf(o.argv).label;
     const first = limitsFor(rc, kind, label);
+    // TRD 100-01: the capacity record of the latest poll, for the job signals' freshness (no second read).
+    let rcNow = rc;
+    const readMem = () => (o.readMemory ? o.readMemory() : probe.readMemory({ home: o.home, env, exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus }));
+    let readMachine;
+    if (kind === 'heavy') {
+      const jobCfg = resourceConfig({ home: o.home, fs: ss.fs, env });
+      // The four job signals on every poll: the record's reading when at most 120 s old, else the shared pulse
+      // cache, else one pulse by the cache lock's winner; the pulse's memory also answers the memory rule.
+      readMachine = ({ signals }) => {
+        if (!signals) return { memory: readMem(), signals: null };
+        let pulsed = null;
+        const sig = bp.machineSignals({
+          record: rcNow && rcNow.capacity,
+          nowMs: ss.now(),
+          env,
+          config: jobCfg,
+          pulse: () => (pulsed = probe.readPulse({ exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus, now: ss.now, fs: ss.fs })),
+          pulseCache: { file: paths.pulseFile, lockFile: paths.pulseLockFile, fs: ss.fs },
+        });
+        const memory = o.readMemory ? o.readMemory() : pulsed || readMem();
+        return { memory, signals: bp.jobSignals({ ...sig, config: jobCfg }) };
+      };
+    }
     const w = await waitForSlot({
       ...o,
       paths,
@@ -487,7 +575,11 @@ async function runJob(o) {
       admitBytes: first.admitBytes,
       limits: first,
       // A limit change, an override or a finished capacity check reaches a waiting job on its next poll (RES-22).
-      readLimits: () => limitsFor(readCap(capOpts), kind, label),
+      readLimits: () => {
+        rcNow = readCap(capOpts);
+        return limitsFor(rcNow, kind, label);
+      },
+      readMachine,
       label,
       pid,
       session_id: env.CLAUDE_CODE_SESSION_ID || null,
@@ -496,7 +588,7 @@ async function runJob(o) {
       cwd: o.cwd,
       command: o.argv.join(' '),
       waitS: o.waitS,
-      readMemory: o.readMemory || (() => probe.readMemory({ home: o.home, env, exec: o.exec })),
+      readMemory: readMem,
     });
     if (w.gaveUp) {
       s.stderr(

@@ -1219,7 +1219,8 @@ test('100-01 26. runJob live end to end: B holds slot1, the pulse says load1 30 
   assert.equal(lines[0], '[aoforge] waiting for a heavy slot: machine busy: load1 30.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running; 0 ahead; waited 0m00s\n');
   assert.ok(lines.includes('[aoforge] got heavy slot 2 after 2m01s\n'), lines.join(''));
   assert.deepEqual(fs.readdirSync(h.heavyDir), ['slot1'], 'slot2 released; B\'s slot1 untouched');
-  const [rec] = jobs(h);
+  // The record is stamped by the fake clock (12-28), so read the history at that time.
+  const [rec] = history.readHistory('jobs', { paths: resourcePaths({ home: h.home }), fs, now: () => now, sinceMs: 3600000 });
   assert.equal(rec.waited_ms, 121000);
   assert.equal(rec.exit, 0);
 

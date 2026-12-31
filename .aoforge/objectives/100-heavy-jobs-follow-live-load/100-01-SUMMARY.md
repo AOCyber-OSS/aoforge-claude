@@ -30,5 +30,5 @@ completed: 2026-12-31
 
 ## Progress
 - [x] Task 1: Fixtures: a machine that changes per poll, a pulse sequence and a pulse cache file — 3f9e1d5a
-- [x] Task 2: jobSignals with Mark's free-swap rule, and the shared pulse cache in machineSignals — (this commit)
-- [ ] Task 3: The gate in waitForSlot, the floor under the claim lock, and runJob's wiring — next step: add slots.test.cjs case 9 and runner.test.cjs cases 10-27 (machineSequence waiters, the three-child race, runJob over pulseSequence), RED, then requireNoHeavyHolder in slots.claimUnderLock and the gated poll in runner.waitForSlot
+- [x] Task 2: jobSignals with Mark's free-swap rule, and the shared pulse cache in machineSignals — 23dfa934
+- [x] Task 3: The gate in waitForSlot, the floor under the claim lock, and runJob's wiring — (this commit)
