@@ -166,11 +166,39 @@ function addAgent(reg, s, agentId, agentType) {
   return true;
 }
 
-/** Reserve one place for an Agent call the gate lets through. */
+/**
+ * Quick 63 (#197): the reservations of the call `toolUseId` and the rest. Two gate instances can run on one Agent call
+ * (a session that loaded hooks from two plugin copies): the second must not count the first's reservation for the
+ * same call. With no id, every reservation is the rest.
+ */
+function splitOwn(pending, toolUseId) {
+  if (!toolUseId) return { own: [], rest: pending };
+  const own = [];
+  const rest = [];
+  for (const p of pending) (p && p.tool_use_id === toolUseId ? own : rest).push(p);
+  return { own, rest };
+}
+
+/** The call's one reservation: its first existing one kept (later copies dropped), else a new one at `nowMs`. */
+function reserveIn(reg, toolUseId, nowMs) {
+  if (toolUseId && reg.pending.some((p) => p && p.tool_use_id === toolUseId)) {
+    let kept = false;
+    reg.pending = reg.pending.filter((p) => {
+      if (!p || p.tool_use_id !== toolUseId) return true;
+      if (kept) return false;
+      kept = true;
+      return true;
+    });
+    return;
+  }
+  reg.pending.push({ tool_use_id: toolUseId || null, at: new Date(nowMs).toISOString() });
+}
+
+/** Reserve one place for an Agent call the gate lets through; the same call twice is still one reservation. */
 function reserve(o) {
   return update(o, (reg, s) => {
     noteTranscript(reg, o.transcriptPath);
-    reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(s.now()).toISOString() });
+    reserveIn(reg, o.toolUseId, s.now());
   });
 }
 
@@ -419,8 +447,10 @@ function admitMachine(o) {
         if (agentGone(s, reg, id, a, nowMs, staleMs)) delete reg.agents[id];
       }
       reg.pending = reg.pending.filter((p) => pendingLive(p, nowMs));
+      // Quick 63 (#197): this call's own reservation (another gate instance's, for the same tool_use_id) never counts.
+      const { rest } = splitOwn(reg.pending, o.toolUseId);
       out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
-      out.pending = reg.pending.length;
+      out.pending = rest.length;
       const own = out.agents.length + out.pending;
       const others = machineCount({
         paths: s.paths,
@@ -434,7 +464,7 @@ function admitMachine(o) {
       out.count = own;
       out.machine = own + others.total;
       out.sessions = others.sessions.length + (own > 0 ? 1 : 0);
-      out.recent = recentIn(s, reg, nowMs, staleMs) + others.recent_total;
+      out.recent = recentIn(s, { ...reg, pending: rest }, nowMs, staleMs) + others.recent_total;
       if (own === 0) out.why = 'first';
       else if (ceiling !== null && own >= ceiling) out.why = 'ceiling';
       else if (machineCeiling !== null && out.machine >= machineCeiling) out.why = 'machine_ceiling';
@@ -445,7 +475,7 @@ function admitMachine(o) {
       if (out.allowed) {
         noteTranscript(reg, o.transcriptPath);
         if (Number.isInteger(o.claudePid) && o.claudePid > 1) reg.claude_pid = o.claudePid;
-        reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(nowMs).toISOString() });
+        reserveIn(reg, o.toolUseId, nowMs);
       }
     });
   } finally {
@@ -471,13 +501,15 @@ function admit(o) {
       if (agentGone(s, reg, id, a, nowMs, staleMs)) delete reg.agents[id];
     }
     reg.pending = reg.pending.filter((p) => pendingLive(p, nowMs));
+    // Quick 63 (#197): as admitMachine, this call's own reservation never counts against it.
+    const { rest } = splitOwn(reg.pending, o.toolUseId);
     out.agents = Object.entries(reg.agents).map(([id, a]) => ({ id, type: a.type, started_at: a.started_at }));
-    out.pending = reg.pending.length;
+    out.pending = rest.length;
     out.count = out.agents.length + out.pending;
     if (out.count < o.limit) {
       out.allowed = true;
       noteTranscript(reg, o.transcriptPath);
-      reg.pending.push({ tool_use_id: o.toolUseId || null, at: new Date(nowMs).toISOString() });
+      reserveIn(reg, o.toolUseId, nowMs);
     }
   });
   return out;

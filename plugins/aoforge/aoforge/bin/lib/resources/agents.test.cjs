@@ -361,7 +361,9 @@ test('96-03 8 / 98-02 2. backpressure closed: every session\'s first Agent call 
   for (const sid of [A, B, D]) {
     const first = machineAdmit(s, sid, { backpressure: CLOSED });
     assert.deepEqual([first.allowed, first.why], [true, 'first'], sid);
-    const second = machineAdmit(s, sid, { backpressure: CLOSED });
+    // Quick 63 (named change, was the same default tool_use_id): a second Agent call has its own id; the same id is the
+    // same call (#197).
+    const second = machineAdmit(s, sid, { backpressure: CLOSED, toolUseId: `toolu_${sid.slice(0, 1)}2` });
     assert.deepEqual([second.allowed, second.why, second.count, second.failed], [false, 'backpressure', 1, ['load']], sid);
   }
   // Session C with none is allowed its first after A's refusal: the machine count is then 4 (A, B, D, C).
