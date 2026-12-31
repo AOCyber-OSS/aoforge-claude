@@ -587,11 +587,16 @@ function hhmmLocal(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** capacity.json checked 30 min before T0 (fresh: no refresh) with `limits` merged over the defaults. */
+/**
+ * capacity.json checked 30 min before T0 (fresh: no refresh) with `limits` merged over the defaults. TRD 100-01 (named
+ * fixture change): the record has no reading, so a heavy waiter behind a holder would take a pulse; a calm shared pulse
+ * cache taken at T0 answers its polls instead (load1 1.2: every job signal clear), and no pulse runs.
+ */
 function capacityAt(h, limits, checkedAt = T0 - 30 * 60000) {
   const file = resourcePaths({ home: h.home }).capacityFile;
   const rec = fx.capacityFile({ checked_at: new Date(checkedAt).toISOString(), limits: { heavy_slots: 1, light_slots: 1, agents_per_session: 1, ...limits } });
   fs.writeFileSync(file, JSON.stringify(rec));
+  fx.pulseCacheFile(h, { now: T0 });
 }
 
 /** A plugin holder of `session` in heavy slot `n` (pid alive through the case's `isAlive`). */
@@ -846,6 +851,398 @@ test('96-05 13. isolation: A\'s gate takes the reading; B\'s runner then starts 
   if (scrubbed.override) delete scrubbed.override.set_by;
   const text = JSON.stringify(scrubbed);
   for (const s of [fx.SESSION_A.id, fx.SESSION_B.id]) assert.ok(!text.includes(s.slice(0, 8)), `the record names ${s.slice(0, 8)}`);
+});
+
+// ─── TRD 100-01: heavy jobs admitted by live load ───
+
+const BUSY_32 = 'machine busy: load1 32.10 at or above 10 cpus (reading taken now in 0 ms)';
+
+/** waitOpts for a heavy waiter gated by the readMachine seam `seq`: count 2, every pid alive, unless `more` says. */
+function gatedOpts(h, c, seq, more = {}) {
+  return waitOpts(h, c, { count: 2, readMachine: seq, isAlive: () => true, ...more });
+}
+
+/** Every file under `dir` with its bytes (base64), sorted by path. */
+function filesUnder(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out.push([p, fs.readFileSync(p).toString('base64')]);
+    }
+  };
+  walk(dir);
+  return out.sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+function queueEntryOf(h, pid = process.pid) {
+  return JSON.parse(fs.readFileSync(path.join(h.stateDir, 'queue', 'heavy', `${pid}.json`), 'utf-8'));
+}
+
+test('100-01 10. spike then calm: A waits two polls on machine busy (line and queue entry), then claims slot2 on the third, 4 s on', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const seq = fx.machineSequence([{ load1: 32.1 }, { load1: 32.1 }, { load1: 4 }]);
+  let entry = null;
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => { entry = queueEntryOf(h); } } });
+  const { opts, lines } = gatedOpts(h, c, seq);
+  const r = await runner.waitForSlot(opts);
+  assert.deepEqual(r.claimed, { slot: 2, dir: path.join(h.heavyDir, 'slot2') });
+  assert.equal(r.waitedMs, 4000);
+  assert.deepEqual(lines, [`[aoforge] waiting for a heavy slot: ${BUSY_32}; 1 heavy running; 0 ahead; waited 0m00s\n`]);
+  assert.equal(entry.reason, `${BUSY_32}; 1 heavy running`);
+  assert.equal(seq.signalCalls, 3, 'the signals are read on every poll');
+  assert.deepEqual(fs.readdirSync(path.join(h.stateDir, 'queue', 'heavy')), [], 'left the queue');
+});
+
+test('100-01 11. tightens mid-wait: both slots held, poll 2 frees slot2 at load1 25: the reason turns from slots to machine busy at once; load1 5 claims', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  const seq = fx.machineSequence([{ load1: 25 }, { load1: 25 }, { load1: 5 }]);
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => fs.rmSync(path.join(h.heavyDir, 'slot2'), { recursive: true, force: true }) } });
+  const { opts, lines } = gatedOpts(h, c, seq);
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.claimed.slot, 2);
+  assert.equal(r.waitedMs, 4000);
+  assert.equal(lines.length, 2, lines.join(''));
+  assert.match(lines[0], /^\[aoforge\] waiting for a heavy slot: slots: 2\/2 held by slot1 session bbbbbbbb go test 5m, slot2 session cccccccc go test 5m; 0 ahead; waited 0m00s\n$/);
+  assert.equal(lines[1], '[aoforge] waiting for a heavy slot: machine busy: load1 25.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running; 0 ahead; waited 0m02s\n');
+});
+
+test('100-01 12. the floor: no heavy holder at load1 50 and swap 3 GiB/h: claimed on the first poll, silent, the signals never read', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const seq = fx.machineSequence([{ load1: 50, swapRateGibH: 3 }]);
+  const { opts, lines } = gatedOpts(h, clock(), seq);
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.claimed.slot, 1);
+  assert.equal(r.waited, false);
+  assert.deepEqual(lines, []);
+  assert.equal(seq.calls, 1, 'one memory read');
+  assert.equal(seq.signalCalls, 0, 'the signals are not read');
+});
+
+test('100-01 13. floor edge: light holders only claim at once; an old-script heavy holder (owner line, no meta) is a heavy job running', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.writeSlotDir(h.lightDir, 1, { pid: 6201, command: 'node --test a.test.cjs' });
+  const seq = fx.machineSequence([{ load1: 40 }]);
+  const r = await runner.waitForSlot(gatedOpts(h, clock(), seq).opts);
+  assert.equal(r.claimed.slot, 1);
+  assert.equal(seq.signalCalls, 0);
+
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  fx.writeSlotDir(h2.heavyDir, 1, { pid: 6301, command: 'go test ./...' });
+  const seq2 = fx.machineSequence([{ load1: 40 }]);
+  const w = gatedOpts(h2, clock(), seq2, { waitS: 0 });
+  const r2 = await runner.waitForSlot(w.opts);
+  assert.equal(r2.gaveUp, true);
+  assert.equal(r2.reason, 'machine busy: load1 40.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running');
+  assert.equal(seq2.signalCalls, 1);
+});
+
+test('100-01 14. a stuck holder is no heavy job running: B\'s stalled old script in slot1, load1 40: A claims slot2 at once, its slot untouched', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { exec, isAlive } = fx.stalledOldScript(h, { now: T0 });
+  const before = filesUnder(path.join(h.heavyDir, 'slot1'));
+  const seq = fx.machineSequence([{ load1: 40 }]);
+  const { opts, lines } = gatedOpts(h, clock(), seq, { exec, isAlive });
+  const r = await runner.waitForSlot(opts);
+  assert.deepEqual(r.claimed, { slot: 2, dir: path.join(h.heavyDir, 'slot2') });
+  assert.deepEqual(lines, []);
+  assert.equal(seq.signalCalls, 0, 'the floor: nothing runs, the signals are not read');
+  assert.deepEqual(filesUnder(path.join(h.heavyDir, 'slot1')), before, 'the stuck holder\'s slot dir is byte-identical');
+});
+
+test('100-01 15. stuck plus running: B stuck in slot1, C running in slot2, count 3, load1 40: A waits and the reason names both', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { exec, isAlive } = fx.stalledOldScript(h, { now: T0 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  const seq = fx.machineSequence([{ load1: 40 }]);
+  const { opts, lines } = gatedOpts(h, clock(), seq, { exec, isAlive, count: 3, waitS: 0 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.equal(r.reason, 'machine busy: load1 40.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running, 1 stuck not counted');
+  assert.equal(lines[0], `[aoforge] waiting for a heavy slot: ${r.reason}; 0 ahead; waited 0m00s\n`);
+});
+
+test('100-01 16. the locked re-check: a holder written between A\'s look and its claim makes the floor claim come back null; the next poll reads the signals', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const seq = fx.machineSequence([{ load1: 32.1 }]);
+  let wrote = false;
+  const readMachine = (a) => {
+    // Another waiter claimed first: its holder lands after A looked (no holder) and before A's claim.
+    if (!wrote) {
+      wrote = true;
+      fx.writeSlotDir(h.heavyDir, 1, { pid: 9001, meta: fx.pluginMeta({ pid: 9001, session_id: fx.SESSION_B.id, started_at: new Date(T0).toISOString() }) });
+    }
+    return seq(a);
+  };
+  const { opts, lines } = gatedOpts(h, clock(), readMachine, { waitS: 2 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.deepEqual(fs.readdirSync(h.heavyDir), ['slot1'], 'A never claimed');
+  assert.equal(seq.signalCalls, 1, 'poll 1 took the floor (no read); poll 2 read them');
+  assert.equal(lines.length, 2, lines.join(''));
+  assert.equal(lines[0], '[aoforge] waiting for a heavy slot: machine busy: another heavy job is starting; 1 heavy running; 0 ahead; waited 0m00s\n');
+  assert.equal(lines[1], `[aoforge] waiting for a heavy slot: ${BUSY_32}; 1 heavy running; 0 ahead; waited 0m02s\n`);
+});
+
+test('100-01 17. three waiters in three processes poll together with no heavy job running: exactly one claims, two wait on machine busy', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { spawn } = require('child_process');
+  const driver = path.join(h.home, 'waiter.cjs');
+  fs.writeFileSync(
+    driver,
+    [
+      "'use strict';",
+      "const fs = require('fs');",
+      "const path = require('path');",
+      'const [home, dir, runnerPath, pathsPath, probePath, fixturesPath] = process.argv.slice(2);',
+      'const probe = require(probePath);',
+      'const realCalls = [];',
+      "probe.realExec = (cmd) => { realCalls.push(String(cmd)); throw new Error('real exec called in a test: ' + cmd); };",
+      'const fx = require(fixturesPath);',
+      'const runner = require(runnerPath);',
+      'const { resourcePaths } = require(pathsPath);',
+      'const wait = (ms) => new Promise((r) => setTimeout(r, ms));',
+      'const out = (body) => fs.writeFileSync(path.join(dir, `out-${process.pid}.json`), JSON.stringify(body));',
+      '(async () => {',
+      '  fs.writeFileSync(path.join(dir, `ready-${process.pid}`), "");',
+      '  const until = Date.now() + 15000;',
+      "  while (!fs.existsSync(path.join(dir, 'go'))) { if (Date.now() > until) throw new Error('no start barrier'); await wait(2); }",
+      "  let t = Date.parse('2026-12-28T12:30:00.000Z');",
+      '  const lines = [];',
+      '  const seq = fx.machineSequence([{ load1: 32.1 }]);',
+      '  const r = await runner.waitForSlot({',
+      "    kind: 'heavy', count: 3, admitBytes: 5 * fx.GIB, label: 'go test', pid: process.pid, session_id: null, agent_id: null,",
+      "    cwd: home, command: 'go test ./...', waitS: 6, paths: resourcePaths({ home, env: {} }), home, env: {}, platform: 'darwin', fs,",
+      '    now: () => t, sleep: async (ms) => { await wait(100); t += ms; },',
+      "    readMemory: () => seq({ signals: false }).memory, exec: () => ({ status: 1, stdout: '', stderr: 'ps: none', timedOut: false }),",
+      '    readMachine: seq, stderr: (s) => lines.push(s),',
+      '  });',
+      '  out({ pid: process.pid, claimed: r.claimed || null, gaveUp: !!r.gaveUp, reason: r.reason || null, lines, realCalls });',
+      '  if (r.claimed) {',
+      '    const u2 = Date.now() + 20000;',
+      "    while (!fs.existsSync(path.join(dir, 'release')) && Date.now() < u2) await wait(20);",
+      '  }',
+      '})().catch((e) => { out({ error: String((e && e.stack) || e) }); process.exit(1); });',
+    ].join('\n') + '\n',
+  );
+  const dir = path.join(h.home, 'race');
+  fs.mkdirSync(dir);
+  const args = [driver, h.home, dir, path.join(__dirname, 'runner.cjs'), path.join(__dirname, 'paths.cjs'), path.join(__dirname, 'probe.cjs'), path.join(__dirname, '..', '__fixtures__', 'resource-fixtures.cjs')];
+  const env = { HOME: h.home, PATH: path.dirname(process.execPath), AOFORGE_RESOURCES_NO_REFRESH: '1', AOFORGE_RESOURCES_CPUS: '16' };
+  const children = [0, 1, 2].map(() => spawn(process.execPath, args, { env, stdio: 'ignore' }));
+  const exited = children.map((ch) => new Promise((resolve) => ch.on('exit', resolve)));
+  t.after(() => children.forEach((ch) => { try { ch.kill('SIGKILL'); } catch { /* gone */ } }));
+  const waitFor = async (pred, what) => {
+    const until = Date.now() + 20000;
+    while (!pred()) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  await waitFor(() => fs.readdirSync(dir).filter((f) => f.startsWith('ready-')).length === 3, 'three ready waiters');
+  fs.writeFileSync(path.join(dir, 'go'), '');
+  await waitFor(() => fs.readdirSync(dir).filter((f) => f.startsWith('out-')).length === 3, 'three results');
+  fs.writeFileSync(path.join(dir, 'release'), '');
+  await Promise.all(exited);
+  const results = fs.readdirSync(dir).filter((f) => f.startsWith('out-')).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')));
+  for (const res of results) assert.equal(res.error, undefined, res.error);
+  const claimed = results.filter((res) => res.claimed);
+  const waited = results.filter((res) => res.gaveUp);
+  assert.equal(claimed.length, 1, JSON.stringify(results));
+  assert.equal(waited.length, 2, JSON.stringify(results));
+  for (const res of waited) {
+    assert.equal(res.reason, `${BUSY_32}; 1 heavy running`);
+    assert.ok(res.lines.some((l) => l.includes(`${BUSY_32}; 1 heavy running; `)), res.lines.join(''));
+  }
+  for (const res of results) assert.deepEqual(res.realCalls, [], 'no child called the real exec');
+});
+
+test('100-01 18. memory first: load1 40 with 1 GiB free and a holder waits on memory; with 16 GiB back it is machine busy', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const short = await runner.waitForSlot(gatedOpts(h, clock(), fx.machineSequence([{ load1: 40 }], { availGiB: 1 }), { waitS: 0 }).opts);
+  assert.equal(short.reason, 'memory: 1.0 GiB free (after 0.0 GiB just admitted), this job needs 5.0 GiB');
+  const roomy = await runner.waitForSlot(gatedOpts(h, clock(), fx.machineSequence([{ load1: 40 }], { availGiB: 16 }), { waitS: 0 }).opts);
+  assert.equal(roomy.reason, 'machine busy: load1 40.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running');
+});
+
+test('100-01 19. the light lane is never gated: a light waiter with load1 50 and a heavy holder claims a free light slot at once', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const seq = fx.machineSequence([{ load1: 50 }]);
+  const { opts, lines } = gatedOpts(h, clock(), seq, { kind: 'light', count: 1, admitBytes: 2.5 * GIB });
+  const r = await runner.waitForSlot(opts);
+  assert.deepEqual(r.claimed, { slot: 1, dir: path.join(h.lightDir, 'slot1') });
+  assert.deepEqual(lines, []);
+  assert.equal(seq.calls, 0, 'readMachine is never called for a light job');
+});
+
+test('100-01 20. unknown is clear: every signal unknown with a heavy holder is claimed on the first poll', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const seq = fx.machineSequence([{ load1: null, pressure: null, swapRateGibH: null, swapFreeGib: null }]);
+  const r = await runner.waitForSlot(gatedOpts(h, clock(), seq).opts);
+  assert.equal(r.claimed.slot, 2);
+  assert.equal(seq.signalCalls, 1);
+});
+
+test('100-01 21. a readMachine that throws: one line, once; the job waits and claims on memory and slots alone', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  const seq = fx.machineSequence(['throw']);
+  const c = fx.scriptedClock({ start: T0, actions: { 2: () => fs.rmSync(path.join(h.heavyDir, 'slot2'), { recursive: true, force: true }) } });
+  const { opts, lines } = gatedOpts(h, c, seq);
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.claimed.slot, 2);
+  assert.deepEqual(
+    lines.filter((l) => l.includes('could not read the machine signals')),
+    ['[aoforge] could not read the machine signals (machine read failed); admitting on memory and slots\n'],
+  );
+  assert.equal(seq.calls, 3, 'tried on every poll');
+});
+
+test('100-01 22. the deadline: load1 30 for the whole wait gives up with the machine-busy reason; the exit-75 message names it', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const r = await runner.waitForSlot(gatedOpts(h, fx.scriptedClock({ start: T0 }), fx.machineSequence([{ load1: 30 }]), { waitS: 6 }).opts);
+  assert.equal(r.gaveUp, true);
+  assert.equal(r.waitedMs, 6000);
+  assert.equal(r.reason, 'machine busy: load1 30.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running');
+
+  const job = shimSetup(t);
+  sessionHolder(job.h, 1, { pid: 6101 });
+  fs.writeFileSync(resourcePaths({ home: job.h.home }).capacityFile, JSON.stringify(fx.signalsCapacityFile({ now: T0, ageSec: 40, load1: 30, heavySlots: 2 })));
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts, lines } = jobOpts(job.h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 6 });
+  assert.equal(await runner.runJob({ ...opts, argv: [job.fakeJob] }), 75);
+  assert.deepEqual(job.shim.records('fake-job'), [], 'the job never ran');
+  const gaveUp = lines.find((l) => l.startsWith('[aoforge] gave up'));
+  assert.ok(
+    gaveUp.startsWith(`[aoforge] gave up after 0m06s waiting for a heavy slot (machine busy: load1 30.00 at or above 10 cpus (reading at ${hhmmLocal(T0 - 40000)}, 46 s old); 1 heavy running). `),
+    gaveUp,
+  );
+});
+
+test('100-01 23. isolation: B\'s holder counts and B\'s six younger waiters are no signal; A claims or waits on 1 heavy running; B\'s files stay byte-identical', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const writeA = () => fx.writeQueueEntry(h.stateDir, 'heavy', { pid: process.pid, session_id: fx.SESSION_A.id, since: new Date(T0 - 60000).toISOString() });
+  writeA();
+  for (let i = 0; i < 6; i++) fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 6201 + i, session_id: fx.SESSION_B.id, since: new Date(T0 - 30000 + i * 1000).toISOString() });
+  const bFiles = () => filesUnder(h.home).filter(([p]) => p.includes(`${path.sep}slot1${path.sep}`) || /queue\/heavy\/62\d\d\.json$/.test(p));
+  const before = bFiles();
+  assert.equal(before.length, 8, 'B\'s owner, meta and six queue entries');
+
+  const calm = await runner.waitForSlot(gatedOpts(h, clock(), fx.machineSequence([{ load1: 4 }])).opts);
+  assert.equal(calm.claimed.slot, 2, 'ahead 0: B\'s queue never holds A back');
+  fs.rmSync(path.join(h.heavyDir, 'slot2'), { recursive: true, force: true });
+
+  writeA();
+  const busy = await runner.waitForSlot(gatedOpts(h, clock(), fx.machineSequence([{ load1: 30 }]), { waitS: 0 }).opts);
+  assert.equal(busy.reason, 'machine busy: load1 30.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running');
+  assert.deepEqual(bFiles(), before, 'B\'s slot dir, meta and six entries are byte-identical');
+});
+
+// runJob wiring: a temp home, the fake-job shim, sysctl and vm_stat from a pulse sequence.
+
+/** sysctl and vm_stat from `pulse` (fx.pulseSequence), ps and lsof from the quiet machine. */
+function pulseExec(pulse) {
+  const quiet = fx.fakeExec(fx.quietCpuScenario());
+  return (cmd, args, o) => (['sysctl', 'vm_stat'].includes(path.basename(String(cmd))) ? pulse.exec(cmd, args, o) : quiet(cmd, args, o));
+}
+
+function writeSignalsRecord(h, opts) {
+  fs.writeFileSync(resourcePaths({ home: h.home }).capacityFile, JSON.stringify(fx.signalsCapacityFile({ now: T0, ...opts })));
+}
+
+const cmds = (pulse) => pulse.calls.map((x) => x.cmd);
+
+test('100-01 24. runJob, a record 40 s old: no pulse; each poll behind a holder calls sysctl once (readMemory), never vm_stat', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  sessionHolder(h, 1, { pid: 6101 });
+  writeSignalsRecord(h, { ageSec: 40, heavySlots: 1 });
+  const pulse = fx.pulseSequence([3]);
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 4, readMemory: undefined, exec: pulseExec(pulse) });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  assert.deepEqual(cmds(pulse), ['sysctl', 'sysctl', 'sysctl'], 'three polls, one readMemory each');
+  assert.equal(fs.existsSync(resourcePaths({ home: h.home }).pulseFile), false, 'no pulse, no cache');
+});
+
+test('100-01 25. runJob, a record 3 min old: the first gated poll takes one pulse (its memory answers the memory rule) and writes pulse.json; the next reads it', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  sessionHolder(h, 1, { pid: 6101 });
+  writeSignalsRecord(h, { ageSec: 180, heavySlots: 2 });
+  const pulse = fx.pulseSequence([3], { levelPct: 10 });
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 2, readMemory: undefined, exec: pulseExec(pulse) });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  assert.deepEqual(cmds(pulse), ['sysctl', 'vm_stat', 'sysctl'], 'poll 1: the pulse alone; poll 2: the cache and readMemory');
+  assert.equal(lines[0], '[aoforge] waiting for a heavy slot: memory: 3.2 GiB free (after 0.0 GiB just admitted), this job needs 5.0 GiB; 0 ahead; waited 0m00s\n');
+  const cache = JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).pulseFile, 'utf-8'));
+  assert.equal(cache.at, new Date(T0).toISOString());
+  assert.equal(cache.cpu.load1, 3);
+});
+
+test('100-01 26. runJob live end to end: B holds slot1, the pulse says load1 30 then 3 (the cache aged past 120 s): waits, then runs; no holder: no pulse at all', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  sessionHolder(h, 1, { pid: 6101 });
+  writeSignalsRecord(h, { ageSec: 180, heavySlots: 2 });
+  const pulse = fx.pulseSequence([30, 3]);
+  let now = T0;
+  const sleep = async () => {
+    now += 121000;
+  };
+  const { opts, lines } = jobOpts(h, { now: () => now, sleep, isAlive: () => true, readMemory: undefined, exec: pulseExec(pulse), waitS: 300 });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 0, lines.join(''));
+  assert.deepEqual(cmds(pulse), ['sysctl', 'vm_stat', 'sysctl', 'vm_stat'], 'two pulses, 121 s apart');
+  assert.equal(lines[0], '[aoforge] waiting for a heavy slot: machine busy: load1 30.00 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running; 0 ahead; waited 0m00s\n');
+  assert.ok(lines.includes('[aoforge] got heavy slot 2 after 2m01s\n'), lines.join(''));
+  assert.deepEqual(fs.readdirSync(h.heavyDir), ['slot1'], 'slot2 released; B\'s slot1 untouched');
+  const [rec] = jobs(h);
+  assert.equal(rec.waited_ms, 121000);
+  assert.equal(rec.exit, 0);
+
+  const solo = shimSetup(t);
+  writeSignalsRecord(solo.h, { ageSec: 180, heavySlots: 2 });
+  const p2 = fx.pulseSequence([30]);
+  const j2 = jobOpts(solo.h, { now: () => T0, readMemory: undefined, exec: pulseExec(p2) });
+  assert.equal(await runner.runJob({ ...j2.opts, argv: [solo.fakeJob] }), 0, j2.lines.join(''));
+  assert.deepEqual(cmds(p2), ['sysctl'], 'the floor: readMemory only');
+});
+
+test('100-01 27. AOFORGE_RESOURCES_NO_REFRESH=1, a record 3 min old at load1 30 and B\'s holder: no pulse, no cache; held back naming the old reading', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  sessionHolder(h, 1, { pid: 6101 });
+  writeSignalsRecord(h, { ageSec: 180, heavySlots: 2, load1: 30 });
+  const pulse = fx.pulseSequence([3]);
+  const { opts, lines } = jobOpts(h, { now: () => T0, isAlive: () => true, waitS: 0, readMemory: undefined, exec: pulseExec(pulse) });
+  const env = { ...opts.env, AOFORGE_RESOURCES_NO_REFRESH: '1' };
+  assert.equal(await runner.runJob({ ...opts, env, argv: [fakeJob] }), 75);
+  assert.deepEqual(cmds(pulse), ['sysctl'], 'readMemory only: no vm_stat, no pulse');
+  assert.equal(fs.existsSync(resourcePaths({ home: h.home }).pulseFile), false);
+  const gaveUp = lines.find((l) => l.startsWith('[aoforge] gave up'));
+  assert.ok(gaveUp.includes(`(machine busy: load1 30.00 at or above 10 cpus (reading at ${hhmmLocal(T0 - 180000)}, 3 min old (no new reading: off)); 1 heavy running)`), gaveUp);
 });
 
 test('no test in this file called the real exec', () => {

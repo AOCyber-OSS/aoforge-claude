@@ -10,6 +10,10 @@ const fs = require('fs');
 const path = require('path');
 
 const fx = require('../__fixtures__/resource-fixtures.cjs');
+
+// TRD 100-01: nothing here may reach a real ps, sysctl or docker.
+const realExecGuard = fx.forbidRealExec();
+
 const { resourcePaths } = require('./paths.cjs');
 const slots = require('./slots.cjs');
 
@@ -210,4 +214,38 @@ test('95-04 5. dead holders above the limit neither count nor get removed here (
   assert.deepEqual([r.free, r.held.length], [1, 0]);
   assert.equal(slots.claimSlot({ ...base, kind: 'heavy', count: 1, pid: process.pid, cwd: '/w', command: 'go test', meta: meta() }).slot, 1);
   assert.ok(fs.existsSync(path.join(h.heavyDir, 'slot3', 'owner')), 'the dead slot3 is left for doctor check 41');
+});
+
+test('100-01 9. claimSlot requireNoHeavyHolder: a live heavy holder refuses (nothing written); a stuck one in stuckKeys does not; none claims slot1; no flag claims as before', (t) => {
+  const { h, base } = setup(t);
+  const live = { ...base, isAlive: fx.aliveOnly([5001]) };
+  const claim = (over) => slots.claimSlot({ ...live, kind: 'heavy', count: 2, pid: process.pid, cwd: '/tmp/wt', command: 'go test ./...', meta: meta(), ...over });
+  fx.writeSlotDir(h.heavyDir, 1, { pid: 5001, meta: fx.pluginMeta({ pid: 5001, session_id: fx.SESSION_B.id, started_at: '2026-12-28T12:20:00.000Z' }) });
+  const before = fs.readFileSync(path.join(h.heavyDir, 'slot1', 'meta.json'));
+  assert.equal(claim({ requireNoHeavyHolder: true }), null);
+  assert.deepEqual(fs.readdirSync(h.heavyDir), ['slot1'], 'no slot2 written');
+  assert.equal(claim({ requireNoHeavyHolder: true, stuckKeys: new Set(['2:5001']) }), null, 'a key of another slot does not exempt it');
+  assert.deepEqual(claim({ requireNoHeavyHolder: true, stuckKeys: new Set(['1:5001']) }), { slot: 2, dir: path.join(h.heavyDir, 'slot2') });
+  assert.ok(fs.readFileSync(path.join(h.heavyDir, 'slot1', 'meta.json')).equals(before), 'B\'s holder is byte-identical');
+  fs.rmSync(path.join(h.heavyDir, 'slot2'), { recursive: true, force: true });
+  assert.equal(claim({}).slot, 2, 'without the flag: as before');
+  fs.rmSync(path.join(h.heavyDir, 'slot2'), { recursive: true, force: true });
+
+  const empty = setup(t);
+  assert.deepEqual(
+    slots.claimSlot({ ...empty.base, isAlive: fx.aliveOnly([]), kind: 'heavy', count: 2, pid: process.pid, cwd: '/tmp/wt', command: 'go test', meta: meta(), requireNoHeavyHolder: true }),
+    { slot: 1, dir: path.join(empty.h.heavyDir, 'slot1') },
+  );
+  // A light holder never counts against a heavy claim's floor.
+  const light = setup(t);
+  fx.writeSlotDir(light.h.lightDir, 1, { pid: 5002 });
+  assert.equal(
+    slots.claimSlot({ ...light.base, isAlive: fx.aliveOnly([5002]), kind: 'heavy', count: 1, pid: process.pid, cwd: '/w', command: 'go test', meta: meta(), requireNoHeavyHolder: true }).slot,
+    1,
+  );
+});
+
+// Keep this case last (TRD 100-01).
+test('no test in this file called the real exec', () => {
+  assert.deepEqual(realExecGuard.calls, []);
 });
