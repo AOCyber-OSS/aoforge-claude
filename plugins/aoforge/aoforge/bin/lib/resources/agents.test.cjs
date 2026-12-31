@@ -450,3 +450,27 @@ test('98-02 6b. recent admissions: reservations and starts at most 120 s old, ev
   agents.onStart({ ...o, agentId: 'd1', agentType: 'general-purpose' });
   assert.equal(agents.machineCount({ paths: used.paths, fs, now: () => NOW96, withRecent: true }).recent_total, 1);
 });
+
+// ─── Quick 63 (12-31, #197): one reservation per tool_use_id; a stopped agent is pruned ───
+
+test('quick 63 2a. the same tool_use_id evaluated twice (two gate instances on one call) admits once and counts once, by backpressure and by the fixed fallback', (t) => {
+  const s = setup(t);
+  registryAt(s, A, { agentsAgo: [600, 600] });
+  const first = machineAdmit(s, A, { toolUseId: 'toolu_same', ceiling: 3 });
+  assert.deepEqual([first.allowed, first.why, first.count], [true, 'room', 2]);
+  const second = machineAdmit(s, A, { toolUseId: 'toolu_same', ceiling: 3 });
+  assert.deepEqual([second.allowed, second.why, second.count, second.recent], [true, 'room', 2, 0], 'its own reservation never counts against it');
+  assert.deepEqual(s.read(A).pending.map((p) => p.tool_use_id), ['toolu_same']);
+  assert.equal(agents.liveCount({ ...s.base, now: () => NOW96, sessionId: A }).count, 3, 'counted once');
+
+  const fb = setup(t);
+  const o = { ...fb.base, now: () => NOW96, sessionId: A, limit: 1, toolUseId: 'toolu_one' };
+  assert.deepEqual([agents.admit(o).allowed, agents.admit(o).allowed], [true, true]);
+  assert.deepEqual(fb.read(A).pending.map((p) => p.tool_use_id), ['toolu_one']);
+  assert.equal(agents.admit({ ...o, toolUseId: 'toolu_two' }).allowed, false, 'another call still counts it');
+
+  // The gate's lock-busy path reserves without a count: the same call twice is still one reservation.
+  agents.reserve({ ...o, toolUseId: 'toolu_busy' });
+  agents.reserve({ ...o, toolUseId: 'toolu_busy' });
+  assert.deepEqual(fb.read(A).pending.map((p) => p.tool_use_id), ['toolu_one', 'toolu_busy']);
+});
