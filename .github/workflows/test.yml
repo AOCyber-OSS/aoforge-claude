@@ -63,8 +63,11 @@ permissions:
 jobs:
   test:
     name: test (npm test, gated)
-    runs-on: ubuntu-latest
-    # MEASURED on this runner (run 35893407704, the green run of this PR):
+    # Self-hosted: a fresh container per job on the homelab Linux runner (AOCyberAI/ci-runners), which uses no Actions
+    # minutes. It takes one job at a time, so a second run queues. If it is down this required check waits: set
+    # `runs-on: ubuntu-latest` in a PR, which then runs on GitHub's machines.
+    runs-on: [self-hosted, Linux, X64, homelab]
+    # MEASURED on ubuntu-latest (run 35893407704, the green run of this PR):
     # checkout 1s, setup-node 1s, `npm ci` 7s with the npm cache warm, gate
     # self-test <1s, the suite itself 181s — 3m17s for the whole job. The
     # preamble is ~15s, so the gate's own 22-minute SUITE_TIMEOUT_MS fires around
@@ -83,6 +86,27 @@ jobs:
           # gate cannot see it. node 25.9.0 / 26.10.0 exit 1, which Guard 0 catches.
           node-version: '26'
           cache: npm
+
+      # The homelab job image has neither Go nor PowerShell. Without them four tests skip instead of running.
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install PowerShell
+        env:
+          PWSH_VERSION: '7.7.1'
+          PWSH_SHA256: a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/pwsh.tar.gz" \
+            "https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz"
+          echo "$PWSH_SHA256  $RUNNER_TEMP/pwsh.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/pwsh"
+          tar -xzf "$RUNNER_TEMP/pwsh.tar.gz" -C "$RUNNER_TEMP/pwsh"
+          chmod +x "$RUNNER_TEMP/pwsh/pwsh"
+          echo "$RUNNER_TEMP/pwsh" >> "$GITHUB_PATH"
+          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$RUNNER_TEMP/pwsh/pwsh" --version
 
       - name: Install dependencies
         run: npm ci
