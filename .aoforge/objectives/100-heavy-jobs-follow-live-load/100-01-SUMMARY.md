@@ -29,6 +29,6 @@ completed: 2026-12-31
 # Objective 100 TRD 01: Heavy jobs are admitted by live load Summary
 
 ## Progress
-- [x] Task 1: Fixtures: a machine that changes per poll, a pulse sequence and a pulse cache file — (this commit)
-- [ ] Task 2: jobSignals with Mark's free-swap rule, and the shared pulse cache in machineSignals — next step: add backpressure.test.cjs cases 1-8 (jobSignals texts, the cache, the lost lock, bounded pulses), RED, then jobSignals and pulseCache in backpressure.cjs and swap_free_floor_gib/pulseFile in paths.cjs
-- [ ] Task 3: The gate in waitForSlot, the floor under the claim lock, and runJob's wiring
+- [x] Task 1: Fixtures: a machine that changes per poll, a pulse sequence and a pulse cache file — 3f9e1d5a
+- [x] Task 2: jobSignals with Mark's free-swap rule, and the shared pulse cache in machineSignals — (this commit)
+- [ ] Task 3: The gate in waitForSlot, the floor under the claim lock, and runJob's wiring — next step: add slots.test.cjs case 9 and runner.test.cjs cases 10-27 (machineSequence waiters, the three-child race, runJob over pulseSequence), RED, then requireNoHeavyHolder in slots.claimUnderLock and the gated poll in runner.waitForSlot

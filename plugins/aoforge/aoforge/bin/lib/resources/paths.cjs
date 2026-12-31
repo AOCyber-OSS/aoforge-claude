@@ -47,6 +47,9 @@ const RESOURCE_DEFAULTS = deepFreeze({
   // out at this many GiB per hour over the window.
   pressure_free_pct: 25,
   swap_growth_gib_per_hour: 1,
+  // TRD 100-01 (Mark 12-30): with swap written out at swap_growth_gib_per_hour, heavy jobs wait while free swap is
+  // under this many GiB; 0 turns it off. Heavy jobs only, never agents.
+  swap_free_floor_gib: 3,
 });
 
 function checkKind(kind) {
@@ -72,6 +75,9 @@ function resourcePaths({ home, env = {} } = {}) {
     checkLock: path.join(stateDir, 'check.lock'),
     progressFile: path.join(stateDir, 'progress.json'),
     progressLock: path.join(stateDir, 'progress.lock'),
+    // TRD 100-01: the pulse shared by every heavy waiter and heartbeat on the machine, and its O_EXCL lock.
+    pulseFile: path.join(stateDir, 'pulse.json'),
+    pulseLockFile: path.join(stateDir, 'pulse.lock'),
     claudeSessionsDir: path.join(home, '.claude', 'sessions'),
     heavySlotsDir,
     lightSlotsDir,
