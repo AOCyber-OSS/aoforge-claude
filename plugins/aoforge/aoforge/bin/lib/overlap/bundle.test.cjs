@@ -103,6 +103,8 @@ describe('bundle', () => {
     ]);
     assert.deepEqual(b.steps.filter((s) => s.do === 'comment').map((s) => [s.target.kind, s.target.number]), [['issue', 13], ['pr', 7]]);
     assert.equal(b.steps[0].text, `Overlap ${b.id}: alpha feat/issue-13-x and PR #7 share internal/billing/sub.go. Proposed: one PR, owner b7.`);
+    assert.equal(b.summary, 'one PR, owner b7');
+    assert.equal(b.reason, 'fold feat/issue-13-x into PR #7 (fix/12-billing)');
     for (const s of b.steps) assert.doesNotMatch(s.text, /Approved/);
 
     const plain = bundleOf(pr, wt, NO_LEDGER);
