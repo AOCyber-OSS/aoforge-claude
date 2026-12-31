@@ -30,7 +30,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Hung helpers are caught: git file-watchers over an hour, loops that wait on themselves or on a job that ended, and
   shell loops whose agent finished. Each session's own hook stops its own (at most once per 10 minutes, never another
   session's, never a process under an hour old; `resources.autoheal: off` turns it off), the hourly check stops
-  orphans whose session is gone, and a session that looks hung is reported, never stopped. Each session hears about
+  orphans whose session is gone, and a session that looks hung is reported, never stopped. No stop reaches a Claude
+  session or anything under one, even a session started inside a flagged loop. Each session hears about
   its own findings once, at its next prompt; `resources`, doctor check 45 and the early warning show the machine-wide
   summary, and `resources reap --mine` stops one session's own by hand.
   A heavy job can be high priority, by `AOFORGE_HEAVY_PRIORITY=high` in its environment or a working directory under

@@ -111,7 +111,8 @@ ahead too. `aof-tools resources slots` marks it `high`.
 Git file-watchers over an hour old, loops waiting on themselves or on a job that already
 ended, and shell loops whose agent finished are flagged by the hourly check. Each session's
 own hook stops its own (at most once every 10 minutes; never another session's, never a
-process under an hour old) and tells it once at its next prompt. A session that looks hung is
+process under an hour old) and tells it once at its next prompt. A stop never reaches a
+Claude session, or anything it started, even one launched from inside a flagged loop. A session that looks hung is
 reported, never stopped. `aof-tools resources` and `aof-tools doctor` show the summary for
 the whole machine; `aof-tools resources reap --mine` stops your session's own by hand. Turn
 the automatic stop off with `"autoheal": "off"` under `"resources"`.

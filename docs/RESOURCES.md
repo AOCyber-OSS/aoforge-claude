@@ -200,7 +200,11 @@ session's own `fsmonitor`, `self_wait`, `dead_wait` and `shell` helpers, at most
 from one fresh `ps`: TERM, then KILL after 5 s. Only the calling session's own tree (the session file found by the walk
 must be the prompting session's, and `CLAUDE_PID`, when set, the same process); never a process under 60 minutes
 old. The capacity check stops the orphans the same way. A process with a live session up its chain is never touched by
-another session or by the check. `autoheal: off` stops nothing and still reports and tells. `resources reap --mine` is
+another session or by the check. No stop ever reaches a Claude session or anything under one: the walk under a
+flagged process stops at any process with its own session file or a `claude` binary, and keeps only the flagged
+process's own session's processes (an orphan's: those with no session at all). As a last check every plan refuses any
+pid with a session other than the caller's own Claude among itself and its ancestors. A heal runs no `ps` until a
+session file names the prompting session. `autoheal: off` stops nothing and still reports and tells. `resources reap --mine` is
 the manual stop for one session's own flagged helpers, `repeat` included.
 
 **Stalled sessions.** A Claude session with no transcript write for 30 minutes and flat (status busy) or pegged CPU
