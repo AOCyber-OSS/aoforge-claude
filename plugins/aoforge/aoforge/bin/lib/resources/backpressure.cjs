@@ -9,16 +9,22 @@
  *                 signals never fail and are named.
  *   machineSignals  memory pressure, swap and load from the freshest reading: the capacity check's when at most
  *                 FRESH_MS (120 s) old (no command), else one pulse from the injected `pulse` (probe.readPulse).
+ *                 With `pulseCache` (the runner, TRD 100-01) the pulse is shared machine-wide through <stateDir>/pulse.json:
+ *                 used while at most FRESH_MS old, else taken by the winner of an O_EXCL lock and written atomically.
+ *   jobSignals    pure (TRD 100-01): the four signals of heavy job admission, memory_pressure, swap, swap_free (Mark's
+ *                 option 1: under the floor fails only while swap is written out) and load; no heavy-queue signal.
  *   readLiveSlots the live heavy and light waiters and holders, every session's, read from their files (no command).
  *   swapWindow    the 95-06 swap rule (moved here from capacity.cjs): swap written out over a 10 min to 3 h window.
  *
  * Thresholds (OBJECTIVE.md P-40..P-42): backlog is live heavy waiters above the heavy slots in force; memory pressure
  * fails only at critical; swap fails at swap_growth_gib_per_hour or more over the window; load fails at load1 >= cpus.
  *
- * Nothing here reads environment variables, the home directory or the clock: every input is passed in.
+ * Nothing here reads environment variables, the home directory or the clock: every input is passed in; the pulse
+ * cache's file and lock are named by the caller.
  */
 
 const nodeFs = require('fs');
+const path = require('path');
 const { RESOURCE_DEFAULTS } = require('./paths.cjs');
 const slotDirs = require('./slot-dirs.cjs');
 
@@ -83,6 +89,115 @@ function count(v) {
   return Number.isFinite(v) ? v : 0;
 }
 
+/** P-40: only critical refuses; a macOS warn follows swap fullness (95-06) and the swap signal covers it. */
+function pressureSignal(pressure) {
+  const p = PRESSURE_TEXT[pressure] ? pressure : null;
+  return { id: 'memory_pressure', ok: p !== 'critical', unknown: p === null, text: p === null ? 'memory pressure unknown' : PRESSURE_TEXT[p], pressure: p };
+}
+
+/** The 95-06 swap rule: written out at `limit` GiB/h or more fails; an unknown rate is clear and names why. */
+function swapRateSignal(swap, limit) {
+  const rate = swap && Number.isFinite(swap.rate) ? swap.rate : null;
+  const minutes = swap && Number.isFinite(swap.minutes) ? swap.minutes : null;
+  const ok = rate === null || rate < limit * GIB;
+  let text;
+  if (rate === null) {
+    const why = swap && swap.ignoredWhy;
+    text = `swap rate unknown${why ? ` (${why})` : ''}`;
+  } else {
+    const head = `swap written out at ${(rate / GIB).toFixed(1)} GiB/h${minutes === null ? '' : ` over ${minutes}m`}`;
+    text = ok ? `${head}, under ${limit} GiB/h` : `${head} (limit ${limit} GiB/h)`;
+  }
+  return { id: 'swap', ok, unknown: rate === null, text, rate, minutes, limit_gib_per_hour: limit };
+}
+
+/** P-41: load1 at or above the core count fails; an unknown load or core count is clear. */
+function loadSignal(load1, cpus) {
+  const l1 = Number.isFinite(load1) ? load1 : null;
+  const c = Number.isInteger(cpus) && cpus > 0 ? cpus : null;
+  const unknown = l1 === null || c === null;
+  const ok = unknown || l1 < c;
+  return {
+    id: 'load',
+    ok,
+    unknown,
+    text: unknown ? 'load1 unknown' : `load1 ${l1.toFixed(2)} ${ok ? 'under' : 'at or above'} ${c} cpus`,
+    load1: l1,
+    cpus: c,
+  };
+}
+
+/**
+ * TRD 100-01 (P-60, Mark's option 1, 12-30): free swap under `swap_free_floor_gib` fails only while swap is written out
+ * at the swap rule (`swapSig` failed); low free swap alone is clear and says so. No swap configured (total 0) and a
+ * floor of 0 (or not a number) are clear. Heavy jobs only: evaluate() and the agent gate never build it.
+ */
+function swapFreeSignal({ free, total, floorGib, swapSig }) {
+  const f = Number.isFinite(free) ? free : null;
+  const t = Number.isFinite(total) ? total : null;
+  const floor = Number.isFinite(floorGib) && floorGib > 0 ? floorGib : null;
+  const out = (ok, unknown, text) => ({ id: 'swap_free', ok, unknown, text, free_bytes: f, total_bytes: t, floor_gib: Number.isFinite(floorGib) ? floorGib : null });
+  if (t === 0) return out(true, false, 'no swap configured (free swap ignored)');
+  if (floor === null) return out(true, false, 'free swap floor off');
+  if (f === null || t === null) return out(true, true, 'free swap unknown');
+  if (f >= floor * GIB) return out(true, false, `free swap ${gib(f)} GiB, at or over the ${floor} GiB floor`);
+  const under = `free swap ${gib(f)} GiB under the ${floor} GiB floor`;
+  if (swapSig.unknown) return out(true, true, `${under}, swap rate unknown`);
+  if (swapSig.ok) return out(true, false, `${under}, swap not being written out`);
+  return out(false, false, `${under} and swap is being written out`);
+}
+
+/** TRD 100-07 (RES-59): holds when swap used is over the ceiling (GiB); unknown is clear; a ceiling of 0 is off. */
+function swapUsedSignal(used, ceilingGib) {
+  const u = Number.isFinite(used) ? used : null;
+  const ceil = Number.isFinite(ceilingGib) && ceilingGib > 0 ? ceilingGib : null;
+  const out = (ok, unknown, text) => ({ id: 'swap_used', ok, unknown, text, used_bytes: u, ceiling_gib: Number.isFinite(ceilingGib) ? ceilingGib : null });
+  if (ceil === null) return out(true, false, 'swap used ceiling off');
+  if (u === null) return out(true, true, 'swap used unknown');
+  if (u > ceil * GIB) return out(false, false, `swap used ${gib(u)} GiB > ${ceil}`);
+  return out(true, false, `swap used ${gib(u)} GiB, at or under the ${ceil} GiB ceiling`);
+}
+
+/** TRD 100-07 (RES-59): holds when free memory (percent of the total) is under the floor; unknown is clear; 0 is off. */
+function memFreeSignal(pct, floorPct) {
+  const p = Number.isFinite(pct) ? pct : null;
+  const floor = Number.isFinite(floorPct) && floorPct > 0 ? floorPct : null;
+  const out = (ok, unknown, text) => ({ id: 'mem_free', ok, unknown, text, free_pct: p, floor_pct: Number.isFinite(floorPct) ? floorPct : null });
+  const shown = (x) => String(Math.round(x * 10) / 10);
+  if (floor === null) return out(true, false, 'free memory floor off');
+  if (p === null) return out(true, true, 'free memory unknown');
+  if (p < floor) return out(false, false, `free memory ${shown(p)}% < ${floor}%`);
+  return out(true, false, `free memory ${shown(p)}%, at or over the ${floor}% floor`);
+}
+
+/**
+ * The four job signals (TRD 100-01, P-51, P-60) for heavy admission, from a machineSignals result: memory_pressure,
+ * swap, swap_free and load, in that order. No heavy-queue signal: a waiter would count against itself (P-51).
+ * TRD 100-07: with `holds` ({swap_used_bytes, mem_free_pct} of the same reading, memHoldsOf), swap_used and mem_free
+ * come before load (load stays last, as every reason and line ends with it); without it the result is the 100-01 one.
+ * -> {clear, failed, signals, text, failed_text, source_text}
+ */
+function jobSignals({ pressure, swap, swap_free_bytes, swap_total_bytes, load1, cpus, config, source_text, holds } = {}) {
+  const cfg = config || RESOURCE_DEFAULTS;
+  const swapSig = swapRateSignal(swap, cfg.swap_growth_gib_per_hour);
+  const signals = [
+    pressureSignal(pressure),
+    swapSig,
+    swapFreeSignal({ free: swap_free_bytes, total: swap_total_bytes, floorGib: cfg.swap_free_floor_gib, swapSig }),
+    ...(holds && typeof holds === 'object' ? [swapUsedSignal(holds.swap_used_bytes, cfg.swap_used_ceiling_gib), memFreeSignal(holds.mem_free_pct, cfg.mem_free_floor_pct)] : []),
+    loadSignal(load1, cpus),
+  ];
+  const failing = signals.filter((s) => !s.ok);
+  return {
+    clear: failing.length === 0,
+    failed: failing.map((s) => s.id),
+    signals,
+    text: signals.map((s) => s.text).join('; '),
+    failed_text: failing.map((s) => s.text).join('; '),
+    source_text: source_text || null,
+  };
+}
+
 /**
  * The four backpressure signals, in a fixed order, and the light queue (reported, never a signal).
  * -> {clear, failed (ids in signal order), signals [{id, ok, unknown, text, ...numbers}], light {waiting, text},
@@ -109,35 +224,9 @@ function evaluate({ queue, held, heavySlots, pressure, swap, load1, cpus, config
     held: heldHeavy,
   };
 
-  // P-40: only critical refuses; a macOS warn follows swap fullness (95-06) and the swap signal covers it.
-  const p = PRESSURE_TEXT[pressure] ? pressure : null;
-  const memory = { id: 'memory_pressure', ok: p !== 'critical', unknown: p === null, text: p === null ? 'memory pressure unknown' : PRESSURE_TEXT[p], pressure: p };
-
-  const rate = swap && Number.isFinite(swap.rate) ? swap.rate : null;
-  const minutes = swap && Number.isFinite(swap.minutes) ? swap.minutes : null;
-  const swapOk = rate === null || rate < limit * GIB;
-  let swapText;
-  if (rate === null) {
-    const why = swap && swap.ignoredWhy;
-    swapText = `swap rate unknown${why ? ` (${why})` : ''}`;
-  } else {
-    const head = `swap written out at ${(rate / GIB).toFixed(1)} GiB/h${minutes === null ? '' : ` over ${minutes}m`}`;
-    swapText = swapOk ? `${head}, under ${limit} GiB/h` : `${head} (limit ${limit} GiB/h)`;
-  }
-  const swapSignal = { id: 'swap', ok: swapOk, unknown: rate === null, text: swapText, rate, minutes, limit_gib_per_hour: limit };
-
-  const l1 = Number.isFinite(load1) ? load1 : null;
-  const c = Number.isInteger(cpus) && cpus > 0 ? cpus : null;
-  const loadUnknown = l1 === null || c === null;
-  const loadOk = loadUnknown || l1 < c;
-  const load = {
-    id: 'load',
-    ok: loadOk,
-    unknown: loadUnknown,
-    text: loadUnknown ? 'load1 unknown' : `load1 ${l1.toFixed(2)} ${loadOk ? 'under' : 'at or above'} ${c} cpus`,
-    load1: l1,
-    cpus: c,
-  };
+  const memory = pressureSignal(pressure);
+  const swapSignal = swapRateSignal(swap, limit);
+  const load = loadSignal(load1, cpus);
 
   const lightWaiting = count(queue && queue.light);
   const light = { waiting: lightWaiting, text: `light queue ${lightWaiting} waiting (not a signal)` };
@@ -201,65 +290,220 @@ function fieldsOf(reading) {
  * -> {source: 'record'|'pulse'|'none', at, age_ms, took_ms, why, pressure, load1, cpus, swap {rate, minutes,
  *     ignoredWhy}, errors, source_text}
  */
-function machineSignals({ record, nowMs, env = {}, config, pulse } = {}) {
+function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } = {}) {
   const cfg = config || RESOURCE_DEFAULTS;
   const reading = recordReading(record);
   const readingMs = reading ? Date.parse(reading.at) : null;
   const ageMs = reading ? nowMs - readingMs : null;
-  const fromRecord = (why) => ({
-    source: 'record',
-    at: reading.at,
-    age_ms: ageMs,
-    took_ms: 0,
-    why,
-    ...fieldsOf(reading),
-    swap: recordSwap(record),
-    errors: [],
-    source_text: `reading at ${hhmm(readingMs)}, ${ageText(ageMs)} old${why ? ` (no new reading: ${why})` : ''}`,
-  });
+  // TRD 100-01: free and total swap of the reading used, for the job signals. Only a caller that passes a pulseCache
+  // (the runner) gets them, so the agent gate's and `resources limits`' result stays the 98-01 one, key for key.
+  // TRD 100-07: and the memory holds of the same reading (swap used, free memory), the runner only too.
+  // With no reading at all there is nothing to hold on (the four signals are unknown, as in 100-01).
+  const withSwapFree = (out, src) => (pulseCache ? { ...out, ...swapFreeOf(src), ...(src ? { holds: memHoldsOf(src) } : {}) } : out);
+  const fromRecord = (why) =>
+    withSwapFree(
+      {
+        source: 'record',
+        at: reading.at,
+        age_ms: ageMs,
+        took_ms: 0,
+        why,
+        ...fieldsOf(reading),
+        swap: recordSwap(record),
+        errors: [],
+        source_text: `reading at ${hhmm(readingMs)}, ${ageText(ageMs)} old${why ? ` (no new reading: ${why})` : ''}`,
+      },
+      reading,
+    );
   // No new reading: the record's reading with its age named, or none at all (every machine signal unknown).
   const noNew = (why) =>
     reading
       ? fromRecord(why)
-      : {
-          source: 'none',
-          at: null,
-          age_ms: null,
-          took_ms: 0,
-          why,
-          pressure: null,
-          load1: null,
-          cpus: null,
-          swap: recordSwap(record),
-          errors: [],
-          source_text: `no reading (${why})`,
-        };
+      : withSwapFree(
+          {
+            source: 'none',
+            at: null,
+            age_ms: null,
+            took_ms: 0,
+            why,
+            pressure: null,
+            load1: null,
+            cpus: null,
+            swap: recordSwap(record),
+            errors: [],
+            source_text: `no reading (${why})`,
+          },
+          null,
+        );
+  // The pulse (or the shared cache's) against the record's reading (10 min to 3 h older), else the record's own rate.
+  const swapOf = (p) => {
+    const sw = swapWindow(p, reading, cfg);
+    const own = recordSwap(record);
+    if (sw.rate !== null) return { rate: sw.rate, minutes: sw.minutes, ignoredWhy: null };
+    return own.rate !== null ? own : { rate: null, minutes: null, ignoredWhy: sw.ignoredWhy };
+  };
+  const fromPulse = (p) =>
+    withSwapFree(
+      {
+        source: 'pulse',
+        at: p.at,
+        age_ms: 0,
+        took_ms: p.took_ms,
+        why: null,
+        ...fieldsOf(p),
+        swap: swapOf(p),
+        errors: p.errors || [],
+        source_text: `reading taken now in ${p.took_ms} ms`,
+      },
+      p,
+    );
   if (reading && ageMs <= FRESH_MS) return fromRecord(null);
   if (env.AOFORGE_RESOURCES_NO_REFRESH === '1') return noNew('off');
+  let lock = null;
+  if (pulseCache) {
+    const cached = readPulseCache(pulseCache);
+    if (cached && nowMs - Date.parse(cached.at) <= FRESH_MS) {
+      const cachedAge = nowMs - Date.parse(cached.at);
+      return withSwapFree(
+        {
+          source: 'cache',
+          at: cached.at,
+          age_ms: cachedAge,
+          took_ms: 0,
+          why: null,
+          ...fieldsOf(cached),
+          swap: swapOf(cached),
+          errors: Array.isArray(cached.errors) ? cached.errors : [],
+          source_text: `pulse at ${hhmm(Date.parse(cached.at))}, ${ageText(cachedAge)} old (shared)`,
+        },
+        cached,
+      );
+    }
+    try {
+      lock = takePulseLock(pulseCache, nowMs);
+    } catch (err) {
+      return noNew(`pulse cache unavailable (${(err && err.code) || 'error'})`);
+    }
+    // P-52 revised: another reader is taking the machine's pulse right now; wait for its cache, never a second one.
+    if (!lock) return noNew('another reader is taking a new one');
+  }
   let p;
   try {
     p = pulse();
   } catch (err) {
+    if (lock) releasePulseLock(pulseCache, lock);
     const out = noNew('failed');
     out.errors = [{ source: 'pulse', message: String((err && err.message) || err).split('\n')[0] }];
     return out;
   }
-  // The pulse against the record's reading (10 min to 3 h older), else the record's own window rate.
-  const sw = swapWindow(p, reading, cfg);
-  const own = recordSwap(record);
-  let swap = { rate: sw.rate, minutes: sw.minutes, ignoredWhy: null };
-  if (sw.rate === null) swap = own.rate !== null ? own : { rate: null, minutes: null, ignoredWhy: sw.ignoredWhy };
-  return {
-    source: 'pulse',
-    at: p.at,
-    age_ms: 0,
-    took_ms: p.took_ms,
-    why: null,
-    ...fieldsOf(p),
-    swap,
-    errors: p.errors || [],
-    source_text: `reading taken now in ${p.took_ms} ms`,
+  if (lock) {
+    try {
+      writePulseCache(pulseCache, p);
+    } finally {
+      releasePulseLock(pulseCache, lock);
+    }
+  }
+  return fromPulse(p);
+}
+
+/**
+ * TRD 100-07: `{swap_used_bytes, mem_free_pct}` of a reading, pulse or cache: swap used as read; free memory from vm_stat
+ * (memory.vm_free_pct: free + inactive + speculative over the total on macOS, MemAvailable over MemTotal on Linux).
+ */
+function memHoldsOf(src) {
+  const sw = src && src.swap;
+  const m = (src && src.memory) || {};
+  const pct = Number.isFinite(m.vm_free_pct) ? m.vm_free_pct : null;
+  return { swap_used_bytes: sw && Number.isFinite(sw.used_bytes) ? sw.used_bytes : null, mem_free_pct: pct };
+}
+
+/** `{swap_free_bytes, swap_total_bytes}` of a reading, pulse or cache (total - used), null when either is unknown. */
+function swapFreeOf(src) {
+  const sw = src && src.swap;
+  const total = sw && Number.isFinite(sw.total_bytes) ? sw.total_bytes : null;
+  const used = sw && Number.isFinite(sw.used_bytes) ? sw.used_bytes : null;
+  if (total === null || used === null) return { swap_free_bytes: null, swap_total_bytes: null };
+  return { swap_free_bytes: Math.max(0, total - used), swap_total_bytes: total };
+}
+
+// TRD 100-01 (P-52 revised): a pulse lock older than this was left by a reader that died mid-pulse (a pulse is two
+// commands of at most 1 s each).
+const PULSE_LOCK_STALE_MS = 10000;
+const PULSE_CACHE_KEYS = Object.freeze(['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors']);
+
+/** The shared pulse cache, or null when it is missing or does not parse into a pulse with a readable `at`. */
+function readPulseCache({ file, fs = nodeFs }) {
+  try {
+    const c = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    return c && typeof c === 'object' && c.schema === 1 && Number.isFinite(Date.parse(c.at)) ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Take the pulse lock with an O_EXCL create; a lock over PULSE_LOCK_STALE_MS old (by the injected clock) is removed
+ * and taken once. Returns the token written into it (so only its taker removes it), or null when another reader
+ * holds it. Throws on any error other than EEXIST (the caller takes no pulse then).
+ */
+function takePulseLock({ lockFile, fs = nodeFs }, nowMs) {
+  const token = `${process.pid} ${nowMs} ${Math.random().toString(36).slice(2, 10)}\n`;
+  const tryTake = () => {
+    let fd;
+    try {
+      fd = fs.openSync(lockFile, 'wx');
+    } catch (err) {
+      if (err && err.code === 'EEXIST') return false;
+      throw err;
+    }
+    try {
+      fs.writeSync(fd, token);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return true;
   };
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  if (tryTake()) return token;
+  let mtime;
+  try {
+    mtime = fs.statSync(lockFile).mtimeMs;
+  } catch {
+    return tryTake() ? token : null; // released between our open and the stat
+  }
+  if (nowMs - mtime <= PULSE_LOCK_STALE_MS) return null;
+  try {
+    fs.unlinkSync(lockFile);
+  } catch {
+    // Another reader took it over first; the retry below loses to it.
+  }
+  return tryTake() ? token : null;
+}
+
+/** Remove the pulse lock only while it still holds our token: a lock another reader took over is never removed. */
+function releasePulseLock({ lockFile, fs = nodeFs }, token) {
+  try {
+    if (fs.readFileSync(lockFile, 'utf-8') === token) fs.unlinkSync(lockFile);
+  } catch {
+    // Gone already, or unreadable: a lock left behind goes stale in PULSE_LOCK_STALE_MS.
+  }
+}
+
+/** Write the pulse as the shared cache, atomically (`pulse.json.<pid>.tmp`, then rename): no session, job or pid. */
+function writePulseCache({ file, fs = nodeFs }, p) {
+  const body = {};
+  for (const k of PULSE_CACHE_KEYS) body[k] = k === 'schema' ? 1 : p[k] === undefined ? null : p[k];
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(body) + '\n');
+    fs.renameSync(tmp, file);
+  } catch {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // nothing to clean up
+    }
+  }
 }
 
 /**
@@ -290,6 +534,12 @@ module.exports = {
   PREVIOUS_WINDOW_MS,
   swapWindow,
   evaluate,
+  jobSignals,
   machineSignals,
+  PULSE_LOCK_STALE_MS,
   readLiveSlots,
+  // TRD 100-04: `resources limits` sizes free swap from the reading it used, as the runner does.
+  swapFreeOf,
+  // TRD 100-07: and the memory holds.
+  memHoldsOf,
 };

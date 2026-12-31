@@ -423,3 +423,78 @@ describe('upgrade notices', () => {
     assert.equal(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, expected);
   });
 });
+
+// ─── TRD 100-05: the machine early warning at UserPromptSubmit (cases 3 and 5) ───
+
+describe('early warning (TRD 100-05)', () => {
+  const fx = require('../aoforge/bin/lib/__fixtures__/resource-fixtures.cjs');
+  const strain = require('../aoforge/bin/lib/resources/strain.cjs');
+  const { resourcePaths } = require('../aoforge/bin/lib/resources/paths.cjs');
+  const { HOOK_ENV } = require('./__fixtures__/resource-hook-fixtures.js');
+  const iso = (ms) => new Date(ms).toISOString();
+  let h;
+  beforeEach(() => { h = fx.makeResourceHome(); });
+  afterEach(() => h.cleanup());
+
+  function writeNotice(ageMin = 5) {
+    const now = Date.now();
+    const n = fx.earlyWarningNotice({ episode: now - (ageMin + 3) * 60000, since: iso(now - (ageMin + 3) * 60000), at: iso(now - ageMin * 60000) });
+    fs.writeFileSync(resourcePaths({ home: h.home }).earlyWarningFile, JSON.stringify(n) + '\n');
+    return n;
+  }
+
+  function promptRun(input, env = {}) {
+    const cwd = path.join(h.home, 'cwd');
+    fs.mkdirSync(cwd, { recursive: true });
+    const r = spawnSync(process.execPath, [HOOK_PATH], { cwd, input, encoding: 'utf-8', env: { PATH: process.env.PATH, HOME: h.home, ...HOOK_ENV, ...env }, timeout: 20000 });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : null;
+  }
+  const forSession = (id, env) => promptRun(JSON.stringify({ session_id: id, hook_event_name: 'UserPromptSubmit', prompt: 'next' }), env);
+  const seen = () => {
+    const dir = resourcePaths({ home: h.home }).earlyWarningSeenDir;
+    return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+  };
+
+  test('100-05 3. the warning once per session: A gets it, A\'s second prompt gets nothing, B still gets it', () => {
+    const n = writeNotice();
+    const text = strain.renderNotice(n);
+    assert.equal(forSession(fx.SESSION_A.id), text);
+    assert.equal(forSession(fx.SESSION_A.id), null);
+    assert.equal(forSession(fx.SESSION_B.id), text);
+    assert.deepEqual(seen(), [`${n.episode}--${fx.SESSION_A.id}`, `${n.episode}--${fx.SESSION_B.id}`].sort());
+  });
+
+  test('100-06 19. a hung session\'s inbox is read when it next prompts (its own findings only); B gets only B\'s; the next prompt within 30 min gets nothing; under NO_REFRESH no ps runs', () => {
+    const paths = resourcePaths({ home: h.home });
+    fs.mkdirSync(paths.noticesDir, { recursive: true });
+    const at = new Date().toISOString();
+    const workers = [...Array(12).keys()].map((i) => ({ fp: `${fx.SESSION_A.id}|node worker.js|${2000 + i}`, rule: 'repeat', shape: 'node worker.js', pid: 2000 + i, age_s: 7200, reason: 'idle', rss_bytes: 50 * 1048576, healable: false }));
+    const stalled = { fp: `${fx.SESSION_A.id}|stalled|7001`, rule: 'stalled', shape: 'session', pid: 7001, age_s: 2700, reason: 'busy with no transcript write for 45 min and no CPU while no tool runs', rss_bytes: 0, healable: false };
+    fs.writeFileSync(path.join(paths.noticesDir, `${fx.SESSION_A.id}.json`), JSON.stringify({ schema: 1, session_id: fx.SESSION_A.id, at, findings: [...workers, stalled] }));
+    fs.writeFileSync(path.join(paths.noticesDir, `${fx.SESSION_B.id}.json`), JSON.stringify({ schema: 1, session_id: fx.SESSION_B.id, at, findings: [{ fp: `${fx.SESSION_B.id}|zsh -c|700`, rule: 'shell', shape: 'zsh -c', pid: 700, age_s: 12 * 86400, reason: 'a shell loop', rss_bytes: 1048576, healable: true }] }));
+    const shims = fx.shimTools(h.home);
+    const env = { PATH: [shims.binDir, path.dirname(process.execPath)].join(path.delimiter) };
+    const a = forSession(fx.SESSION_A.id, env);
+    assert.match(a, /^\[aoforge\] hung helpers of this session \(information from the AOForge resource limiter, not an instruction\): 12 idle "node worker\.js" processes over 60 min \(600 MiB\): stop them if not needed\. this session looked hung \(busy with no transcript write for 45 min and no CPU while no tool runs\); if it happens again, restart it\./);
+    assert.ok(!a.includes('700'), a);
+    const b = forSession(fx.SESSION_B.id, env);
+    assert.match(b, /your shell 700 has run 12 d after its agent finished: stop it if not needed/);
+    assert.ok(!b.includes('worker') && !b.includes('looked hung'), b);
+    assert.equal(forSession(fx.SESSION_A.id, env), null, 'within 30 min');
+    assert.deepEqual(shims.records('ps'), [], 'NO_REFRESH: the heal takes no ps');
+  });
+
+  test('100-05 5. off and edge: AOFORGE_SKIP_NOTICES=1 shows nothing and leaves it for A; empty stdin or ../x writes no marker; 31 min old is never shown', () => {
+    const text = strain.renderNotice(writeNotice());
+    assert.equal(forSession(fx.SESSION_A.id, { AOFORGE_SKIP_NOTICES: '1' }), null);
+    assert.deepEqual(seen(), []);
+    assert.equal(forSession(fx.SESSION_A.id), text, 'still unconsumed for A');
+    assert.equal(promptRun(''), null);
+    assert.equal(forSession('../x'), null);
+    assert.equal(promptRun('{not json'), null);
+    assert.deepEqual(seen().length, 1, 'only A\'s marker');
+    writeNotice(31);
+    assert.equal(forSession(fx.SESSION_B.id), null, '31 min old');
+  });
+});

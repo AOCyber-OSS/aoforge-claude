@@ -117,8 +117,11 @@ function takeClaimLock(s, lock, pid) {
 /**
  * Claim the first free slot of 1..count under the per-kind claim lock (TRD 95-04): plugin claimers are serialized,
  * so two of them can never both take the last place. Returns `{slot, dir}`, or null when there is no free place or
- * another claimer holds the lock (the caller tries again on its next poll).
- * @param {{kind, count, pid, cwd, command, meta, paths, fs, isAlive, now}} o
+ * another claimer holds the lock (the caller tries again on its next poll). With `requireNoHeavyHolder` (TRD 100-01)
+ * it also returns null, writing nothing, while a live heavy holder not in `stuckKeys` exists. With `yieldToHigh`
+ * (`{nowMs, starveMs}`, TRD 100-07: a normal claimer) it returns null, writing nothing, while another live waiter of
+ * the kind is high or starved (priority.cjs).
+ * @param {{kind, count, pid, cwd, command, meta, paths, fs, isAlive, now, requireNoHeavyHolder?, stuckKeys?, yieldToHigh?}} o
  */
 function claimSlot(o) {
   const s = seams(o);
@@ -153,6 +156,9 @@ function claimUnderLock(o, s) {
       started_at: new Date(nowMs).toISOString(),
       admit_bytes: Number.isFinite(m.admit_bytes) ? m.admit_bytes : null,
       cwd: o.cwd || null,
+      // TRD 100-02: the lane the job asked for and, for a light request moved to heavy, the capacity check's entry.
+      requested_kind: m.requested_kind || null,
+      promoted: m.promoted || null,
     };
     s.fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
     return { slot: n, dir };
@@ -168,6 +174,19 @@ function claimUnderLock(o, s) {
   };
   // One count (RES-23): every live holder takes a place, so a job above the limit leaves none to claim.
   if (freeSlots(o).free === 0) return null;
+  // TRD 100-01 (P-53): a floor admission re-checks "no heavy job running" here, under the claim lock, so of several
+  // waiters that all saw none, only the first claims. A holder in `stuckKeys` (`slot:pid`, 95-02 stuck) is not running.
+  if (o.requireNoHeavyHolder) {
+    const stuckKeys = o.stuckKeys instanceof Set ? o.stuckKeys : new Set();
+    const heavy = freeSlots({ ...o, kind: 'heavy' }).held;
+    if (heavy.some((h) => !stuckKeys.has(`${h.slot}:${h.pid}`))) return null;
+  }
+  // TRD 100-07 (RES-58): a normal claimer yields while a high (or starved) waiter is queued, re-checked here.
+  if (o.yieldToHigh) {
+    const y = o.yieldToHigh;
+    const waiters = liveWaiters({ paths: s.paths, fs: s.fs, isAlive: s.isAlive, kind: o.kind });
+    if (require('./priority.cjs').highWaiting(waiters, { nowMs: Number.isFinite(y.nowMs) ? y.nowMs : nowMs, starveMs: y.starveMs, exceptPid: o.pid })) return null;
+  }
   for (let n = 1; n <= o.count; n++) {
     const dir = path.join(parent, `slot${n}`);
     if (tryMkdir(dir)) return write(dir, n);
@@ -260,7 +279,16 @@ function enqueue(o) {
     cwd: o.cwd || null,
     reason: o.reason || null,
     since: new Date(s.now()).toISOString(),
+    // TRD 100-02: as the slot meta.
+    requested_kind: o.requested_kind || null,
+    promoted: o.promoted || null,
   };
+  // TRD 100-07: the waiter's class and why (heavy, from the job's own env or cwd), when the runner decided one.
+  if (o.priority && typeof o.priority === 'object') {
+    entry.priority = o.priority.class === 'high' ? 'high' : 'normal';
+    entry.priority_why = o.priority.why || null;
+    entry.priority_path = o.priority.path || null;
+  }
   writeEntry(s, queueFile(s, o.kind, o.pid), entry);
   return entry;
 }

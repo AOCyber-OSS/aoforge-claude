@@ -203,6 +203,117 @@ test('95-04 6. one count: limit 1 with A in slot1 and an old script in slot2 rea
 });
 
 // Keep this case last (TRD 95-02).
+test('100-02 15. a moved holder\'s row and a moved waiter\'s row end with the move; --json carries promoted and requested_kind; every other row is byte-identical', (t) => {
+  const { h, now } = setup(t);
+  const G = (x) => Math.round(x * fx.GIB);
+  const promoted = { label: 'go test', p90_rss: G(2.3), n: 178, budget_bytes: G(2.1) };
+  pluginSlot(h, 2, { now });
+  fx.writeQueueEntry(h.stateDir, 'heavy', { pid: B.claudePid, session_id: B.id, label: 'npm test', since: new Date(now - 60000).toISOString(), reason: 'slots: 2/2 held' });
+  const cwd = '/Users/x/src/aodex/go';
+  const qFile = path.join(h.stateDir, 'queue', 'heavy', '424242.json');
+  const write = (p) => {
+    const asked = p ? 'light' : null;
+    fx.writeSlotDir(h.heavyDir, 1, {
+      pid: process.pid,
+      cwd,
+      command: 'go test -run TestX ./pkg',
+      meta: fx.pluginMeta({ pid: process.pid, session_id: A.id, label: 'go test', started_at: new Date(now - 4 * 60000).toISOString(), cwd, requested_kind: asked, promoted: p }),
+    });
+    fs.writeFileSync(qFile, JSON.stringify({ pid: 424242, session_id: A.id, label: 'go test', since: new Date(now - 30000).toISOString(), reason: 'slots: 2/2 held', requested_kind: asked, promoted: p }) + '\n');
+  };
+  const look = () => slotsView({ home: h.home, env: { CLAUDE_CODE_SESSION_ID: B.id }, now: () => now, fs, exec: fx.fakeExec(fx.quietCpuScenario()), platform: 'darwin', isAlive: () => true });
+  write(null);
+  const before = formatSlotsView(look()).split('\n');
+  write(promoted);
+  const v = look();
+  const after = formatSlotsView(v).split('\n');
+  const moved = '  (light -> heavy: 2.3 GiB p90 over the 2.1 GiB light budget)';
+  assert.equal(after.length, before.length);
+  const changed = [];
+  after.forEach((line, i) => {
+    if (line === before[i]) return;
+    assert.equal(line, before[i] + moved, 'a moved row is its old row plus the move, last and unpadded');
+    changed.push(i);
+  });
+  assert.equal(changed.length, 2, after.join('\n'));
+  assert.ok(after[changed[0]].startsWith('  slot1 '), after[changed[0]]);
+  assert.ok(after[changed[1]].includes('slots: 2/2 held') && after[changed[1]].includes(A.id.slice(0, 8)), after[changed[1]]);
+  const json = JSON.parse(JSON.stringify(v));
+  assert.deepEqual([json.heavy.holders[0].requested_kind, json.heavy.holders[0].promoted], ['light', promoted]);
+  assert.deepEqual([json.heavy.holders[1].requested_kind, json.heavy.holders[1].promoted], [null, null]);
+  const w = json.heavy.waiters.find((x) => x.pid === 424242);
+  assert.deepEqual([w.requested_kind, w.promoted], ['light', promoted]);
+});
+
+test('100-03 13. a holder\'s fresh containers end its row (after STUCK, before the move); a stale or empty sample adds nothing; --json carries containers and rss_sample_bytes', (t) => {
+  const { h, now } = setup(t, { limits: { heavy_slots: 3, light_slots: 1 } });
+  const GIBn = fx.GIB;
+  const promoted = { label: 'go test', p90_rss: Math.round(2.3 * GIBn), n: 178, budget_bytes: Math.round(2.1 * GIBn) };
+  const moved = '  (light -> heavy: 2.3 GiB p90 over the 2.1 GiB light budget)';
+  const fresh = now - 30000;
+  const slot = (dir, n, { pid, session, extra = {}, more = {} }) => {
+    const cwd = `/Users/x/src/wt-${n}`;
+    fx.writeSlotDir(dir, n, {
+      pid,
+      cwd,
+      command: 'go test ./...',
+      meta: { ...fx.pluginMeta({ pid, session_id: session.id, label: 'go test', started_at: new Date(now - 4 * 60000).toISOString(), cwd, ...more }), ...extra },
+    });
+  };
+  const write = (withContainers) => {
+    const c = (x) => (withContainers ? x : {});
+    slot(h.heavyDir, 1, { pid: A.claudePid, session: A, extra: c({ containers: fx.containersMeta({ items: [{ id: 'c1', gib: 1.5 }], sampledAt: fresh }), rss_sample_bytes: GIBn }) });
+    slot(h.heavyDir, 2, {
+      pid: B.claudePid,
+      session: B,
+      more: { requested_kind: 'light', promoted },
+      extra: c({ containers: fx.containersMeta({ items: [{ id: 'c2', gib: 1.5 }, { id: 'c3', gib: 1.5 }], sampledAt: fresh }) }),
+    });
+    slot(h.heavyDir, 3, { pid: A.claudePid, session: A, extra: c({ containers: fx.containersMeta({ items: [{ id: 'c4', gib: 1 }], sampledAt: now - 5 * 60000 }) }) });
+    slot(h.lightDir, 1, { pid: B.claudePid, session: B, extra: c({ containers: fx.containersMeta({ items: [], sampledAt: fresh }) }) });
+  };
+  const look = () => slotsView({ home: h.home, env: { CLAUDE_CODE_SESSION_ID: B.id }, now: () => now, fs, exec: fx.fakeExec(fx.quietCpuScenario()), platform: 'darwin', isAlive: () => true });
+  write(false);
+  const before = formatSlotsView(look()).split('\n');
+  write(true);
+  const v = look();
+  const after = formatSlotsView(v).split('\n');
+  assert.equal(after.length, before.length);
+  const at = (lines, prefix, nth = 0) => lines.filter((l) => l.startsWith(prefix))[nth];
+  assert.equal(at(after, '  slot1 '), at(before, '  slot1 ') + '  +1 container 1.5 GiB');
+  assert.ok(at(before, '  slot2 ').endsWith(moved));
+  assert.equal(at(after, '  slot2 '), at(before, '  slot2 ').slice(0, -moved.length) + '  +2 containers 3.0 GiB' + moved, 'containers before the move');
+  assert.equal(at(after, '  slot3 '), at(before, '  slot3 '), 'a 5-minute-old sample adds nothing');
+  assert.equal(at(after, '  slot1 ', 1), at(before, '  slot1 ', 1), 'the light holder\'s empty sample adds nothing');
+  const changed = after.filter((l, i) => l !== before[i]);
+  assert.equal(changed.length, 2, after.join('\n'));
+  const json = JSON.parse(JSON.stringify(v));
+  assert.deepEqual(json.heavy.holders[0].containers, fx.containersMeta({ items: [{ id: 'c1', gib: 1.5 }], sampledAt: fresh }));
+  assert.equal(json.heavy.holders[0].rss_sample_bytes, GIBn);
+  assert.equal(json.heavy.holders[1].rss_sample_bytes, null);
+});
+
+// ─── TRD 100-07: the high mark and the priority order ───
+
+test('100-07 16a. heavy waiters in priority order: high (env), high (path) and high (waited 30 min) marks end their rows; a normal row has none', (t) => {
+  const { h, now, view } = setup(t, { isAlive: () => true });
+  pluginSlot(h, 1, { now });
+  pluginSlot(h, 2, { now, session: B, pid: B.claudePid });
+  const q = (pid, minutes, more) => fx.writeQueueEntry(h.stateDir, 'heavy', { pid, session_id: B.id, label: 'go test', since: new Date(now - minutes * 60000).toISOString(), reason: 'slots: 2/2 held', ...more });
+  q(9101, 5);
+  q(9102, 30.2);
+  q(9103, 2, { priority: 'high', priority_why: 'env' });
+  q(9104, 1, { priority: 'high', priority_why: 'path', priority_path: '/w/aodex' });
+  const v = view(A.id);
+  assert.deepEqual(v.heavy.waiters.map((w) => [w.pid, w.position]), [[9102, 3], [9103, 1], [9104, 2], [9101, 4]].sort((a, b) => a[1] - b[1]));
+  const rows = formatSlotsView(v).split('\n').filter((l) => /^ {2}\d\. /.test(l));
+  assert.equal(rows.length, 4, rows.join('\n'));
+  assert.ok(rows[0].endsWith('  high (env)'), rows[0]);
+  assert.ok(rows[1].endsWith('  high (path)'), rows[1]);
+  assert.ok(rows[2].endsWith('  high (waited 30 min)'), rows[2]);
+  assert.ok(rows[3].endsWith('slots: 2/2 held'), rows[3]);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

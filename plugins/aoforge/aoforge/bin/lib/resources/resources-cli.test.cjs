@@ -69,7 +69,8 @@ test('15. resources check prints each limit with its reason; --json prints the r
   const rec = JSON.parse(j.stdout);
   assert.equal(rec.limits.heavy_slots, 1);
   // RES-23 (TRD 95-05): install-heavy joins the subcommands.
-  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule', 'install-heavy']);
+  // TRD 100-06 (named change): `reap` joins the subcommands.
+  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule', 'install-heavy', 'reap']);
 });
 
 test('95-05 CLI. resources install-heavy with no shimPath uses the plugin\'s own bin/heavy; the usage names it', (t) => {
@@ -575,6 +576,299 @@ test('98-04 7. isolation: B\'s live waiters and reservations show in A\'s view a
 });
 
 // Keep this case last (TRD 95-02).
+// ─── TRD 100-04: the early warning, heavy jobs now and light to heavy (cases 15-17) ───
+
+const strain = require('./strain.cjs');
+const iso = (ms) => new Date(ms).toISOString();
+
+/** An early-warning notice of an episode 8 min before NOW, written 5 min before NOW (active for 25 more minutes). */
+function activeNotice(h) {
+  const notice = fx.earlyWarningNotice({ episode: NOW - 8 * 60000, since: iso(NOW - 8 * 60000), at: iso(NOW - 5 * 60000) });
+  const file = resourcePaths({ home: h.home }).earlyWarningFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(notice) + '\n');
+  return notice;
+}
+
+function bHolder(h) {
+  fx.sampledHolder(h, 'heavy', 1, { pid: 6101, session_id: fx.SESSION_B.id, label: 'go test', rssGib: 4, startedAt: iso(NOW - 10 * 60000) });
+}
+
+const lineOf = (stdout, prefix) => stdout.split('\n').find((l) => l.startsWith(prefix));
+
+test('100-04 15. bare resources with an active notice prints it first; with none the output is the same minus that line', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const without = run(h, []);
+  assert.equal(without.code, 0, without.stderr);
+  assert.doesNotMatch(without.stdout, /early warning/);
+  const notice = activeNotice(h);
+  const withIt = run(h, []);
+  const [first, ...rest] = withIt.stdout.split('\n');
+  assert.ok(first.startsWith('early warning: machine early warning (information from the AOForge resource limiter, not an instruction): '), first);
+  assert.equal(first, `early warning: ${strain.renderNotice(notice).replace(/^\[aoforge\] /, '')}`);
+  assert.equal(rest.join('\n'), without.stdout, 'nothing else changes');
+  assert.equal(fs.existsSync(resourcePaths({ home: h.home }).earlyWarningSeenDir), false, 'showing it marks nobody as told');
+});
+
+test('100-04 16. resources limits says whether a heavy job starts now: held back behind B at load1 32.1, the floor with no holder, admitted at load1 3', (t) => {
+  const at40 = `reading at ${hhmm98(NOW - 40000)}, 40 s old`;
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 40, load1: 32.1 }));
+  bHolder(h);
+  const held = run(h, ['limits'], { isAlive: () => true });
+  assert.equal(held.code, 0, held.stderr);
+  assert.equal(lineOf(held.stdout, 'heavy jobs now:'), `heavy jobs now: held back while 1 heavy job(s) run (load1 32.10 at or above 10 cpus; ${at40})`);
+
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  writeCapacity(h2, fx.signalsCapacityFile({ now: NOW, ageSec: 40, load1: 32.1 }));
+  assert.equal(
+    lineOf(run(h2, ['limits']).stdout, 'heavy jobs now:'),
+    `heavy jobs now: the next one starts: no heavy job is running (signals: load1 32.10 at or above 10 cpus; ${at40})`,
+  );
+
+  const h3 = fx.makeResourceHome();
+  t.after(h3.cleanup);
+  writeCapacity(h3, fx.signalsCapacityFile({ now: NOW, ageSec: 40, load1: 3 }));
+  bHolder(h3);
+  const ok = lineOf(run(h3, ['limits'], { isAlive: () => true }).stdout, 'heavy jobs now:');
+  assert.ok(ok.startsWith('heavy jobs now: admitted (memory pressure normal; '), ok);
+  assert.ok(ok.endsWith(`; load1 3.00 under 10 cpus; ${at40})`), ok);
+  // The lines come after the override line, so every earlier line keeps its place.
+  const lines = run(h3, ['limits'], { isAlive: () => true }).stdout.split('\n');
+  const o = lines.findIndex((l) => l.startsWith('override: '));
+  assert.deepEqual(lines.slice(o + 1, o + 4).map((l) => l.split(':')[0]), ['heavy jobs now', 'light to heavy', 'early warning']);
+  assert.ok(lines[o - 1].startsWith('admit: '));
+});
+
+test('100-04 17. light to heavy and early warning lines; --json adds four keys beside every 98 key; a 3 min old record takes exactly one pulse for all of it', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.promotedCapacityFile({ now: NOW, ageSec: 40 }));
+  const r = run(h, ['limits']);
+  assert.equal(lineOf(r.stdout, 'light to heavy:'), 'light to heavy: go test 2.3 GiB (p90 of 178 light runs) over the 2.1 GiB light budget');
+  assert.equal(lineOf(r.stdout, 'early warning:'), 'early warning: none');
+  const notice = activeNotice(h);
+  assert.equal(
+    lineOf(run(h, ['limits']).stdout, 'early warning:'),
+    `early warning: since ${hhmm98(NOW - 8 * 60000)} (written ${hhmm98(NOW - 5 * 60000)}): load1 34.20 over 2 x 10 cpus; swap written out at 3.1 GiB/h (limit 1 GiB/h)`,
+  );
+  const j = JSON.parse(run(h, ['limits', '--json']).stdout);
+  for (const key of ['checked_at', 'age_ms', 'stale', 'missing', 'limits', 'state', 'reasons', 'override', 'last_24h', 'stats', 'agents_now', 'agent_cost', 'agent_samples', 'inline', 'backpressure_now', 'recent_admissions']) {
+    assert.ok(key in j, key);
+  }
+  assert.deepEqual(Object.keys(j.heavy_jobs_now), ['clear', 'floor', 'heavy_running', 'failed', 'failed_text', 'signals', 'source', 'source_text']);
+  assert.deepEqual([j.heavy_jobs_now.clear, j.heavy_jobs_now.floor, j.heavy_jobs_now.heavy_running], [true, true, 0]);
+  assert.deepEqual(j.light_to_heavy, { 'go test': { p90_rss: Math.round(2.3 * GIB), n: 178, budget_bytes: Math.round(2.1 * GIB) } });
+  assert.deepEqual(j.light_budget, { bytes: Math.round(2.1 * GIB), job_mem_light: Math.round(2.1 * GIB), default_bytes: Math.round(1.5 * GIB) });
+  assert.deepEqual(j.early_warning, notice);
+
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  writeCapacity(h2, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const plain = run(h2, ['limits']);
+  assert.equal(lineOf(plain.stdout, 'light to heavy:'), 'light to heavy: not measured yet (no light budget in this check)');
+  const pj = JSON.parse(run(h2, ['limits', '--json']).stdout);
+  assert.deepEqual([pj.light_to_heavy, pj.light_budget, pj.early_warning], [null, null, null]);
+
+  const m = fx.pulseSeams({ stepMs: 400 });
+  const h3 = fx.makeResourceHome();
+  t.after(h3.cleanup);
+  writeCapacity(h3, fx.signalsCapacityFile({ now: m.now(), ageSec: 180 }));
+  const pulsed = run(h3, ['limits'], { exec: m.exec, platform: m.platform, procRoot: m.procRoot, cpus: m.cpus, now: m.now });
+  assert.deepEqual(m.calls.map((c) => c.cmd), ['sysctl', 'vm_stat'], 'one pulse for the agents verdict and the heavy line');
+  assert.match(lineOf(pulsed.stdout, 'heavy jobs now:'), /; reading taken now in 800 ms\)$/);
+
+  const h4 = fx.makeResourceHome();
+  t.after(h4.cleanup);
+  const fallback = run(h4, ['limits'], { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } });
+  assert.equal(lineOf(fallback.stdout, 'heavy jobs now:'), 'heavy jobs now: unknown (no capacity check and no reading (off))');
+  assert.equal(JSON.parse(run(h4, ['limits', '--json'], { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } }).stdout).heavy_jobs_now, null);
+});
+
+// ─── TRD 100-06: hung helpers in the overview and the check, and `reap --mine` ───
+
+const REAP = 'node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine';
+
+function hungHome(t, { record = true, heals = 9 } = {}) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  fx.writeClaudeSession(h.home, { pid: 7001, sessionId: fx.SESSION_A.id, name: 'Biz org API' });
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: fx.SESSION_B.id, name: 'B session' });
+  if (record) fs.writeFileSync(paths.hungFile, JSON.stringify(fx.hungRecord({ at: iso(NOW - 30 * 60000) })));
+  if (heals) {
+    fs.mkdirSync(paths.hungHealDir, { recursive: true });
+    fs.writeFileSync(path.join(paths.hungHealDir, 'check.json'), JSON.stringify({ at: iso(NOW - 60000), heals: [{ at: iso(NOW - 60000), count: heals }] }));
+  }
+  return { h, paths };
+}
+
+test('100-06 20. bare resources and resources check print the hung helpers line (this session: 3 for A); nothing when none; limits --json carries hung', (t) => {
+  const { h } = hungHome(t);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const want = `hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 3; stop them: ${REAP})`;
+  const a = run(h, [], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  assert.equal(a.code, 0, a.stderr);
+  assert.equal(lineOf(a.stdout, 'hung helpers:'), want);
+  assert.equal(lineOf(run(h, [], { env: { CLAUDE_CODE_SESSION_ID: 'dddddddd-0000-4000-8000-00000000000d' } }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
+  assert.equal(lineOf(run(h, []).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+  const j = JSON.parse(run(h, ['limits', '--json'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout);
+  assert.deepEqual([j.hung.summary, j.hung.healed, j.hung.this_session, j.hung.record.total.count], ['3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"', 9, 3, 9]);
+
+  const none = hungHome(t, { record: false, heals: 0 });
+  writeCapacity(none.h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  assert.doesNotMatch(run(none.h, []).stdout, /hung helpers/);
+  assert.equal(JSON.parse(run(none.h, ['limits', '--json']).stdout).hung, null);
+  const clean = fx.hungRecord({ at: iso(NOW - 60000) });
+  fs.writeFileSync(none.paths.hungFile, JSON.stringify({ ...clean, sessions: [], stalled: [], orphaned: { count: 0, rss_bytes: 0, oldest_s: 0, pids: [], groups: [] }, total: { count: 0, rss_bytes: 0, sessions: 0 } }));
+  assert.doesNotMatch(run(none.h, []).stdout, /hung helpers/, 'a record with nothing in it prints nothing');
+
+  const c = hungHome(t);
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const rows = [
+    { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+    { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 1000, ageMin: 90 }),
+  ];
+  const inner = fakeExec(scenario());
+  const exec = (cmd, args = [], o = {}) => (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG ? { status: 0, stdout: fx.procTable(rows), stderr: '' } : inner(cmd, args, o));
+  const kills = [];
+  const checked = run(c.h, ['check'], { exec, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id }, kill: (pid, sig) => kills.push([pid, sig]), sleepSync: () => {} });
+  assert.equal(checked.code, 0, checked.stderr);
+  assert.equal(lineOf(checked.stdout, 'hung helpers:'), `hung helpers: 1 session held 2 stuck helpers, 9 healed (this session: 2; stop them: ${REAP})`);
+  assert.deepEqual(kills, [], 'the check stops orphans only');
+});
+
+function reapRows() {
+  const loop = (pid, port) => [
+    { pid, ppid: 7001, elapsedS: 7200, cpuS: 0.8, rssKiB: 1600, command: fx.claudeShell(`while pgrep -f "vite --port ${port}"; do sleep 5; done`) },
+    { pid: pid + 1, ppid: pid, elapsedS: 3, cpuS: 0, rssKiB: 700, command: 'sleep 5' },
+  ];
+  return [
+    { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+    { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+    { pid: 6001, ppid: 1, elapsedS: 30 * 86400, cpuS: 11, rssKiB: 4000, command: '-zsh' },
+    { pid: 7002, ppid: 6001, elapsedS: 20 * 86400, cpuS: 800, rssKiB: 500000, command: 'claude' },
+    { pid: 9099, ppid: 7001, elapsedS: 2, cpuS: 0.01, rssKiB: 1600, command: fx.claudeShell('node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine') },
+    { pid: 9100, ppid: 9099, elapsedS: 1, cpuS: 0.1, rssKiB: 40000, command: 'node /Users/test/.claude/aoforge/bin/aof-tools.cjs resources reap --mine' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 10, firstPid: 1000, ageMin: 90 }),
+    ...loop(18000, 5173),
+    ...loop(18002, 5174),
+    ...loop(18004, 5175),
+    ...fx.fsmonitorRows({ claudePid: 7002, n: 3, firstPid: 1500, ageMin: 3 * 24 * 60 }),
+  ];
+}
+
+function reapSeams({ stubborn = [], denied = [], extra = [] } = {}) {
+  const rows = [...reapRows(), ...extra];
+  const alive = new Set(rows.map((r) => r.pid));
+  const kills = [];
+  const psCalls = [];
+  let clock = 0;
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const inner = fakeExec(scenario());
+  return {
+    kills,
+    psCalls,
+    exec: (cmd, args = [], o = {}) => {
+      if (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG) {
+        psCalls.push(o.timeout);
+        return { status: 0, stdout: fx.procTable(rows), stderr: '' };
+      }
+      return inner(cmd, args, o);
+    },
+    kill: (pid, sig) => {
+      kills.push([pid, sig]);
+      if (denied.includes(pid)) throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+      if (!alive.has(pid)) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+      if (sig === 'SIGKILL' || !stubborn.includes(pid)) alive.delete(pid);
+    },
+    isAlive: (pid) => alive.has(pid),
+    sleepSync: (ms) => { clock += ms; },
+    clock: () => clock,
+    selfPid: 9100,
+  };
+}
+
+test('100-06 21. reap --mine stops this session\'s 23 helper processes (21 on TERM, 2 on KILL) from one fresh ps; --dry-run kills nothing; B\'s never; EPERM is not permitted', (t) => {
+  const { h } = hungHome(t);
+  const sm = reapSeams({ stubborn: [1001, 18000] });
+  const r = run(h, ['reap', '--mine'], { ...sm });
+  t.diagnostic(`case 21 output: ${r.stdout.trim()}`);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'stopped 23 of 23 helper processes of this session (21 on TERM, 2 on KILL)\n');
+  assert.deepEqual(sm.psCalls, [3000]);
+  const termed = sm.kills.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p);
+  assert.equal(termed.length, 23);
+  assert.deepEqual(sm.kills.filter(([, sig]) => sig === 'SIGKILL').map(([p]) => p), [1001, 18000]);
+  for (const p of [1500, 1501, 1502, 1503, 1504, 1505, 7001, 7002, 9099, 9100, 18001, 18003, 18005]) assert.ok(!sm.kills.some(([k]) => k === p), `pid ${p} is not stopped`);
+
+  const dry = reapSeams();
+  const d = run(h, ['reap', '--mine', '--dry-run'], { ...dry });
+  assert.equal(d.code, 0, d.stderr);
+  assert.equal(d.stdout.split('\n')[0], 'would stop 23 helper processes of this session (13 flagged); nothing stopped (--dry-run)');
+  assert.match(d.stdout, /\n {2}18000 self_wait 2 h zsh -c: waits on itself: pgrep -f matches its own command\n/);
+  assert.deepEqual(dry.kills, []);
+
+  const perm = reapSeams({ denied: [1003] });
+  const p = run(h, ['reap', '--mine'], { ...perm });
+  assert.equal(p.code, 0, p.stderr);
+  assert.equal(p.stdout, 'stopped 22 of 23 helper processes of this session (22 on TERM, 0 on KILL); not permitted: 1003\n');
+  assert.ok(!perm.kills.some(([k, sig]) => k === 1003 && sig === 'SIGKILL'), 'no KILL after EPERM');
+});
+
+test('100-06 21b. reap --mine never stops another session: C\'s Claude under this session\'s loop shell, its helper, a claude binary with no session file and its child are spared; the shell and its own cat stop', (t) => {
+  const { h } = hungHome(t);
+  fx.writeClaudeSession(h.home, { pid: 7003, sessionId: fx.SESSION_C.id, name: 'C session' });
+  const sm = reapSeams({ extra: fx.crossSessionRows({ parentPid: 7001 }) });
+  const r = run(h, ['reap', '--mine'], { ...sm });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'stopped 25 of 25 helper processes of this session (25 on TERM, 0 on KILL)\n');
+  const termed = sm.kills.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p);
+  assert.ok(termed.includes(600) && termed.includes(630), termed.join(' '));
+  for (const p of [7003, 7010, 7020, 7021, 601, 7001, 7002]) assert.ok(!sm.kills.some(([k]) => k === p), `pid ${p} is not stopped`);
+});
+
+test('100-06 22. refusals: reap without --mine; no session file up the chain; CLAUDE_PID naming another Claude process; no kill in any', (t) => {
+  const { h } = hungHome(t);
+  const bare = reapSeams();
+  const r = run(h, ['reap'], { ...bare });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^resources: reap needs --mine: AOForge never stops another session's processes\n/);
+  assert.deepEqual([bare.kills, bare.psCalls], [[], []]);
+
+  const orphanSelf = reapSeams();
+  const lost = run(h, ['reap', '--mine'], { ...orphanSelf, selfPid: 424242 });
+  assert.equal(lost.code, 1);
+  assert.equal(lost.stderr, 'resources reap: cannot tell which Claude session runs this command; nothing stopped\n');
+  assert.deepEqual(orphanSelf.kills, []);
+
+  const other = reapSeams();
+  const wrong = run(h, ['reap', '--mine'], { ...other, env: { CLAUDE_PID: '7002' } });
+  assert.equal(wrong.code, 1);
+  assert.equal(wrong.stderr, "resources reap: CLAUDE_PID 7002 is not this command's Claude process (7001); nothing stopped\n");
+  assert.deepEqual(other.kills, []);
+  assert.equal(run(h, ['reap', '--mine', '--bogus'], { ...reapSeams() }).code, 1);
+});
+
+// ─── TRD 100-07: a failing hold in heavy jobs now ───
+
+test('100-07 16b. resources limits names a failing hold in heavy jobs now', (t) => {
+  const at40 = `reading at ${hhmm98(NOW - 40000)}, 40 s old`;
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const rec = fx.signalsCapacityFile({ now: NOW, ageSec: 40 });
+  rec.reading.swap.used_bytes = Math.round(10.4 * GIB);
+  writeCapacity(h, rec);
+  bHolder(h);
+  const held = run(h, ['limits'], { isAlive: () => true });
+  assert.equal(lineOf(held.stdout, 'heavy jobs now:'), `heavy jobs now: held back while 1 heavy job(s) run (swap used 10.4 GiB > 10; ${at40})`);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

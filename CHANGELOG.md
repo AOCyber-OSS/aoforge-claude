@@ -37,6 +37,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Heavy jobs follow live load** (objective 100, #195). While a heavy job runs, the next one starts only while
+  memory pressure is not critical, swap is not being written out and the load is under the core count, read live on
+  every poll (the check's reading at most 120 s old, else one pulse shared by every waiter on the machine); free swap
+  under `swap_free_floor_gib` (3) is named in the reason while swap is written out, and with no heavy job running the
+  next one always starts. A "light" job whose label measures over the light budget runs in the heavy lane, and the
+  limiter's note says so. Containers a test run starts are sampled every 30 s and count toward its size and the
+  machine's held memory, and the launchd check finds `docker` at its known install paths. When the machine stays
+  overloaded for three minutes, every session gets one early warning naming the largest jobs, at its next prompt or in
+  the limiter's note; `resources limits` shows `heavy jobs now`, `light to heavy` and `early warning`.
+  Hung helpers are caught: git file-watchers over an hour, loops that wait on themselves or on a job that ended, and
+  shell loops whose agent finished. Each session's own hook stops its own (at most once per 10 minutes, never another
+  session's, never a process under an hour old; `resources.autoheal: off` turns it off), the hourly check stops
+  orphans whose session is gone, and a session that looks hung is reported, never stopped. No stop reaches a Claude
+  session or anything under one, even a session started inside a flagged loop. Each session hears about
+  its own findings once, at its next prompt; `resources`, doctor check 45 and the early warning show the machine-wide
+  summary, and `resources reap --mine` stops one session's own by hand.
+  A heavy job can be high priority, by `AOFORGE_HEAVY_PRIORITY=high` in its environment or a working directory under
+  `resources.priority_paths` (none by default): it takes the next heavy slot ahead of normal waiters, which yield
+  while it waits, with no job preempted and a normal waiter treated as high after 30 minutes. Heavy admission also
+  holds while swap used is over 10 GiB or free memory is under 20%, with the number in the reason.
 - **Subagents are admitted by backpressure** (objective 98, #187). A session's second or later subagent starts only
   while four signals are clear: no more live heavy waiters than heavy slots, memory pressure not critical, swap
   written out under 1 GiB an hour, and load under the core count; the refusal names the signal and its numbers. Every

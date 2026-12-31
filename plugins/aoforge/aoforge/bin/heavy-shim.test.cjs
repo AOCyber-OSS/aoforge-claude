@@ -205,3 +205,171 @@ test('95-04 17. SIGTERM to a running heavy fake-job stops the job, releases the 
   assert.deepEqual(fs.readdirSync(s.h.heavyDir), []);
   assert.deepEqual(s.shims.records('fake-job'), [], 'the job was stopped before it finished');
 });
+
+// ─── TRD 100-05: compatibility end to end through the shim and the runner (cases 7-11) ───
+
+const GIB = 1073741824;
+const asA = { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id };
+
+/** A capacity record (literal fixture) written into the temp home, checked `ageSec` before now. */
+function writeRecord(h, rec) {
+  const file = require('./lib/resources/paths.cjs').resourcePaths({ home: h.home }).capacityFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(rec));
+}
+
+/** A temp home for the 100-05 cases with its PATH shims; `run` and `start` as in setup(). */
+function live(t) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const shims = fx.shimTools(h.home);
+  return { h, shims, run: (args, more = {}) => fx.shimRun({ home: h.home, args, shims, ...more }) };
+}
+
+/** B's live heavy holder: a plugin slot dir whose owner pid is this test process. Returns its files. */
+function bHolder(h, n = 1) {
+  const dir = fx.sampledHolder(h, 'heavy', n, { pid: process.pid, session_id: fx.SESSION_B.id, claude_pid: fx.SESSION_B.claudePid, label: 'go test', rssGib: 3, startedAt: new Date().toISOString(), cwd: '/tmp/wt-b' });
+  return ['owner', 'meta.json'].map((f) => path.join(dir, f));
+}
+
+function jobsOf(h) {
+  const { resourcePaths } = require('./lib/resources/paths.cjs');
+  return require('./lib/resources/history.cjs').readHistory('jobs', { paths: resourcePaths({ home: h.home }), fs, now: () => Date.now(), sinceMs: 3600000 });
+}
+
+test('100-05 7. heavy --light of a label the check moved takes heavy slot1 (meta heavy, asked light) and is recorded promoted; an unlisted label stays light', async (t) => {
+  const s = live(t);
+  const touch = path.join(s.h.home, 'started-7');
+  const argv = ['fake-job', '--touch', touch, '--ms', '1500'];
+  const label = require('./lib/resources/runner.cjs').labelOf(argv).label;
+  writeRecord(s.h, fx.promotedCapacityFile({ now: Date.now(), ageSec: 10, labels: { [label]: { p90Gib: 2.3, n: 178 } } }));
+  const r = start(s, ['--light', ...argv], { env: asA });
+  await waitFor(() => fs.existsSync(touch));
+  const meta = JSON.parse(fs.readFileSync(path.join(s.h.heavyDir, 'slot1', 'meta.json'), 'utf-8'));
+  assert.deepEqual(fs.readdirSync(s.h.lightDir), [], 'the light lane stays empty');
+  const res = await r.done;
+  assert.equal(res.code, 0, res.stderr);
+  assert.deepEqual([meta.kind, meta.requested_kind, meta.label, meta.promoted.label], ['heavy', 'light', label, label]);
+  assert.equal(s.shims.records('fake-job')[0].env.AOFORGE_SLOT, 'heavy:1');
+  const [rec] = jobsOf(s.h);
+  assert.deepEqual([rec.kind, rec.requested_kind, rec.promoted], ['heavy', 'light', true]);
+
+  const s2 = live(t);
+  writeRecord(s2.h, fx.promotedCapacityFile({ now: Date.now(), ageSec: 10, labels: { 'flutter test': { p90Gib: 2.3, n: 50 } } }));
+  const r2 = s2.run(['--light', 'fake-job', '--exit', '0'], { env: asA });
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(s2.shims.records('fake-job')[0].env.AOFORGE_SLOT, 'light:1');
+});
+
+test('100-05 8. loaded machine: behind B\'s heavy job at load1 30 on 10 cpus, HEAVY_WAIT=3 heavy fake-job exits 75 naming the signal; with B gone it starts at once', (t) => {
+  const s = live(t);
+  bHolder(s.h);
+  writeRecord(s.h, fx.signalsCapacityFile({ now: Date.now(), ageSec: 10, heavySlots: 2, load1: 30 }));
+  const r = s.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(r.status, 75, r.stderr);
+  assert.deepEqual(s.shims.records('fake-job'), [], 'the job never ran');
+  const gaveUp = r.stderr.split('\n').find((l) => l.startsWith('[aoforge] gave up'));
+  t.diagnostic(`case 8 exit-75 line: ${gaveUp}`);
+  assert.match(gaveUp, /^\[aoforge\] gave up after 0m0[3-9]s waiting for a heavy slot \(machine busy: load1 30\.00 at or above 10 cpus \(reading at \d\d:\d\d, \d+ s old\); 1 heavy running\)\. /);
+  fs.rmSync(path.join(s.h.heavyDir, 'slot1'), { recursive: true, force: true });
+  const t0 = Date.now();
+  const again = s.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(again.status, 0, again.stderr);
+  assert.ok(Date.now() - t0 < 3000, 'the floor: no wait');
+  assert.doesNotMatch(again.stderr, /waiting for a heavy slot/);
+});
+
+test('100-05 9. free swap (Mark\'s call, P-60): 1.6 of 14 GiB free while swap is written out holds the job back naming both; low free swap alone admits it; a floor of 0 drops the free-swap reason', (t) => {
+  const record = (rate) => {
+    const rec = fx.signalsCapacityFile({ now: Date.now(), ageSec: 10, heavySlots: 2, load1: 3, swapRateGibH: rate, windowMinutes: 60 });
+    rec.reading.swap = { ...rec.reading.swap, total_bytes: 14 * GIB, used_bytes: Math.round(12.4 * GIB) };
+    return rec;
+  };
+  const s = live(t);
+  bHolder(s.h);
+  writeRecord(s.h, record(2));
+  const held = s.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(held.status, 75, held.stderr);
+  const line = held.stderr.split('\n').find((l) => l.startsWith('[aoforge] gave up'));
+  t.diagnostic(`case 9 exit-75 line: ${line}`);
+  assert.ok(line.includes('free swap 1.6 GiB under the 3 GiB floor and swap is being written out'), line);
+  assert.ok(line.includes('swap written out at 2.0 GiB/h over 60m (limit 1 GiB/h)'), line);
+
+  // TRD 100-07 (named change, Mark 12-30): 12.4 GiB of swap used is over the new 10 GiB swap-used ceiling, so the
+  // free-swap rule is checked alone with that hold off; with the default ceiling the same reading holds the job.
+  const s2 = live(t);
+  bHolder(s2.h);
+  writeRecord(s2.h, record(0.2));
+  const cfg2 = require('./lib/resources/paths.cjs').resourcePaths({ home: s2.h.home }).globalConfigFile;
+  fs.mkdirSync(path.dirname(cfg2), { recursive: true });
+  fs.writeFileSync(cfg2, JSON.stringify({ resources: { swap_used_ceiling_gib: 0 } }));
+  const calm = s2.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(calm.status, 0, calm.stderr);
+  fs.rmSync(cfg2);
+  const ceiling = s2.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(ceiling.status, 75, ceiling.stderr);
+  assert.ok(ceiling.stderr.includes('machine busy: swap used 12.4 GiB > 10 ('), ceiling.stderr);
+
+  const s3 = live(t);
+  bHolder(s3.h);
+  writeRecord(s3.h, record(2));
+  const cfg = require('./lib/resources/paths.cjs').resourcePaths({ home: s3.h.home }).globalConfigFile;
+  fs.mkdirSync(path.dirname(cfg), { recursive: true });
+  fs.writeFileSync(cfg, JSON.stringify({ resources: { swap_free_floor_gib: 0 } }));
+  const off = s3.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(off.status, 75, 'the swap rate still holds it back');
+  const offLine = off.stderr.split('\n').find((l) => l.startsWith('[aoforge] gave up'));
+  assert.ok(offLine.includes('swap written out at 2.0 GiB/h'), offLine);
+  assert.ok(!offLine.includes('free swap'), offLine);
+});
+
+test('100-05 10. operator settings hold: an override heavy_slots=1 waits on slots at load1 3; max_heavy_slots 1 clamps an override of 3; HEAVY_SLOTS=4 raises nothing', (t) => {
+  const capacity = require('./lib/resources/capacity.cjs');
+  const s = live(t);
+  bHolder(s.h);
+  writeRecord(s.h, fx.signalsCapacityFile({ now: Date.now(), ageSec: 10, heavySlots: 2, load1: 3 }));
+  capacity.writeOverride({ home: s.h.home, env: {}, fs }, { values: { heavy_slots: 1 }, set_by: fx.SESSION_B.id, reason: 'soak' });
+  const r = s.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(r.status, 75, r.stderr);
+  assert.match(r.stderr, /\(slots: 1\/1 held by slot1 session bbbbbbbb go test /);
+
+  const s2 = live(t);
+  bHolder(s2.h);
+  writeRecord(s2.h, fx.signalsCapacityFile({ now: Date.now(), ageSec: 10, heavySlots: 2, load1: 3 }));
+  const cfg = require('./lib/resources/paths.cjs').resourcePaths({ home: s2.h.home }).globalConfigFile;
+  fs.mkdirSync(path.dirname(cfg), { recursive: true });
+  fs.writeFileSync(cfg, JSON.stringify({ resources: { max_heavy_slots: 1 } }));
+  capacity.writeOverride({ home: s2.h.home, env: {}, fs }, { values: { heavy_slots: 3 }, set_by: fx.SESSION_B.id, reason: 'soak' });
+  const clamped = s2.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  assert.equal(clamped.status, 75, clamped.stderr);
+  assert.match(clamped.stderr, /\(slots: 1\/1 held by slot1 session bbbbbbbb go test /);
+
+  const s3 = live(t);
+  bHolder(s3.h);
+  writeRecord(s3.h, fx.signalsCapacityFile({ now: Date.now(), ageSec: 10, heavySlots: 1, load1: 3 }));
+  const env4 = s3.run(['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '2', HEAVY_SLOTS: '4' } });
+  assert.equal(env4.status, 75, env4.stderr);
+  assert.deepEqual(s3.shims.records('fake-job'), []);
+});
+
+test('100-05 11. isolation: B\'s slot dir, meta and queue entry are byte-identical after A waits on a busy machine and runs; A\'s queue entry is A\'s with its own reason', async (t) => {
+  const s = live(t);
+  const bFiles = bHolder(s.h);
+  const queueDir = path.join(s.h.stateDir, 'queue', 'heavy');
+  const bQueue = fx.writeQueueEntry(s.h.stateDir, 'heavy', { pid: process.ppid, session_id: fx.SESSION_B.id, since: new Date(Date.now() - 60000).toISOString(), reason: 'B waits' });
+  const files = [...bFiles, bQueue];
+  const before = files.map((f) => fs.readFileSync(f));
+  writeRecord(s.h, fx.signalsCapacityFile({ now: Date.now(), ageSec: 10, heavySlots: 3, load1: 30 }));
+  const w = start(s, ['fake-job', '--exit', '0'], { env: { ...asA, HEAVY_WAIT: '3' } });
+  await waitFor(() => fs.readdirSync(queueDir).length > 1);
+  const entries = fs.readdirSync(queueDir).map((f) => JSON.parse(fs.readFileSync(path.join(queueDir, f), 'utf-8')));
+  const mine = entries.filter((e) => e.session_id === fx.SESSION_A.id);
+  assert.equal(mine.length, 1);
+  assert.match(mine[0].reason, /^machine busy: load1 30\.00 at or above 10 cpus /);
+  assert.deepEqual([mine[0].requested_kind, mine[0].promoted], ['heavy', null]);
+  const res = await w.done;
+  assert.equal(res.code, 75, res.stderr);
+  writeRecord(s.h, fx.signalsCapacityFile({ now: Date.now(), ageSec: 10, heavySlots: 3, load1: 3 }));
+  assert.equal(s.run(['fake-job', '--exit', '0'], { env: asA }).status, 0);
+  files.forEach((f, i) => assert.ok(fs.readFileSync(f).equals(before[i]), `${path.basename(f)} is byte-identical`));
+});

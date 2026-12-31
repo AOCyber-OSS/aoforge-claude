@@ -15,12 +15,19 @@
  * Every reading has the schema-1 shape documented in the 93-01 resource fixtures, and none throws: a source
  * that fails becomes null fields plus `{source, message}` in `errors`. Everything is injected (exec, fs, platform,
  * procRoot, home, env, now, cpus) so tests run on the 93-01 fakes only.
+ *
+ * Containers (TRD 100-03, P-56): `docker` is run by its bare name first; only when that gives ENOENT (launchd's PATH
+ * has no docker) are the known install paths (`dockerPaths`, a seam of the probe, the runner and the capacity check)
+ * looked at, each once, and the first that runs is the reading's `docker.cli`. runDocker and runDockerAsync share that
+ * rule; the runner's container sampler uses the async one with DOCKER_JOB_PS_ARGV and `docker stats` (3 s each). The
+ * light reading's held memory adds each running job's fresh container sample (meta `containers`, at most 120 s old),
+ * each container id once, heavy slots first.
  */
 
 const nodeFs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, execFile } = require('child_process');
 const { resourcePaths, resourceConfig } = require('./paths.cjs');
 const { listHolders, listWaiters } = require('./slot-dirs.cjs');
 
@@ -46,6 +53,12 @@ const DOCKER_PS_ARGV = Object.freeze([
   '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Label "aoforge.session"}}',
 ]);
 
+// TRD 100-03: the container sampler's listing (id, creation time, the aoforge.session label) and its stats argv.
+const DOCKER_JOB_PS_ARGV = Object.freeze(['ps', '--no-trunc', '--format', '{{.ID}}\t{{.CreatedAt}}\t{{.Label "aoforge.session"}}']);
+const DOCKER_STATS_ARGV = Object.freeze(['stats', '--no-stream', '--no-trunc', '--format', '{{.ID}}\t{{.MemUsage}}']);
+// A container sample counts in the reading's held memory while at most this old.
+const CONTAINER_FRESH_MS = 120000;
+
 const SYSCTL_TIMEOUT_MS = 2000;
 // TRD 98-01 (P-45): each command of the agent gate's pulse gets 1 s, so a pulse costs at most 2 s.
 const PULSE_TIMEOUT_MS = 1000;
@@ -59,8 +72,9 @@ const TOP_WORKTREES = 20;
 const PRESSURE_LEVELS = Object.freeze({ 1: 'normal', 2: 'warn', 4: 'critical' });
 const UNITS = Object.freeze({ K: 1024, M: 1048576, G: 1073741824, T: 1099511627776 });
 
-function realExec(cmd, args, { timeout = 3000 } = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+function realExec(cmd, args, { timeout = 3000, maxBuffer = 1048576 } = {}) {
+  // TRD 100-06: the hung table (`ps -axww`) passes a larger maxBuffer; every other call keeps Node's 1 MiB.
+  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
   return {
     status: r.status,
     stdout: r.stdout || '',
@@ -68,6 +82,34 @@ function realExec(cmd, args, { timeout = 3000 } = {}) {
     error: r.error,
     timedOut: !!(r.error && r.error.code === 'ETIMEDOUT'),
   };
+}
+
+/**
+ * TRD 100-03: the async exec `(cmd, args, {timeout}) -> Promise<{status, stdout, stderr, timedOut}>` over execFile
+ * (SIGKILL at the timeout). An exit code resolves; a spawn error (ENOENT) or the timeout rejects (code ETIMEDOUT).
+ */
+function realExecAsync(cmd, args, { timeout = 3000 } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 4 * 1048576 }, (err, stdout, stderr) => {
+      if (!err) return resolve({ status: 0, stdout: stdout || '', stderr: stderr || '', timedOut: false });
+      if (Number.isInteger(err.code)) return resolve({ status: err.code, stdout: stdout || '', stderr: stderr || '', timedOut: false });
+      if (err.killed && !err.code) return reject(Object.assign(new Error(`${cmd} timed out after ${timeout} ms`), { code: 'ETIMEDOUT' }));
+      return reject(err);
+    });
+  });
+}
+
+/** The known docker install paths, looked at only after the bare `docker` gave ENOENT (TRD 100-03). */
+function defaultDockerPaths(home) {
+  const h = home || os.homedir();
+  return [
+    '/usr/local/bin/docker',
+    '/opt/homebrew/bin/docker',
+    path.join(h, '.docker', 'bin', 'docker'),
+    '/Applications/Docker.app/Contents/Resources/bin/docker',
+    path.join(h, '.orbstack', 'bin', 'docker'),
+    '/usr/bin/docker',
+  ];
 }
 
 function withDefaults(opts = {}) {
@@ -88,17 +130,118 @@ function withDefaults(opts = {}) {
     // TRD 98-01: the pulse's shorter exec timeout for sysctl and vm_stat. Undefined unless a caller passes it, so
     // every other reading keeps its 2000 ms constants.
     timeoutMs: opts.timeoutMs,
+    // TRD 100-03: the docker CLI seams. Looked up when used, like exec, so a test guard covers realExecAsync too.
+    execAsync: opts.execAsync || ((cmd, args, o) => module.exports.realExecAsync(cmd, args, o)),
+    dockerCli: opts.dockerCli,
+    dockerPaths: Array.isArray(opts.dockerPaths) ? opts.dockerPaths : defaultDockerPaths(opts.home),
+    // TRD 100-06: the hung step runs only for the capacity check (never an inline reading or the pulse).
+    hung: opts.hung === true,
+    hungBaseline: opts.hungBaseline,
+    hungBaselineAt: opts.hungBaselineAt,
+    onHung: opts.onHung,
   };
 }
 
+const isEnoent = (res) => Boolean(res && res.error && res.error.code === 'ENOENT');
+// A known path "runs" unless spawning it failed (ENOENT, EACCES): a timeout or an exit code means it ran.
+const didNotRun = (res) => Boolean(res && res.error && res.error.code !== 'ETIMEDOUT' && !res.timedOut);
+
+function dockerCandidates(o, first) {
+  const fsx = o.fs || nodeFs;
+  const list = Array.isArray(o.dockerPaths) ? o.dockerPaths : defaultDockerPaths(o.home);
+  return list.filter((p) => {
+    if (!p || p === first) return false;
+    try {
+      return fsx.existsSync(p);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Run docker `args` (TRD 100-03) -> `{res, cli}`: `o.dockerCli || 'docker'` first; on ENOENT each `dockerPaths` entry
+ * that exists, once, and the first that runs. `cli` is null when none ran (`res` is then the first ENOENT).
+ */
+function runDocker(o, args, timeout) {
+  const first = o.dockerCli || 'docker';
+  const res = o.exec(first, args.slice(), { timeout });
+  if (!isEnoent(res)) return { res, cli: first };
+  for (const p of dockerCandidates(o, first)) {
+    const r = o.exec(p, args.slice(), { timeout });
+    if (!didNotRun(r)) return { res: r, cli: p };
+  }
+  return { res, cli: null };
+}
+
+/** runDocker over `o.execAsync`; a rejection becomes `{status: null, error, timedOut}`. Never rejects. */
+async function runDockerAsync(o, args, timeout) {
+  const execAsync = o.execAsync || ((cmd, a, x) => module.exports.realExecAsync(cmd, a, x));
+  const one = async (cli) => {
+    try {
+      return await execAsync(cli, args.slice(), { timeout });
+    } catch (err) {
+      return { status: null, stdout: '', stderr: '', error: err, timedOut: Boolean(err && err.code === 'ETIMEDOUT') };
+    }
+  };
+  const first = o.dockerCli || 'docker';
+  const res = await one(first);
+  if (!isEnoent(res)) return { res, cli: first };
+  for (const p of dockerCandidates(o, first)) {
+    const r = await one(p);
+    if (!didNotRun(r)) return { res: r, cli: p };
+  }
+  return { res, cli: null };
+}
+
+/** `2026-12-30 17:08:12 -0500 EST` -> epoch ms, or null for a line that does not parse (never charged). */
+function parseDockerCreated(text) {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{2})(\d{2})/.exec(String(text || '').trim());
+  if (!m) return null;
+  const ms = Date.parse(`${m[1]}T${m[2]}${m[3]}:${m[4]}`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+const MEM_UNITS = { B: 1, KiB: 1024, MiB: 1048576, GiB: 1073741824, TiB: 1099511627776, kB: 1000, MB: 1e6, GB: 1e9 };
+
+/** `1.234GiB / 7.654GiB` -> bytes used (the part before ` / `); an unknown unit or text is 0. */
+function parseMemUsage(text) {
+  const used = String(text || '').split(' / ')[0].trim();
+  const m = /^([\d.]+)\s*([A-Za-z]+)$/.exec(used);
+  if (!m || !Object.prototype.hasOwnProperty.call(MEM_UNITS, m[2])) return 0;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? Math.round(n * MEM_UNITS[m[2]]) : 0;
+}
+
 /** `vm_stat` text -> `{page_size, swapins, swapouts}` (pages), or null without a page size or a Swapouts line. */
+/** TRD 100-07: the memory reading plus vm_free_bytes and vm_free_pct (one decimal), when vm_stat had all three lines. */
+function withVmFree(memory, counters) {
+  const free = counters && counters.vm_free_bytes;
+  if (!memory || !Number.isFinite(free) || !Number.isFinite(memory.total_bytes) || memory.total_bytes <= 0) return memory;
+  return { ...memory, vm_free_bytes: free, vm_free_pct: Math.round((free / memory.total_bytes) * 1000) / 10 };
+}
+
+const PAGES_RE = Object.freeze({
+  free: /^Pages free:\s+(\d+)\.?\s*$/m,
+  inactive: /^Pages inactive:\s+(\d+)\.?\s*$/m,
+  speculative: /^Pages speculative:\s+(\d+)\.?\s*$/m,
+});
+
 function parseVmStat(text) {
   const s = String(text || '');
   const ps = /page size of (\d+) bytes/.exec(s);
   const out = /^Swapouts:\s+(\d+)\.?\s*$/m.exec(s);
   const inn = /^Swapins:\s+(\d+)\.?\s*$/m.exec(s);
   if (!ps || !out) return null;
-  return { page_size: Number(ps[1]), swapins: inn ? Number(inn[1]) : null, swapouts: Number(out[1]) };
+  // TRD 100-07: free + inactive + speculative pages (the free-memory hold), only when all three lines are there.
+  const parts = Object.values(PAGES_RE).map((re) => {
+    const m = re.exec(s);
+    return m ? Number(m[1]) : null;
+  });
+  const freePages = parts.every((x) => x !== null) ? parts.reduce((a, b) => a + b, 0) : null;
+  const v = { page_size: Number(ps[1]), swapins: inn ? Number(inn[1]) : null, swapouts: Number(out[1]) };
+  if (freePages !== null) v.free_pages = freePages;
+  return v;
 }
 
 /**
@@ -120,7 +263,10 @@ function readSwapCounters(o, errors) {
       errors.push({ source: 'vm_stat', message: 'no page size or Swapouts line' });
       return none;
     }
-    return { swapouts_bytes: v.swapouts * v.page_size, swapins_bytes: v.swapins === null ? null : v.swapins * v.page_size };
+    const c = { swapouts_bytes: v.swapouts * v.page_size, swapins_bytes: v.swapins === null ? null : v.swapins * v.page_size };
+    // TRD 100-07: not a swap counter (not enumerable, so the swap object is unchanged): withVmFree moves it to memory.
+    if (Number.isFinite(v.free_pages)) Object.defineProperty(c, 'vm_free_bytes', { value: v.free_pages * v.page_size, enumerable: false });
+    return c;
   }
   if (o.platform === 'linux') {
     let text;
@@ -235,6 +381,8 @@ function readLinux(o, errors) {
     if (total && avail !== null) {
       const pct = Math.round((avail / total) * 1000) / 10;
       memory = { total_bytes: total * 1024, available_bytes: avail * 1024, available_pct: pct, pressure: null };
+      // TRD 100-07: the free-memory hold's percent; on Linux it is MemAvailable over MemTotal.
+      memory.vm_free_pct = pct;
       const psi = read('pressure/memory');
       const pm = psi && /^some avg10=[\d.]+ avg60=([\d.]+)/m.exec(psi);
       if (pm) {
@@ -322,6 +470,7 @@ function readPulse(opts = {}) {
     if (o.platform === 'darwin' || o.platform === 'linux') {
       const c = readSwapCounters(o, errors);
       pulse.swap = { ...(pulse.swap || { total_bytes: null, used_bytes: null }), ...c };
+      pulse.memory = withVmFree(pulse.memory, c);
     }
   } catch (err) {
     errors.push({ source: 'swap-counters', message: err.message });
@@ -438,8 +587,9 @@ function readDockerVmMemory(o) {
 }
 
 function readDocker(o, errors, config) {
-  const docker = { available: false, containers: [], vm_memory_bytes: readDockerVmMemory(o), disk: null, system_df: null };
-  const res = o.exec('docker', DOCKER_PS_ARGV.slice(), { timeout: DOCKER_PS_TIMEOUT_MS });
+  const docker = { available: false, cli: null, containers: [], vm_memory_bytes: readDockerVmMemory(o), disk: null, system_df: null };
+  const { res, cli } = runDocker(o, DOCKER_PS_ARGV, DOCKER_PS_TIMEOUT_MS);
+  docker.cli = cli;
   const failure =
     res && res.error && res.error.code === 'ENOENT' ? 'docker is not installed (ENOENT)' : execFailure('docker ps', res, DOCKER_PS_TIMEOUT_MS);
   if (failure) {
@@ -470,10 +620,23 @@ function readSlots(o, errors, p) {
     else psText = res.stdout;
   }
   let held = 0;
+  const nowMs = o.now();
+  // TRD 100-03: each container id once, heavy slots first, then light, in slot order.
+  const charged = new Set();
   for (const h of [...heavy, ...light]) {
+    h.containers_bytes = 0;
     if (h.alive && Number.isInteger(h.pid)) {
       h.rss_bytes = psText === null ? null : treeRss(psText, h.pid);
       held += h.rss_bytes || 0;
+      const c = h.containers;
+      if (c && Array.isArray(c.items) && Number.isFinite(c.sampled_at) && nowMs - c.sampled_at <= CONTAINER_FRESH_MS) {
+        for (const it of c.items) {
+          if (!it || !it.id || charged.has(it.id)) continue;
+          charged.add(it.id);
+          h.containers_bytes += Number(it.bytes) > 0 ? Number(it.bytes) : 0;
+        }
+      }
+      held += h.containers_bytes;
     } else {
       h.rss_bytes = 0;
     }
@@ -507,7 +670,7 @@ function readLight(opts = {}) {
     memory: nullMemory(),
     swap: null,
     cpu: nullCpu(o.cpus),
-    docker: { available: false, containers: [], vm_memory_bytes: null, disk: null, system_df: null },
+    docker: { available: false, cli: null, containers: [], vm_memory_bytes: null, disk: null, system_df: null },
     slots: { heavy: [], light: [], held_rss_bytes: 0 },
     queue: { heavy: 0, light: 0 },
     agents: { running: 0, by_session: {}, sessions: 0, dead: [] },
@@ -539,6 +702,7 @@ function readLight(opts = {}) {
     if (o.platform !== 'darwin' && o.platform !== 'linux') return;
     const c = readSwapCounters(o, errors);
     reading.swap = { ...(reading.swap || { total_bytes: null, used_bytes: null }), ...c };
+    reading.memory = withVmFree(reading.memory, c);
   });
   step('docker', () => {
     reading.docker = readDocker(o, errors, config);
@@ -553,9 +717,43 @@ function readLight(opts = {}) {
     step('agents', () => {
       reading.agents = readAgents(o, p, config);
     });
+    if (o.hung) {
+      reading.hung = null;
+      step('ps-hung', () => {
+        reading.hung = readHung(o, errors, p, config, reading.at);
+      });
+    }
   }
   reading.took_ms = o.now() - t0;
   return reading;
+}
+
+/**
+ * TRD 100-06: one `ps -axww` table for the hung helper rules (hung.cjs), its record in the reading (no baseline) and the
+ * full result through `o.onHung` (the check writes hung.json, the inboxes and stops orphans). Required here, not at the
+ * top: hung.cjs requires stuck.cjs, which requires this module.
+ */
+function readHung(o, errors, p, config, at) {
+  const hung = require('./hung.cjs');
+  const res = o.exec('ps', hung.HUNG_PS_ARGV.slice(), { timeout: hung.HUNG_PS_TIMEOUT_MS, maxBuffer: hung.HUNG_PS_MAX_BUFFER });
+  const failure = execFailure('ps', res, hung.HUNG_PS_TIMEOUT_MS);
+  if (failure) {
+    errors.push({ source: 'ps-hung', message: failure });
+    return null;
+  }
+  const d = hung.detect({
+    procs: hung.parseProcs(res.stdout),
+    nowMs: o.now(),
+    baseline: o.hungBaseline,
+    baselineAt: o.hungBaselineAt,
+    config,
+    fs: o.fs,
+    sessionsDir: p.claudeSessionsDir,
+    projectsDir: p.claudeProjectsDir,
+    readRegistry: hung.registryReader({ paths: p, fs: o.fs }),
+  });
+  if (typeof o.onHung === 'function') o.onHung(d);
+  return hung.toRecord(d, { at });
 }
 
 /**
@@ -650,10 +848,10 @@ function readFull(opts = {}) {
     errors.push({ source: 'config', message: err.message });
   }
   if (reading.docker.available) {
-    // The ~10 s Docker size query: daily only (D-RES-3), never in readLight.
+    // The ~10 s Docker size query: daily only (D-RES-3), never in readLight. The CLI the light reading found (100-03).
     const dockerDfArgv = ['system', 'df', '--format', '{{json .}}'];
     try {
-      const res = o.exec('docker', dockerDfArgv, { timeout: DOCKER_DF_TIMEOUT_MS });
+      const res = o.exec(reading.docker.cli || 'docker', dockerDfArgv, { timeout: DOCKER_DF_TIMEOUT_MS });
       const failure = execFailure('docker system df', res, DOCKER_DF_TIMEOUT_MS);
       if (failure) {
         errors.push({ source: 'docker-system-df', message: failure });
@@ -681,8 +879,17 @@ module.exports = {
   SYSCTL_ARGV,
   PS_TREE_ARGV,
   DOCKER_PS_ARGV,
+  DOCKER_JOB_PS_ARGV,
+  DOCKER_STATS_ARGV,
+  DOCKER_PS_TIMEOUT_MS,
+  CONTAINER_FRESH_MS,
   VM_STAT_ARGV,
   realExec,
+  realExecAsync,
+  runDocker,
+  runDockerAsync,
+  parseDockerCreated,
+  parseMemUsage,
   execFailure,
   parseVmStat,
   readMemory,

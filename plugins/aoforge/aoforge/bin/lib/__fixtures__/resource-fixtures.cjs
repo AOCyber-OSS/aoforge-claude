@@ -14,7 +14,8 @@
  *             (the two counters, TRD 95-06, are optional and cumulative since boot: bytes written to and read from
  *             swap, from `vm_stat` or /proc/vmstat; null when unreadable; 93's readings have neither)
  *       cpu: { count, load1, load5, load15 },
- *       docker: { available, containers: [{ id, name, image, status, session }], vm_memory_bytes,
+ *       docker: { available, cli (TRD 100-03: the docker CLI that ran, null when none), containers: [{ id, name, image,
+ *                 status, session }], vm_memory_bytes,
  *                 disk: { max_bytes, allocated_bytes, host_free_bytes, free_estimate_bytes, source } | null,
  *                 system_df: null | [ { Type, TotalCount, Active, Size, Reclaimable } ] },
  *       slots: { heavy: [holder], light: [holder], held_rss_bytes },
@@ -69,6 +70,8 @@ const DOCKER_PS_ARGV = Object.freeze([
   '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Label "aoforge.session"}}',
 ]);
 const DOCKER_DF_ARGV = Object.freeze(['system', 'df', '--format', '{{json .}}']);
+// TRD 100-03: the container sampler's `docker ps` (id, creation time, the aoforge.session label), typed here.
+const DOCKER_JOB_PS_ARGV = Object.freeze(['ps', '--no-trunc', '--format', '{{.ID}}\t{{.CreatedAt}}\t{{.Label "aoforge.session"}}']);
 
 // ─── Sessions for wrong-session isolation ───
 
@@ -122,12 +125,17 @@ function sysctlText({
  * macOS `vm_stat` output (TRD 95-06), the four lines the 2026-12-29 machine printed after the header: each line is
  * the name, the value right-aligned to column 52, then `.` (53 characters).
  */
-function vmStatText({ pageSize = 16384, free = 5108, pageouts = 1517576, swapins = 181003761, swapouts = 190277902 } = {}) {
+function vmStatText({ pageSize = 16384, free = 5108, inactive, speculative, pageouts = 1517576, swapins = 181003761, swapouts = 190277902 } = {}) {
   const line = (name, v) => `${name}${String(v).padStart(52 - name.length)}.`;
+  // TRD 100-07: the inactive and speculative pages (the free-memory hold), printed only when given.
+  const more = [];
+  if (inactive !== undefined) more.push(line('Pages inactive:', inactive));
+  if (speculative !== undefined) more.push(line('Pages speculative:', speculative));
   return (
     [
       `Mach Virtual Memory Statistics: (page size of ${pageSize} bytes)`,
       line('Pages free:', free),
+      ...more,
       line('Pageouts:', pageouts),
       line('Swapins:', swapins),
       line('Swapouts:', swapouts),
@@ -304,6 +312,7 @@ const READING_DEFAULT = Object.freeze({
   cpu: { count: 10, load1: 5.75, load5: 7.41, load15: 8.06 },
   docker: {
     available: true,
+    cli: 'docker',
     containers: [],
     vm_memory_bytes: 10737418240,
     disk: {
@@ -764,8 +773,11 @@ function pluginMeta({
   admit_bytes = null,
   progress = null,
   cwd = null,
+  requested_kind = null,
+  promoted = null,
 } = {}) {
-  const meta = { schema: 1, pid, session_id, agent_id, claude_pid, kind, label, started_at, admit_bytes, cwd };
+  // TRD 100-02 (named fixture change): claimSlot also writes requested_kind and promoted, null unless the job asked.
+  const meta = { schema: 1, pid, session_id, agent_id, claude_pid, kind, label, started_at, admit_bytes, cwd, requested_kind, promoted };
   if (child_pid !== null) meta.child_pid = child_pid;
   if (progress !== null) meta.progress = progress;
   return meta;
@@ -839,10 +851,23 @@ function quietCpuScenario() {
 function forbidRealExec() {
   const probe = require('../resources/probe.cjs');
   const original = probe.realExec;
+  const originalAsync = probe.realExecAsync;
   const calls = [];
   probe.realExec = function forbiddenRealExec(cmd, args) {
     calls.push({ cmd: String(cmd), args: (args || []).map(String) });
     throw new Error(`real exec called in a test: ${cmd}`);
+  };
+  // TRD 100-03: the container sampler's async exec is guarded the same way (recorded, then a rejection).
+  probe.realExecAsync = function forbiddenRealExecAsync(cmd, args) {
+    calls.push({ cmd: String(cmd), args: (args || []).map(String) });
+    return Promise.reject(new Error(`real async exec called in a test: ${cmd}`));
+  };
+  // TRD 100-06: the only real kill (hung.realKill) records and throws, so a stop that reaches it fails the test.
+  const hung = require('../resources/hung.cjs');
+  const originalKill = hung.realKill;
+  hung.realKill = function forbiddenRealKill(pid, sig) {
+    calls.push({ cmd: 'kill', args: [String(sig), String(pid)] });
+    throw new Error(`real kill called in a test: ${sig} ${pid}`);
   };
   return {
     calls,
@@ -851,6 +876,8 @@ function forbidRealExec() {
     },
     restore: () => {
       probe.realExec = original;
+      probe.realExecAsync = originalAsync;
+      hung.realKill = originalKill;
     },
   };
 }
@@ -994,11 +1021,16 @@ function installOldHeavy(home, { text = OLD_HEAVY_SCRIPT, mode = 0o755 } = {}) {
 }
 
 /** Write a plugin waiter's queue entry; returns its path. */
-function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
+function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot', priority, priority_why, priority_path } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${pid}.json`);
-  fs.writeFileSync(file, JSON.stringify({ pid, session_id, label, since, reason }) + '\n');
+  const entry = { pid, session_id, label, since, reason };
+  // TRD 100-07: the waiter's class and why, only when given (entries before 100-07 have neither).
+  if (priority !== undefined) entry.priority = priority;
+  if (priority_why !== undefined) entry.priority_why = priority_why;
+  if (priority_path !== undefined) entry.priority_path = priority_path;
+  fs.writeFileSync(file, JSON.stringify(entry) + '\n');
   return file;
 }
 
@@ -1032,18 +1064,27 @@ function aliveOnly(pids) {
  * per call in `calls` and advances the clock (`now`, from `start`) by `stepMs`. `sysctl` or `vmStat` set to
  * `'timeout'` answers a timed-out run, `'fail'` an exit 1. Any other command throws: a pulse runs only those two.
  */
-function pulseSeams({
-  levelPct = 70,
-  pressure = 1,
-  load = [1.0, 1.2, 1.5],
-  cpus = 10,
-  swapouts = 190277902,
-  stepMs = 0,
-  start = Date.parse('2026-12-30T12:00:00.000Z'),
-  sysctl = 'ok',
-  vmStat = 'ok',
-} = {}) {
+function pulseSeams(opts = {}) {
+  return pulseSeamsWith(opts, (load) => load);
+}
+
+/** pulseSeams with the load of the i-th sysctl answer from `loadAt(load, i)` (pulseSequence, TRD 100-01). */
+function pulseSeamsWith(
+  {
+    levelPct = 70,
+    pressure = 1,
+    load = [1.0, 1.2, 1.5],
+    cpus = 10,
+    swapouts = 190277902,
+    stepMs = 0,
+    start = Date.parse('2026-12-30T12:00:00.000Z'),
+    sysctl = 'ok',
+    vmStat = 'ok',
+  } = {},
+  loadAt,
+) {
   let clock = start;
+  let sysctlCalls = 0;
   const calls = [];
   const answer = (mode, cmd, stdout) => {
     if (mode === 'timeout') return { status: null, stdout: '', stderr: '', timedOut: true };
@@ -1054,11 +1095,201 @@ function pulseSeams({
     const name = path.basename(String(cmd));
     calls.push({ cmd: name, args: (args || []).map(String), timeout: opts ? opts.timeout : undefined });
     clock += stepMs;
-    if (name === 'sysctl') return answer(sysctl, name, sysctlText({ levelPct, pressure, load, cpus, swapUsedMiB: 2048 }));
+    if (name === 'sysctl') {
+      const l = loadAt(load, sysctlCalls);
+      sysctlCalls += 1;
+      return answer(sysctl, name, sysctlText({ levelPct, pressure, load: l, cpus, swapUsedMiB: 2048 }));
+    }
     if (name === 'vm_stat') return answer(vmStat, name, vmStatText({ swapouts }));
     throw new Error(`unexpected command in a pulse: ${name}`);
   };
   return { exec, platform: 'darwin', cpus: () => cpus, procRoot: '/nonexistent-proc', now: () => clock, calls };
+}
+
+/**
+ * TRD 100-01: `pulseSeams(opts)` whose i-th sysctl answer carries `loads[i]` as load1 (the last repeats); load5 and
+ * load15 stay pulseSeams' (1.2, 1.5). Every sysctl call counts, a readMemory's as a pulse's.
+ */
+function pulseSequence(loads, opts = {}) {
+  return pulseSeamsWith(opts, (load, i) => [loads[Math.min(i, loads.length - 1)], load[1], load[2]]);
+}
+
+const PRESSURE_WORDS = Object.freeze({
+  normal: 'memory pressure normal',
+  warn: 'memory pressure warn (not critical)',
+  critical: 'memory pressure critical',
+});
+
+/**
+ * The jobSignals-shaped result of one machine state (TRD 100-01), its texts typed here as jobSignals prints them
+ * (never by calling it): memory_pressure, swap (limit 1 GiB/h), swap_free (Mark's option 1: under the floor fails only
+ * with swap written out) and load. A null number is unknown.
+ */
+function stateSignals({
+  load1,
+  cpus = 10,
+  pressure = 'normal',
+  swapRateGibH = 0,
+  minutes = 62,
+  swapFreeGib = 6,
+  swapTotalGib = 8,
+  floorGib = 3,
+  sourceText = 'reading taken now in 0 ms',
+  holds,
+} = {}) {
+  const p = PRESSURE_WORDS[pressure] ? pressure : null;
+  const memory = { id: 'memory_pressure', ok: p !== 'critical', unknown: p === null, text: p === null ? 'memory pressure unknown' : PRESSURE_WORDS[p], pressure: p };
+
+  const rate = swapRateGibH === null ? null : swapRateGibH * GIB;
+  const swapOk = rate === null || swapRateGibH < 1;
+  let swapText = 'swap rate unknown (no reading 10 min to 3 h old)';
+  if (rate !== null) {
+    const head = `swap written out at ${swapRateGibH.toFixed(1)} GiB/h over ${minutes}m`;
+    swapText = swapOk ? `${head}, under 1 GiB/h` : `${head} (limit 1 GiB/h)`;
+  }
+  const swap = { id: 'swap', ok: swapOk, unknown: rate === null, text: swapText, rate, minutes: rate === null ? null : minutes, limit_gib_per_hour: 1 };
+
+  const free = swapFreeGib === null ? null : swapFreeGib * GIB;
+  const total = swapTotalGib === null ? null : swapTotalGib * GIB;
+  let freeOk = true;
+  let freeUnknown = false;
+  let freeText;
+  const under = () => `free swap ${swapFreeGib.toFixed(1)} GiB under the ${floorGib} GiB floor`;
+  if (total === 0) freeText = 'no swap configured (free swap ignored)';
+  else if (!(floorGib > 0)) freeText = 'free swap floor off';
+  else if (free === null || total === null) {
+    freeUnknown = true;
+    freeText = 'free swap unknown';
+  } else if (swapFreeGib >= floorGib) freeText = `free swap ${swapFreeGib.toFixed(1)} GiB, at or over the ${floorGib} GiB floor`;
+  else if (rate === null) {
+    freeUnknown = true;
+    freeText = `${under()}, swap rate unknown`;
+  } else if (swapOk) freeText = `${under()}, swap not being written out`;
+  else {
+    freeOk = false;
+    freeText = `${under()} and swap is being written out`;
+  }
+  const swapFree = { id: 'swap_free', ok: freeOk, unknown: freeUnknown, text: freeText, free_bytes: free, total_bytes: total, floor_gib: floorGib };
+
+  const l1 = load1 === null || load1 === undefined ? null : load1;
+  const loadOk = l1 === null || l1 < cpus;
+  const load = {
+    id: 'load',
+    ok: loadOk,
+    unknown: l1 === null,
+    text: l1 === null ? 'load1 unknown' : `load1 ${l1.toFixed(2)} ${loadOk ? 'under' : 'at or above'} ${cpus} cpus`,
+    load1: l1,
+    cpus,
+  };
+
+  // TRD 100-07: the two memory holds before load, only with `holds` (as jobSignals with its holds input).
+  const signals = [memory, swap, swapFree, ...(holds ? holdSignals(holds) : []), load];
+  const failing = signals.filter((s) => !s.ok);
+  return {
+    clear: failing.length === 0,
+    failed: failing.map((s) => s.id),
+    signals,
+    text: signals.map((s) => s.text).join('; '),
+    failed_text: failing.map((s) => s.text).join('; '),
+    source_text: sourceText,
+  };
+}
+
+/** TRD 100-07: the swap_used and mem_free hold literals for `{swapUsedGib, memFreePct, ceilingGib = 10, floorPct = 20}`. */
+function holdSignals({ swapUsedGib, memFreePct, ceilingGib = 10, floorPct = 20 } = {}) {
+  const pct = (x) => String(Math.round(x * 10) / 10);
+  const used = Number.isFinite(swapUsedGib) ? swapUsedGib * GIB : null;
+  const ceil = ceilingGib > 0 ? ceilingGib : null;
+  let swapUsed;
+  if (ceil === null) swapUsed = { ok: true, unknown: false, text: 'swap used ceiling off' };
+  else if (used === null) swapUsed = { ok: true, unknown: true, text: 'swap used unknown' };
+  else if (swapUsedGib > ceil) swapUsed = { ok: false, unknown: false, text: `swap used ${swapUsedGib.toFixed(1)} GiB > ${ceil}` };
+  else swapUsed = { ok: true, unknown: false, text: `swap used ${swapUsedGib.toFixed(1)} GiB, at or under the ${ceil} GiB ceiling` };
+  const free = Number.isFinite(memFreePct) ? memFreePct : null;
+  const floor = floorPct > 0 ? floorPct : null;
+  let memFree;
+  if (floor === null) memFree = { ok: true, unknown: false, text: 'free memory floor off' };
+  else if (free === null) memFree = { ok: true, unknown: true, text: 'free memory unknown' };
+  else if (free < floor) memFree = { ok: false, unknown: false, text: `free memory ${pct(free)}% < ${floor}%` };
+  else memFree = { ok: true, unknown: false, text: `free memory ${pct(free)}%, at or over the ${floor}% floor` };
+  return [
+    { id: 'swap_used', ...swapUsed, used_bytes: used, ceiling_gib: Number.isFinite(ceilingGib) ? ceilingGib : null },
+    { id: 'mem_free', ...memFree, free_pct: free, floor_pct: Number.isFinite(floorPct) ? floorPct : null },
+  ];
+}
+
+/**
+ * TRD 100-01: a `readMachine({signals})` seam for waitForSlot. Each call takes the next of `states` (the last
+ * repeats) and returns `{memory, signals}`: memory a readMemory-shaped reading of 32 GiB with `availGiB` free and the
+ * state's pressure; signals the state's jobSignals-shaped result, or null when called with `{signals: false}`. A state
+ * `'throw'` throws `machine read failed`. `seq.calls` counts every call, `seq.signalCalls` those asking for signals.
+ */
+function machineSequence(states, { availGiB = 16 } = {}) {
+  let i = 0;
+  const seq = function readMachine({ signals } = {}) {
+    seq.calls += 1;
+    if (signals) seq.signalCalls += 1;
+    const state = states[Math.min(i, states.length - 1)];
+    i += 1;
+    if (state === 'throw') throw new Error('machine read failed');
+    const pressure = state.pressure === undefined ? 'normal' : state.pressure;
+    return {
+      memory: { memory: { total_bytes: 32 * GIB, available_bytes: availGiB * GIB, available_pct: null, pressure }, swap: null, cpu: {}, errors: [] },
+      signals: signals ? stateSignals(state) : null,
+    };
+  };
+  seq.calls = 0;
+  seq.signalCalls = 0;
+  return seq;
+}
+
+/**
+ * TRD 100-02: one `jobRecord` of `label` per GiB value of `gibList` (`peak_rss_bytes` the rounded bytes), kind light by
+ * default; `requested_kind` is set only when given (records before 100-02 have none).
+ */
+function lightRuns(label, gibList, { requested_kind, kind = 'light', session_id = SESSION_A.id, at = '2026-12-29T12:00:00.000Z' } = {}) {
+  return gibList.map((g) => {
+    const r = jobRecord({ at, label, kind, session_id, peak_rss_bytes: Math.round(g * GIB) });
+    if (requested_kind !== undefined) r.requested_kind = requested_kind;
+    return r;
+  });
+}
+
+/**
+ * TRD 100-02: `signalsCapacityFile({now, ageSec})` whose limits move `labels` (`{label: {p90Gib, n}}`) from light to
+ * heavy over a `budgetGib` light budget (job_mem.light the same, the 1.5 GiB default): `limits.light_to_heavy` and
+ * `inputs.light_budget` in rounded bytes, as deriveLimits writes them.
+ */
+function promotedCapacityFile({ now, ageSec = 40, labels = { 'go test': { p90Gib: 2.3, n: 178 } }, budgetGib = 2.1 } = {}) {
+  const r = signalsCapacityFile({ now, ageSec });
+  const budget = Math.round(budgetGib * GIB);
+  r.limits.light_to_heavy = {};
+  for (const [label, { p90Gib, n }] of Object.entries(labels)) r.limits.light_to_heavy[label] = { p90_rss: Math.round(p90Gib * GIB), n, budget_bytes: budget };
+  r.inputs.light_budget = { bytes: budget, job_mem_light: budget, default_bytes: Math.round(1.5 * GIB) };
+  return r;
+}
+
+/**
+ * TRD 100-01: write a calm shared pulse cache `<stateDir>/pulse.json` taken `ageSec` before `now`: the pulse
+ * pulseSeams' defaults give (32 GiB at 70 % free, 10 cpus, load5 1.2, load15 1.5, 13 GiB of swap with `swapUsedMiB`
+ * used, the 12-29 swap counters), with `load1` and the sysctl pressure level `pressure` (1 normal, 2 warn, 4 critical).
+ * The cache names no session, job or pid. Returns its path.
+ */
+function pulseCacheFile(h, { now, ageSec = 0, load1 = 1.2, pressure = 1, swapUsedMiB = 2048 } = {}) {
+  const file = path.join(h.stateDir, 'pulse.json');
+  fs.mkdirSync(h.stateDir, { recursive: true });
+  const levels = { 1: 'normal', 2: 'warn', 4: 'critical' };
+  const body = {
+    schema: 1,
+    at: new Date(now - ageSec * 1000).toISOString(),
+    took_ms: 30,
+    memory: { total_bytes: 34359738368, available_bytes: 24051816858, available_pct: 70, pressure: levels[pressure] || null },
+    swap: { total_bytes: 13958643712, used_bytes: swapUsedMiB * MIB, swapouts_bytes: 190277902 * 16384, swapins_bytes: 181003761 * 16384 },
+    cpu: { count: 10, load1, load5: 1.2, load15: 1.5 },
+    errors: [],
+  };
+  fs.writeFileSync(file, JSON.stringify(body) + '\n');
+  return file;
 }
 
 /**
@@ -1109,6 +1340,229 @@ function signalsCapacityFile({
   };
 }
 
+/** TRD 100-03: `docker ps` for DOCKER_JOB_PS_ARGV, one `id\tcreatedAt\tsession` line per container ('' without a session). */
+function dockerJobPsText(containers) {
+  return containers.map((c) => [c.id, c.createdAt, c.session === undefined || c.session === null ? '' : c.session].join('\t') + '\n').join('');
+}
+
+/** TRD 100-03: `docker stats --no-stream --format '{{.ID}}\t{{.MemUsage}}'` output, one `id\tmem` line per container. */
+function dockerStatsText(rows) {
+  return rows.map((r) => `${r.id}\t${r.mem}\n`).join('');
+}
+
+/**
+ * TRD 100-03: a makeScenario-style scenario answering `docker` for DOCKER_JOB_PS_ARGV (`ps`, exit `psCode`, after
+ * `psDelayMs`) and for any `stats` argv (exit `statsCode`). `ps` and `stats` are a text or a list of texts: the
+ * k-th call gets the k-th (the last repeats), counted by fakeExecAsync.
+ */
+function containerScenario({ ps = '', stats = '', psCode = 0, statsCode = 0, psDelayMs = 0 } = {}) {
+  const list = (x) => (Array.isArray(x) ? x : [x]);
+  const sc = makeScenario({
+    docker: [
+      { argv: DOCKER_JOB_PS_ARGV.slice(), stdout: list(ps)[0], code: psCode, delay_ms: psDelayMs },
+      { argv: ['stats'], prefix: true, stdout: list(stats)[0], code: statsCode },
+    ],
+  });
+  sc.tools.docker[0].seq = list(ps);
+  sc.tools.docker[1].seq = list(stats);
+  return sc;
+}
+
+/**
+ * TRD 100-03: an async exec `(cmd, args, {timeout}) -> Promise<{status, stdout, stderr, timedOut}>` over a scenario
+ * (matched by the command's basename, like fakeExec): it resolves after the entry's `delay_ms` with a real setTimeout,
+ * rejects with an ETIMEDOUT error at `timeout` when the delay is longer, and rejects with ENOENT for a command named
+ * in `enoent` (exact text, so `docker` can be missing while `/x/bin/docker` answers). Records `calls`
+ * (`{cmd, tool, argv, timeout, at}`) and `pending` (calls not yet settled).
+ */
+function fakeExecAsync(scenario, { enoent = [] } = {}) {
+  const { answer } = require('./resource-shims.cjs');
+  const seen = new Map();
+  function execAsync(cmd, args = [], opts = {}) {
+    const tool = path.basename(String(cmd));
+    const argv = (args || []).map(String);
+    const timeout = opts && Number.isFinite(opts.timeout) ? opts.timeout : undefined;
+    execAsync.calls.push({ cmd: String(cmd), tool, argv, timeout, at: Date.now() });
+    if (enoent.includes(String(cmd))) return Promise.reject(Object.assign(new Error(`spawn ${cmd} ENOENT`), { code: 'ENOENT' }));
+    let entry = answer(scenario, tool, argv);
+    if (entry && Array.isArray(entry.seq)) {
+      const k = seen.get(entry) || 0;
+      seen.set(entry, k + 1);
+      entry = { ...entry, stdout: String(entry.seq[Math.min(k, entry.seq.length - 1)]) };
+    }
+    const res = entry
+      ? { status: entry.code, stdout: entry.stdout, stderr: entry.stderr, timedOut: false }
+      : { status: 1, stdout: '', stderr: `[resource-shim] no match: ${[tool, ...argv].join(' ')}\n`, timedOut: false };
+    const delay = entry ? entry.delay_ms : 0;
+    execAsync.pending += 1;
+    return new Promise((resolve, reject) => {
+      const done = (fn) => {
+        execAsync.pending -= 1;
+        fn();
+      };
+      if (timeout !== undefined && timeout > 0 && delay > timeout) {
+        setTimeout(() => done(() => reject(Object.assign(new Error(`${tool} timed out after ${timeout} ms`), { code: 'ETIMEDOUT' }))), timeout);
+      } else if (delay > 0) {
+        setTimeout(() => done(() => resolve(res)), delay);
+      } else {
+        done(() => resolve(res));
+      }
+    });
+  }
+  execAsync.calls = [];
+  execAsync.pending = 0;
+  return execAsync;
+}
+
+/** TRD 100-03: the slot meta `containers` value the sampler writes: `{count, bytes, items: [{id, bytes}], sampled_at}`. */
+function containersMeta({ items = [], sampledAt } = {}) {
+  const list = items.map((x) => ({ id: x.id, bytes: Math.round(x.gib * GIB) }));
+  return { count: list.length, bytes: list.reduce((n, x) => n + x.bytes, 0), items: list, sampled_at: sampledAt };
+}
+
+/**
+ * TRD 100-04: a plugin holder in `kind` slot `n` whose meta (pluginMeta) also carries the heartbeat's
+ * `rss_sample_bytes` (`rssGib`, rounded bytes) and, when given, the container sampler's `containers`
+ * (containersMeta of `{items, sampledAt}`). Returns the slot dir.
+ */
+function sampledHolder(h, kind, n, { pid, session_id = null, claude_pid = null, label = 'go test', rssGib = 1, containers = null, startedAt = '2026-12-28T12:30:00.000Z', cwd = '/tmp/wt' } = {}) {
+  const meta = { ...pluginMeta({ pid, session_id, claude_pid, label, kind, started_at: startedAt, cwd }), rss_sample_bytes: Math.round(rssGib * GIB) };
+  if (containers) meta.containers = containersMeta(containers);
+  return writeSlotDir(kind === 'light' ? h.lightDir : h.heavyDir, n, { pid, cwd, command: label, meta });
+}
+
+/**
+ * TRD 100-04: a literal early-warning notice (the shape strain.observe writes): episode 12:30 UTC on 12-28, written
+ * three minutes later, load and swap bad, A's go test on top; `over` replaces top-level keys.
+ */
+function earlyWarningNotice(over = {}) {
+  return {
+    schema: 1,
+    kind: 'early_warning',
+    episode: 1798461000000,
+    since: '2026-12-28T12:30:00.000Z',
+    at: '2026-12-28T12:33:00.000Z',
+    parts: [
+      { id: 'load', text: 'load1 34.20 over 2 x 10 cpus' },
+      { id: 'swap', text: 'swap written out at 3.1 GiB/h (limit 1 GiB/h)' },
+    ],
+    text: 'load1 34.20 over 2 x 10 cpus; swap written out at 3.1 GiB/h (limit 1 GiB/h)',
+    top_jobs: [
+      { label: 'go test', kind: 'heavy', session_id: SESSION_A.id, session_name: 'Biz org API', bytes: 6120328397, containers: { count: 2, bytes: 3650722202 }, minutes: 6 },
+      { label: 'flutter test', kind: 'heavy', session_id: SESSION_B.id, session_name: null, bytes: 2469606195, containers: null, minutes: 2 },
+    ],
+    running: { heavy: 3, light: 1 },
+    waiting: { heavy: 8, light: 0 },
+    ...over,
+  };
+}
+
+// ─── TRD 100-06: hung helper process tables (literal ps lines) ───
+
+const HUNG_PS_ARGV = Object.freeze(['-axww', '-o', 'pid=,ppid=,etime=,time=,rss=,command=']);
+const FSMONITOR_GIT = 'git -c protocol.ext.allow=never -c core.alternateRefsCommand=git for-each-ref --format=%(objectname) fsmonitor--daemon run';
+const FSMONITOR_WRAPPER = `/bin/sh -c exec 3<&0; "$@" & watcher=$!; wait $watcher ${FSMONITOR_GIT}`;
+
+const two = (n) => String(n).padStart(2, '0');
+
+/** `ps etime` as ps prints it: `d-hh:mm:ss` from a day, `hh:mm:ss` from an hour, else `mm:ss`. */
+function etimeText(sec) {
+  const s = Math.floor(sec);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = `${two(m)}:${two(s % 60)}`;
+  if (d) return `${d}-${two(h)}:${rest}`;
+  return h ? `${two(h)}:${rest}` : rest;
+}
+
+/** macOS `ps time`: `m:ss.cc`. */
+function cpuText(cpuS) {
+  const cs = Math.round(cpuS * 100);
+  const m = Math.floor(cs / 6000);
+  const rest = cs - m * 6000;
+  return `${m}:${two(Math.floor(rest / 100))}.${two(rest % 100)}`;
+}
+
+/** The HUNG_PS_ARGV text for rows `{pid, ppid, elapsedS, cpuS, rssKiB, command}`, padded as ps pads its columns. */
+function procTable(rows) {
+  return rows
+    .map((r) => `${String(r.pid).padStart(4)} ${String(r.ppid).padStart(5)} ${etimeText(r.elapsedS).padStart(10)} ${cpuText(r.cpuS).padStart(9)} ${String(r.rssKiB).padStart(6)} ${r.command}\n`)
+    .join('');
+}
+
+/** n Claude Code fsmonitor pairs: a `/bin/sh -c exec 3<&0; ...` wrapper under `claudePid` and its git child. */
+function fsmonitorRows({ claudePid, n, firstPid, ageMin, cpuS = 0.4, rssKiB = 2048 }) {
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const wrapper = firstPid + 2 * i;
+    rows.push({ pid: wrapper, ppid: claudePid, elapsedS: ageMin * 60, cpuS: 0.01, rssKiB, command: FSMONITOR_WRAPPER });
+    rows.push({ pid: wrapper + 1, ppid: wrapper, elapsedS: ageMin * 60, cpuS, rssKiB, command: FSMONITOR_GIT });
+  }
+  return rows;
+}
+
+/** A polling loop a finished agent left (a `sleep 30` child), or a shell stuck on `cat /tmp/fifo`. */
+function loopShellRows({ claudePid, pid, ageDays, child = 'sleep', cpuS }) {
+  const age = ageDays * 86400;
+  if (child === 'cat') {
+    return [
+      { pid, ppid: claudePid, elapsedS: age, cpuS: cpuS === undefined ? 0.02 : cpuS, rssKiB: 1200, command: 'bash -c cat /tmp/fifo' },
+      { pid: pid + 1, ppid: pid, elapsedS: age, cpuS: 0.01, rssKiB: 600, command: 'cat /tmp/fifo' },
+    ];
+  }
+  return [
+    { pid, ppid: claudePid, elapsedS: age, cpuS: cpuS === undefined ? 2.5 : cpuS, rssKiB: 1600, command: 'zsh -c while true; do ...; sleep 30; done' },
+    { pid: pid + 1, ppid: pid, elapsedS: 12, cpuS: 0, rssKiB: 800, command: 'sleep 30' },
+  ];
+}
+
+/**
+ * A flagged shell that holds other Claude sessions (100-06 verifier finding, 12-30): shell `pid` (12 d, a 12 s sleep
+ * child pid+1, under `parentPid`: a Claude pid, or 1 for an orphan) with its own stuck `cat /tmp/fifo` (pid+30, 12 d);
+ * another session's Claude `otherClaudePid` (a session file the caller writes) with its 3 d helper otherClaudePid+7;
+ * and a `claude bg-spare` binary with no session file, otherClaudePid+17, with its 3 d child otherClaudePid+18.
+ */
+function crossSessionRows({ parentPid, pid = 600, otherClaudePid = 7003, shell } = {}) {
+  const age = 12 * 86400;
+  return [
+    { pid, ppid: parentPid, elapsedS: age, cpuS: 2.5, rssKiB: 1600, command: shell || 'zsh -c while true; do ...; sleep 30; done' },
+    { pid: pid + 1, ppid: pid, elapsedS: 12, cpuS: 0, rssKiB: 800, command: 'sleep 30' },
+    { pid: pid + 30, ppid: pid, elapsedS: age, cpuS: 0.01, rssKiB: 600, command: 'cat /tmp/fifo' },
+    { pid: otherClaudePid, ppid: pid, elapsedS: 3 * 86400, cpuS: 400, rssKiB: 500000, command: 'claude --resume cccccccc-0000-4000-8000-00000000000c' },
+    { pid: otherClaudePid + 7, ppid: otherClaudePid, elapsedS: 3 * 86400, cpuS: 2, rssKiB: 90000, command: 'node /w/mcp-server.js' },
+    { pid: otherClaudePid + 17, ppid: pid, elapsedS: 3 * 86400, cpuS: 5, rssKiB: 200000, command: 'claude bg-spare --bg-spare /tmp/cc-daemon-501/spare.sock' },
+    { pid: otherClaudePid + 18, ppid: otherClaudePid + 17, elapsedS: 3 * 86400, cpuS: 1, rssKiB: 40000, command: 'node /w/helper.js' },
+  ];
+}
+
+/** A command as Claude Code's Bash tool runs it (checked 12-30): a zsh that sources its shell snapshot, then evals. */
+function claudeShell(command) {
+  return `/bin/zsh -c source /Users/test/.claude/shell-snapshots/snapshot-zsh-tbklly.sh 2>/dev/null || true && eval '${command}' < /dev/null && pwd -P >| /private/tmp/claude-7c1e-cwd`;
+}
+
+/**
+ * A literal hung.json body (TRD 100-06): A (7001, "Biz org API") holds 2 fsmonitor helpers and a dead-wait loop, B
+ * (7002) 4 fsmonitor helpers, C (7003) 2 stale shells; 9 helpers in 3 sessions; A looks stalled.
+ */
+function hungRecord({ at, sessions, orphaned, stalled, orphans_stopped } = {}) {
+  const fsm = (count, firstPid) => ({ rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', count, rss_bytes: count * 4 * MIB, oldest_s: 7200, pids: [...Array(count * 2).keys()].map((i) => firstPid + i) });
+  return {
+    schema: 1,
+    at,
+    sessions: sessions || [
+      { claude_pid: 7002, session_id: SESSION_B.id, session_name: 'B session', count: 4, rss_bytes: 16 * MIB, groups: [fsm(4, 1500)] },
+      { claude_pid: 7001, session_id: SESSION_A.id, session_name: 'Biz org API', count: 3, rss_bytes: 10 * MIB, groups: [fsm(2, 1000), { rule: 'dead_wait', shape: 'zsh -c', count: 1, rss_bytes: 2 * MIB, oldest_s: 172800, pids: [18151] }] },
+      { claude_pid: 7003, session_id: SESSION_C.id, session_name: null, count: 2, rss_bytes: 4 * MIB, groups: [{ rule: 'shell', shape: 'zsh -c', count: 2, rss_bytes: 4 * MIB, oldest_s: 1036800, pids: [3600, 3602] }] },
+    ],
+    orphaned: orphaned || { count: 0, rss_bytes: 0, oldest_s: 0, pids: [], groups: [] },
+    stalled: stalled || [{ kind: 'session', pid: 7001, session_id: SESSION_A.id, session_name: 'Biz org API', app: null, why: 'busy with no transcript write for 45 min and no CPU while no tool runs', minutes: 45 }],
+    total: { count: 9, rss_bytes: 30 * MIB, sessions: 3 },
+    truncated: false,
+    orphans_stopped: orphans_stopped || { count: 0, pids: [] },
+  };
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -1116,6 +1570,14 @@ module.exports = {
   PS_TREE_ARGV,
   DOCKER_PS_ARGV,
   DOCKER_DF_ARGV,
+  DOCKER_JOB_PS_ARGV,
+  dockerJobPsText,
+  dockerStatsText,
+  containerScenario,
+  fakeExecAsync,
+  containersMeta,
+  sampledHolder,
+  earlyWarningNotice,
   SESSION_A,
   SESSION_B,
   deadPid,
@@ -1188,4 +1650,20 @@ module.exports = {
   aliveOnly,
   pulseSeams,
   signalsCapacityFile,
+  pulseSequence,
+  machineSequence,
+  stateSignals,
+  holdSignals,
+  pulseCacheFile,
+  lightRuns,
+  promotedCapacityFile,
+  HUNG_PS_ARGV,
+  FSMONITOR_GIT,
+  FSMONITOR_WRAPPER,
+  procTable,
+  fsmonitorRows,
+  loopShellRows,
+  crossSessionRows,
+  claudeShell,
+  hungRecord,
 };

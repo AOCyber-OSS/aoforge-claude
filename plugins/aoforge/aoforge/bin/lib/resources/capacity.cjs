@@ -21,6 +21,11 @@
  * an override of agents_total. No memory is divided by a per-agent cost; the cost, the running jobs and the memory
  * left for agents stay in `limits.agent_bytes` and `inputs` as information. The record is schema 1 and only gains
  * fields (`inputs.backpressure`).
+ *
+ * TRD 100-02 (RES-52, P-55): the light budget is max(job_mem.light, default_job_mem_gib.light), job_mem counting a job by
+ * the lane it asked for; a label whose light-asked runs (n >= 5, 14 days) have a p90 above it is listed in
+ * `limits.light_to_heavy` with a `light_to_heavy <n>: ...` reason, and the runner runs its light requests heavy.
+ * `inputs.light_budget` is always written; the list and its reason only when a label moves. No override touches it.
  */
 
 const nodeFs = require('fs');
@@ -71,6 +76,40 @@ function jobMemory(stats, config) {
     return s && s.n >= MIN_SAMPLES && Number.isFinite(s.p90_rss) ? s.p90_rss : config.default_job_mem_gib[kind] * GIB;
   };
   return { heavy: pick('heavy'), light: pick('light') };
+}
+
+/**
+ * TRD 100-02 (P-55): the light budget, max(job_mem.light, default_job_mem_gib.light), and every label whose
+ * light-asked runs (stats.byLightLabel, n >= MIN_SAMPLES) have a p90 strictly above it, by p90 descending.
+ * -> {budget: {bytes, job_mem_light, default_bytes}, moved: {<label>: {p90_rss, n, budget_bytes}} | null, reason | null}
+ */
+function lightMoves(stats, cfg, jobMem) {
+  const defaultBytes = cfg.default_job_mem_gib.light * GIB;
+  const bytes = Math.max(jobMem.light, defaultBytes);
+  const budget = { bytes, job_mem_light: jobMem.light, default_bytes: defaultBytes };
+  const list = Object.entries((stats && stats.byLightLabel) || {})
+    .filter(([, s]) => s && s.n >= MIN_SAMPLES && Number.isFinite(s.p90_rss) && s.p90_rss > bytes)
+    .sort((a, b) => b[1].p90_rss - a[1].p90_rss || a[0].localeCompare(b[0]));
+  if (!list.length) return { budget, moved: null, reason: null };
+  const moved = {};
+  for (const [label, s] of list) moved[label] = { p90_rss: s.p90_rss, n: s.n, budget_bytes: bytes };
+  const parts = list.map(([label, s]) => `${label} ${gib(s.p90_rss)} GiB (p90 of ${s.n} light runs)`);
+  const reason =
+    `light_to_heavy ${list.length}: ${parts.join(', ')} over the ${gib(bytes)} GiB light budget ` +
+    `(max of ${gib(jobMem.light)} per light job and ${gib(defaultBytes)} default_job_mem_gib.light)`;
+  return { budget, moved, reason };
+}
+
+/**
+ * TRD 100-02: the capacity check's verdict for a light request of `label`: its `light_to_heavy` entry plus `label`,
+ * or null (no map, no entry, or not an object). The runner calls this once, at job start.
+ */
+function lightToHeavy(limits, label) {
+  const map = limits && limits.light_to_heavy;
+  if (!map || typeof map !== 'object' || Array.isArray(map) || !Object.prototype.hasOwnProperty.call(map, label)) return null;
+  const e = map[label];
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+  return { label, ...e };
 }
 
 /** Memory a job of each label needs free before it is admitted: p90 of that label (n >= 5) else its kind's, plus margin. */
@@ -139,12 +178,17 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
   const nowMs = Number.isFinite(now) ? now : Date.parse(reading && reading.at);
   const jobMem = jobMemory(stats, cfg);
   const admit = admitBytes(stats, cfg, jobMem);
+  const moves = lightMoves(stats, cfg, jobMem);
   const reasons = [];
   const mem = (reading && reading.memory) || {};
 
   if (!Number.isFinite(mem.total_bytes) || !Number.isFinite(mem.available_bytes)) {
     reasons.push('memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session');
     const derived = { ...DEFAULT_LIMITS, admit_bytes: admit };
+    if (moves.moved) {
+      derived.light_to_heavy = moves.moved;
+      reasons.push(moves.reason);
+    }
     const o = applyOverride(derived, reasons, override, cfg, nowMs);
     return {
       limits: o.limits,
@@ -159,6 +203,7 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
         reserve: null,
         budget: null,
         job_mem: jobMem,
+        light_budget: moves.budget,
         swap_growth: null,
         swap_rate: null,
         window_minutes: null,
@@ -230,6 +275,7 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     lightParts.push(`at most ${lightBound} (${cpus} cpus - ${heavy} heavy)`);
   }
   reasons.push(lightParts.join('; '));
+  if (moves.reason) reasons.push(moves.reason);
 
   const waiting = ((reading.queue && reading.queue.heavy) || 0) + ((reading.queue && reading.queue.light) || 0);
   const busy = [];
@@ -263,7 +309,8 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     .filter((h) => h && h.alive !== false)
     .reduce((sum, h) => {
       const kindAdmit = admit[h.kind === 'light' ? '*light' : '*heavy'];
-      return sum + Math.max(Number(h.rss_bytes) || 0, Number(h.admit_bytes) || kindAdmit || 0);
+      // TRD 100-03: the job's tree plus its own containers (the reading charged each container once).
+      return sum + Math.max((Number(h.rss_bytes) || 0) + (Number(h.containers_bytes) || 0), Number(h.admit_bytes) || kindAdmit || 0);
     }, 0);
   const jobs = Math.max(held, atAdmit);
   const freeForAgents = budget - heldBack - jobs;
@@ -306,6 +353,7 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     agent_bytes: cost.bytes,
     admit_bytes: admit,
   };
+  if (moves.moved) derived.light_to_heavy = moves.moved;
   const o = applyOverride(derived, reasons, override, cfg, nowMs);
   return {
     limits: o.limits,
@@ -336,6 +384,8 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
         failed_text: bp.failed_text,
       },
       job_mem: jobMem,
+      // TRD 100-02: the light budget the light_to_heavy list is measured against (always written).
+      light_budget: moves.budget,
       swap_growth: swapGrowth,
       swap_rate: sw.rate,
       window_minutes: sw.minutes,
@@ -465,9 +515,19 @@ function runCheck(opts = {}) {
     cpus: opts.cpus,
     // TRD 96-05: an inline reading from the runner or the gate passes its liveness seam through.
     isAlive: opts.isAlive,
+    // TRD 100-03: the known docker paths tried after ENOENT (tests pass []).
+    dockerPaths: opts.dockerPaths,
     config,
   };
+  // TRD 100-06: the hung step for the check only (an inline reading passes `inline`), on the last check's baseline.
+  let hungDetected = null;
+  const hung = opts.inline ? null : require('./hung.cjs');
+  if (hung) {
+    const prior = hung.readBaseline({ paths: c.paths, fs: c.fs });
+    Object.assign(probeOpts, { hung: true, hungBaseline: prior.baseline, hungBaselineAt: prior.at, onHung: (d) => { hungDetected = d; } });
+  }
   const reading = kind === 'full' ? readFull(probeOpts) : readLight(probeOpts);
+  if (hung && hungDetected) afterHung({ hung, c, config, reading, detected: hungDetected, stop: opts.stop });
   const hctx = { paths: c.paths, fs: c.fs, now: c.now };
   const recent = readHistory('capacity', { ...hctx, sinceMs: PREVIOUS_WINDOW_MS });
   // TRD 95-06: the window reading is the newest one 10 min to 3 h before this reading, not simply the newest.
@@ -500,6 +560,32 @@ function runCheck(opts = {}) {
   appendHistory('capacity', historyLine(reading, d, kind), hctx);
   pruneHistory(hctx);
   return record;
+}
+
+/**
+ * TRD 100-06 (Mark 12-30): with autoheal own, stop the orphans (no live session up their chain; TERM, KILL after 5 s),
+ * then write hung.json (with the baseline) and one inbox per session. The check sends nothing itself. A failure here
+ * is one reading error; it never fails the check.
+ */
+function afterHung({ hung, c, config, reading, detected, stop }) {
+  try {
+    const nowMs = c.now();
+    let stopped = { count: 0, pids: [] };
+    if (config.autoheal === 'own') {
+      const plan = hung.planOrphans(detected);
+      if (plan.flagged.length) {
+        const r = hung.stopPids({ pids: plan.pids, flagged: plan.flagged, ...(stop || {}) });
+        const left = new Set(r.left);
+        stopped = { count: r.stopped, pids: plan.flagged.filter((p) => !left.has(p)) };
+      }
+      hung.recordCheckHeal({ paths: c.paths, fs: c.fs, nowMs, count: stopped.count });
+    }
+    if (reading.hung) reading.hung.orphans_stopped = stopped;
+    hung.writeRecord({ paths: c.paths, fs: c.fs, detected, at: reading.at, orphansStopped: stopped });
+    hung.writeInboxes({ paths: c.paths, fs: c.fs, detected, at: reading.at });
+  } catch (err) {
+    reading.errors.push({ source: 'hung', message: err.message });
+  }
 }
 
 function defaultAdmit(config) {
@@ -570,6 +656,7 @@ module.exports = {
   deriveLimits,
   runCheck,
   readCapacity,
+  lightToHeavy,
   readOverride,
   writeOverride,
   clearOverride,

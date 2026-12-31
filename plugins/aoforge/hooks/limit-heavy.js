@@ -28,6 +28,12 @@
  *
  * Escapes: an `AOFORGE_LIMIT=off` assignment in front of the command leaves that command unwrapped;
  * `"resources": {"enabled": false}` in ~/.claude/aoforge/global-config.json turns the rewrite off.
+ *
+ * TRD 100-05 (P-55, P-58): when it routes or notes a job, the hook reads the capacity record (never a reading of its
+ * own) and names a light job the check moved to heavy: `go test -> heavy lane (moved from light: measures 2.3 GiB,
+ * over the 2.1 GiB light budget)`; the command keeps `--kind light`, the runner moves it. It then hands the session
+ * the machine early warning once (strain.takeNotice: one marker per session and episode), after a blank line. An
+ * error in either leaves the note as it was.
  */
 
 const fs = require('fs');
@@ -60,11 +66,47 @@ function labelledNotes(notes) {
   return notes.filter((n) => n && n.label).map((n) => n.text);
 }
 
+/** TRD 100-05: the capacity record's limits (read only, never inline), or null on any error. */
+function recordLimits(home, env) {
+  try {
+    const rc = require(path.join(LIB, 'capacity.cjs')).readCapacity({ home, env, fs });
+    return rc && rc.capacity && !rc.missing ? rc.limits : null;
+  } catch {
+    return null;
+  }
+}
+
+/** TRD 100-05: ` (moved from light: measures X GiB, over the B GiB light budget)` for a listed light job, else ``. */
+function movedText(limits, job) {
+  if (!limits || job.kind !== 'light') return '';
+  try {
+    const m = require(path.join(LIB, 'capacity.cjs')).lightToHeavy(limits, job.label);
+    if (!m) return '';
+    const g = (b) => (Number(b) / 1073741824).toFixed(1);
+    return ` (moved from light: measures ${g(m.p90_rss)} GiB, over the ${g(m.budget_bytes)} GiB light budget)`;
+  } catch {
+    return '';
+  }
+}
+
+/** TRD 100-05: the early warning for this payload's session, once; '' when there is none or anything fails. */
+function earlyWarning(payload, { home, env, now }) {
+  try {
+    const sessionId = payload && payload.session_id;
+    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) return '';
+    const paths = require(path.join(LIB, 'paths.cjs')).resourcePaths({ home, env });
+    const text = require(path.join(LIB, 'strain.cjs')).takeNotice({ paths, fs, nowMs: now(), sessionId });
+    return text ? `\n\n${text}` : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Decide one PreToolUse payload.
  * @param {object} payload
  * @param {{home?: string, env?: object, platform?: string, config?: object, runnerPath?: string,
- *          classify?: Function, rewrite?: Function}} [opts]
+ *          classify?: Function, rewrite?: Function, now?: () => number}} [opts]
  * @returns {{output: object|null, reason: string}}
  */
 function buildRewrite(payload, opts = {}) {
@@ -76,6 +118,7 @@ function buildRewrite(payload, opts = {}) {
   if (typeof command !== 'string' || !command.trim()) return { output: null, reason: 'no command' };
   const home = opts.home || os.homedir();
   const env = opts.env || process.env;
+  const now = opts.now || (() => Date.now());
   let config = opts.config;
   if (!config) config = require(path.join(LIB, 'paths.cjs')).resourceConfig({ home, env });
   if (config.enabled === false) return { output: null, reason: 'resources.enabled is false' };
@@ -86,8 +129,9 @@ function buildRewrite(payload, opts = {}) {
   const extra = labelledNotes(notes || []);
   if (!jobs.length) {
     if (!extra.length) return { output: null, reason: 'no heavy job' };
+    const warning = earlyWarning(payload, { home, env, now });
     return {
-      output: { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `[aoforge] limiter: ${extra.join('; ')}` } },
+      output: { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `[aoforge] limiter: ${extra.join('; ')}${warning}` } },
       reason: 'not routed',
     };
   }
@@ -97,10 +141,18 @@ function buildRewrite(payload, opts = {}) {
   const agent = typeof payload.agent_id === 'string' && AGENT_ID_RE.test(payload.agent_id) ? ` --agent ${payload.agent_id}` : '';
   const prefixFor = (job) => `node ${runner} --kind ${job.kind} --wait ${waitS}${agent} -- `;
   const rewritten = (opts.rewrite || cc.applyRewrites)(command, jobs, prefixFor);
-  // RES-25 (TRD 95-07): name each job's lane, so a light job never reads as the heavy queue.
-  const lanes = [...new Set(jobs.map((j) => `${j.label} -> ${j.kind} lane${j.kind === 'light' && j.from_heavy_script ? ' (explicit heavy --light)' : ''}`))];
+  // RES-25 (TRD 95-07): name each job's lane, so a light job never reads as the heavy queue. TRD 100-05: a light job
+  // the check moved runs in the heavy lane, and the note says why.
+  const limits = jobs.some((j) => j.kind === 'light') ? recordLimits(home, env) : null;
+  const laneOf = (j) => {
+    const moved = movedText(limits, j);
+    if (moved) return `${j.label} -> heavy lane${moved}`;
+    return `${j.label} -> ${j.kind} lane${j.kind === 'light' && j.from_heavy_script ? ' (explicit heavy --light)' : ''}`;
+  };
+  const lanes = [...new Set(jobs.map(laneOf))];
   let context = `[aoforge] limiter: ${lanes.join('; ')}. Exit 75 = gave up waiting; see ${SLOTS_HINT}`;
   if (extra.length) context += `. ${extra.join('; ')}`;
+  context += earlyWarning(payload, { home, env, now });
   return {
     output: {
       hookSpecificOutput: {

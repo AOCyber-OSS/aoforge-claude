@@ -31720,6 +31720,32 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: The three routes that went straight to plan-objective step 13.5 (PLANNING COMPLETE with --skip-verify, VERIFICATION PASSED, Force proceed) now go through 13.4, so the check is never skipped by a route
 - [Objective 99]: The surfacing test derives the subcommands and flags from overlap-cli.cjs USAGE, so a documented call cannot drift from the parser
 - [Objective 99]: The live run used AOFORGE_OVERLAP_DIR in a temp dir and AOFORGE_WORK_LEDGER=off, so it wrote nothing to the real ~/.claude/aoforge state
+- [Objective 100]: machineSignals adds swap_free_bytes/swap_total_bytes only when a pulseCache is passed (the runner), so the agent gate's and resources limits' result stays the 98-01 shape key for key and every 98-01 deepEqual case passes unchanged
+- [Objective 100]: A floor or clear-signal claim that comes back null is reported as 'machine busy — another heavy job is starting; <n> heavy running' (n re-counted after the claim); the next poll reads the signals
+- [Objective 100]: The pulse lock holds a token (pid, time, random) and is removed only while it still holds ours, so a reader whose lock was taken over never deletes another's
+- [Objective 100]: swap_free is unknown (and clear) when the swap rate is unknown — it cannot be judged without the rate
+- [Objective 100]: The light_to_heavy reason sits right after the light_slots reason (both paths); the list and its reason are written only when a label moves, inputs.light_budget always
+- [Objective 100]: claimSlot's meta and the queue entry always carry requested_kind and promoted (null when absent), so fx.pluginMeta gains the same two null keys
+- [Objective 100]: The runner decides the lane once from its first readCapacity; readLimits keeps the heavy lane even when a later record drops the label
+- [Objective 100]: A known docker path counts as found when it runs — a spawn error (ENOENT, EACCES) tries the next; a timeout or an exit code returns it
+- [Objective 100]: The sampler also drops a sample when the job exits between its docker ps and its docker stats (no stats after the exit), not only before the meta write
+- [Objective 100]: forbidRealExec also replaces probe.realExecAsync, so a test that forgets the async seam is caught by the same guard
+- [Objective 100]: The light reading's docker gains `cli` (null when none ran); the canonical fx.reading() gains cli — 'docker'
+- [Objective 100]: The three new `resources limits` lines go right after the `override:` line, not straight after the agents block — 98-04 3 pins `admit:` as the line after the fallback's agents verdict, and the TRD says to fix fixtures, never assertions
+- [Objective 100]: heavy jobs now counts the live heavy holders (a stuck one is not discounted; the CLI runs no stuck check) and sizes free swap from the reading machineSignals used (backpressure.swapFreeOf, now exported), as the runner does
+- [Objective 100]: Cooldown and once-per-episode are read from the notice file itself (its episode and at), so a lost strain.json write can never cause a second notice; the O_EXCL claim settles a race
+- [Objective 100]: topJobs leaves out holders with no size (no tree sample and no fresh containers), e.g. an old-script holder
+- [Objective 100]: Pruning goes by the episode key in the file name (claim-<key>, <key>--<session>), never by mtime, so a fake clock and a real one agree
+- [Objective 100]: limit-heavy reads the capacity record only (readCapacity, never inline) for the moved-lane text; the command keeps --kind light and the runner moves the job
+- [Objective 100]: route-results reads stdin only when it is not a TTY, and validates the session id before any marker is written
+- [Objective 100]: Auto-heal is own-tree only — the session file found by a fresh ppid walk must be the prompting session's, CLAUDE_PID (when set) the same process, and no target is under 60 min old; the check stops only orphans whose chain root is Claude Code's or a Dart/Flutter tool under pid 1
+- [Objective 100]: Sessions are told only from their own inbox (notices/<session_id>.json), each finding once and at most one notice per 30 min; the check sends nothing; Mark sees one machine-wide summary in resources, doctor 45 and the early warning
+- [Objective 100]: A shell that runs a slot job belongs to Stuck holders and is never healed, so 'AOForge will not stop a stuck holder' stays true
+- [Objective 100]: A loop polling a Claude task output file that is gone counts as waiting on a job that ended; a missing scratchpad file still cannot tell
+- [Objective 100]: A heavy waiter's class comes only from its own process (its env, its cwd), decided once at job start, so one session can never raise another's waiter
+- [Objective 100]: A starved normal is keyed by the moment it turned high (since + 30 min) — it passes highs that queued later, never ones already waiting
+- [Objective 100]: The two holds sit before load in the signal list (load stays last, so every pinned reason and line still ends with it) and appear only in the runner's path and resources limits' heavy jobs now; the agent gate's result keeps its 98-01 keys
+- [Objective 100]: priority_paths is a config setting only; resources limits --set keeps its four slot keys
 
 ## Performance Metrics
 
@@ -32068,3 +32094,10 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P08 | 40min | 3 tasks | 19 files |
 | Objective 99 P09 | 25min | 3 tasks | 13 files |
 | Objective 99 P10 | 15min | 2 tasks | 15 files |
+| Objective 100 P01 | 13min | 3 tasks | 10 files |
+| Objective 100 P02 | 9min | 3 tasks | 12 files |
+| Objective 100 P03 | 15min | 3 tasks | 13 files |
+| Objective 100 P04 | 13min | 3 tasks | 10 files |
+| Objective 100 P05 | 12min | 3 tasks | 12 files |
+| Objective 100 P06 | 55min | 3 tasks | 26 files |
+| Objective 100 P07 | 25min | 3 tasks | 23 files |

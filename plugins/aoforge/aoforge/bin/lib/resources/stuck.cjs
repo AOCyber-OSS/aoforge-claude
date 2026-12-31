@@ -465,6 +465,8 @@ function observe(opts = {}) {
 }
 
 module.exports = {
+  // TRD 100-06: the ppid walk's limit, shared with hung.cjs.
+  MAX_HOPS,
   PS_CPU_ARGV,
   SAMPLE_EVERY_MS,
   LOCK_STALE_MS,

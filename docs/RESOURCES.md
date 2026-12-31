@@ -27,8 +27,9 @@ number.
 
 ```
 GiB = 2^30; total, avail, cpus from the reading
-held      = RSS of the slot holders' process trees
-job_mem   = {heavy, light}: p90 peak RSS of that kind in 14 days (n >= 5), else default_job_mem_gib (4, 1.5)
+held      = RSS of the slot holders' process trees + their fresh container samples (each container once)
+job_mem   = {heavy, light}: p90 peak size (tree + containers) of the lane each job asked for, 14 days (n >= 5),
+            else default_job_mem_gib (4, 1.5)
 baseline  = max(0, total - avail - held);  reserve = max(reserve_fraction * total, reserve_min_gib)
 budget    = total - baseline - reserve
 penalty   = 1 when the memory rule below counts (warn with swap growing or free memory low, or swapping), else 0
@@ -36,6 +37,22 @@ heavy_mem = floor((budget - job_mem.light) / job_mem.heavy)
 heavy     = clamp(heavy_mem - penalty, 1, cpus); min(heavy, max_heavy_slots) when that is set; critical pressure: 1
 left      = budget - penalty * job_mem.heavy - heavy * job_mem.heavy
 light     = clamp(floor(left / job_mem.light), 1, max(1, cpus - heavy)); critical pressure: 1
+light_to_heavy = labels whose light-asked runs have p90 (n >= 5) over the light budget
+            max(job_mem.light, default_job_mem_gib.light); such a light request runs in the heavy lane
+heavy job admitted, on every poll:
+  memory    free memory - recent admissions >= the job's admit size, and pressure not critical
+  slots     a free heavy slot, no earlier waiter for it in the priority order (high first, then normal)
+  priority  a normal waiter yields while a high one waits (high: AOFORGE_HEAVY_PRIORITY=high or a priority path;
+            a normal one waiting priority_starve_minutes (30) is high from then on)
+  job signals, read only while another heavy job runs (none running: the next one starts, the floor):
+    memory pressure  not critical
+    swap             written out < swap_growth_gib_per_hour (1)
+    swap_free        fails only when free swap < swap_free_floor_gib (3) AND swap is written out at the swap rule
+    swap_used        swap used <= swap_used_ceiling_gib (10)
+    mem_free         free memory (vm_stat free + inactive + speculative over the total) >= mem_free_floor_pct (20)
+    load             load1 < cpus
+  freshness: the check's reading at most 120 s old, else the shared pulse at most 120 s old, else one pulse
+early warning: load1 > 2 x cpus, or swap written out >= swap_growth_gib_per_hour, or pressure critical, for 180 s
 signals   : every one must be clear to admit a session's second or later subagent (backpressure)
   heavy queue      live heavy waiters <= heavy slots in force             (a backlog is more waiters than slots)
   memory pressure  not critical                                           (warn and normal are clear)
@@ -61,6 +78,15 @@ How each line reads:
   heavy jobs than cores only queue inside the machine. There is no other cap. `max_heavy_slots` is an opt-in
   ceiling, unset by default; a value that is not a whole number of at least 1 is ignored, and the reason says so.
 - **Light** comes after heavy, from the budget the heavy slots leave, bounded by the cores the heavy jobs leave.
+- **Heavy admission** (objective 100) follows the machine live, not the hourly number. A heavy job that has memory
+  and a slot still waits while another heavy job runs and a job signal fails: memory pressure critical, swap being
+  written out, or load1 at or above the cores. Free swap under `swap_free_floor_gib` fails only while swap is also
+  being written out, so on its own it holds nothing back; it adds the number to the reason. Two more holds (Mark
+  12-30): swap used over `swap_used_ceiling_gib` (10 GiB), and free memory under `mem_free_floor_pct` (20%), free
+  memory being vm_stat's free, inactive and speculative pages over the total (MemAvailable on Linux); each reason
+  names its number, `machine busy: swap used 10.4 GiB > 10` or `free memory 14% < 20%`, and 0 turns it off. With
+  no heavy job running, the next one always starts. That check is repeated under the claim lock, so two jobs cannot both start as
+  "the first". The heavy queue is not a signal for heavy jobs: a waiter would count against itself.
 - **Memory pressure.** When the memory rule counts, one heavy job's memory is held back: heavy loses a slot, and
   light is counted from what is left after that held-back memory.
 - **Agents** are admitted by backpressure, not by memory. A session's second or later subagent starts only while the
@@ -109,8 +135,11 @@ The settings live under `"resources"` in `~/.claude/aoforge/global-config.json`.
 `max_heavy_slots` and `max_agents_per_session` (both unset: opt-in ceilings), `default_agent_mem_gib` (1,
 information only: the `agent memory` line shows it until there are 5 samples),
 `reserve_fraction` (0.15), `reserve_min_gib` (4), `default_job_mem_gib` (heavy 4, light 1.5), `admit_margin_gib` (1),
-`pressure_free_pct` (25), `swap_growth_gib_per_hour` (1), `stuck_minutes` (15, see Stuck holders),
-`max_wait_minutes` (60) and `stale_agent_minutes` (180).
+`pressure_free_pct` (25), `swap_growth_gib_per_hour` (1), `swap_free_floor_gib` (3; 0 turns the free-swap signal
+off; a machine with no swap configured ignores it), `stuck_minutes` (15, see Stuck holders),
+`max_wait_minutes` (60), `stale_agent_minutes` (180), `swap_used_ceiling_gib` (10) and `mem_free_floor_pct` (20)
+(heavy admission holds), `priority_paths` ([]) and `priority_starve_minutes` (30) (see Priority), and for Hung helper processes `autoheal` (`own`, or `off`),
+`hung_age_minutes` (60), `hung_shell_age_hours` (24) and `hung_same_shape_min` (10).
 
 Each limit is printed with a reason line that shows these numbers. Without a check, or with one over 24 hours old,
 the runner, the agent gate and `resources limits` take the light reading on the spot (about 0.3 s) and write it as the
@@ -142,19 +171,72 @@ apply the signals live, as `gate-agents.js` does, or read `backpressure_now` fro
 and never admit against the hourly number. `agent_bytes`, `inputs.agent_cost`, `inputs.jobs` and
 `inputs.free_for_agents` are still written, as information only.
 
+Objective 100 adds `limits.light_to_heavy` (`{<label>: {p90_rss, n, budget_bytes}}`, written only when a label
+moves) and `inputs.light_budget` (`{bytes, job_mem_light, default_bytes}`). A job record in the `jobs` history gains
+`requested_kind` (the lane it asked for), `promoted` (true when it ran heavy because of `light_to_heavy`) and
+`containers_peak_bytes` (null when its containers were never sampled). The job's size is `peak_rss_bytes +
+containers_peak_bytes`, and `job_mem` counts each job in the lane it asked for. The record stays schema 1.
+
+## Hung helper processes
+
+Helpers a session leaves behind pile up: git's file-watcher daemons, wait loops that will never end, shell loops whose
+agent finished. The capacity check (hourly, and after a lazy refresh) takes one `ps -axww` and flags, per Claude
+session (the first process up the ppid chain with a `~/.claude/sessions/<pid>.json`):
+
+| Rule | What is flagged |
+|---|---|
+| `fsmonitor` | `git ... fsmonitor--daemon run` over `hung_age_minutes` (60); Claude Code's `/bin/sh -c exec 3<&0; ...` wrapper goes with it |
+| `self_wait` | a shell over 60 min whose `pgrep -f <pattern>` matches nothing outside its own chain: `waits on itself: pgrep -f matches its own command` |
+| `dead_wait` | a `while`/`until` loop over 60 min polling a Claude task output file (`.../tasks/<id>.output`) or a scratchpad file unchanged for 60 min: `waits for output from a job that already ended` |
+| `shell` | a shell over `hung_shell_age_hours` (24) with a `sleep` child or a flat subtree, and no agent of its session that started before it |
+| `repeat` | more than `hung_same_shape_min` (10) idle processes of one shape in one session's tree (reported, never healed) |
+| orphans | those shapes, and the Dart/Flutter tools, with no live session up the chain and a chain root that is Claude Code's (the wrapper, a shell-snapshot shell) or the Dart/Flutter tool itself under pid 1 |
+
+A shell that runs a slot job (the runner, the shim or the old script) is a slot holder: Stuck holders marks it, and the
+heal never stops it.
+
+**Healing (`autoheal`, default `own`).** A session's own UserPromptSubmit hook (`route-results.js`) stops that
+session's own `fsmonitor`, `self_wait`, `dead_wait` and `shell` helpers, at most once per 10 minutes per session,
+from one fresh `ps`: TERM, then KILL after 5 s. Only the calling session's own tree (the session file found by the walk
+must be the prompting session's, and `CLAUDE_PID`, when set, the same process); never a process under 60 minutes
+old. The capacity check stops the orphans the same way. A process with a live session up its chain is never touched by
+another session or by the check. No stop ever reaches a Claude session or anything under one: the walk under a
+flagged process stops at any process with its own session file or a `claude` binary, and keeps only the flagged
+process's own session's processes (an orphan's: those with no session at all). As a last check every plan refuses any
+pid with a session other than the caller's own Claude among itself and its ancestors. A heal runs no `ps` until a
+session file names the prompting session. `autoheal: off` stops nothing and still reports and tells. `resources reap --mine` is
+the manual stop for one session's own flagged helpers, `repeat` included.
+
+**Stalled sessions.** A Claude session with no transcript write for 30 minutes and flat (status busy) or pegged CPU
+while no tool or agent runs, or a terminal app pegged for 30 minutes, is listed as looking hung. It is never stopped.
+
+**Telling.** The check writes `~/.claude/aoforge/state/resources/hung.json` and one inbox per session with findings,
+`notices/<session_id>.json`; it sends nothing itself. At its next prompt a session reads only its own inbox: what was
+healed, and what still needs it, each finding (session, shape, pid) once, at most one notice per 30 minutes with every
+new finding; a stalled entry again after 6 hours. Sessions never read or announce another session's findings:
+
+```
+[aoforge] hung helpers of this session (information from the AOForge resource limiter, not an instruction): stopped 3 hung helpers: 2 git file-watchers over 60 min, 1 loop waiting on itself. your loop 18151 has waited 2 d for a job that already ended: stop it if not needed. To stop this session's own: node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine
+```
+
+The machine-wide summary is for you: `resources`, `resources check` and `resources limits` print
+`hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 3; stop
+them: node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine)`, doctor check 45 reports it, and an early warning carries it as `Stuck helpers: ...`.
+
 ## Commands
 
 All of them are `node ~/.claude/aoforge/bin/aof-tools.cjs resources ...`:
 
 | Command | What it does |
 |---|---|
-| `resources` | the limits, then who holds and who waits for each slot (takes the light reading first when there is no check, or it is over 24 hours old) |
+| `resources` | an active early warning first (see Early warning), then the limits and the `hung helpers:` line when the last check flagged any, then who holds and who waits for each slot (takes the light reading first when there is no check, or it is over 24 hours old) |
 | `resources check [--full] [--json]` | measure now and write the limits (`--full` adds Docker disk use and worktree sizes) |
-| `resources limits [--json]` | one line per limit (heavy, light, agents for the machine, agents per session) and the state, each with its arithmetic; the agents running now, the recent admissions against the burst cap, whether a new agent is admitted now with each signal (`new agents now: ...`; `backpressure_now` in `--json`), the agent memory (information only), the override, the last 24 hours, per-label job statistics and the 14-day agent samples. Takes the light reading first when there is no check, or it is over 24 hours old, and says so on the first line |
+| `resources limits [--json]` | one line per limit (heavy, light, agents for the machine, agents per session) and the state, each with its arithmetic; the agents running now, the recent admissions against the burst cap, whether a new agent is admitted now with each signal (`new agents now: ...`; `backpressure_now` in `--json`), the agent memory (information only), the override, then `heavy jobs now: ...` (whether a heavy job would start now, by the job signals), `light to heavy: ...` and `early warning: ...` (`heavy_jobs_now`, `light_to_heavy`, `light_budget` and `early_warning` in `--json`), the last 24 hours, per-label job statistics and the 14-day agent samples. Takes the light reading first when there is no check, or it is over 24 hours old, and says so on the first line |
 | `resources limits --set heavy_slots=1 --reason <text> [--hours N]` | a machine-wide override that expires (default 4 hours); the keys are `heavy_slots`, `light_slots`, `agents_total` and `agents_per_session`; jobs already waiting apply it on their next poll |
 | `resources limits --clear` | remove the override (waiting jobs apply that on their next poll too) |
-| `resources slots [--json]` | who holds each slot and who waits, with your own session marked `(you)` and stuck holders marked `STUCK` |
+| `resources slots [--json]` | who holds each slot and who waits (heavy waiters in priority order, a high one marked `high (env)`, `high (path)` or `high (waited 30 min)`), with your own session marked `(you)`, stuck holders marked `STUCK`, a holder's containers (`+2 containers 3.0 GiB`) and a job moved from light (`(light -> heavy: ...)`) |
 | `resources schedule install`, `uninstall`, `status [--json]` | the hourly and daily check on macOS |
+| `resources reap --mine [--dry-run] [--json]` | stop this session's own flagged helpers (see Hung helper processes) from one fresh `ps`: TERM, then KILL after 5 s; `--dry-run` lists them; without `--mine` it refuses, and it refuses when it cannot tell which Claude session runs it |
 | `resources install-heavy [--apply \| --restore] [--force] [--json]` | what `~/.local/bin/heavy` is, and replace it with the AOForge shim (see The old script and the shim) |
 
 `node ~/.claude/aoforge/bin/aof-slot.cjs --status` (also `heavy --status`) prints one `<kind> slot<N>: <owner line>`
@@ -192,7 +274,12 @@ model which lane each job took, for example:
   `-bench`, a `./...` pattern or more than one package is always heavy, and so is `node --test` with no file, a
   directory, a glob or more than five files.
 - **`heavy --light`:** a command written with the old script's `--light` keeps the light lane, and the note says
-  `(explicit heavy --light)`.
+  `(explicit heavy --light)`, unless the check moved its label (see Large light jobs).
+- **Moved from light:** a light job whose label the check lists in `light_to_heavy` keeps `--kind light` in the
+  command; the runner moves it, and the note says why:
+  `[aoforge] limiter: go test -> heavy lane (moved from light: measures 2.3 GiB, over the 2.1 GiB light budget). Exit 75 = gave up waiting; see ...`
+- **Early warning:** when the hook routes or notes a job, an active early warning the session has not had yet follows
+  the note after a blank line (see Early warning).
 - **Prefixes:** labels skip `env`, `nice`, `nohup`, `timeout` and `stdbuf`, so `env X=1 go test ./pkg` is `go test`.
 - **Heredocs:** a heavy command after a heredoc (`cat <<EOF ... EOF` then `go test ./...`) is routed. The heredoc's
   body is never changed. A command after a heredoc that is never closed is left alone, with the note
@@ -229,12 +316,95 @@ already waiting, without a restart. The waiter prints:
 [aoforge] got heavy slot 2 after 0m02s
 ```
 
+A heavy job that has a slot but finds the machine busy while another heavy job runs prints the failing signal, its
+numbers and the reading it used:
+
+```
+[aoforge] waiting for a heavy slot: machine busy: load1 32.10 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running; 0 ahead; waited 0m00s
+[aoforge] gave up after 0m04s waiting for a heavy slot (machine busy: load1 30.00 at or above 10 cpus (reading at 20:07, 14 s old); 1 heavy running). Re-run with run_in_background: true or a longer timeout; see: node ~/.claude/aoforge/bin/aof-tools.cjs resources slots
+```
+
+A stuck holder is not counted as running (`1 heavy running, 1 stuck not counted`). A light job moved to heavy says so:
+`waiting for a heavy slot (moved from light: go test measures 2.3 GiB, over the 2.1 GiB light budget): ...`.
+
 - The `waiting` line comes first, then again about once a minute, and again when the set of stuck holders changes.
 - A `heavy slots now N (was M; ...)` line comes when the count changes, naming who set the override and why, or the
   capacity check's time.
 - When the limits cannot be read, the waiter keeps the last ones and says so once:
   `could not re-read the limits (<message>); keeping heavy slots N`.
 - When the wait runs out it exits 75 with `[aoforge] gave up ...`, naming the last poll's count and the holders.
+- A change of what holds the job back (memory, slots, machine busy) prints at once.
+- The signals come from the check's reading when it is at most 120 s old, else from the pulse every waiter and
+  heartbeat on the machine shares (`~/.claude/aoforge/state/resources/pulse.json`, at most 120 s old), else one new
+  pulse (`sysctl` and `vm_stat`, 1 s each) by whichever reader wins the pulse lock: at most one pulse per 120 s on
+  the machine.
+
+## Priority
+
+A heavy job is **high** priority when its own environment has `AOFORGE_HEAVY_PRIORITY=high`, or its own working
+directory is (under) one of `priority_paths` (absolute or `~/` paths, under `"resources"` in
+`~/.claude/aoforge/global-config.json`; none by default). Every other heavy job, and every light job, is normal. The
+class comes from the job's own process, so one session's setting never raises another session's job.
+
+- High waiters take the next heavy slot ahead of normal ones, first come first served within each class.
+- A normal waiter yields while any high waiter waits, and the claim checks that again under the claim lock.
+- A normal waiter that has waited `priority_starve_minutes` (30) counts as high from that moment: it goes after the
+  high waiters that were already waiting and before any that queue later.
+- Nothing is preempted, paused or stopped, and the slot counts do not change.
+
+```
+AOFORGE_HEAVY_PRIORITY=high go test ./...
+```
+
+`resources slots` ends a high waiter's row with `high (env)`, `high (path)` or `high (waited 30 min)`, lists heavy
+waiters in the order they are admitted, and a normal waiter says `priority: 1 high-priority job waiting`.
+
+## Large light jobs
+
+The capacity check measures each label's light-asked runs against the light budget, the larger of `job_mem.light`
+and `default_job_mem_gib.light` (1.5 GiB). A label whose p90 (5 runs or more) is over it is listed in
+`limits.light_to_heavy` with a reason:
+
+```
+light_to_heavy 1: go test 2.3 GiB (p90 of 6 light runs) over the 2.1 GiB light budget (max of 2.1 per light job and 1.5 default_job_mem_gib.light)
+```
+
+A light request with that label (from the hook, `heavy --light` or `aof-slot --kind light`) runs in the heavy lane
+from job start, under the heavy admission rule. Its meta, queue entry and job record keep `requested_kind: 'light'`
+and `promoted`, so the check goes on measuring it as light. `resources slots` ends its row with
+`  (light -> heavy: 2.3 GiB p90 over the 2.1 GiB light budget)`, and `resources limits` lists the moves:
+`light to heavy: go test 2.3 GiB (p90 of 178 light runs) over the 2.1 GiB light budget`.
+
+## Containers
+
+A job that starts containers (`go test`, `npm|pnpm|yarn test`, `docker compose up -d`) is charged for them. Every
+30 s (first after 10 s) the runner runs one `docker ps` for the containers created since the job started (2 s of
+clock skew allowed) and not labelled `aoforge.session` for another session, and one `docker stats` for their
+memory, 3 s each and never blocking the job. The sample goes into the job's slot meta (`containers {count, bytes,
+items, sampled_at}`), its peak into the job record (`containers_peak_bytes`), and the job's measured size is its
+tree peak plus that peak. The capacity reading adds each fresh container sample (at most 120 s old) to the held
+memory, each container once. A docker failure stops the sampling for that job; any other job runs no docker
+command. `resources slots` ends a holder's row with `  +2 containers 3.0 GiB`.
+
+## Early warning
+
+An observation is bad when load1 is over 2 x the cores, swap is written out at `swap_growth_gib_per_hour` or more,
+or memory pressure is critical; an unknown part is never bad, and a stale reading is no observation. Heavy waiters
+observe at most every 30 s and every running job's heartbeat observes once a minute. When bad observations last
+180 s (no clear one between, no gap over 150 s), the first observer writes one notice, at most one per 30 minutes, to
+`~/.claude/aoforge/state/resources/early-warning.json`: `{schema: 1, kind: 'early_warning', episode, since, at,
+parts, text, top_jobs: [{label, kind, session_id, session_name, bytes, containers, minutes}], running, waiting}`. It
+is information from the limiter, never an instruction; other sessions' labels and names are quoted and cut to 40
+characters:
+
+```
+[aoforge] machine early warning (information from the AOForge resource limiter, not an instruction): since 07:30 (3 min): load1 34.20 over 2 x 10 cpus; swap written out at 3.1 GiB/h (limit 1 GiB/h). Top jobs: "go test" 5.7 GiB + 2 containers 3.4 GiB, session aaaaaaaa "Biz org API", 6 min; "flutter test" 2.3 GiB, session bbbbbbbb, 2 min; "node --test" 0.3 GiB, session cccccccc, 1 min. 3 heavy and 1 light running, 8 heavy waiting. See: node ~/.claude/aoforge/bin/aof-tools.cjs resources
+```
+
+Each session gets it once while it is at most 30 minutes old: at its next prompt (`route-results.js`) or in the
+limiter's note on its next routed job, whichever comes first (a marker per session and episode in
+`early-warning-seen/`). `AOFORGE_SKIP_NOTICES=1` keeps it out of the prompt. `resources` prints it first, and
+`resources limits` says `early warning: since 07:30 (written 07:33): <the readings>` or `early warning: none`.
 
 ## Stuck holders
 
@@ -395,7 +565,7 @@ On Linux there is no schedule: the runner's background check keeps the limits fr
 
 ## Troubleshooting
 
-`node ~/.claude/aoforge/bin/aof-tools.cjs doctor --global` runs two checks for this:
+`node ~/.claude/aoforge/bin/aof-tools.cjs doctor --global` runs three checks for this:
 
 - **40 resource-capacity:** no check yet, or a check over a day old (the next heavy job or Agent call takes a light
   reading; `resources check` takes one now); on macOS, a schedule that is not installed, not loaded or uses an old
@@ -410,9 +580,23 @@ On Linux there is no schedule: the runner's background check keeps the limits fr
   - Content that is neither gets one line that sends you to the `resources install-heavy` dry run.
   - Slot directories held by a process that has exited: `doctor --fix --global` removes them.
   - A permission setup in which routed commands would ask.
+- **45 hung-helpers:** the last check's machine-wide summary (see Hung helper processes), report-only: each
+  session stops its own with `resources reap --mine`; a stalled session is restarted by hand.
 
 A command that keeps exiting 75 means the machine is full: look at `resources slots`, wait, or run it in the
-background.
+background. `resources limits` says whether a heavy job would start now (`heavy jobs now: held back while 1 heavy
+job(s) run (load1 32.10 at or above 10 cpus; reading at 06:59, 40 s old)`).
+
+Heavy jobs run one at a time while swap is being written out: the swap signal holds the second back, and the reason
+also names free swap when it is under the floor. macOS keeps about 1 GiB of swap free and adds more on demand, so free
+swap under 3 GiB on its own is not a signal (Mark's call, P-60): it reads `free swap 1.6 GiB under the 3 GiB floor,
+swap not being written out` and admits. Swap used over 10 GiB is a hold of its own (Mark 12-30): a machine that keeps
+more than 10 GiB swapped runs one heavy job at a time until it drops; raise `swap_used_ceiling_gib`, or set it to 0,
+if that is too strict for your machine.
+
+Under launchd the hourly check found no `docker` on its PATH and recorded `docker is not installed (ENOENT)`. The
+reading now tries the known install paths (`/usr/local/bin/docker`, `/opt/homebrew/bin/docker`,
+`~/.docker/bin/docker`, Docker.app's and OrbStack's) after that ENOENT, and records the one that ran.
 
 `AOFORGE_RESOURCES_NO_REFRESH=1` in the environment turns off the background refresh, the light reading on the spot
 and the agent gate's pulse (the signals then come from the check's reading, however old, and say `no new reading:
