@@ -12,6 +12,10 @@
  *   overlap approve <id> --yes [--owner <session>]
  *                                             the one command that creates anything (approve.cjs): the inbox notices,
  *                                             then the ledger item and the comments; run it only after Mark says yes
+ *   overlap sweep [--json]                    the daily sweep (TRD 99-09, sweep.cjs): every repo this Mac knows, the
+ *                                             report saved, one review wait on the person (a ledger) or digest.json
+ *   overlap schedule install|uninstall|status [--json]
+ *                                             its 04:00 user LaunchAgent (schedule.cjs)
  *
  * The report never creates a batch, a wait, a comment or a file in any repo: its only write is
  * `<state>/overlap/last.json` (runtimeHome/state/overlap, moved by AOFORGE_OVERLAP_DIR), outside every repo. Creating
@@ -26,10 +30,12 @@ const { runOverlap } = require('./run.cjs');
 const { renderText, toJson, age } = require('./report.cjs');
 const inbox = require('./inbox.cjs');
 const { approve } = require('./approve.cjs');
+const { runSweep } = require('./sweep.cjs');
+const schedule = require('./schedule.cjs');
 const ledgerClient = require('../work-ledger-client.cjs');
 const sessionNames = require('../work-ledger-session-name.cjs');
 
-const USAGE = 'usage: aof-tools overlap [--for <PR|issue|branch>] [--plan <objective>] [--repo O/N]... [--all] [--json] [--no-github] [--no-local] [--budget <s>] | overlap show [--json] | overlap inbox [--for <worktree|branch>] [--ack <id>] [--all] [--json] | overlap approve <id> --yes [--owner <session>]';
+const USAGE = 'usage: aof-tools overlap [--for <PR|issue|branch>] [--plan <objective>] [--repo O/N]... [--all] [--json] [--no-github] [--no-local] [--budget <s>] | overlap show [--json] | overlap inbox [--for <worktree|branch>] [--ack <id>] [--all] [--json] | overlap approve <id> --yes [--owner <session>] | overlap sweep [--json] | overlap schedule install|uninstall|status [--json]';
 
 class UsageError extends Error {}
 
@@ -47,8 +53,20 @@ const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseArgs(argv) {
   const args = [...(argv || [])];
   const sub = args.length && !args[0].startsWith('-') ? args.shift() : 'run';
-  if (!['run', 'show', 'inbox', 'approve'].includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
+  if (!['run', 'show', 'inbox', 'approve', 'sweep', 'schedule'].includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
   const flags = { repos: [], json: false };
+  if (sub === 'schedule') {
+    const action = args.shift();
+    if (!['install', 'uninstall', 'status'].includes(action)) throw new UsageError(`schedule takes install, uninstall or status, not "${action || ''}"`);
+    flags.action = action;
+  }
+  if (sub === 'sweep' || sub === 'schedule') {
+    for (const a of args) {
+      if (a === '--json' || a === '--raw') flags.json = true;
+      else throw new UsageError(`unknown flag ${a} for "overlap ${sub}"`);
+    }
+    return { sub, flags };
+  }
   if (sub === 'approve') {
     const id = args.shift();
     if (!id || !/^o[vp]-[0-9a-f]{10}$/.test(id)) throw new UsageError(`approve takes a finding id from the report (ov-<10 hex> or op-<10 hex>), not "${id || ''}"`);
@@ -206,6 +224,22 @@ function inboxCmd({ flags, paths, cwd, home, env, nowMs }) {
   return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
 }
 
+/** `overlap schedule install|uninstall|status [--json]` (schedule.cjs). */
+function scheduleCmd({ action, json, home, env, opts }) {
+  const o = { home, env, ...opts };
+  const r = action === 'install' ? schedule.installSchedule(o) : action === 'uninstall' ? schedule.uninstallSchedule(o) : schedule.scheduleStatus(o);
+  if (json) return { code: r.ok ? 0 : 1, stdout: `${JSON.stringify(r, null, 2)}\n`, stderr: '' };
+  if (!r.ok) return fail(`Error: ${r.message}\n`);
+  if (action !== 'status' || !r.supported) return { code: 0, stdout: `${r.message}\n`, stderr: '' };
+  const lines = [
+    `${r.label}: ${r.installed ? 'installed' : 'not installed'}, ${r.loaded ? 'loaded' : 'not loaded'}`,
+    `  plist      ${r.plist}`,
+    `  program    ${r.program_matches === null ? '-' : r.program_matches ? 'current node and aof-tools' : 'stale paths: run aof-tools overlap schedule install again'}`,
+    `  last sweep ${r.last_sweep || 'none yet'}`,
+  ];
+  return { code: 0, stdout: `${lines.join('\n')}\n`, stderr: '' };
+}
+
 /** `{code, stdout, stderr}`. `deps` passes reader replacements through to runOverlap (tests). */
 function runOverlapCli({ argv = [], cwd = process.cwd(), home, env = process.env, now, deps } = {}) {
   let parsed;
@@ -221,9 +255,17 @@ function runOverlapCli({ argv = [], cwd = process.cwd(), home, env = process.env
   if (sub === 'show') return show({ flags, paths, nowMs });
   if (sub === 'inbox') return inboxCmd({ flags, paths, cwd, home, env, nowMs });
   if (sub === 'approve') return approve({ id: flags.id, yes: flags.yes, owner: flags.owner, home, env, now: nowMs, stateDir: paths.dir });
+  // deps.schedule ({platform, uid}) is the launchctl side's test seam; the rest goes to the readers.
+  const { schedule: scheduleOpts, ...readerDeps } = deps || {};
+  if (sub === 'sweep') {
+    const r = runSweep({ home, env, now: nowMs, deps: readerDeps });
+    if (!flags.json) return { code: r.code, stdout: r.stdout, stderr: r.stderr || '' };
+    return { code: r.code, stdout: `${JSON.stringify({ mode: r.mode, lg: r.lg || null, fingerprint: r.fingerprint || null, text: r.stdout }, null, 2)}\n`, stderr: r.stderr || '' };
+  }
+  if (sub === 'schedule') return scheduleCmd({ action: flags.action, json: flags.json, home, env, opts: scheduleOpts || {} });
 
   const report = runOverlap({
-    cwd, home, env, now: nowMs, deps,
+    cwd, home, env, now: nowMs, deps: readerDeps,
     flags: { repos: flags.repos, forSubject: flags.forSubject, plan: flags.plan, all: flags.all, github: flags.github, local: flags.local, budgetMs: flags.budgetMs },
   });
   if (report.scope && report.scope.error) return fail(`Error: ${report.scope.error}\n`);
