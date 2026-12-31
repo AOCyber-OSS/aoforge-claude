@@ -203,6 +203,41 @@ test('96-02 14. isolation: A\'s stop uses A\'s 500 MiB base, B\'s uses B\'s 300;
   assert.deepEqual(agentCostStats(agentLines(), { now: NOW }), { n: 2, p50: null, p90: null, sessions: { [B]: 1, [A]: 1 } });
 });
 
+// ─── Quick 63 (12-31, #197): a stopped agent with no transcript is judged by its task output file ───
+
+test('quick 63 2e. async_launched records the task output file; with no transcript found, a fresh output file keeps an agent counted past staleMinutes of registry silence and an idle one lets it go; B\'s registry is never touched', (t) => {
+  const { h, paths, run, reg } = inProcess(t);
+  const agentsLib = require('../aoforge/bin/lib/resources/agents.cjs');
+  const tasks = path.join(h.home, 'tmp', 'claude-501', '-wt', A, 'tasks');
+  fs.mkdirSync(tasks, { recursive: true });
+  const outputOf = (id, minAfterNow) => {
+    const file = path.join(tasks, `${id}.output`);
+    fs.writeFileSync(file, '{"type":"assistant"}\n');
+    const when = new Date(NOW + minAfterNow * 60000);
+    fs.utimesSync(file, when, when);
+    return file;
+  };
+  const launched = (id, outputFile, sessionId = A) => {
+    const p = hp.postAgentPayload({ sessionId, status: 'async_launched', agentId: id });
+    p.tool_response.outputFile = outputFile;
+    return run(p, {});
+  };
+  const busy = outputOf('busy', 195);
+  const idle = outputOf('idle', 0);
+  run(hp.subagentStartPayload({ agentId: 'busy' }), {});
+  launched('busy', busy);
+  launched('idle', idle);
+  launched('junk', '/tmp/not-a-task-file.txt');
+  assert.deepEqual([reg(A).agents.busy.output_file, reg(A).agents.idle.output_file, reg(A).agents.junk.output_file], [busy, idle, undefined]);
+
+  run(hp.subagentStartPayload({ sessionId: B, agentId: 'b1' }), {});
+  const bBefore = fs.readFileSync(path.join(paths.agentsDir, `${B}.json`), 'utf-8');
+  const later = NOW + 200 * 60000;
+  const live = agentsLib.liveCount({ paths, fs, now: () => later, sessionId: A, staleMinutes: 180 });
+  assert.deepEqual(live.agents.map((a) => a.id), ['busy'], 'idle (output file 200 min old) and junk (no file, 200 min silent) are gone');
+  assert.equal(fs.readFileSync(path.join(paths.agentsDir, `${B}.json`), 'utf-8'), bBefore);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
