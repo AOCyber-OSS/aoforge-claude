@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * `aof-tools resources <check|limits|slots|schedule|install-heavy>` (TRD 93-04, 93-08, 95-05). Parses its own flags: an unknown flag or subcommand
+ * `aof-tools resources <check|limits|slots|schedule|install-heavy|reap>` (TRD 93-04, 93-08, 95-05, 100-06). Parses its own flags: an unknown flag or subcommand
  * exits 1 with usage before anything is read or written. Pure front end: `runResourcesCli(...)` returns
  * `{code, stdout, stderr}` and the aof-tools arm prints them. A bare `resources` prints the limits summary, then the
  * slots view. TRD 96-06: `limits` and bare `resources` read like the limiter (`inline: true`): with no check, or one
@@ -11,6 +11,10 @@
  * TRD 100-04: an active early warning (strain.cjs) prints first in a bare `resources`; `limits` adds, after the
  * override line, whether a heavy job would start now (the runner's job signals over the same one machineSignals
  * result as `new agents now`), which labels the check moved from light to heavy, and the early warning.
+ *
+ * TRD 100-06: bare `resources`, `check` and `limits` add `hung helpers: <machine summary>` (with this session's count)
+ * when the last check flagged anything; `limits --json` adds `hung`. `reap --mine [--dry-run]` stops this session's
+ * own flagged helpers from one fresh `ps`, never another session's: without `--mine` it refuses.
  */
 
 const nodeFs = require('fs');
@@ -26,12 +30,13 @@ const { releaseCheckLock } = require('./refresh.cjs');
 const agents = require('./agents.cjs');
 const { agentCostStats } = require('./agent-cost.cjs');
 const strain = require('./strain.cjs');
+const hung = require('./hung.cjs');
 
 const GIB = 1073741824;
-const SUBCOMMANDS = ['check', 'limits', 'slots', 'schedule', 'install-heavy'];
+const SUBCOMMANDS = ['check', 'limits', 'slots', 'schedule', 'install-heavy', 'reap'];
 const SCHEDULE_ACTIONS = ['install', 'uninstall', 'status'];
 const USAGE =
-  'usage: aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json] | schedule install|uninstall|status [--json] | install-heavy [--apply | --restore] [--force] [--json]]';
+  'usage: aof-tools resources [check [--full] [--json] | limits [--json] [--set k=v]... [--hours N] --reason <text> | limits --clear | slots [--json] | schedule install|uninstall|status [--json] | reap --mine [--dry-run] [--json] | install-heavy [--apply | --restore] [--force] [--json]]';
 
 class UsageError extends Error {}
 
@@ -68,7 +73,7 @@ function parseArgs(argv) {
   if (args.length === 0) return { sub: 'overview', flags: { json: false } };
   const sub = args[0].startsWith('-') ? 'limits' : args.shift();
   if (!SUBCOMMANDS.includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
-  const flags = { json: false, full: false, set: [], hours: null, reason: null, clear: false, action: null, apply: false, restore: false, force: false };
+  const flags = { json: false, full: false, set: [], hours: null, reason: null, clear: false, action: null, apply: false, restore: false, force: false, mine: false, dryRun: false };
   if (sub === 'schedule') {
     const action = args.shift();
     if (!action || action.startsWith('-')) throw new UsageError('schedule needs an action: install, uninstall or status');
@@ -90,8 +95,11 @@ function parseArgs(argv) {
     else if (a === '--apply' && sub === 'install-heavy') flags.apply = true;
     else if (a === '--restore' && sub === 'install-heavy') flags.restore = true;
     else if (a === '--force' && sub === 'install-heavy') flags.force = true;
+    else if (a === '--mine' && sub === 'reap') flags.mine = true;
+    else if (a === '--dry-run' && sub === 'reap') flags.dryRun = true;
     else throw new UsageError(`unknown flag "${a}" for resources ${sub}`);
   }
+  if (sub === 'reap' && !flags.mine) throw new UsageError("reap needs --mine: AOForge never stops another session's processes");
   if (flags.apply && flags.restore) throw new UsageError('--apply and --restore cannot be combined');
   if (flags.force && !flags.apply) throw new UsageError('--force goes with --apply');
   if (flags.clear && flags.set.length) throw new UsageError('--clear and --set cannot be combined');
@@ -143,13 +151,43 @@ function runCheckCommand(ctx, flags) {
   }
 }
 
+/** The stop seams for the check's orphan stop and `reap` (tests pass fakes; the defaults are hung.cjs's own). */
+function stopSeams(ctx) {
+  return { kill: ctx.kill, isAlive: ctx.isAlive, sleepSync: ctx.sleepSync, now: ctx.clock };
+}
+
+/**
+ * TRD 100-06: `hung helpers: <machine summary> (this session: <n>; stop them: ...)`, or null when the record (the
+ * check's own, else hung.json under 2 h old) flags nothing. `this session` only when CLAUDE_CODE_SESSION_ID is set.
+ */
+function hungInfo(ctx, record) {
+  const paths = resourcePaths({ home: ctx.home, env: ctx.env });
+  const nowMs = ctx.now();
+  const rec = record === undefined ? hung.readRecord({ paths, fs: ctx.fs, nowMs }) : record;
+  if (!hung.hasFindings(rec)) return null;
+  const healed = hung.healedCount({ paths, fs: ctx.fs, nowMs });
+  const sid = ctx.env.CLAUDE_CODE_SESSION_ID;
+  const own = sid ? (rec.sessions || []).find((x) => x.session_id === sid) : null;
+  return { summary: hung.machineSummary(rec, { healed }), healed, this_session: sid ? (own ? own.count : 0) : null, record: rec };
+}
+
+function hungLine(info) {
+  if (!info) return null;
+  let tail = '';
+  if (info.this_session) tail = ` (this session: ${info.this_session}; stop them: ${hung.REAP_CMD})`;
+  else if (info.this_session === 0) tail = ' (this session: none)';
+  return `hung helpers: ${info.summary}${tail}`;
+}
+
 function checkOutput(ctx, flags) {
-  const rec = capacity.runCheck({ ...ctx, kind: flags.full ? 'full' : 'light' });
+  const rec = capacity.runCheck({ ...ctx, kind: flags.full ? 'full' : 'light', stop: stopSeams(ctx) });
   if (flags.json) return { code: 0, stdout: JSON.stringify(rec, null, 2) + '\n', stderr: '' };
   const lines = limitLines(rec.limits, rec.reasons, rec.override, rec.state);
   // The state is a limit line from 96 on; a reading with no agents_total (no memory reading) still says it.
   if (!hasMachineAgents(rec.limits)) lines.push(`state ${rec.state}`);
   for (const r of rec.reasons.filter((x) => x.startsWith('override'))) lines.push(r);
+  const hl = hungLine(hungInfo(ctx, rec.reading.hung || null));
+  if (hl) lines.push(hl);
   lines.push(`took ${rec.reading.took_ms} ms (${rec.kind} reading)`);
   if (rec.reading.errors.length) for (const e of rec.reading.errors) lines.push(`error: ${e.source}: ${e.message}`);
   else lines.push('errors: none');
@@ -438,12 +476,66 @@ function runInstallHeavyCommand(ctx, flags) {
 }
 
 function runOverview(ctx) {
-  const summary = summaryLines(capacity.readCapacity({ ...ctx, inline: true })).join('\n');
+  const lines = summaryLines(capacity.readCapacity({ ...ctx, inline: true }));
+  const hl = hungLine(hungInfo(ctx));
+  if (hl) lines.push(hl);
+  const summary = lines.join('\n');
   const slots = runSlotsCommand(ctx, { json: false }).stdout;
   // TRD 100-04: an active early warning first; none prints nothing.
   const notice = strain.readNotice({ paths: resourcePaths({ home: ctx.home, env: ctx.env }), fs: ctx.fs, nowMs: ctx.now() });
   const warning = notice ? `early warning: ${strain.renderNotice(notice).replace(/^\[aoforge\] /, '')}\n` : '';
   return { code: 0, stdout: `${warning}${summary}\n\n${slots}`, stderr: '' };
+}
+
+/**
+ * `resources reap --mine [--dry-run] [--json]` (TRD 100-06): one fresh `ps`; this command's own Claude session by the
+ * ppid walk (refused when there is none, or CLAUDE_PID names another process); every flagged group of that session,
+ * never a process under 60 min old; TERM, KILL after 5 s. Counted by process, wrappers included.
+ */
+function runReapCommand(ctx, flags) {
+  const paths = resourcePaths({ home: ctx.home, env: ctx.env });
+  const nowMs = ctx.now();
+  const exec = ctx.exec || ((cmd, args, o) => require('./probe.cjs').realExec(cmd, args, o));
+  const res = exec('ps', hung.HUNG_PS_ARGV.slice(), { timeout: hung.HUNG_PS_TIMEOUT_MS, maxBuffer: hung.HUNG_PS_MAX_BUFFER });
+  if (!res || res.error || res.status !== 0) return { code: 1, stdout: '', stderr: 'resources reap: ps failed; nothing stopped\n' };
+  const procs = hung.parseProcs(res.stdout);
+  const selfPid = Number.isInteger(ctx.selfPid) ? ctx.selfPid : process.pid;
+  const own = hung.ownClaude({ procs, selfPid, fs: ctx.fs, sessionsDir: paths.claudeSessionsDir, env: ctx.env });
+  if (own.refused) return { code: 1, stdout: '', stderr: `resources reap: ${own.refused}; nothing stopped\n` };
+  let config;
+  try {
+    config = resourceConfig({ home: ctx.home, fs: ctx.fs, env: ctx.env });
+  } catch {
+    config = undefined;
+  }
+  const prior = hung.readBaseline({ paths, fs: ctx.fs });
+  const d = hung.detect({ procs, nowMs, baseline: prior.baseline, config, fs: ctx.fs, sessionsDir: paths.claudeSessionsDir, projectsDir: paths.claudeProjectsDir, readRegistry: hung.registryReader({ paths, fs: ctx.fs }) });
+  const plan = hung.planReap(d, own.claude_pid);
+  const n = plan.pids.length;
+  const word = n === 1 ? 'process' : 'processes';
+  if (flags.dryRun || !n) {
+    const head = n
+      ? `would stop ${n} helper ${word} of this session (${plan.flagged.length} flagged); nothing stopped (--dry-run)`
+      : 'no hung helpers in this session; nothing stopped';
+    const reasonOf = new Map();
+    for (const s of d.sessions) for (const g of s.groups) for (const it of g.items) reasonOf.set(it.pid, it.reason);
+    const items = plan.items.map((it) => `  ${it.pid} ${it.rule} ${ageText(it.age_s)} ${it.shape}: ${reasonOf.get(it.pid) || ''}`);
+    if (flags.json) return { code: 0, stdout: JSON.stringify({ session_id: own.session_id, claude_pid: own.claude_pid, dry_run: Boolean(flags.dryRun), plan }, null, 2) + '\n', stderr: '' };
+    return { code: 0, stdout: [head, ...items].join('\n') + '\n', stderr: '' };
+  }
+  const r = hung.stopPids({ pids: plan.pids, flagged: plan.pids, ...stopSeams(ctx) });
+  if (flags.json) return { code: 0, stdout: JSON.stringify({ session_id: own.session_id, claude_pid: own.claude_pid, dry_run: false, plan, result: r }, null, 2) + '\n', stderr: '' };
+  let line = `stopped ${r.stopped} of ${n} helper ${word} of this session (${r.on_term} on TERM, ${r.on_kill} on KILL)`;
+  if (r.not_permitted.length) line += `; not permitted: ${r.not_permitted.join(', ')}`;
+  const still = r.left.filter((p) => !r.not_permitted.includes(p));
+  if (still.length) line += `; still running: ${still.join(', ')}`;
+  return { code: 0, stdout: `${line}\n`, stderr: '' };
+}
+
+function ageText(s) {
+  if (s >= 2 * 86400) return `${Math.floor(s / 86400)} d`;
+  if (s >= 2 * 3600) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 60)} min`;
 }
 
 // TRD 95-03: a waiting job re-reads the limits every poll (2 s), so a change reaches it without a restart.
@@ -512,6 +604,7 @@ function runLimitsCommand(ctx, flags) {
       light_to_heavy: rc.limits.light_to_heavy || null,
       light_budget: rc.capacity && !rc.missing && rc.capacity.inputs ? rc.capacity.inputs.light_budget || null : null,
       early_warning: notice,
+      hung: hungInfo(ctx),
     };
     return { code: 0, stdout: JSON.stringify(out, null, 2) + '\n', stderr: '' };
   }
@@ -527,6 +620,8 @@ function runLimitsCommand(ctx, flags) {
   lines.push(`admit: ${admit}`);
   lines.push(overrideLine(rc.override));
   lines.push(heavyJobsLine(hjNow, rc), lightToHeavyLine(rc), earlyWarningLine(notice));
+  const hl = hungLine(hungInfo(ctx));
+  if (hl) lines.push(hl);
   if (!summary.checks) {
     lines.push('Last 24 h: no checks recorded');
   } else {
@@ -571,6 +666,11 @@ function runResourcesCli(opts = {}) {
     cpus: opts.cpus,
     isAlive: opts.isAlive,
     shimPath: opts.shimPath,
+    // TRD 100-06: the stop seams (`reap`, the check's orphan stop) and the process the ppid walk starts from.
+    kill: opts.kill,
+    sleepSync: opts.sleepSync,
+    clock: opts.clock,
+    selfPid: opts.selfPid,
   };
   let parsed;
   try {
@@ -580,6 +680,7 @@ function runResourcesCli(opts = {}) {
     if (parsed.sub === 'slots') return runSlotsCommand(ctx, parsed.flags);
     if (parsed.sub === 'schedule') return runScheduleCommand(ctx, parsed.flags);
     if (parsed.sub === 'install-heavy') return runInstallHeavyCommand(ctx, parsed.flags);
+    if (parsed.sub === 'reap') return runReapCommand(ctx, parsed.flags);
     return runLimitsCommand(ctx, parsed.flags);
   } catch (err) {
     if (err instanceof UsageError) return { code: 1, stdout: '', stderr: `resources: ${err.message}\n${USAGE}\n` };
