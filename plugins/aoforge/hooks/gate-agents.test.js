@@ -627,6 +627,32 @@ test('98-02 16c. AOFORGE_RESOURCES_CPUS stands in for the core count of a spawne
   }
 });
 
+// ─── Quick 63 (12-31, #197): two gate instances on one Agent call ───
+
+test('quick 63 2c. two gate runs on one Agent call (12-31: 2 agents, ceiling 3) both admit and leave one reservation; a run that refuses the call drops it and the retry is admitted at once; B\'s reservation with the same id is never A\'s', (t) => {
+  const capacityLib = require('../aoforge/bin/lib/resources/capacity.cjs');
+  const { h, base, paths } = setup(t, { capacity: clearNow() });
+  capacityLib.writeOverride({ home: h.home, env: {} }, { values: { agents_per_session: 3 }, set_by: A, reason: 'objective 100' });
+  for (const id of ['a1', 'a2']) agents.onStart({ ...base, sessionId: A, agentId: id, agentType: 'general-purpose' });
+  agents.reserve({ ...base, sessionId: B, toolUseId: 'toolu_dup' });
+  const bFile = path.join(paths.agentsDir, `${B}.json`);
+  const bBefore = fs.readFileSync(bFile, 'utf-8');
+  const pendingA = () => JSON.parse(fs.readFileSync(path.join(paths.agentsDir, `${A}.json`), 'utf-8')).pending.map((p) => p.tool_use_id);
+  const call = agentPayload({ sessionId: A, toolUseId: 'toolu_dup' });
+  assert.equal(runWith(h, call).out, null, 'the first instance admits');
+  assert.equal(runWith(h, call).out, null, 'the second instance on the same call admits too (it was refused at "already runs 3")');
+  assert.deepEqual(pendingA(), ['toolu_dup']);
+
+  // The same call refused by a run that sees the load over the cores: its reservation goes with the refusal.
+  fs.writeFileSync(paths.capacityFile, JSON.stringify(loadedNow()));
+  assert.match(denyReason(runWith(h, call).out), /This session runs 2 subagent\(s\); the machine runs 3 across 2 session\(s\)\./);
+  assert.deepEqual(pendingA(), []);
+  fs.writeFileSync(paths.capacityFile, JSON.stringify(clearNow()));
+  assert.equal(runWith(h, agentPayload({ sessionId: A, toolUseId: 'toolu_retry' })).out, null, 'the retry is admitted at once');
+  assert.deepEqual(pendingA(), ['toolu_retry']);
+  assert.equal(fs.readFileSync(bFile, 'utf-8'), bBefore, 'B\'s registry, with its own toolu_dup, is untouched');
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

@@ -13,7 +13,8 @@
  * Fed by hooks/track-agents.js (SubagentStart adds, SubagentStop and a `completed` PostToolUse(Agent) remove, Stop
  * trims to the running `subagent` background tasks) and read by hooks/gate-agents.js, which reserves a `pending`
  * entry when it lets an Agent call through so two calls in one message cannot both pass. Every Agent call is worth
- * exactly one: a reservation until its agent first appears, then the agent until it ends.
+ * exactly one: a reservation until its agent first appears, then the agent until it ends. Quick 63 (#197): one
+ * reservation per tool_use_id; a call never counts its own, and a refused call keeps none.
  *
  * Liveness: the subagent transcript's mtime is the primary signal (`stale_agent_minutes`); `finished: true` in its
  * meta file is only a fast prune, since some ended agents never get it (93-RESEARCH section 1). Anything started
@@ -476,6 +477,9 @@ function admitMachine(o) {
         noteTranscript(reg, o.transcriptPath);
         if (Number.isInteger(o.claudePid) && o.claudePid > 1) reg.claude_pid = o.claudePid;
         reserveIn(reg, o.toolUseId, nowMs);
+      } else {
+        // Quick 63 (#197): a refused call keeps no reservation, not even one another gate instance wrote for it.
+        reg.pending = rest;
       }
     });
   } finally {
@@ -510,6 +514,8 @@ function admit(o) {
       out.allowed = true;
       noteTranscript(reg, o.transcriptPath);
       reserveIn(reg, o.toolUseId, nowMs);
+    } else {
+      reg.pending = rest; // quick 63 (#197): a refused call keeps no reservation
     }
   });
   return out;
