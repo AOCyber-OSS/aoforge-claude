@@ -126,6 +126,18 @@ function discoverBinary({ env, home, name = DEFAULT_BINARY } = {}) {
   return { found: false, path: null, source: null, looked };
 }
 
+/** Core's default ledger when AOFORGE_LEDGER_REPO is unset: the production one (83-CONTEXT decision 13). */
+const DEFAULT_LEDGER_REPO = 'AOCyberAI/aoforge-ledger';
+
+/**
+ * The ledger repository core reads and writes: AOFORGE_LEDGER_REPO, else core's default, the production ledger. It
+ * only reads the variable; the client never sets it or passes `--ledger`, so this names what core will use.
+ */
+function ledgerRepo(env) {
+  const v = String((env && env.AOFORGE_LEDGER_REPO) || '').trim();
+  return v || DEFAULT_LEDGER_REPO;
+}
+
 /** The kill switch: AOFORGE_WORK_LEDGER=off turns every verb and view off. */
 function isOff(env) {
   return String((env && env.AOFORGE_WORK_LEDGER) || '').trim().toLowerCase() === 'off';
@@ -577,6 +589,8 @@ function _resetClient() {
 
 module.exports = {
   BINARIES, discoverBinary, isConfigured, stateDir, installDir, resolveIdentity, handshake, run, readSnapshot,
+  // The ledger core uses, for a view that names it (the SessionStart status line, quick 62).
+  ledgerRepo, DEFAULT_LEDGER_REPO,
   // The no-identity message, also `aof-tools ledger name`'s (83-21), which needs a session id and runs no core.
   NO_IDENTITY,
   isSignInError, installHint, signInHint, SUPPORTED_CONTRACT_MAJOR,

@@ -76,8 +76,8 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
 **Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
 **Status:** Executing objective 99 — 4/10 TRDs complete
-Last activity: 2026-12-29 - Merged main (objective 96, PR #184) into feat/ledger-client-83 (objective 83)
-**Progress:** [██████████] 96%
+Last activity: 2026-12-30 - Merged main (quick task 62, PR #198: the work ledger's SessionStart status shows on screen) into feat/overlap-check (objective 99)
+**Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
 
@@ -175,6 +175,7 @@ None
 | 59 | `program check` and `status` say that a `depends_on:` key is not read; fish commands run in pipe mode; a sharded CI test step is drafted as the whole test command | 2026-12-30 | 79aff501 | Done | [59-report-an-ignored-depends-on-key-in-prog](./quick/59-report-an-ignored-depends-on-key-in-prog/) |
 | 60 | Docs match releases 3.3.0 to 3.6.0: limits text, cross-project guide on the docs site, merge check, current names in the watcher and agent pages, proposal status | 2026-12-30 | — | Done | [60-docs-match-releases-3-3-0-to-3-6-0](./quick/60-docs-match-releases-3-3-0-to-3-6-0/) |
 | 61 | The `monorepo-standards` binary-file check reads `.aoforge/no-binaries.yml` and `AOFORGE_ALLOW_BINARIES`; its tests run in `npm test`; the rename guard refuses NUL bytes in text files | 2026-12-30 | — | Done | [61-no-binaries-reads-its-documented-names](./quick/61-no-binaries-reads-its-documented-names/) |
+| 62 | The work ledger's SessionStart status shows on screen: a `systemMessage` naming the ledger repo and session, claims and waits on you, at most 5 entries then `+N more`; `additionalContext` unchanged | 2026-12-30 | eeb49d0c | Done | [62-show-the-work-ledger-sessionstart-status](./quick/62-show-the-work-ledger-sessionstart-status/) |
 
 ## Accumulated Context
 

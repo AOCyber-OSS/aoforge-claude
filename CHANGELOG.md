@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **You see the work ledger's status when a session starts** (quick 62). `work-ledger-hook.js` told only Claude what
+  the session holds; it now also shows you a status line, such as `work ledger (AOCyberAI/aoforge-ledger, session
+  a5): 2 claims, 1 wait on you`, with at most 5 entries under it, waits on you first, then `+N more`. The line names
+  the ledger repository (`AOFORGE_LEDGER_REPO`, else the production ledger), so a session on the test ledger is plain
+  to see; with nothing held it says `no claims`, and when the ledger cannot be read it says why. What Claude reads is
+  unchanged, including the request to name the session, which is not shown to you. A machine without the ledger, or
+  with it switched off, shows nothing.
+
 ### Changed
 
 - **Subagents are admitted by backpressure** (objective 98, #187). A session's second or later subagent starts only
