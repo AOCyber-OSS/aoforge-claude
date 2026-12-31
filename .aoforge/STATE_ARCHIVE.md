@@ -31688,6 +31688,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 100]: The sampler also drops a sample when the job exits between its docker ps and its docker stats (no stats after the exit), not only before the meta write
 - [Objective 100]: forbidRealExec also replaces probe.realExecAsync, so a test that forgets the async seam is caught by the same guard
 - [Objective 100]: The light reading's docker gains `cli` (null when none ran); the canonical fx.reading() gains cli — 'docker'
+- [Objective 100]: The three new `resources limits` lines go right after the `override:` line, not straight after the agents block — 98-04 3 pins `admit:` as the line after the fallback's agents verdict, and the TRD says to fix fixtures, never assertions
+- [Objective 100]: heavy jobs now counts the live heavy holders (a stuck one is not discounted; the CLI runs no stuck check) and sizes free swap from the reading machineSignals used (backpressure.swapFreeOf, now exported), as the runner does
+- [Objective 100]: Cooldown and once-per-episode are read from the notice file itself (its episode and at), so a lost strain.json write can never cause a second notice; the O_EXCL claim settles a race
+- [Objective 100]: topJobs leaves out holders with no size (no tree sample and no fresh containers), e.g. an old-script holder
+- [Objective 100]: Pruning goes by the episode key in the file name (claim-<key>, <key>--<session>), never by mtime, so a fake clock and a real one agree
 
 ## Performance Metrics
 
@@ -32029,3 +32034,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 100 P01 | 13min | 3 tasks | 10 files |
 | Objective 100 P02 | 9min | 3 tasks | 12 files |
 | Objective 100 P03 | 15min | 3 tasks | 13 files |
+| Objective 100 P04 | 13min | 3 tasks | 10 files |

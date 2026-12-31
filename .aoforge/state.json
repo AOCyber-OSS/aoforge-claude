@@ -1,6 +1,6 @@
 {
   "current_objective": "100",
-  "current_job": 3,
+  "current_job": 4,
   "total_jobs": 6,
   "progress_pct": 97,
   "status": "executing",
@@ -3440,6 +3440,31 @@
       "objective": "100",
       "summary": "The light reading's docker gains `cli` (null when none ran); the canonical fx.reading() gains cli",
       "rationale": "'docker'"
+    },
+    {
+      "objective": "100",
+      "summary": "The three new `resources limits` lines go right after the `override:` line, not straight after the agents block",
+      "rationale": "98-04 3 pins `admit:` as the line after the fallback's agents verdict, and the TRD says to fix fixtures, never assertions"
+    },
+    {
+      "objective": "100",
+      "summary": "heavy jobs now counts the live heavy holders (a stuck one is not discounted; the CLI runs no stuck check) and sizes free swap from the reading machineSignals used (backpressure.swapFreeOf, now exported), as the runner does",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "Cooldown and once-per-episode are read from the notice file itself (its episode and at), so a lost strain.json write can never cause a second notice; the O_EXCL claim settles a race",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "topJobs leaves out holders with no size (no tree sample and no fresh containers), e.g. an old-script holder",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "Pruning goes by the episode key in the file name (claim-<key>, <key>--<session>), never by mtime, so a fake clock and a real one agree",
+      "rationale": null
     }
   ],
   "blockers": [
