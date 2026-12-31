@@ -86,10 +86,10 @@ function hookEnv(p) {
   };
 }
 
-/** Spawn a hook at the project root with a JSON payload on stdin. */
-function runHook(p, name, payload) {
+/** Spawn a hook at the project root with a JSON payload on stdin (`extra` overlays the hook environment). */
+function runHook(p, name, payload, extra = {}) {
   const r = spawnSync(process.execPath, [path.join(HOOKS, name)], {
-    cwd: p.root, env: hookEnv(p), encoding: 'utf-8', input: JSON.stringify(payload), timeout: 60000,
+    cwd: p.root, env: { ...hookEnv(p), ...extra }, encoding: 'utf-8', input: JSON.stringify(payload), timeout: 60000,
   });
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
@@ -149,18 +149,26 @@ describe('SC-4: a project still on the pre-rename layout, end to end (TRD 78-12)
     assert.equal(globalNotices(legacy).length, 2, 'the two hooks queued one notice each and nothing else');
   });
 
-  test('c. route-results emits both notices on the next prompt, and nothing on the one after', () => {
-    const first = runHook(legacy, 'route-results.js', promptSubmit(legacy));
+  test('c. route-results emits both notices on the next prompt, and nothing on the one after; it runs no ps', () => {
+    // A fake `ps` first on PATH records any call: the hung-helper heal must not read this machine's processes.
+    const bin = fs.mkdtempSync(path.join(path.dirname(legacy.home), 'fake-ps-'));
+    scratch.push({ cleanup: () => fs.rmSync(bin, { recursive: true, force: true }) });
+    const psLog = path.join(bin, 'ps.log');
+    fs.writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\necho "$@" >> '${psLog}'\nexit 1\n`, { mode: 0o755 });
+    const fakePs = { PATH: `${bin}${path.delimiter}${hookEnv(legacy).PATH || ''}` };
+    const first = runHook(legacy, 'route-results.js', promptSubmit(legacy), fakePs);
     assert.equal(first.status, 0, first.stderr);
+    assert.equal(fs.existsSync(psLog) ? fs.readFileSync(psLog, 'utf-8') : '', '', 'route-results ran no ps');
     const context = JSON.parse(first.stdout).hookSpecificOutput.additionalContext;
     assert.equal(context.split(MESSAGE).length - 1, 1, context);
     assert.equal(context.split(LEGACY_VAR).length > 1, true, context);
     assert.ok(context.includes(NEW_VAR), context);
     assert.ok(globalNotices(legacy).every((n) => n.consumed === true), JSON.stringify(globalNotices(legacy)));
 
-    const second = runHook(legacy, 'route-results.js', promptSubmit(legacy));
+    const second = runHook(legacy, 'route-results.js', promptSubmit(legacy), fakePs);
     assert.equal(second.status, 0, second.stderr);
     assert.equal(second.stdout, '', 'a second prompt emits nothing');
+    assert.equal(fs.existsSync(psLog) ? fs.readFileSync(psLog, 'utf-8') : '', '', 'nor on the second prompt');
   });
 
   test('d. state update-progress and init plan-objective refuse with the layout message', () => {

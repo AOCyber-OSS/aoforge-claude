@@ -513,6 +513,81 @@ test('100-06 18b. the own notice: A never sees B\'s findings; one finding over 3
   assert.match(take(A.id, U + 7 * HOUR + 31 * MIN), /your loop 900 /, 'autoheal off (no heal): still told');
 });
 
+// ─── Verifier finding (12-30): a stop never reaches another live Claude session ───
+
+test('100-06 24. heal and reap: C\'s Claude under A\'s flagged shell, C\'s helper, a claude binary with no session file and its child are never in planHeal or planReap; the shell and its own cat are', (t) => {
+  const s = home(t);
+  fx.writeClaudeSession(s.h.home, { pid: 7003, sessionId: fx.SESSION_C.id, name: 'C session' });
+  const d = detect(s, [...BASE, ...fx.crossSessionRows({ parentPid: 7001 })]);
+  const shell = groupOf(d, 7001, 'shell');
+  assert.deepEqual([shell.count, shell.flagged, shell.pids], [1, [600], [600, 630]]);
+  assert.equal(shell.rss_bytes, (1600 + 800 + 600) * 1024, 'C\'s memory and the spare\'s are not charged to A');
+  for (const plan of [hung.planHeal(d, 7001), hung.planReap(d, 7001)]) {
+    assert.deepEqual([plan.pids, plan.flagged, plan.guarded], [[600, 630], [600], undefined], 'kept out by the walk, not only by the guard');
+    for (const p of [7003, 7010, 7020, 7021, 7001, 7002]) assert.ok(!plan.pids.includes(p), `pid ${p}`);
+  }
+});
+
+test('100-06 25. orphans: an orphaned shell-snapshot loop holding C\'s live Claude gives planOrphans the loop and its own cat only, never C\'s Claude, its helper, the claude binary or its child', (t) => {
+  const s = home(t);
+  fx.writeClaudeSession(s.h.home, { pid: 7004, sessionId: fx.SESSION_C.id, name: 'C session' });
+  const rows = [...BASE, ...fx.crossSessionRows({ parentPid: 1, pid: 910, otherClaudePid: 7004, shell: fx.claudeShell('while true; do gh pr checks 9; sleep 30; done') })];
+  const d = detect(s, rows);
+  assert.deepEqual([d.orphaned.count, d.orphaned.flagged, d.orphaned.pids], [1, [910], [910, 940]]);
+  const plan = hung.planOrphans(d);
+  assert.deepEqual([plan.pids, plan.flagged, plan.guarded], [[910, 940], [910], undefined]);
+  for (const p of [7004, 7011, 7021, 7022]) assert.ok(!plan.pids.includes(p), `pid ${p}`);
+});
+
+test('100-06 26. the plan guard: a pid that is a Claude session (a session file or a claude binary), or has one other than the caller\'s Claude up its chain, or is not in the table, is refused and listed in guarded', (t) => {
+  const s = home(t);
+  fx.writeClaudeSession(s.h.home, { pid: 7003, sessionId: fx.SESSION_C.id, name: 'C session' });
+  const tester = { pid: 4000, ppid: 1, elapsedS: 10800, cpuS: 4, rssKiB: 90000, command: 'flutter_tester' };
+  const d = detect(s, [...BASE, ...fx.crossSessionRows({ parentPid: 7001 }), tester]);
+  // Put the bad pids in the groups, as the unfiltered walk once did.
+  const shell = groupOf(d, 7001, 'shell');
+  shell.pids.push(7001, 7002, 7003, 7010, 7020, 7021, 99999);
+  shell.flagged.push(7003, 7020);
+  shell.items.push({ pid: 7003, age_s: 3 * 86400, reason: 'x', rss_bytes: 0 }, { pid: 7020, age_s: 3 * 86400, reason: 'x', rss_bytes: 0 });
+  d.orphaned.pids.push(600, 7002, 7010);
+  d.orphaned.flagged.push(600);
+  d.orphaned.groups[0].items.push({ pid: 600, age_s: 12 * 86400, reason: 'x', rss_bytes: 0 });
+  for (const plan of [hung.planHeal(d, 7001), hung.planReap(d, 7001)]) {
+    assert.deepEqual([plan.pids, plan.flagged, plan.items.map((it) => it.pid), plan.guarded], [[600, 630], [600], [600], [7001, 7002, 7003, 7010, 7020, 7021, 99999]]);
+  }
+  const o = hung.planOrphans(d);
+  assert.deepEqual([o.pids, o.flagged, o.items.map((it) => it.pid), o.guarded], [[4000], [4000], [4000], [600, 7002, 7010]]);
+  assert.ok(!Object.keys(d).includes('chainOf'), 'the guard is not in the record');
+  const copy = JSON.parse(JSON.stringify(d));
+  assert.deepEqual([hung.planHeal(copy, 7001).pids, hung.planOrphans(copy).pids], [[], []], 'a result with no process table refuses every pid');
+});
+
+test('100-06 27. autoHeal runs no ps and writes no marker when no session file names this session (a hermetic test home); with its file it runs once', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  const rows = [...BASE, { pid: 9000, ppid: 7001, elapsedS: 1, cpuS: 0.05, rssKiB: 40000, command: 'node /plugins/aoforge/hooks/route-results.js' }];
+  const execs = [];
+  const exec = (cmd, args, o) => {
+    execs.push([cmd, o.timeout]);
+    return { status: 0, stdout: fx.procTable(rows), stderr: '' };
+  };
+  const kill = (pid) => {
+    throw new Error(`no kill expected: ${pid}`);
+  };
+  const heal = (nowMs) => hung.autoHeal({ paths, fs, nowMs, sessionId: A.id, env: {}, config: {}, exec, kill, isAlive: () => false, sleepSync: () => {}, now: () => 0, selfPid: 9000, sessionsDir: paths.claudeSessionsDir, projectsDir: path.join(h.home, '.claude', 'projects') });
+  const none = { ran: false, active: false, why: 'no session file for this session', healed: [] };
+  assert.deepEqual(heal(NOW), none, 'no sessions directory');
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: B.id });
+  fs.writeFileSync(path.join(paths.claudeSessionsDir, '7005.json'), '{not json');
+  assert.deepEqual(heal(NOW), none, 'only B\'s file and an unreadable one');
+  assert.deepEqual(execs, []);
+  assert.equal(fs.existsSync(path.join(paths.hungHealDir, `${A.id}.json`)), false, 'no throttle marker');
+  fx.writeClaudeSession(h.home, { pid: 7001, sessionId: A.id });
+  assert.deepEqual(heal(NOW), { ran: true, active: true, healed: [] });
+  assert.deepEqual(execs, [['ps', 3000]]);
+});
+
 test('no test in this file called the real exec or the real kill', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

@@ -763,8 +763,8 @@ function reapRows() {
   ];
 }
 
-function reapSeams({ stubborn = [], denied = [] } = {}) {
-  const rows = reapRows();
+function reapSeams({ stubborn = [], denied = [], extra = [] } = {}) {
+  const rows = [...reapRows(), ...extra];
   const alive = new Set(rows.map((r) => r.pid));
   const kills = [];
   const psCalls = [];
@@ -819,6 +819,18 @@ test('100-06 21. reap --mine stops this session\'s 23 helper processes (21 on TE
   assert.equal(p.code, 0, p.stderr);
   assert.equal(p.stdout, 'stopped 22 of 23 helper processes of this session (22 on TERM, 0 on KILL); not permitted: 1003\n');
   assert.ok(!perm.kills.some(([k, sig]) => k === 1003 && sig === 'SIGKILL'), 'no KILL after EPERM');
+});
+
+test('100-06 21b. reap --mine never stops another session: C\'s Claude under this session\'s loop shell, its helper, a claude binary with no session file and its child are spared; the shell and its own cat stop', (t) => {
+  const { h } = hungHome(t);
+  fx.writeClaudeSession(h.home, { pid: 7003, sessionId: fx.SESSION_C.id, name: 'C session' });
+  const sm = reapSeams({ extra: fx.crossSessionRows({ parentPid: 7001 }) });
+  const r = run(h, ['reap', '--mine'], { ...sm });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'stopped 25 of 25 helper processes of this session (25 on TERM, 0 on KILL)\n');
+  const termed = sm.kills.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p);
+  assert.ok(termed.includes(600) && termed.includes(630), termed.join(' '));
+  for (const p of [7003, 7010, 7020, 7021, 601, 7001, 7002]) assert.ok(!sm.kills.some(([k]) => k === p), `pid ${p} is not stopped`);
 });
 
 test('100-06 22. refusals: reap without --mine; no session file up the chain; CLAUDE_PID naming another Claude process; no kill in any', (t) => {
