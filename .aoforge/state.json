@@ -1,8 +1,8 @@
 {
   "current_objective": "99",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 10,
-  "progress_pct": 96,
+  "progress_pct": 97,
   "status": "executing",
   "last_activity": "2026-12-30",
   "metrics": {
@@ -3484,6 +3484,26 @@
     {
       "objective": "99",
       "summary": "Comment steps include a PR's linked issues as well as the PR and the claimed issue, capped at 6",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The ledger counts as set up only when isConfigured and the aoforge-ledger binary is found",
+      "rationale": "the state dir alone holds session name files on a machine with no ledger"
+    },
+    {
+      "objective": "99",
+      "summary": "Only info-level conflicts are hidden without --all; opportunities are always shown",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A scoped report (--for, --plan) is saved as last.json too; its header names the scope",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Bundles carry a summary ('one PR, owner b7') so the report renders, never recomputes, the vehicle words",
       "rationale": null
     }
   ],

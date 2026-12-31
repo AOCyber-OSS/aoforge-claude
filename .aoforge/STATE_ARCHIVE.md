@@ -31697,6 +31697,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: A plan beside active work is a sequence-after-active opportunity only when they share files or a barrier; a shared subsystem alone is not
 - [Objective 99]: A bundle owner with no session, name or person is 'unknown' and gets no ledger wait (recorded as a note), since a wait needs someone to wait on
 - [Objective 99]: Comment steps include a PR's linked issues as well as the PR and the claimed issue, capped at 6
+- [Objective 99]: The ledger counts as set up only when isConfigured and the aoforge-ledger binary is found — the state dir alone holds session name files on a machine with no ledger
+- [Objective 99]: Only info-level conflicts are hidden without --all; opportunities are always shown
+- [Objective 99]: A scoped report (--for, --plan) is saved as last.json too; its header names the scope
+- [Objective 99]: Bundles carry a summary ('one PR, owner b7') so the report renders, never recomputes, the vehicle words
 
 ## Performance Metrics
 
@@ -32040,3 +32044,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P03 | 45min | 3 tasks | 9 files |
 | Objective 99 P04 | 25min | 3 tasks | 6 files |
 | Objective 99 P05 | 45min | 3 tasks | 10 files |
+| Objective 99 P06 | 50min | 3 tasks | 14 files |
