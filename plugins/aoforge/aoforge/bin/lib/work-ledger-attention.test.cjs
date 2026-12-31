@@ -19,7 +19,9 @@
  *    → only the permission resolve; "Waiting for your approval of the copy." → open question; stop_hook_active → [];
  *    a `?` inside a code fence is ignored.
  * 6. UserPromptSubmit and Interrupt → resolve auto; PermissionDenied → resolve permission dismissed; PostToolUse(Read)
- *    → resolve permission; SessionEnd → withdraw auto; a malformed payload → [].
+ *    → resolve permission; SessionEnd → withdraw auto; a malformed payload → []. A prompt the harness delivered (a
+ *    cross-session message, agent message, task notification, system reminder or notification) → [] (#201); the
+ *    person's text with a reminder appended → resolve auto.
  * 7. fold/plan: open then resolve inside grace → nothing to write, the record dropped; open past grace → one wait
  *    action; written then resolved → one close action with reason and answer; a newer unwritten question replaces the
  *    older; resolve auto leaves explicit records; nextWakeAt = earliest open + grace.
@@ -185,6 +187,11 @@ describe('work-ledger-attention: classify (pure)', () => {
 
   it('6. the person answering resolves; the session ending withdraws; anything else is nothing', () => {
     assert.deepEqual(attn.classify(sfx.promptWithTitle({ prompt: 'b' })), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }]);
+    for (const kind of Object.keys(sfx.HARNESS_PROMPTS)) {
+      assert.deepEqual(attn.classify(sfx.harnessPrompt(kind)), [], `${kind} is not the person answering (#201)`);
+    }
+    assert.deepEqual(attn.classify(sfx.typedWithReminder('b')), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }],
+      'the person\'s text with a reminder appended is the person\'s');
     assert.deepEqual(attn.classify(sfx.interruptPayload()), [{ op: 'resolve', match: 'auto', reason: 'dismissed in the session' }]);
     assert.deepEqual(attn.classify(sfx.permissionDeniedPayload()), [{ op: 'resolve', match: 'permission', reason: 'dismissed in the session' }]);
     assert.deepEqual(attn.classify(sfx.postToolPayload('Read', { toolInput: { file_path: '/a' } })),
