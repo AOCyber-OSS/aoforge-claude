@@ -518,6 +518,29 @@ function seedAgentRegistry(world, agentId = 'coexist-running') {
 /** The handoff result names when the command completed; each world seeds its own record, so the instant differs per run. */
 const normalizeHandoffTimes = (s) => s.replace(/\*completed \S+\*/g, '*completed <T>*');
 
+/**
+ * TRD 99-08: one approved overlap bundle for the world's checkout in the overlap inbox (hookEnv's AOFORGE_OVERLAP_DIR),
+ * written by 99-07's writeNotice, so overlap-inbox.js reaches its output. Returns the payload builder's ctx unchanged.
+ */
+function seedOverlapNotice(ctx) {
+  const inbox = require(path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'overlap', 'inbox.cjs'));
+  const here = inbox.keyForCheckout(ctx.cwd);
+  const key = here.keys[0];
+  const finding = 'ov-c0e1c0e1c0';
+  const notice = {
+    schema: 1, id: inbox.noticeId(finding, inbox.keyHash(key)), finding_id: finding, key, unit: `${key.repo}#branch:${key.branch}`,
+    owner: { session: 'coexist', person: null },
+    bundle: { vehicle: 'one-pr', units: [`${key.repo}#branch:${key.branch}`], summary: 'one PR, owner coexist', ledger: null },
+    text: 'One PR, owner coexist: fold feat/x into this branch', approved_by: 'mark', created_at: '2026-12-30T10:00:00Z',
+    acknowledged_at: null, acknowledged_by: null,
+  };
+  const r = inbox.writeNotice({ stateDir: path.join(ctx.world.home, 'overlap'), notice });
+  if (!r.ok) throw new Error(`seedOverlapNotice: ${r.error}`);
+  return ctx;
+}
+/** A notice id hashes the world's own path, so it differs per world. */
+const normalizeNoticeIds = (s) => s.replace(/ovn-[0-9a-f]{10}/g, 'ovn-<id>');
+
 const RUNS = {
   'sync-runtime.js@SessionStart': {
     label: 'session start on a warm runtime mirror',
@@ -552,6 +575,14 @@ const RUNS = {
     expect: 'silent',
     world: { legacyPlugin: true },
     payload: fx.sessionStart,
+  },
+  'overlap-inbox.js@SessionStart': {
+    // TRD 99-08: one approved bundle for the world's checkout, so the hook reaches its output; it never blocks.
+    label: 'an approved overlap bundle for this checkout',
+    expect: 'context',
+    writesState: true, // its seen file in the overlap state dir under HOME
+    payload: (ctx) => fx.sessionStart(seedOverlapNotice(ctx)),
+    normalize: normalizeNoticeIds,
   },
   'verify-completion.js@Stop': {
     label: 'autonomous, mid-execution',
@@ -602,6 +633,13 @@ const RUNS = {
     world: { notices: true },
     payload: fx.prompt('continue'),
     readsStdin: false,
+  },
+  'overlap-inbox.js@UserPromptSubmit': {
+    label: 'an approved overlap bundle for this checkout, first prompt',
+    expect: 'context',
+    writesState: true,
+    payload: (ctx) => fx.prompt('continue')(seedOverlapNotice(ctx)),
+    normalize: normalizeNoticeIds,
   },
   'gate-skill-requires.js@UserPromptExpansion': {
     label: 'typed /aoforge:gh-sync with gh off PATH',
@@ -1059,6 +1097,7 @@ const STATE_DIRS = [
   { rel: 'awareness', all: false },
   { rel: 'outbox', all: false },
   { rel: path.join('.claude', 'aoforge', 'state'), all: false },
+  { rel: 'overlap', all: false }, // TRD 99-08: hookEnv's AOFORGE_OVERLAP_DIR (the inbox and overlap-inbox.js's seen files)
 ];
 const PLANNING_STATE_FILES = ['.skill-active', '.edit-override', '.aoforge-notices.json', '.progress-guard.json', '.awareness-cache.json'];
 

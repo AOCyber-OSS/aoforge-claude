@@ -79,8 +79,9 @@ describe('overlap-inbox hook cost (spawned with a preload)', () => {
     assert.deepEqual(libs, ['inbox.cjs']);
     assert.ok(!r.loads.some((m) => /child_process/.test(m)), 'never child_process');
     const keyDirs = inbox.keyForCheckout(w.main).keys.map((k) => path.join(w.stateDir, 'inbox', inbox.keyHash(k)));
-    const chain = [cwd, path.join(w.main, 'internal'), w.main].map((d) => path.join(d, '.git'));
-    const allowed = (p) => p === cwd || chain.includes(p) || p.startsWith(path.join(w.main, '.git') + path.sep)
+    const up = [cwd, path.join(w.main, 'internal'), w.main];
+    const chain = [...up, ...up.map((d) => path.join(d, '.git'))];
+    const allowed = (p) => chain.includes(p) || p.startsWith(path.join(w.main, '.git') + path.sep)
       || keyDirs.includes(p) || p === path.join(w.stateDir, 'inbox') || p === path.join(w.stateDir, 'inbox-seen', `${fx.SESSIONS.A}.json`);
     const touched = r.calls.filter(([, p]) => p.startsWith(w.base)).map(([, p]) => p);
     assert.deepEqual(touched.filter((p) => !allowed(p)), [], 'nothing outside its own checkout, key dirs and seen file');

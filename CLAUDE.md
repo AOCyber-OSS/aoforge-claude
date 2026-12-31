@@ -87,11 +87,12 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 ### Hooks
 
 **Session:**
-- `sync-runtime.js` — SessionStart; mirrors the runtime, then the global upgrade (v1 skills and agents to a backup; a pre-rename `~/.claude/CLAUDE.md` block: one notice, no move); no runtime-state migration since 3.1.0.
-- `upgrade-project.js` — SessionStart; backup prune (24h), background transcript export (24h), in-place project upgrade with a background commit, one notice for a legacy-only project. Fast path when the stamp matches. Escapes `AOFORGE_SKIP_UPGRADE|PRUNE|TRANSCRIPT_EXPORT=1`.
+- `sync-runtime.js` — SessionStart; mirrors the runtime, then the global upgrade (v1 skills and agents to a backup; a pre-rename `~/.claude/CLAUDE.md` block: one notice).
+- `upgrade-project.js` — SessionStart; backup prune (24h), background transcript export (24h), in-place project upgrade with a background commit, one notice for a legacy-only project. Escapes `AOFORGE_SKIP_UPGRADE|PRUNE|TRANSCRIPT_EXPORT=1`.
 - `awareness-cache-populate.js` — SessionStart; warms the cross-repo awareness cache under `~/.claude/aoforge/state/awareness/`.
 - `classify-session.js` — SessionStart; routing directive for an AOForge project.
-- `coexistence-guard.js` — SessionStart; one notice listing every rename leftover 3.1 no longer reads (old plugin enabled, old env variables, unmigrated runtime home, `~/.aoforge/` files); reports only. Escape `AOFORGE_SKIP_COEXISTENCE=1`.
+- `coexistence-guard.js` — SessionStart; one notice listing every rename leftover 3.1 no longer reads; reports only. Escape `AOFORGE_SKIP_COEXISTENCE=1`.
+- `overlap-inbox.js` — SessionStart, UserPromptSubmit; this worktree's approved overlap bundles, as data, until acknowledged; silent with none.
 - `route-intent.js` — UserPromptSubmit; routing reminder when a prompt matches a skill.
 - `route-results.js` — UserPromptSubmit; queued notices, and the catch-all for handoff results no other hook took, each delivered once.
 - `inject-handoff-results.js` — PostToolUse + Stop; delivers handoff results to the session and agent that queued them; holds the stop while one runs (objective 73).
