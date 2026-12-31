@@ -797,7 +797,8 @@ function waitsOnYou(i, human) {
  * one), `no claims`, or `unavailable: <reason>`. Under it at most `max` entries (default 5; waits on you first, then
  * the claims, then the other waits, each as renderItemLine or renderClaimLine writes it) and `+N more`. It carries no
  * data label: the person reads it, and every field is already cleaned and capped. opts: `repo` (the ledger, cleaned),
- * `human` (the session's person when core's owner ref has none), `max`.
+ * `human` (the session's person when core's owner ref has none), `max`. Every wait here is open: readSnapshot has
+ * already left out the ones that ended (work-ledger-client isClosedWait, issue #201).
  */
 function renderSnapshotStatus(snapshot, opts = {}) {
   const s = asObject(snapshot);
