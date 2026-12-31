@@ -33,6 +33,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   orphans whose session is gone, and a session that looks hung is reported, never stopped. Each session hears about
   its own findings once, at its next prompt; `resources`, doctor check 45 and the early warning show the machine-wide
   summary, and `resources reap --mine` stops one session's own by hand.
+  A heavy job can be high priority, by `AOFORGE_HEAVY_PRIORITY=high` in its environment or a working directory under
+  `resources.priority_paths` (none by default): it takes the next heavy slot ahead of normal waiters, which yield
+  while it waits, with no job preempted and a normal waiter treated as high after 30 minutes. Heavy admission also
+  holds while swap used is over 10 GiB or free memory is under 20%, with the number in the reason.
 - **Subagents are admitted by backpressure** (objective 98, #187). A session's second or later subagent starts only
   while four signals are clear: no more live heavy waiters than heavy slots, memory pressure not critical, swap
   written out under 1 GiB an hour, and load under the core count; the refusal names the signal and its numbers. Every

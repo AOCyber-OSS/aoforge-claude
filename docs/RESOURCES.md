@@ -41,11 +41,15 @@ light_to_heavy = labels whose light-asked runs have p90 (n >= 5) over the light 
             max(job_mem.light, default_job_mem_gib.light); such a light request runs in the heavy lane
 heavy job admitted, on every poll:
   memory    free memory - recent admissions >= the job's admit size, and pressure not critical
-  slots     a free heavy slot, no earlier waiter for it
+  slots     a free heavy slot, no earlier waiter for it in the priority order (high first, then normal)
+  priority  a normal waiter yields while a high one waits (high: AOFORGE_HEAVY_PRIORITY=high or a priority path;
+            a normal one waiting priority_starve_minutes (30) is high from then on)
   job signals, read only while another heavy job runs (none running: the next one starts, the floor):
     memory pressure  not critical
     swap             written out < swap_growth_gib_per_hour (1)
     swap_free        fails only when free swap < swap_free_floor_gib (3) AND swap is written out at the swap rule
+    swap_used        swap used <= swap_used_ceiling_gib (10)
+    mem_free         free memory (vm_stat free + inactive + speculative over the total) >= mem_free_floor_pct (20)
     load             load1 < cpus
   freshness: the check's reading at most 120 s old, else the shared pulse at most 120 s old, else one pulse
 early warning: load1 > 2 x cpus, or swap written out >= swap_growth_gib_per_hour, or pressure critical, for 180 s
@@ -77,8 +81,11 @@ How each line reads:
 - **Heavy admission** (objective 100) follows the machine live, not the hourly number. A heavy job that has memory
   and a slot still waits while another heavy job runs and a job signal fails: memory pressure critical, swap being
   written out, or load1 at or above the cores. Free swap under `swap_free_floor_gib` fails only while swap is also
-  being written out, so on its own it holds nothing back; it adds the number to the reason. With no heavy job
-  running, the next one always starts. That check is repeated under the claim lock, so two jobs cannot both start as
+  being written out, so on its own it holds nothing back; it adds the number to the reason. Two more holds (Mark
+  12-30): swap used over `swap_used_ceiling_gib` (10 GiB), and free memory under `mem_free_floor_pct` (20%), free
+  memory being vm_stat's free, inactive and speculative pages over the total (MemAvailable on Linux); each reason
+  names its number, `machine busy: swap used 10.4 GiB > 10` or `free memory 14% < 20%`, and 0 turns it off. With
+  no heavy job running, the next one always starts. That check is repeated under the claim lock, so two jobs cannot both start as
   "the first". The heavy queue is not a signal for heavy jobs: a waiter would count against itself.
 - **Memory pressure.** When the memory rule counts, one heavy job's memory is held back: heavy loses a slot, and
   light is counted from what is left after that held-back memory.
@@ -130,7 +137,8 @@ information only: the `agent memory` line shows it until there are 5 samples),
 `reserve_fraction` (0.15), `reserve_min_gib` (4), `default_job_mem_gib` (heavy 4, light 1.5), `admit_margin_gib` (1),
 `pressure_free_pct` (25), `swap_growth_gib_per_hour` (1), `swap_free_floor_gib` (3; 0 turns the free-swap signal
 off; a machine with no swap configured ignores it), `stuck_minutes` (15, see Stuck holders),
-`max_wait_minutes` (60), `stale_agent_minutes` (180), and for Hung helper processes `autoheal` (`own`, or `off`),
+`max_wait_minutes` (60), `stale_agent_minutes` (180), `swap_used_ceiling_gib` (10) and `mem_free_floor_pct` (20)
+(heavy admission holds), `priority_paths` ([]) and `priority_starve_minutes` (30) (see Priority), and for Hung helper processes `autoheal` (`own`, or `off`),
 `hung_age_minutes` (60), `hung_shell_age_hours` (24) and `hung_same_shape_min` (10).
 
 Each limit is printed with a reason line that shows these numbers. Without a check, or with one over 24 hours old,
@@ -222,7 +230,7 @@ All of them are `node ~/.claude/aoforge/bin/aof-tools.cjs resources ...`:
 | `resources limits [--json]` | one line per limit (heavy, light, agents for the machine, agents per session) and the state, each with its arithmetic; the agents running now, the recent admissions against the burst cap, whether a new agent is admitted now with each signal (`new agents now: ...`; `backpressure_now` in `--json`), the agent memory (information only), the override, then `heavy jobs now: ...` (whether a heavy job would start now, by the job signals), `light to heavy: ...` and `early warning: ...` (`heavy_jobs_now`, `light_to_heavy`, `light_budget` and `early_warning` in `--json`), the last 24 hours, per-label job statistics and the 14-day agent samples. Takes the light reading first when there is no check, or it is over 24 hours old, and says so on the first line |
 | `resources limits --set heavy_slots=1 --reason <text> [--hours N]` | a machine-wide override that expires (default 4 hours); the keys are `heavy_slots`, `light_slots`, `agents_total` and `agents_per_session`; jobs already waiting apply it on their next poll |
 | `resources limits --clear` | remove the override (waiting jobs apply that on their next poll too) |
-| `resources slots [--json]` | who holds each slot and who waits, with your own session marked `(you)`, stuck holders marked `STUCK`, a holder's containers (`+2 containers 3.0 GiB`) and a job moved from light (`(light -> heavy: ...)`) |
+| `resources slots [--json]` | who holds each slot and who waits (heavy waiters in priority order, a high one marked `high (env)`, `high (path)` or `high (waited 30 min)`), with your own session marked `(you)`, stuck holders marked `STUCK`, a holder's containers (`+2 containers 3.0 GiB`) and a job moved from light (`(light -> heavy: ...)`) |
 | `resources schedule install`, `uninstall`, `status [--json]` | the hourly and daily check on macOS |
 | `resources reap --mine [--dry-run] [--json]` | stop this session's own flagged helpers (see Hung helper processes) from one fresh `ps`: TERM, then KILL after 5 s; `--dry-run` lists them; without `--mine` it refuses, and it refuses when it cannot tell which Claude session runs it |
 | `resources install-heavy [--apply \| --restore] [--force] [--json]` | what `~/.local/bin/heavy` is, and replace it with the AOForge shim (see The old script and the shim) |
@@ -326,6 +334,26 @@ A stuck holder is not counted as running (`1 heavy running, 1 stuck not counted`
   heartbeat on the machine shares (`~/.claude/aoforge/state/resources/pulse.json`, at most 120 s old), else one new
   pulse (`sysctl` and `vm_stat`, 1 s each) by whichever reader wins the pulse lock: at most one pulse per 120 s on
   the machine.
+
+## Priority
+
+A heavy job is **high** priority when its own environment has `AOFORGE_HEAVY_PRIORITY=high`, or its own working
+directory is (under) one of `priority_paths` (absolute or `~/` paths, under `"resources"` in
+`~/.claude/aoforge/global-config.json`; none by default). Every other heavy job, and every light job, is normal. The
+class comes from the job's own process, so one session's setting never raises another session's job.
+
+- High waiters take the next heavy slot ahead of normal ones, first come first served within each class.
+- A normal waiter yields while any high waiter waits, and the claim checks that again under the claim lock.
+- A normal waiter that has waited `priority_starve_minutes` (30) counts as high from that moment: it goes after the
+  high waiters that were already waiting and before any that queue later.
+- Nothing is preempted, paused or stopped, and the slot counts do not change.
+
+```
+AOFORGE_HEAVY_PRIORITY=high go test ./...
+```
+
+`resources slots` ends a high waiter's row with `high (env)`, `high (path)` or `high (waited 30 min)`, lists heavy
+waiters in the order they are admitted, and a normal waiter says `priority: 1 high-priority job waiting`.
 
 ## Large light jobs
 
@@ -558,7 +586,9 @@ job(s) run (load1 32.10 at or above 10 cpus; reading at 06:59, 40 s old)`).
 Heavy jobs run one at a time while swap is being written out: the swap signal holds the second back, and the reason
 also names free swap when it is under the floor. macOS keeps about 1 GiB of swap free and adds more on demand, so free
 swap under 3 GiB on its own is not a signal (Mark's call, P-60): it reads `free swap 1.6 GiB under the 3 GiB floor,
-swap not being written out` and admits.
+swap not being written out` and admits. Swap used over 10 GiB is a hold of its own (Mark 12-30): a machine that keeps
+more than 10 GiB swapped runs one heavy job at a time until it drops; raise `swap_used_ceiling_gib`, or set it to 0,
+if that is too strict for your machine.
 
 Under launchd the hourly check found no `docker` on its PATH and recorded `docker is not installed (ENOENT)`. The
 reading now tries the known install paths (`/usr/local/bin/docker`, `/opt/homebrew/bin/docker`,

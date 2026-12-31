@@ -99,6 +99,13 @@ for it. The mark names the job's session, worktree and process id. AOForge never
 stops another session's job: ask its owner to stop it. Change the time with
 `stuck_minutes` under `"resources"` in `~/.claude/aoforge/global-config.json`.
 
+## Put a heavy job first
+
+Start it with `AOFORGE_HEAVY_PRIORITY=high`, or list your repositories under
+`"priority_paths"` in `"resources"`: such a job takes the next heavy slot ahead of
+the others. Nothing running is stopped, and a job that has waited 30 minutes goes
+ahead too. `aof-tools resources slots` marks it `high`.
+
 ## Hung helpers
 
 Git file-watchers over an hour old, loops waiting on themselves or on a job that already
