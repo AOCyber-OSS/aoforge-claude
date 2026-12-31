@@ -13,6 +13,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **Sources:** claimed issues, open and draft PRs and pushed branches on GitHub; every local worktree, read only
     (`git diff-index`, no fetch, no lock); the session names; and the planned TRDs.
   - **Scoring:** units are scored by shared barriers, values, files and subsystems.
+  - **Plans:** a TRD with no SUMMARY (slugged SUMMARY names count), outside objectives the ROADMAP marks complete or a
+    milestone archived. The text lists the first 10 opportunities and `+N more (--all)`; `--json` holds them all.
   - **Bundles:** each conflict comes with a proposed bundle (one PR, a ledger batch or a sequence).
   - **Approval:** it creates nothing until Mark approves one bundle with `aof-tools overlap approve <id> --yes`. That
     writes, in order, a harness-neutral inbox notice per unit (`docs/OVERLAP-INBOX.md`; the new `overlap-inbox.js`
