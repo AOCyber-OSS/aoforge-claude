@@ -39,6 +39,8 @@
  * 15. isConfigured: off switch, nothing found, state dir, AOFORGE_LEDGER_BIN set.
  * 16. readSnapshot: items and claims; offline; timed out after 8 s; not signed in; no session identity; not
  *     configured; one list call.
+ * 16b. readSnapshot leaves out waits in an ended state (resolved, withdrawn, expired, abandoned, done; any case), keeps
+ *     open waits and every item that is not a wait, whatever its state (#201).
  * 17. _setRunner(fn) used by run; _setRunner(null) restores the default; _resetClient() clears runner and memo.
  *
  * Hermetic: fakes live under os.tmpdir() (TMPDIR points at a scratch dir) with HOME inside the fake root.
@@ -54,6 +56,7 @@ const client = require('./work-ledger-client.cjs');
 const {
   installFakeLedger, session, item, claimView, okClaim, okItem, okList, versionOk, versionTooNew, versionTooOld, refusal, offline, failure, usage, slow, garbled,
 } = require('./__fixtures__/work-ledger-fixtures.cjs');
+const { waitView } = require('./__fixtures__/work-ledger-wait-fixtures.cjs');
 
 const A5 = session('a5').session_id;
 
@@ -576,6 +579,29 @@ describe('work-ledger-client: env, discovery, identity', () => {
     fakes.push(fresh);
     assert.deepEqual(client.readSnapshot({ env: fresh.envWithoutBinary({ CLAUDE_CODE_SESSION_ID: A5 }), home: fresh.home }),
       { configured: false });
+  });
+
+  it('16b. readSnapshot leaves out the waits that ended; open waits and every other item stay (#201)', () => {
+    const fake = newFake();
+    client._setRunner(captureRunner({
+      list: okList([
+        waitView({ id: 'LG-281', state: 'resolved' }),
+        waitView({ id: 'LG-31' }),
+        waitView({ id: 'LG-33', state: 'withdrawn' }),
+        waitView({ id: 'LG-34', state: 'Expired' }),
+        waitView({ id: 'LG-35', state: 'abandoned' }),
+        waitView({ id: 'LG-36', state: 'done' }),
+        item({ id: 'LG-212' }),
+        item({ id: 'LG-213', state: 'done' }),
+      ]),
+    }).runner);
+    const snap = client.readSnapshot({ env: bareEnv(fake, { CLAUDE_CODE_SESSION_ID: A5 }), home: fake.home });
+    assert.deepEqual(snap.items.map((i) => i.id), ['LG-31', 'LG-212', 'LG-213'], 'a task\'s state is not a wait\'s');
+
+    assert.deepEqual([...client.CLOSED_WAIT_STATES].sort(), ['abandoned', 'done', 'expired', 'resolved', 'withdrawn']);
+    for (const bad of [null, undefined, 'x', {}, { type: 'wait' }, { type: 'wait', state: 'open' }, { type: 'task', state: 'resolved' }]) {
+      assert.equal(client.isClosedWait(bad), false, JSON.stringify(bad));
+    }
   });
 
   it('17. _setRunner(fn) is the seam run uses; _setRunner(null) restores the default; _resetClient() clears runner and memo', () => {

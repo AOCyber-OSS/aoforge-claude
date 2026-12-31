@@ -542,10 +542,24 @@ function runUnguarded(verb, args, opts) {
 // ─── readSnapshot ────────────────────────────────────────────────────────────
 
 /**
+ * The states a wait has ended in (issue #201): core moves an open wait to resolved, expired or withdrawn
+ * (service/update.go); abandoned and done are read the same way, whoever wrote them.
+ */
+const CLOSED_WAIT_STATES = Object.freeze(['resolved', 'withdrawn', 'expired', 'abandoned', 'done']);
+
+/** Whether `item` is a wait that has ended: no longer on anyone. Any other item, or a wait in any other state, is not. */
+function isClosedWait(item) {
+  if (!item || typeof item !== 'object' || item.type !== 'wait') return false;
+  return CLOSED_WAIT_STATES.includes(String(item.state || '').trim().toLowerCase());
+}
+
+/**
  * This session's view for the read views (tui, awareness, SessionStart): one `list --mine`.
  * Returns `{configured: false}` when the ledger is not set up here; `{configured: true, available:
  * true, session, items, claims, warnings}`; or `{configured: true, available: false, session, reason}`,
  * which a view renders as "work ledger unavailable: <reason>", never as an empty list.
+ * `list --mine` also returns the session's waits that have ended (issue #201: a resolved wait was shown as
+ * "1 wait on you"), so `items` leaves out every isClosedWait item: no view counts or lists one.
  * opts: `env`, `home`, `flags`, `timeoutMs` (default 8000), `binary`. Never throws.
  */
 function readSnapshot(opts = {}) {
@@ -571,7 +585,7 @@ function readSnapshotUnguarded(opts) {
     configured: true,
     available: true,
     session,
-    items: Array.isArray(json.items) ? json.items : [],
+    items: Array.isArray(json.items) ? json.items.filter((i) => !isClosedWait(i)) : [],
     claims: Array.isArray(json.resource_claims) ? json.resource_claims : [],
     warnings: Array.isArray(json.warnings) ? json.warnings : [],
   };
@@ -599,6 +613,7 @@ function _resetClient() {
 
 module.exports = {
   BINARIES, discoverBinary, isConfigured, stateDir, installDir, resolveIdentity, handshake, run, readSnapshot,
+  CLOSED_WAIT_STATES, isClosedWait,
   // The ledger core uses, for a view that names it (the SessionStart status line, quick 62).
   ledgerRepo, DEFAULT_LEDGER_REPO,
   // The no-identity message, also `aof-tools ledger name`'s (83-21), which needs a session id and runs no core.

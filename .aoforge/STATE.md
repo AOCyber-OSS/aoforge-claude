@@ -77,8 +77,8 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
 **Objective complete:** 100 — Heavy jobs follow live load (7/7 TRDs, verified; on main via PR #196, 2026-12-31)
 **Objective complete:** 99 — Overlap check and work bundles (10/10 TRDs, verified 5/5; on main via PR #200, 2026-12-31)
-**Status:** Objectives 99 and 100 complete; quick 63 (#197 agent gate, background-session heal) ready to land
-Last activity: 2026-12-31 - Completed quick task 63 on fix/heal-bg-and-agent-gate: background sessions heal their own helpers, agent-gate reservation fixes (#197), slots newline
+**Status:** Objectives 99 and 100 complete; quick 63 (#197) landed; quick 64 (#201 waits answered only by the person) ready to land
+Last activity: 2026-12-31 - Completed quick task 64 (only the person answers a ledger wait, #201) on fix/waits-not-answered-by-peers
 **Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
@@ -179,6 +179,7 @@ None
 | 61 | The `monorepo-standards` binary-file check reads `.aoforge/no-binaries.yml` and `AOFORGE_ALLOW_BINARIES`; its tests run in `npm test`; the rename guard refuses NUL bytes in text files | 2026-12-30 | — | Done | [61-no-binaries-reads-its-documented-names](./quick/61-no-binaries-reads-its-documented-names/) |
 | 62 | The work ledger's SessionStart status shows on screen: a `systemMessage` naming the ledger repo and session, claims and waits on you, at most 5 entries then `+N more`; `additionalContext` unchanged | 2026-12-30 | eeb49d0c | Done | [62-show-the-work-ledger-sessionstart-status](./quick/62-show-the-work-ledger-sessionstart-status/) |
 | 63 | A background session (`claude --bg` under the launcher) heals its own hung helpers; the agent gate keeps one reservation per `tool_use_id` and drops it on refusal, and an agent with no transcript leaves the count by its task output file or last event (#197); `resources slots` ends with a newline | 2026-12-31 | b0312aab | Done | [63-heal-bg-and-agent-gate](./quick/63-heal-bg-and-agent-gate/) |
+| 64 | Only the person answers a ledger wait (#201): a cross-session or agent message, a task notification or a system reminder or notification resolves no wait and gets no close-it reminder (`lib/prompt-origin.cjs`); waits that ended are not counted or listed at session start | 2026-12-31 | ff118fdc, 1246db01 | Done | [64-waits-answered-only-by-the-person](./quick/64-waits-answered-only-by-the-person/) |
 
 ## Accumulated Context
 

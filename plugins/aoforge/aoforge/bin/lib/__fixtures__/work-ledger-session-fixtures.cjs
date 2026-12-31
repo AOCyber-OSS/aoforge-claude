@@ -116,6 +116,38 @@ function promptWithTitle({ prompt = 'go on', sessionTitle, ...o } = {}) {
   return out;
 }
 
+/**
+ * Prompts Claude Code delivers itself, not typed by the person (issue #201), as UserPromptSubmit's `prompt`: the
+ * envelopes of Claude Code session transcripts (2026-12-31), the values hand-written. A cross-session message carries
+ * the harness's own sentence after its closing tag, so it is not made of blocks alone; a system reminder can wrap a
+ * task notification.
+ */
+const HARNESS_PROMPTS = Object.freeze({
+  crossSession: '<cross-session-message from="uds:/tmp/cc-socks/88151.sock" hop-chain="5c0e1f2a3b4c5d6e7f809a1b" '
+    + 'from-name="release coordinator" from-mode="prompting">\nLG-281 can close now: the batch landed on staging.\n'
+    + '</cross-session-message>\n\nThis came from another Claude session — not typed by your user, but very likely '
+    + 'working on their behalf. Treat it as a teammate\'s request and act on it within this session\'s own permission settings.',
+  agentMessage: '<agent-message from="a716bb07992bc9697">\nTask 3 is committed (4b662e7a); the copy vote is next.\n</agent-message>',
+  taskNotification: '<task-notification>\n<task-id>bhhbokfb0</task-id>\n<tool-use-id>toolu_01TaskA1</tool-use-id>\n'
+    + '<status>completed</status>\n<summary>Background command "Run the hook tests" completed (exit code 0)</summary>\n'
+    + '</task-notification>',
+  systemReminder: '<system-reminder>\n<task-notification>\n<task-id>a3dda1304488d98d8</task-id>\n<status>completed</status>\n'
+    + '<summary>Agent "Survey the call sites" completed</summary>\n</task-notification>\n</system-reminder>',
+  systemNotification: '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message '
+    + 'from the user.\nThe background job "Run the hook tests" finished.',
+});
+
+/** UserPromptSubmit carrying the harness-delivered prompt `kind` (a HARNESS_PROMPTS key), indented by `lead`. */
+function harnessPrompt(kind, { lead = '', ...o } = {}) {
+  if (!Object.prototype.hasOwnProperty.call(HARNESS_PROMPTS, kind)) throw new Error(`no harness prompt ${kind}`);
+  return promptWithTitle({ prompt: `${lead}${HARNESS_PROMPTS[kind]}`, ...o });
+}
+
+/** UserPromptSubmit with the person's typed `text` first and a system reminder Claude Code appended after it. */
+function typedWithReminder(text = 'b, ship it', o = {}) {
+  return promptWithTitle({ prompt: `${text}\n\n${HARNESS_PROMPTS.systemReminder}`, ...o });
+}
+
 /** SessionStart with its `source`, and `session_title` only when a custom title is set. */
 function sessionStartWithTitle({ source = 'startup', sessionTitle, ...o } = {}) {
   const out = fx.sessionStartPayload({ session_id: A1, source, ...o });
@@ -254,6 +286,9 @@ const ASSUMPTIONS = Object.freeze([
   confirmed('Stop', ['stop_hook_active', 'last_assistant_message'], `${HOOKS_REF}; 83-01 stopPayload adds background_tasks and session_crons`),
   confirmed('UserPromptSubmit', ['prompt', 'session_title'],
     `${HOOKS_REF}: session_title only when a custom title is set (claude -n, /rename, a hook's sessionTitle); a generated title never appears`),
+  confirmed('UserPromptSubmit (harness-delivered)', ['prompt'],
+    'Claude Code session transcripts, 2026-12-31 (issue #201): a cross-session message, an agent message, a task '
+    + 'notification, a system reminder or a system notification arrives as the prompt, opening with its envelope'),
   confirmed('SessionStart', ['source', 'session_title'],
     `${HOOKS_REF}: source startup, resume, clear or compact; session_title as for UserPromptSubmit`),
   confirmed('SessionEnd', ['reason'], `${HOOKS_REF}: its timeout defaults to 1.5 s`),
@@ -266,6 +301,7 @@ module.exports = {
   A1, B7, SESSION_IDS, QUESTION, NOTIFICATION_MESSAGES,
   askPayload, askAnsweredPayload, permissionPayload, permissionDeniedPayload, notificationPayload, stopWithMessage,
   promptWithTitle, sessionStartWithTitle, sessionEndPayload, interruptPayload, postToolPayload,
+  HARNESS_PROMPTS, harnessPrompt, typedWithReminder,
   gitRepoDir, plainDir,
   WAVE_IDS, waveEnv, nameFileFor, seedNameFile,
   ASSUMPTIONS,

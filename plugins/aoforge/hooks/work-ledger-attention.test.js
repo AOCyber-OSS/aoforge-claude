@@ -34,6 +34,15 @@
  *     and AOFORGE_SKIP_WORK_LEDGER_HOOKS=1 the same.
  * 11. Every stdout passes hook-output-schema's check for its event (no decision keys); the UserPromptSubmit checker
  *     itself names bad output.
+ * Only the person answers (issue #201), with LG-281 a question already written to the ledger:
+ * 12. A cross-session message → no resolve; LG-281 still open.
+ * 13. An agent hand-back (`<agent-message>`) → the same.
+ * 14. A task notification → the same.
+ * 15. A typed prompt → resolve auto; LG-281 closes resolved, answered in the session.
+ * 16. A typed prompt with an appended system reminder → the same: the person typed it.
+ * 17. Every harness-delivered prompt → no explicit-wait reminder and no unrecorded notice (nothing marked told); the
+ *     person's next prompt gets both.
+ * 18. (I) B7's cross-session message and typed prompt → A1's journal untouched, LG-281 open; only B7's wait resolves.
  */
 
 const { describe, it, afterEach } = require('node:test');
@@ -399,6 +408,98 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
     said({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: 'x' } }, /hookEventName must be "UserPromptSubmit"/);
     said({ additionalContext: 'x' }, /unknown top-level key "additionalContext"/);
     said([], /not a JSON object/);
+  });
+});
+
+// ─── Only the person answers (issue #201) ────────────────────────────────────
+
+/** LG-281, the wait of the issue: a question the worker already wrote to the ledger, open on mark. */
+function written281() {
+  return {
+    id: `question@${fx.FIXED_NOW}`, key: 'question', kind: 'question', title: 'question: Ship the Drive picker today?',
+    cwd: '/work/x', opened_at: fx.FIXED_NOW, status: 'written', attempts: 1, lg: 'LG-281', written_at: afx.at(300),
+  };
+}
+
+/** Session `id`'s record of LG-281 as the worker would see it now (the saved state with the journal folded in). */
+function lg281(w, id = A1) {
+  return attn.readState(id, { env: w.env(), home: w.fake.home }).records.find((r) => r.lg === 'LG-281');
+}
+
+describe('work-ledger-attention hook: only the person answers a wait (issue #201, spawned, fake ledger)', () => {
+  it('12. a cross-session message leaves the wait open', () => {
+    const w = world();
+    seedState(w, [written281()]);
+    const r = hook(sfx.harnessPrompt('crossSession'), w.env());
+    assert.equal(r.stdout, '');
+    assert.deepEqual(journal(w).filter((o) => o.op === 'resolve'), [], 'a peer\'s message is not the person answering');
+    const rec = lg281(w);
+    assert.ok(rec, 'LG-281 is still a record of the session');
+    assert.equal(rec.close, undefined, 'and nothing will close it');
+  });
+
+  it('13. an agent hand-back leaves the wait open', () => {
+    const w = world();
+    seedState(w, [written281()]);
+    hook(sfx.harnessPrompt('agentMessage'), w.env());
+    assert.deepEqual(journal(w).filter((o) => o.op === 'resolve'), [], 'a subagent\'s report is not the person answering');
+    assert.equal(lg281(w).close, undefined);
+  });
+
+  it('14. a task notification leaves the wait open', () => {
+    const w = world();
+    seedState(w, [written281()]);
+    hook(sfx.harnessPrompt('taskNotification'), w.env());
+    assert.deepEqual(journal(w).filter((o) => o.op === 'resolve'), [], 'a background task ending is not the person answering');
+    assert.equal(lg281(w).close, undefined);
+  });
+
+  it('15. a typed prompt resolves the wait', () => {
+    const w = world();
+    seedState(w, [written281()]);
+    hook(prompt({ prompt: 'b, ship it' }), w.env());
+    assert.deepEqual(journal(w), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }]);
+    assert.deepEqual([lg281(w).close.state, lg281(w).close.reason], ['resolved', 'answered in the session']);
+  });
+
+  it('16. a typed prompt with an appended system reminder still resolves the wait', () => {
+    const w = world();
+    seedState(w, [written281()]);
+    hook(sfx.typedWithReminder('b, ship it'), w.env());
+    assert.deepEqual(journal(w), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }], 'the person typed it');
+    assert.equal(lg281(w).close.state, 'resolved');
+  });
+
+  it('17. a harness-delivered prompt never asks the session to close an explicit wait; the person\'s next prompt does', () => {
+    const w = world();
+    afx.journalWith(A1, [afx.explicitOp()], { dir: w.stateDir });
+    const failed = {
+      id: `question@${afx.at(5)}`, key: 'question', kind: 'question', title: 'question: Ship the Drive picker today?',
+      cwd: '/work/x', opened_at: afx.at(5), status: 'failed', attempts: 3, error: 'failed: offline',
+    };
+    seedState(w, [failed]);
+    for (const kind of Object.keys(sfx.HARNESS_PROMPTS)) {
+      assert.equal(hook(sfx.harnessPrompt(kind), w.env()).stdout, '', `${kind}: no "If this message answers one, close it"`);
+    }
+    assert.deepEqual(journal(w).slice(1), [], 'nothing resolved, nothing marked told');
+
+    const out = promptOut(hook(prompt({ prompt: 'a' }), w.env()));
+    assert.ok(out, 'the person\'s prompt gets both lines');
+    assert.match(out.additionalContext, /If this message answers one, close it: aof-tools ledger resolve LG-31/);
+    assert.match(out.additionalContext, /a wait on you was not recorded: offline/);
+  });
+
+  it('18. (I) wrong-session isolation: B7\'s prompts, typed or delivered, never resolve A1\'s wait', () => {
+    const w = world();
+    seedState(w, [written281()], A1);
+    seedState(w, [{ ...written281(), lg: 'LG-282', id: `question@${afx.at(1)}`, opened_at: afx.at(1) }], B7);
+    hook(sfx.harnessPrompt('crossSession', { session_id: B7 }), w.env());
+    hook(prompt({ session_id: B7, prompt: 'b, ship it' }), w.env());
+    assert.deepEqual(journal(w, A1), [], 'A1\'s journal is untouched');
+    assert.equal(lg281(w, A1).close, undefined, 'A1\'s LG-281 is still open');
+    assert.deepEqual(journal(w, B7), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }], 'only B7\'s own typed prompt');
+    const b7 = attn.readState(B7, { env: w.env(), home: w.fake.home }).records.find((r) => r.lg === 'LG-282');
+    assert.equal(b7.close.state, 'resolved', 'B7\'s person answered B7\'s wait');
   });
 });
 
