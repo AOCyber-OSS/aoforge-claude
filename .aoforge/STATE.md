@@ -76,7 +76,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
 **Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
 **Status:** Objective 100 executed — 7/7 TRDs complete, ready for verification
-Last activity: 2026-12-30 - Completed 100-06 (hung helpers caught) on feat/heavy-follows-load; main: completed quick task 62, the work ledger's SessionStart status shows on screen
+Last activity: 2026-12-31 - Completed quick task 64 (only the person answers a ledger wait, #201) on fix/waits-not-answered-by-peers
 **Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
@@ -176,6 +176,7 @@ None
 | 60 | Docs match releases 3.3.0 to 3.6.0: limits text, cross-project guide on the docs site, merge check, current names in the watcher and agent pages, proposal status | 2026-12-30 | — | Done | [60-docs-match-releases-3-3-0-to-3-6-0](./quick/60-docs-match-releases-3-3-0-to-3-6-0/) |
 | 61 | The `monorepo-standards` binary-file check reads `.aoforge/no-binaries.yml` and `AOFORGE_ALLOW_BINARIES`; its tests run in `npm test`; the rename guard refuses NUL bytes in text files | 2026-12-30 | — | Done | [61-no-binaries-reads-its-documented-names](./quick/61-no-binaries-reads-its-documented-names/) |
 | 62 | The work ledger's SessionStart status shows on screen: a `systemMessage` naming the ledger repo and session, claims and waits on you, at most 5 entries then `+N more`; `additionalContext` unchanged | 2026-12-30 | eeb49d0c | Done | [62-show-the-work-ledger-sessionstart-status](./quick/62-show-the-work-ledger-sessionstart-status/) |
+| 64 | Only the person answers a ledger wait (#201): a cross-session or agent message, a task notification or a system reminder or notification resolves no wait and gets no close-it reminder (`lib/prompt-origin.cjs`); waits that ended are not counted or listed at session start | 2026-12-31 | ff118fdc, 1246db01 | Done | [64-waits-answered-only-by-the-person](./quick/64-waits-answered-only-by-the-person/) |
 
 ## Accumulated Context
 
