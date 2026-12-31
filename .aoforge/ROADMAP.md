@@ -535,8 +535,9 @@ Jobs:
 3. Containers a job starts (docker run, compose, testcontainers) are charged to that job's slot while they run, and the capacity reading counts running containers correctly.
 4. When the signals stay bad (for example load over 2x cores or swap-out above the rule for a few minutes), every session gets one early-warning notice naming the top jobs, through the harness-neutral notice path, and `resources` shows it.
 5. Nothing an operator already set is loosened: overrides, ceilings and the `heavy` shim keep working, and the docs, CHANGELOG and CLAUDE.md describe the rule.
-6. Hung helper processes (old `git fsmonitor--daemon run`, large idle same-shape groups, orphaned Dart/Flutter tools, shells left by finished agents) are counted per owning session on each check, shown in `resources`, doctor and the early warning, and each session is told of its own with the command to stop them; AOForge never stops another session's processes (Mark 12-30).
-**TRDs**: 6 plans (6 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, docker output and a fake clock, with wrong-session isolation cases; CI runs the full suite)
+6. Hung helper processes (old `git fsmonitor--daemon run`, self-matching and dead wait loops, stale shell loops, large idle same-shape groups, orphaned Dart/Flutter tools) are counted per owning session on each check and shown in `resources`, doctor and the early warning; each session's own hook stops its own (autoheal own), the hourly check stops orphans, a stalled session is reported, and AOForge never stops a process with another live session up its chain (Mark 12-30).
+7. A heavy job marked high (by `AOFORGE_HEAVY_PRIORITY=high` or a configured priority path) takes the next heavy slot ahead of normal waiters without preempting anything, with a 30-minute starvation guard; heavy admission also holds while swap used is over 10 GiB or free memory is under 20%, the number in the reason (Mark 12-30).
+**TRDs**: 7 plans (7 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, docker output and a fake clock, with wrong-session isolation cases; CI runs the full suite)
 
 TRDs:
 - [x] 100-01-live-heavy-admission-TRD.md — (W1) heavy admission by four live job signals (free-swap floor included) every poll, the floor, the reason
@@ -544,4 +545,5 @@ TRDs:
 - [x] 100-03-containers-charged-TRD.md — (W3) a job's containers sampled with the docker CLI and charged to it; docker found under launchd
 - [x] 100-04-early-warning-TRD.md — (W4) episodes, the notice file, observers in the runner; `resources` and `resources limits`
 - [x] 100-05-hooks-compat-and-docs-TRD.md — (W5) the limiter's note and UserPromptSubmit deliver once per session; shim E2E; docs, CHANGELOG, CLAUDE.md
-- [x] 100-06-hung-helpers-caught-TRD.md — (W6) hung helper processes counted per session; `resources`, doctor, the notices; `reap --mine`
+- [x] 100-06-hung-helpers-caught-TRD.md — (W6) hung helper processes caught and healed per session; `resources`, doctor, the notices; `reap --mine`
+- [ ] 100-07-priority-lane-and-memory-holds-TRD.md — (W7) a priority lane for heavy waiters (env or path, starvation guard, claim lock) and two memory holds (swap used, free memory)

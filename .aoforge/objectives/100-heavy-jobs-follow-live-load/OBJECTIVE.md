@@ -39,8 +39,15 @@ heavy job admission (runner waitForSlot, every poll, 2 s), first match blocks:
                      (Mark 12-30); low free swap alone is clear and says so; ignored when the swap total is 0;
                      a floor of 0 turns it off
     load             load1 < cpus
+    swap_used        (100-07, Mark 12-30) holds when swap used > swap_used_ceiling_gib (10): `swap used 10.4 GiB > 10`
+    mem_free         (100-07) holds when free memory < mem_free_floor_pct (20): vm_stat free + inactive + speculative
+                     over the total (Linux MemAvailable), from the same reading or pulse: `free memory 14% < 20%`
     unknown          clear, and named unknown (98 P-42)
     (98's heavy-queue signal is not used for jobs)
+  priority  (100-07, Mark 12-30) a heavy waiter is high by its own env (AOFORGE_HEAVY_PRIORITY=high) or its own cwd under
+            resources.priority_paths (default none); high and starved (a normal waiting priority_starve_minutes, 30)
+            go first, first come first served within each class; a normal yields while a high waits, re-checked
+            under the claim lock; nothing is preempted; the slot counts stay derived
   floor     "a heavy job running" = a live heavy holder not marked stuck (95-02), any session, plugin, shim or old
             script; with none, the signals are not read at all; the claim re-checks it under the slot lock
             (claimSlot predicate requireNoHeavyHolder), so waiters polling together admit exactly one
@@ -138,6 +145,8 @@ hung helper processes (own helpers and orphans heal; another live session's are 
 | RES-53 | Containers a container-creating job starts are sampled with the docker CLI and charged to the job (slot meta, job record, the job's measured size, the capacity reading's held memory, each container once) by async exec that never holds up the runner's event loop; a container labelled for another session or created before the job is never charged; the light reading finds docker when launchd's PATH lacks it. | 100-03 |
 | RES-54 | When the bad signals persist for 180 s, one early-warning notice per episode (at most one per 30 min) is written to a harness-neutral file naming the top jobs and their sessions; each session receives it once, as information, through UserPromptSubmit and the limiter's note; `resources` shows it. | 100-04, 100-05 |
 | RES-57 | Hung helper processes are caught on the hourly check from one `ps` read: `git fsmonitor--daemon run` older than 60 min (with its wrapper), self-matching `pgrep -f` wait loops and loops waiting on a finished job's output older than 60 min, more than 10 same-shape processes older than 60 min with no CPU growth in one session's subtree, shells over 24 h old with a `sleep` child or a flat subtree whose launching agent has left the registry, and orphans of those shapes and of build_runner, flutter_tester or dartaotruntime whose session is gone; each is attributed to its owning Claude session and written additively in the reading. With `resources.autoheal` own (default), each session's own hook stops that session's own fsmonitor, wait-loop and shell helpers (at most once per 10 min, TERM then KILL after 5 s, never under 60 min old, never outside its own tree) and the hourly check stops the orphans; `off` stops nothing. Stalled Claude sessions and pegged terminal apps are detected and reported, never stopped. Shown in `resources`, doctor and the early warning; `resources reap --mine` stays; a process with a live session ancestor is never touched by another session or the check; healthy trees, young watchers and dev servers are spared. | 100-06 |
+| RES-58 | A priority lane for heavy waiters (Mark 12-30): a waiter is high when its own environment has `AOFORGE_HEAVY_PRIORITY=high` or its own working directory is under a path in `resources.priority_paths` (default none); high waiters are admitted ahead of normal ones, first come first served within each class, re-checked under the claim lock; a normal waiter yields while any high waiter waits; a normal waiter that has waited `priority_starve_minutes` (30) is high from then on, once; nothing is preempted or signalled and no slot count changes; `resources slots` marks a high waiter and why. | 100-07 |
+| RES-59 | Two holds on heavy admission while a heavy job runs, beside the 100-01 signals (Mark 12-30): swap used over `swap_used_ceiling_gib` (10) and free memory (vm_stat free + inactive + speculative over the total; Linux MemAvailable) under `mem_free_floor_pct` (20), read from the same reading or shared pulse; unknown is clear; 0 turns a hold off; the floor of one job still applies; the reason names the number (`machine busy: swap used 10.4 GiB > 10`). | 100-07 |
 | RES-55 | Nothing an operator set is loosened: an override `heavy_slots`, `max_heavy_slots`, the `heavy` shim, `AOFORGE_LIMIT=off`, `resources.enabled: false` and the agent gate behave as before; `capacity.json` stays schema 1 and only gains fields; docs, CHANGELOG and CLAUDE.md (no net growth) describe the rule. | 100-05 |
 | RES-56 | Wrong-session isolation in every TRD (another session's holder counts for the floor, its waiters are never a signal, its slot meta and queue entries are never written, its containers are never charged, its notice marker never suppresses this session's); tests never read the real machine, `~/.claude`, `~/.cache/heavy-slots` or `~/.local/bin`; `forbidRealExec` stays; spawned hooks get `HOOK_ENV`; temp homes under `/private/tmp`; the full suite runs in CI (`test (npm test, gated)`), never locally. | 100-01..100-06 |
 
@@ -208,7 +217,9 @@ hung helper processes (own helpers and orphans heal; another live session's are 
   and the agent gate are unchanged. The `heavy` shim (`bin/heavy`, installed as `~/.local/bin/heavy`) stays the
   AOForge shim, unchanged: every rule lives in the runner it calls, and no rule is ever written into the shim by hand
   (Mark 12-30). The new settings are `resources.swap_free_floor_gib` (P-60), `resources.hung_age_minutes` (60),
-  `resources.hung_same_shape_min` (10), `resources.hung_shell_age_hours` (24) and `resources.autoheal` (own) (P-62). `capacity.json` stays schema 1 and gains `limits.light_to_heavy`,
+  `resources.hung_same_shape_min` (10), `resources.hung_shell_age_hours` (24), `resources.autoheal` (own) (P-62),
+  `resources.priority_paths` ([]), `resources.priority_starve_minutes` (30), `resources.swap_used_ceiling_gib` (10) and
+  `resources.mem_free_floor_pct` (20) (P-64). `capacity.json` stays schema 1 and gains `limits.light_to_heavy`,
   `inputs.light_budget` and `reading.hung`; job records gain `requested_kind`, `promoted` and
   `containers_peak_bytes`; slot meta gains `promoted`, `requested_kind`, `rss_sample_bytes` and `containers`.
 - **P-60 The free-swap floor (Mark 12-30), heavy jobs only.** A heavy job also waits while free swap (`vm.swapusage`
@@ -276,10 +287,18 @@ hung helper processes (own helpers and orphans heal; another live session's are 
   command-line `ps` over ~1500 processes is 30-60 ms and about 0.5 MB, and processes judged by hours gain nothing from
   a 120 s cadence. One `ps` per check, separate from `readSlots`' `ps -axo pid=,ppid=,rss=` (sharing it would change
   the input of the pinned probe slot cases). Alternative: also on the pulse refresh, at most every 10 min.
+- **P-64 A priority lane and two memory holds (Mark 12-30, relayed by a5 first-hand: "let's get this working a bit
+  heavier with a priority on aodex updates, aoforge").** The limiter keeps its derived slots (5 heavy, 2 light on this
+  machine); no override. A heavy waiter's class comes from its own process only (its env, its cwd), so one session
+  cannot raise another's waiter. Starved is keyed by the moment it turned high (since + 30 min), so a starved normal
+  passes highs that queued after that moment and never the ones already waiting. The holds add to the four job signals
+  (option 1) and replace nothing; they are read only while a heavy job runs, like the others, so the floor still starts
+  one job on an idle machine. Executor's reading: `priority_paths` is a config setting (`resources limits --set` takes
+  only the four slot keys); the light lane has no priority.
 
 ## TRDs
 
-6 TRDs, one wave each, in a straight line (one executor at a time; `runner.cjs` changes in four of them). Every TRD is
+7 TRDs, one wave each, in a straight line (one executor at a time; `runner.cjs` changes in four of them). Every TRD is
 `type: tdd`, starts from a test list (happy, edge, failure), makes its fixture builders its own first task and carries
 a wrong-session isolation case. Tests run on fake readings, fake queue and slot states, fake docker output and a fake
 clock; HOME is a temp dir under `/private/tmp`. Each TRD ends green locally on its scoped tests and in CI on the full suite.
@@ -292,6 +311,7 @@ clock; HOME is a temp dir under `/private/tmp`. Each TRD ends green locally on i
 | 4 | 100-04 | the early warning: episodes, the notice file, `resources` and `resources limits` |
 | 5 | 100-05 | the hooks deliver it and name the lane; compatibility end to end; docs, CHANGELOG, CLAUDE.md |
 | 6 | 100-06 | hung helper processes are caught and healed: the detector, own-session heal, orphan stop, stalled sessions, the reading, `resources`, doctor, the notices, `reap --mine` |
+| 7 | 100-07 | a priority lane for heavy waiters (env or path, starvation guard, the claim lock, `resources slots`) and two memory holds (swap used, free memory) on heavy admission |
 
 ## Success criteria
 
@@ -301,6 +321,7 @@ clock; HOME is a temp dir under `/private/tmp`. Each TRD ends green locally on i
 4. When the signals stay bad (for example load over 2x cores or swap-out above the rule for a few minutes), every session gets one early-warning notice naming the top jobs, through the harness-neutral notice path, and `resources` shows it.
 5. Nothing an operator already set is loosened: overrides, ceilings and the `heavy` shim keep working, and the docs, CHANGELOG and CLAUDE.md describe the rule.
 6. Hung helper processes (old `git fsmonitor--daemon run`, self-matching and dead wait loops, stale shell loops, large idle same-shape groups, orphaned Dart/Flutter tools) are counted per owning session on each check and shown in `resources`, doctor and the early warning; each session's own hook stops its own (autoheal own, the default), the hourly check stops orphans, and a stalled session or terminal is reported with the safe step; AOForge never stops a process that has another live session up its chain.
+7. A heavy job marked high (by `AOFORGE_HEAVY_PRIORITY=high` or a configured priority path) takes the next heavy slot ahead of normal waiters without preempting anything, and no normal waiter waits more than 30 minutes behind highs; heavy admission holds while swap used is over 10 GiB or free memory under 20%, with the number in the reason; the derived slot counts are unchanged.
 
 ---
 *Created: 2026-12-30 (auto-scaffold); rule, requirements and design calls by the planner from aoforge-claude#195.*
