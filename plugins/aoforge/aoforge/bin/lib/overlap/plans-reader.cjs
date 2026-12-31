@@ -25,7 +25,8 @@ const { extractFrontmatter } = require('../frontmatter.cjs');
 const PLAN_LIMITS = Object.freeze({ maxTrds: 400, maxBytes: 60000, maxRoadmapBytes: 1000000 });
 
 const TRD_FILE = /^(\d+(?:\.\d+)?-\d+)-.*-TRD\.md$/;
-const SUMMARY_FILE = /^(\d+(?:\.\d+)?-\d+)-SUMMARY\.md$/;
+// `NN-MM-SUMMARY.md` or `NN-MM-<slug>-SUMMARY.md`: both key to `NN-MM`, as core pairs them (TRD 53-02).
+const SUMMARY_FILE = /^(\d+(?:\.\d+)?-\d+)(?:-.+)?-SUMMARY\.md$/;
 const VERIFICATION_FILE = /-VERIFICATION\.md$/;
 const OBJECTIVE_DIR = /^(\d+(?:\.\d+)?)-/;
 // Where `milestone complete` archives a milestone's objective directories (objective.cjs getArchivedObjectiveDirs).
