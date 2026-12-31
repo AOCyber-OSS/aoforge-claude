@@ -1,11 +1,14 @@
 ---
-quick: 63
+quick: 64
 title: Only the person answers a ledger wait; resolved waits are not open (#201)
 source: brief
 issue: AOCyberAI/aoforge-claude#201
 ---
 
-# Quick 63: Only the person answers a ledger wait; resolved waits are not open (#201)
+# Quick 64: Only the person answers a ledger wait; resolved waits are not open (#201)
+
+Numbered 64, not 63: the parallel branch `fix/heal-bg-and-agent-gate` holds quick 63. The first commit of this branch
+(7f3a6377) still carries the scope `quick-63`.
 
 TDD, test list first, RED then GREEN, one test at a time. Existing fixtures and fake ledgers only; no real binary or
 GitHub. Single files through `~/.local/bin/heavy --light node --test <file>`; no full local suite.
