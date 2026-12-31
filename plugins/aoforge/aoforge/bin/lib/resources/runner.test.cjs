@@ -227,6 +227,8 @@ function jobOpts(h, more = {}) {
       signals: new (require('events'))(),
       // Never start a real capacity check from a test (TRD 93-08): the lazy refresh's spawn is a recorder.
       spawnDetached: (cmd, args, o) => refreshes.push({ cmd, args, env: o.env }),
+      // TRD 100-03 (named change): no known docker path, so a docker ENOENT never stats the real machine.
+      dockerPaths: [],
       ...more,
     },
     refreshes,
@@ -1369,6 +1371,212 @@ test('100-02 14. isolation: go test measured from B\'s runs moves A\'s light req
   assert.equal(mine.length, 1);
   assert.deepEqual([mine[0].kind, mine[0].requested_kind, mine[0].promoted], ['heavy', 'light', true]);
   bFiles.forEach((f, i) => assert.ok(fs.readFileSync(f).equals(before[i]), `${path.basename(f)} is byte-identical`));
+});
+
+// ─── TRD 100-03: the container sampler ───
+
+const EventEmitter = require('events');
+const STATS_ARGV = ['stats', '--no-stream', '--no-trunc', '--format', '{{.ID}}\t{{.MemUsage}}'];
+
+/** docker's CreatedAt for an epoch ms, in UTC: `2026-12-28 12:30:05 +0000 UTC`. */
+function dockerTime(ms) {
+  const iso = new Date(ms).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 19)} +0000 UTC`;
+}
+
+/** The job records, read on the case's fake clock (the record's `at` is T0). */
+function jobsAt(h, now = T0) {
+  return history.readHistory('jobs', { paths: resourcePaths({ home: h.home }), fs, now: () => now, sinceMs: 3600000 });
+}
+
+/** A go test job (the fake job as `go`) on the T0 clock with fast container timers and the case's async exec. */
+async function runGo(t, ex, { ms = 300, more = {}, setup } = {}) {
+  const { h, shim } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 2 });
+  if (setup) setup(h);
+  const { spy, metas } = spyFs();
+  const { opts, lines } = jobOpts(h, { fs: spy, now: () => T0, execAsync: ex, containerFirstMs: 10, containerEveryMs: 20, ...more });
+  const env = { ...opts.env, ...goShim(shim) };
+  const code = await runner.runJob({ ...opts, env, argv: ['go', 'test', './internal/migrate', '--ms', String(ms)] });
+  return { h, code, lines, metas, rec: jobsAt(h)[0] };
+}
+
+const kinds = (ex) => ex.calls.map((c) => c.argv[0]);
+
+test('100-03 5. charged: a go test job\'s container created after it started is sampled into its meta (stats for c1 only); the record keeps the peak', async (t) => {
+  const ps = fx.dockerJobPsText([
+    { id: 'c0', createdAt: dockerTime(T0 - 3600000) },
+    { id: 'c1', createdAt: dockerTime(T0 + 5000) },
+  ]);
+  const ex = fx.fakeExecAsync(fx.containerScenario({ ps, stats: [fx.dockerStatsText([{ id: 'c1', mem: '1.5GiB / 7.654GiB' }]), fx.dockerStatsText([{ id: 'c1', mem: '2GiB / 7.654GiB' }])] }));
+  const { code, lines, metas, rec } = await runGo(t, ex);
+  assert.equal(code, 0, lines.join(''));
+  const stats = ex.calls.filter((c) => c.argv[0] === 'stats');
+  assert.ok(stats.length >= 2, `stats calls: ${stats.length}`);
+  for (const c of stats) assert.deepEqual(c.argv, [...STATS_ARGV, 'c1'], 'c0 was created before the job');
+  const first = metas.find((m) => m.containers);
+  assert.deepEqual(first.containers, { count: 1, bytes: 1.5 * GIB, items: [{ id: 'c1', bytes: 1.5 * GIB }], sampled_at: T0 });
+  assert.equal(rec.containers_peak_bytes, 2 * GIB);
+  assert.equal(rec.label, 'go test');
+});
+
+test('100-03 6. isolation: a container labelled with B\'s session is never charged to A; one labelled with A\'s is', async (t) => {
+  const ps = fx.dockerJobPsText([
+    { id: 'c2', createdAt: dockerTime(T0 + 5000), session: fx.SESSION_B.id },
+    { id: 'c3', createdAt: dockerTime(T0 + 5000), session: fx.SESSION_A.id },
+  ]);
+  const ex = fx.fakeExecAsync(fx.containerScenario({ ps, stats: fx.dockerStatsText([{ id: 'c3', mem: '512MiB / 7.654GiB' }]) }));
+  const { code, metas, rec } = await runGo(t, ex, { ms: 200 });
+  assert.equal(code, 0);
+  for (const c of ex.calls.filter((x) => x.argv[0] === 'stats')) assert.deepEqual(c.argv, [...STATS_ARGV, 'c3']);
+  const sampled = metas.filter((m) => m.containers);
+  assert.ok(sampled.length >= 1);
+  for (const m of sampled) assert.deepEqual(m.containers.items, [{ id: 'c3', bytes: 512 * MIB }]);
+  assert.equal(rec.containers_peak_bytes, 512 * MIB);
+});
+
+test('100-03 7. no containers: node --test a.test.cjs runs no docker command and records containers_peak_bytes null', async (t) => {
+  const { h } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 2 });
+  fs.writeFileSync(path.join(h.home, 'a.test.cjs'), "require('node:test')('noop', () => {});\n");
+  const ex = fx.fakeExecAsync(fx.containerScenario({ ps: fx.dockerJobPsText([{ id: 'c1', createdAt: dockerTime(T0 + 5000) }]) }));
+  const exec = fx.fakeExec(fx.quietCpuScenario());
+  const { opts, lines } = jobOpts(h, { exec, now: () => T0, execAsync: ex, containerFirstMs: 10, containerEveryMs: 20 });
+  const code = await runner.runJob({ ...opts, argv: [process.execPath, '--test', 'a.test.cjs'] });
+  assert.equal(code, 0, lines.join(''));
+  assert.deepEqual(ex.calls, []);
+  assert.deepEqual(exec.calls.filter((c) => c.tool === 'docker'), []);
+  const [rec] = jobsAt(h);
+  assert.equal(rec.label, 'node --test');
+  assert.equal(rec.containers_peak_bytes, null);
+});
+
+test('100-03 8. docker fails: ENOENT (dockerPaths [] passed), a docker ps past 3000 ms or a docker stats exiting 1 stops the sampler after that call; nothing is charged', async (t) => {
+  const ps = fx.dockerJobPsText([{ id: 'c1', createdAt: dockerTime(T0 + 5000) }]);
+  const missing = fx.fakeExecAsync(fx.containerScenario({ ps }), { enoent: ['docker'] });
+  const a = await runGo(t, missing, { ms: 200, more: { dockerPaths: [] } });
+  assert.equal(a.code, 0);
+  assert.equal(missing.calls.length, 1, 'one call, then the sampler stops');
+  assert.equal(a.rec.containers_peak_bytes, null);
+  assert.ok(!a.metas.some((m) => m.containers));
+
+  const statsFail = fx.fakeExecAsync(fx.containerScenario({ ps, stats: '', statsCode: 1 }));
+  const c = await runGo(t, statsFail, { ms: 200 });
+  assert.deepEqual(kinds(statsFail), ['ps', 'stats']);
+  assert.equal(c.rec.containers_peak_bytes, null);
+  assert.ok(!c.metas.some((m) => m.containers));
+
+  const slow = fx.fakeExecAsync(fx.containerScenario({ ps, psDelayMs: 3500 }));
+  const b = await runGo(t, slow, { ms: 3300 });
+  assert.equal(b.code, 0);
+  assert.equal(slow.calls.length, 1, 'the timed-out ps is the last call');
+  assert.equal(slow.calls[0].timeout, 3000);
+  assert.equal(b.rec.containers_peak_bytes, null);
+});
+
+test('100-03 9. budget: each sample is one docker ps and, when a container is charged, one docker stats, both with 3000 ms; no stats when none is', async (t) => {
+  const charged = fx.fakeExecAsync(
+    fx.containerScenario({ ps: fx.dockerJobPsText([{ id: 'c1', createdAt: dockerTime(T0 + 5000) }]), stats: fx.dockerStatsText([{ id: 'c1', mem: '1GiB / 7.654GiB' }]) }),
+  );
+  await runGo(t, charged, { ms: 300 });
+  const k = kinds(charged);
+  const samples = k.filter((x) => x === 'ps').length;
+  assert.ok(samples >= 5, `samples: ${samples}`);
+  assert.deepEqual(k.slice(0, 10), ['ps', 'stats', 'ps', 'stats', 'ps', 'stats', 'ps', 'stats', 'ps', 'stats']);
+  k.forEach((x, i) => assert.equal(x, i % 2 === 0 ? 'ps' : 'stats', `call ${i}`));
+  for (const c of charged.calls) {
+    assert.equal(c.timeout, 3000);
+    assert.equal(c.cmd, 'docker');
+    if (c.argv[0] === 'ps') assert.deepEqual(c.argv, fx.DOCKER_JOB_PS_ARGV);
+  }
+
+  const none = fx.fakeExecAsync(fx.containerScenario({ ps: fx.dockerJobPsText([{ id: 'c0', createdAt: dockerTime(T0 - 3600000) }]) }));
+  const r = await runGo(t, none, { ms: 300 });
+  assert.ok(none.calls.length >= 5);
+  assert.deepEqual([...new Set(kinds(none))], ['ps'], 'no stats when no container is charged');
+  assert.equal(r.rec.containers_peak_bytes, 0, 'it sampled, and charged none');
+  assert.deepEqual(r.metas.filter((m) => m.containers)[0].containers, { count: 0, bytes: 0, items: [], sampled_at: T0 });
+});
+
+test('100-03 10b. async: while docker ps is pending the heartbeat keeps writing, SIGTERM reaches the child at once, a tick starts no second ps, and a late sample writes nothing', async (t) => {
+  const { h } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 2 });
+  const ex = fx.fakeExecAsync(
+    fx.containerScenario({ ps: fx.dockerJobPsText([{ id: 'c1', createdAt: dockerTime(T0 + 5000) }]), psDelayMs: 300, stats: fx.dockerStatsText([{ id: 'c1', mem: '1GiB / 7.654GiB' }]) }),
+  );
+  const m = beatMachine({ stepMs: 0 });
+  const writes = [];
+  const spy = {
+    ...fs,
+    renameSync: (from, to) => {
+      if (path.basename(String(to)) === 'meta.json') writes.push({ meta: JSON.parse(fs.readFileSync(from, 'utf-8')), pending: ex.pending });
+      return fs.renameSync(from, to);
+    },
+  };
+  const killed = [];
+  const signals = new EventEmitter();
+  const spawn = () => {
+    const child = new EventEmitter();
+    child.pid = 424242;
+    child.kill = (sig) => {
+      killed.push({ sig, pending: ex.pending });
+      setImmediate(() => child.emit('exit', null, sig));
+      return true;
+    };
+    return child;
+  };
+  const { opts } = jobOpts(h, { fs: spy, exec: m.exec, now: m.now, onSpawn: m.onSpawn, spawn, signals, execAsync: ex, containerFirstMs: 10, containerEveryMs: 20, heartbeatEveryMs: 20 });
+  const term = setTimeout(() => signals.emit('SIGTERM'), 150);
+  t.after(() => clearTimeout(term));
+  const code = await runner.runJob({ ...opts, argv: ['go', 'test', './internal/migrate'] });
+  assert.equal(code, 143);
+  assert.deepEqual(killed, [{ sig: 'SIGTERM', pending: 1 }], 'forwarded while the docker ps was pending');
+  const during = writes.filter((w) => w.meta.progress && w.pending === 1);
+  assert.ok(during.length >= 2, `heartbeat writes while pending: ${during.length}`);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(ex.pending, 0, 'the late ps has resolved');
+  assert.deepEqual(kinds(ex), ['ps'], 'no second ps while one was pending, no stats after the exit');
+  assert.ok(!writes.some((w) => w.meta.containers), 'nothing written after the release');
+});
+
+test('100-03 10. the heartbeat writes the latest tree sample as rss_sample_bytes into A\'s own meta; B\'s slot meta is byte-identical after A\'s job', async (t) => {
+  const { h, shim } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 2 });
+  sessionHolder(h, 2, { pid: fx.SESSION_B.claudePid });
+  const bMeta = path.join(h.heavyDir, 'slot2', 'meta.json');
+  const before = fs.readFileSync(bMeta);
+  const ps = fx.dockerJobPsText([
+    { id: 'c1', createdAt: dockerTime(T0 + 5000), session: fx.SESSION_A.id },
+    { id: 'c2', createdAt: dockerTime(T0 + 5000), session: fx.SESSION_B.id },
+  ]);
+  const ex = fx.fakeExecAsync(fx.containerScenario({ ps, stats: fx.dockerStatsText([{ id: 'c1', mem: '1GiB / 7.654GiB' }]) }));
+  const m = beatMachine({ stepMs: 0 });
+  const exec = (cmd, args, o) => {
+    if (cmd === 'ps' && args[1] === 'pid=,ppid=,rss=') return answer(fx.psText([{ pid: m.child.pid, ppid: process.pid, rssKiB: 1048576 }]));
+    return m.exec(cmd, args, o);
+  };
+  const { spy, metas } = spyFs();
+  const { opts, lines } = jobOpts(h, {
+    fs: spy,
+    exec,
+    now: m.now,
+    onSpawn: m.onSpawn,
+    execAsync: ex,
+    sampleFirstMs: 80,
+    sampleEveryMs: 10,
+    heartbeatEveryMs: 20,
+    containerFirstMs: 10,
+    containerEveryMs: 20,
+  });
+  const env = { ...opts.env, ...goShim(shim) };
+  assert.equal(await runner.runJob({ ...opts, env, argv: ['go', 'test', './internal/migrate', '--ms', '400'] }), 0, lines.join(''));
+  const beats = metas.filter((x) => x.progress);
+  assert.ok(beats.length >= 3, `beats: ${beats.length}`);
+  assert.equal(beats[0].rss_sample_bytes, null, 'before the first tree sample');
+  assert.equal(beats[beats.length - 1].rss_sample_bytes, GIB, 'the latest tree sample');
+  assert.ok(metas.length > 0 && metas.every((x) => x.session_id === fx.SESSION_A.id && x.pid === process.pid), 'every meta written is A\'s');
+  assert.deepEqual(metas.filter((x) => x.containers).pop().containers.items, [{ id: 'c1', bytes: GIB }]);
+  assert.deepEqual(fs.readFileSync(bMeta), before, 'B\'s meta untouched');
 });
 
 test('no test in this file called the real exec', () => {

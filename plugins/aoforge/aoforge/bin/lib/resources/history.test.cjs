@@ -115,3 +115,21 @@ test('100-02 2. byLightLabel: the light-asked runs of each label (n, p90), null 
   assert.deepEqual(history.jobStats([], { now: AT_100 }).byLightLabel, {});
   assert.equal(stats.byLabel['go test'].n, 11, 'byLabel still mixes both lanes');
 });
+
+test('100-03 11. a job\'s size is its tree peak plus its containers\' peak, in byLabel, byKind and byLightLabel; records without containers are unchanged', () => {
+  const withContainers = fx.lightRuns('go test', [1, 1, 1, 1, 1]).map((r) => ({ ...r, containers_peak_bytes: 2 * GIB }));
+  const plain = [4, 4, 4, 4, 4].map((g) => fx.jobRecord({ at: '2026-12-29T12:00:00.000Z', label: 'npm test', kind: 'heavy', peak_rss_bytes: g * GIB }));
+  const stats = history.jobStats([...withContainers, ...plain], { now: AT_100 });
+  assert.equal(stats.byLabel['go test'].p90_rss, 3 * GIB);
+  assert.equal(stats.byLabel['go test'].p50_rss, 3 * GIB);
+  assert.equal(stats.byKind.light.p90_rss, 3 * GIB);
+  assert.deepEqual(stats.byLightLabel['go test'], { n: 5, p90_rss: 3 * GIB });
+  assert.equal(stats.byLabel['npm test'].p90_rss, 4 * GIB, 'no containers_peak_bytes: the tree peak alone');
+  assert.equal(stats.byKind.heavy.p90_rss, 4 * GIB);
+  // A record whose tree was never sampled still counts its containers; one with neither is left out.
+  const onlyContainers = fx.lightRuns('docker compose up', [0, 0, 0, 0, 0]).map((r) => ({ ...r, peak_rss_bytes: null, containers_peak_bytes: 2 * GIB }));
+  const none = fx.lightRuns('make daemon', [0, 0, 0, 0, 0]).map((r) => ({ ...r, peak_rss_bytes: null, containers_peak_bytes: null }));
+  const s2 = history.jobStats([...onlyContainers, ...none], { now: AT_100 });
+  assert.equal(s2.byLabel['docker compose up'].p90_rss, 2 * GIB);
+  assert.equal(s2.byLabel['make daemon'].p90_rss, null, 'no size at all: no percentile');
+});
