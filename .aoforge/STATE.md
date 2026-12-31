@@ -76,8 +76,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
 **Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
 **Objective complete:** 100 — Heavy jobs follow live load (7/7 TRDs, verified; on main via PR #196, 2026-12-31)
-**Status:** Objective 99 executed — 10/10 TRDs complete, ready for verification
-Last activity: 2026-12-31 - Merged main (objective 100, PR #196: heavy jobs follow live load) into feat/overlap-check (objective 99)
+**Objective complete:** 99 — Overlap check and work bundles (10/10 TRDs, verified 5/5; on main via PR #200, 2026-12-31)
+**Status:** Objectives 99 and 100 complete; quick 63 (#197 agent gate, background-session heal) ready to land
+Last activity: 2026-12-31 - Completed quick task 63 on fix/heal-bg-and-agent-gate: background sessions heal their own helpers, agent-gate reservation fixes (#197), slots newline
 **Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
@@ -177,6 +178,7 @@ None
 | 60 | Docs match releases 3.3.0 to 3.6.0: limits text, cross-project guide on the docs site, merge check, current names in the watcher and agent pages, proposal status | 2026-12-30 | — | Done | [60-docs-match-releases-3-3-0-to-3-6-0](./quick/60-docs-match-releases-3-3-0-to-3-6-0/) |
 | 61 | The `monorepo-standards` binary-file check reads `.aoforge/no-binaries.yml` and `AOFORGE_ALLOW_BINARIES`; its tests run in `npm test`; the rename guard refuses NUL bytes in text files | 2026-12-30 | — | Done | [61-no-binaries-reads-its-documented-names](./quick/61-no-binaries-reads-its-documented-names/) |
 | 62 | The work ledger's SessionStart status shows on screen: a `systemMessage` naming the ledger repo and session, claims and waits on you, at most 5 entries then `+N more`; `additionalContext` unchanged | 2026-12-30 | eeb49d0c | Done | [62-show-the-work-ledger-sessionstart-status](./quick/62-show-the-work-ledger-sessionstart-status/) |
+| 63 | A background session (`claude --bg` under the launcher) heals its own hung helpers; the agent gate keeps one reservation per `tool_use_id` and drops it on refusal, and an agent with no transcript leaves the count by its task output file or last event (#197); `resources slots` ends with a newline | 2026-12-31 | b0312aab | Done | [63-heal-bg-and-agent-gate](./quick/63-heal-bg-and-agent-gate/) |
 
 ## Accumulated Context
 

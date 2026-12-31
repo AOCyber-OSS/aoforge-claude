@@ -763,8 +763,8 @@ function reapRows() {
   ];
 }
 
-function reapSeams({ stubborn = [], denied = [], extra = [] } = {}) {
-  const rows = [...reapRows(), ...extra];
+function reapSeams({ stubborn = [], denied = [], extra = [], rows: baseRows = reapRows() } = {}) {
+  const rows = [...baseRows, ...extra];
   const alive = new Set(rows.map((r) => r.pid));
   const kills = [];
   const psCalls = [];
@@ -853,6 +853,59 @@ test('100-06 22. refusals: reap without --mine; no session file up the chain; CL
   assert.equal(wrong.stderr, "resources reap: CLAUDE_PID 7002 is not this command's Claude process (7001); nothing stopped\n");
   assert.deepEqual(other.kills, []);
   assert.equal(run(h, ['reap', '--mine', '--bogus'], { ...reapSeams() }).code, 1);
+});
+
+// ─── Quick 63 (12-31): the slots text ends its last line ───
+
+test('quick 63 3. resources slots text ends with exactly one newline after "Light slots: 0 of N held", so the next output starts its own line; bare resources too', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const text = run(h, ['slots']);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /\nLight slots: 0 of \d+ held\n$/);
+  assert.doesNotMatch(text.stdout, /\n\n$/);
+  const bare = run(h, []);
+  assert.equal(bare.code, 0, bare.stderr);
+  assert.match(bare.stdout, /\nLight slots: 0 of \d+ held\n$/);
+});
+
+// ─── Quick 63 (12-31): a background session's own helpers ───
+
+/** A home whose only session file is the background session's Claude (20420, session A). */
+function bgHome(t) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.writeClaudeSession(h.home, { pid: 20420, sessionId: fx.SESSION_A.id, name: 'bg session' });
+  return { h, paths: resourcePaths({ home: h.home }) };
+}
+
+const BG_PAIRS = [34904, 34906, 49560, 49562, 64872, 64873];
+
+test('quick 63 1a. reap --mine in a background session (launcher claude --bg-pt -> session claude -> wrapper -> git fsmonitor) holds and stops the session\'s own 3 pairs, guards none; never the launcher, the session or this command', (t) => {
+  const { h } = bgHome(t);
+  const dry = reapSeams({ rows: fx.bgSessionRows({ selfPid: 9100 }) });
+  const d = run(h, ['reap', '--mine', '--dry-run', '--json'], { ...dry });
+  assert.equal(d.code, 0, d.stderr);
+  const j = JSON.parse(d.stdout);
+  assert.deepEqual([j.claude_pid, j.plan.pids, j.plan.flagged, j.plan.guarded], [20420, BG_PAIRS, [34906, 49562, 64873], undefined]);
+  assert.deepEqual(dry.kills, []);
+
+  const sm = reapSeams({ rows: fx.bgSessionRows({ selfPid: 9100 }) });
+  const r = run(h, ['reap', '--mine'], { ...sm });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'stopped 6 of 6 helper processes of this session (6 on TERM, 0 on KILL)\n');
+  assert.deepEqual(sm.kills.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p), BG_PAIRS);
+  for (const p of [20385, 20420, 9099, 9100]) assert.ok(!sm.kills.some(([k]) => k === p), `pid ${p} is not stopped`);
+});
+
+test('quick 63 1g. reap --mine in a background session never stops another session: B\'s Claude under this session\'s loop shell, its helper, a claude binary and its child are spared; the shell, its cat and the 3 pairs stop', (t) => {
+  const { h } = bgHome(t);
+  fx.writeClaudeSession(h.home, { pid: 7003, sessionId: fx.SESSION_B.id, name: 'B session' });
+  const sm = reapSeams({ rows: fx.bgSessionRows({ selfPid: 9100 }), extra: fx.crossSessionRows({ parentPid: 20420 }) });
+  const r = run(h, ['reap', '--mine'], { ...sm });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'stopped 8 of 8 helper processes of this session (8 on TERM, 0 on KILL)\n');
+  assert.deepEqual(sm.kills.map(([p]) => p).sort((a, b) => a - b), [600, 630, ...BG_PAIRS]);
 });
 
 // ─── TRD 100-07: a failing hold in heavy jobs now ───

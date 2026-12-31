@@ -397,7 +397,8 @@ function runSlotsCommand(ctx, flags) {
     isAlive: ctx.isAlive,
   });
   if (flags.json) return { code: 0, stdout: JSON.stringify(view, null, 2) + '\n', stderr: '' };
-  return { code: 0, stdout: formatSlotsView(view), stderr: '' };
+  // Quick 63: the text ends its last line, so the next output never runs on after "Light slots: N of M held".
+  return { code: 0, stdout: `${formatSlotsView(view)}\n`, stderr: '' };
 }
 
 function statusLines(st) {

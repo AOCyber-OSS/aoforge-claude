@@ -361,7 +361,9 @@ test('96-03 8 / 98-02 2. backpressure closed: every session\'s first Agent call 
   for (const sid of [A, B, D]) {
     const first = machineAdmit(s, sid, { backpressure: CLOSED });
     assert.deepEqual([first.allowed, first.why], [true, 'first'], sid);
-    const second = machineAdmit(s, sid, { backpressure: CLOSED });
+    // Quick 63 (named change, was the same default tool_use_id): a second Agent call has its own id; the same id is the
+    // same call (#197).
+    const second = machineAdmit(s, sid, { backpressure: CLOSED, toolUseId: `toolu_${sid.slice(0, 1)}2` });
     assert.deepEqual([second.allowed, second.why, second.count, second.failed], [false, 'backpressure', 1, ['load']], sid);
   }
   // Session C with none is allowed its first after A's refusal: the machine count is then 4 (A, B, D, C).
@@ -449,4 +451,64 @@ test('98-02 6b. recent admissions: reservations and starts at most 120 s old, ev
   assert.equal(agents.machineCount({ paths: used.paths, fs, now: () => NOW96, withRecent: true }).recent_total, 1);
   agents.onStart({ ...o, agentId: 'd1', agentType: 'general-purpose' });
   assert.equal(agents.machineCount({ paths: used.paths, fs, now: () => NOW96, withRecent: true }).recent_total, 1);
+});
+
+// ─── Quick 63 (12-31, #197): one reservation per tool_use_id; a stopped agent is pruned ───
+
+test('quick 63 2a. the same tool_use_id evaluated twice (two gate instances on one call) admits once and counts once, by backpressure and by the fixed fallback', (t) => {
+  const s = setup(t);
+  registryAt(s, A, { agentsAgo: [600, 600] });
+  const first = machineAdmit(s, A, { toolUseId: 'toolu_same', ceiling: 3 });
+  assert.deepEqual([first.allowed, first.why, first.count], [true, 'room', 2]);
+  const second = machineAdmit(s, A, { toolUseId: 'toolu_same', ceiling: 3 });
+  assert.deepEqual([second.allowed, second.why, second.count, second.recent], [true, 'room', 2, 0], 'its own reservation never counts against it');
+  assert.deepEqual(s.read(A).pending.map((p) => p.tool_use_id), ['toolu_same']);
+  assert.equal(agents.liveCount({ ...s.base, now: () => NOW96, sessionId: A }).count, 3, 'counted once');
+
+  const fb = setup(t);
+  const o = { ...fb.base, now: () => NOW96, sessionId: A, limit: 1, toolUseId: 'toolu_one' };
+  assert.deepEqual([agents.admit(o).allowed, agents.admit(o).allowed], [true, true]);
+  assert.deepEqual(fb.read(A).pending.map((p) => p.tool_use_id), ['toolu_one']);
+  assert.equal(agents.admit({ ...o, toolUseId: 'toolu_two' }).allowed, false, 'another call still counts it');
+
+  // The gate's lock-busy path reserves without a count: the same call twice is still one reservation.
+  agents.reserve({ ...o, toolUseId: 'toolu_busy' });
+  agents.reserve({ ...o, toolUseId: 'toolu_busy' });
+  assert.deepEqual(fb.read(A).pending.map((p) => p.tool_use_id), ['toolu_one', 'toolu_busy']);
+});
+
+test('quick 63 2b. a refusal leaves no reservation for its tool_use_id, even one another gate instance wrote for the same call; a retry at once is admitted', (t) => {
+  const s = setup(t);
+  registryAt(s, A, { agentsAgo: [600, 600] });
+  const admitted = machineAdmit(s, A, { toolUseId: 'toolu_x', ceiling: 3 });
+  assert.deepEqual([admitted.allowed, s.read(A).pending.map((p) => p.tool_use_id)], [true, ['toolu_x']]);
+  const refused = machineAdmit(s, A, { toolUseId: 'toolu_x', ceiling: 3, backpressure: CLOSED });
+  assert.deepEqual([refused.allowed, refused.why, refused.count], [false, 'backpressure', 2]);
+  assert.deepEqual(s.read(A).pending, [], 'the refused call keeps no reservation');
+  const retry = machineAdmit(s, A, { toolUseId: 'toolu_y', ceiling: 3 });
+  assert.deepEqual([retry.allowed, retry.why, retry.count], [true, 'room', 2]);
+  assert.deepEqual(s.read(A).pending.map((p) => p.tool_use_id), ['toolu_y']);
+
+  const fb = setup(t);
+  const o = { ...fb.base, now: () => NOW96, sessionId: A };
+  agents.onStart({ ...o, agentId: 'a1', agentType: 'general-purpose' });
+  assert.equal(agents.admit({ ...o, limit: 2, toolUseId: 'toolu_f' }).allowed, true);
+  const no = agents.admit({ ...o, limit: 1, toolUseId: 'toolu_f' });
+  assert.deepEqual([no.allowed, no.count, fb.read(A).pending], [false, 1, []]);
+  assert.equal(agents.admit({ ...o, limit: 2, toolUseId: 'toolu_g' }).allowed, true, 'the retry is admitted');
+});
+
+test('quick 63 2d. a stopped agent with no transcript (TaskStop sends no SubagentStop) is gone once its last event is older than staleMinutes; B\'s are never pruned or counted by A', (t) => {
+  const s = setup(t);
+  const at = (min) => new Date(NOW96 - min * 60000).toISOString();
+  const ag = (min) => ({ type: 'aoforge:planner', started_at: at(min), last_event_at: at(min) });
+  fx.writeAgentRegistry(s.h.stateDir, fx.agentRegistry({ sessionId: A, agents: { stopped: ag(200), young: ag(10) } }));
+  const bFile = fx.writeAgentRegistry(s.h.stateDir, fx.agentRegistry({ sessionId: B, agents: { bstopped: ag(200), bfresh: ag(10) }, claude_pid: fx.SESSION_B.claudePid }));
+  const bBefore = fs.readFileSync(bFile, 'utf-8');
+  assert.equal(agents.liveCount({ ...s.base, now: () => NOW96, sessionId: A, staleMinutes: 300 }).count, 2, 'under staleMinutes it still counts');
+  const a = machineAdmit(s, A, { toolUseId: 'toolu_a', ceiling: 2 });
+  assert.deepEqual([a.allowed, a.why, a.count, a.machine, a.agents.map((x) => x.id)], [true, 'room', 1, 2, ['young']], 'the stopped one no longer holds the ceiling');
+  assert.deepEqual(Object.keys(s.read(A).agents), ['young'], 'the prune is saved in A\'s own file');
+  assert.equal(fs.readFileSync(bFile, 'utf-8'), bBefore, 'B\'s file is never written by A');
+  assert.deepEqual(agents.machineCount({ paths: s.paths, fs, now: () => NOW96, staleMinutes: 180 }).by_session, { [A]: 2, [B]: 1 });
 });

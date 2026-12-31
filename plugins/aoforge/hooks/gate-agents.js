@@ -13,7 +13,9 @@
  *   - per session (TRD 93-06, 96-05; no check and no reading, `rc.missing`): the fixed fallback, 1 per session.
  * The counts come from the registries (aoforge/bin/lib/resources/agents.cjs), fed by hooks/track-agents.js; only this
  * session's registry is ever written. When the call is let through, one reservation is written under the same lock as
- * the count, so two Agent calls in one message cannot both pass.
+ * the count, so two Agent calls in one message cannot both pass. One per call (quick 63, #197): a session that loaded
+ * hooks from two plugin copies runs two gates on one call, so the call's own reservation (its tool_use_id) never
+ * counts against it, a second admit keeps the one reservation, and a refusal leaves none for that tool_use_id.
  *
  * Decision order (first match exits):
  *   1. not an Agent/Task call, or `agent_id` is set (a subagent's own call)       -> allow, nothing written
