@@ -1377,6 +1377,43 @@ function containersMeta({ items = [], sampledAt } = {}) {
   return { count: list.length, bytes: list.reduce((n, x) => n + x.bytes, 0), items: list, sampled_at: sampledAt };
 }
 
+/**
+ * TRD 100-04: a plugin holder in `kind` slot `n` whose meta (pluginMeta) also carries the heartbeat's
+ * `rss_sample_bytes` (`rssGib`, rounded bytes) and, when given, the container sampler's `containers`
+ * (containersMeta of `{items, sampledAt}`). Returns the slot dir.
+ */
+function sampledHolder(h, kind, n, { pid, session_id = null, claude_pid = null, label = 'go test', rssGib = 1, containers = null, startedAt = '2026-12-28T12:30:00.000Z', cwd = '/tmp/wt' } = {}) {
+  const meta = { ...pluginMeta({ pid, session_id, claude_pid, label, kind, started_at: startedAt, cwd }), rss_sample_bytes: Math.round(rssGib * GIB) };
+  if (containers) meta.containers = containersMeta(containers);
+  return writeSlotDir(kind === 'light' ? h.lightDir : h.heavyDir, n, { pid, cwd, command: label, meta });
+}
+
+/**
+ * TRD 100-04: a literal early-warning notice (the shape strain.observe writes): episode 12:30 UTC on 12-28, written
+ * three minutes later, load and swap bad, A's go test on top; `over` replaces top-level keys.
+ */
+function earlyWarningNotice(over = {}) {
+  return {
+    schema: 1,
+    kind: 'early_warning',
+    episode: 1798461000000,
+    since: '2026-12-28T12:30:00.000Z',
+    at: '2026-12-28T12:33:00.000Z',
+    parts: [
+      { id: 'load', text: 'load1 34.20 over 2 x 10 cpus' },
+      { id: 'swap', text: 'swap written out at 3.1 GiB/h (limit 1 GiB/h)' },
+    ],
+    text: 'load1 34.20 over 2 x 10 cpus; swap written out at 3.1 GiB/h (limit 1 GiB/h)',
+    top_jobs: [
+      { label: 'go test', kind: 'heavy', session_id: SESSION_A.id, session_name: 'Biz org API', bytes: 6120328397, containers: { count: 2, bytes: 3650722202 }, minutes: 6 },
+      { label: 'flutter test', kind: 'heavy', session_id: SESSION_B.id, session_name: null, bytes: 2469606195, containers: null, minutes: 2 },
+    ],
+    running: { heavy: 3, light: 1 },
+    waiting: { heavy: 8, light: 0 },
+    ...over,
+  };
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -1390,6 +1427,8 @@ module.exports = {
   containerScenario,
   fakeExecAsync,
   containersMeta,
+  sampledHolder,
+  earlyWarningNotice,
   SESSION_A,
   SESSION_B,
   deadPid,

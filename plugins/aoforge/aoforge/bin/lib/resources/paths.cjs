@@ -78,6 +78,10 @@ function resourcePaths({ home, env = {} } = {}) {
     // TRD 100-01: the pulse shared by every heavy waiter and heartbeat on the machine, and its O_EXCL lock.
     pulseFile: path.join(stateDir, 'pulse.json'),
     pulseLockFile: path.join(stateDir, 'pulse.lock'),
+    // TRD 100-04: the early warning's shared observations, its notice and the per-session delivery markers.
+    strainFile: path.join(stateDir, 'strain.json'),
+    earlyWarningFile: path.join(stateDir, 'early-warning.json'),
+    earlyWarningSeenDir: path.join(stateDir, 'early-warning-seen'),
     claudeSessionsDir: path.join(home, '.claude', 'sessions'),
     heavySlotsDir,
     lightSlotsDir,
