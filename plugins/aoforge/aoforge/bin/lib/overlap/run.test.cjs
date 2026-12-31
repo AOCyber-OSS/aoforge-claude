@@ -1,0 +1,152 @@
+'use strict';
+
+// run.test.cjs (TRD 99-06) — runOverlap: every source within one budget, to one report.
+//
+// Test list (in this order):
+//  10. runOverlap calls the readers in order local -> GitHub -> plans -> core footprints -> assemble -> findings, with
+//      the limits of RUN_LIMITS overridden by flags.
+//  11. Budget: a reader that uses up the budget leaves the later ones skipped with reason budget; the report is still
+//      built.
+//  12. Core: with the fake ledger installed and a local checkout, PR footprints come from core (engine core), at most
+//      RUN_LIMITS.corePrs; with none, the plugin's.
+//  13. No ledger, no gh, no core: a report from local reads and plans only.
+//  Also: wrong-owner: the running session is labelled you only on its own units.
+
+const { describe, test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+
+const ux = require('../__fixtures__/overlap-unit-fixtures.cjs');
+const cw = require('../__fixtures__/overlap-cli-fixtures.cjs');
+const ghClient = require('../gh-client.cjs');
+const owners = require('./owners.cjs');
+const asm = require('./assemble.cjs');
+const sc = require('./score.cjs');
+const run = require('./run.cjs');
+
+const NOW = ux.NOW;
+
+/** Readers answering from the 99-05 unit fixtures, recording each call: `{deps, calls}`. */
+function fixtureDeps(extra = {}) {
+  const s = ux.sources();
+  const calls = [];
+  const rec = (name, fn) => (...args) => {
+    calls.push({ name, arg: args[0] });
+    return fn(...args);
+  };
+  const deps = {
+    discoverRepos: rec('discoverRepos', () => ({ repos: [{ root: '/repos/alpha', name: 'alpha', slug: 'o/alpha' }, { root: '/repos/beta', name: 'beta', slug: 'o/beta' }], warnings: [] })),
+    currentCheckout: () => ({ main: '/repos/alpha', top: '/wt/a5-x', branch: 'feat/x' }),
+    siblingPaths: () => [],
+    readLocal: rec('readLocal', () => ({ units: s.local.units, roots: s.local.roots, skipped: [], warnings: [], refs_as_of: {} })),
+    readSessions: rec('readSessions', () => ({ sessions: s.local.sessions, warnings: [] })),
+    loadMap: rec('loadMap', (root) => ({ ok: true, map: root.endsWith('alpha') ? s.maps['o/alpha'] : s.maps['o/beta'] })),
+    readGitHub: rec('readGitHub', () => ({ claims: s.github.claims, prs: s.github.prs, skipped: [], warnings: [], rate: null })),
+    readPlans: rec('readPlans', () => ({ plans: s.plans, skipped: [], warnings: [] })),
+    coreFootprint: rec('coreFootprint', () => ({ ok: false, reason: 'offline' })),
+    ledgerReady: () => false,
+    selfSession: () => s.self,
+    assemble: rec('assemble', asm.assemble),
+    findings: rec('findings', sc.findings),
+    clock: () => Date.parse(NOW),
+    ...extra,
+  };
+  return { deps, calls, s };
+}
+
+const runFixture = (flags = {}, extra = {}) => {
+  const f = fixtureDeps(extra);
+  return { ...f, report: run.runOverlap({ cwd: '/wt/a5-x', home: '/home/none', env: {}, now: NOW, flags, deps: f.deps }) };
+};
+
+describe('runOverlap', () => {
+  test('RUN_LIMITS', () => {
+    assert.equal(run.RUN_LIMITS.budgetMs, 120000);
+    assert.equal(run.RUN_LIMITS.corePrs, 10);
+    assert.equal(run.RUN_LIMITS.coreMs, 15000);
+    assert.equal(run.RUN_LIMITS.local.maxWorktrees, 40);
+    assert.equal(run.RUN_LIMITS.github.issues, 50);
+    assert.equal(run.RUN_LIMITS.plans.maxTrds, 400);
+  });
+
+  test('10. readers in order local, GitHub, plans, core, then assemble and findings; flags override the limits', () => {
+    const { calls, report } = runFixture({ limits: { local: { maxWorktrees: 3 }, github: { issues: 5 }, corePrs: 2 } }, { ledgerReady: () => true });
+    const order = calls.map((c) => c.name).filter((n, i, xs) => ['readLocal', 'readGitHub', 'readPlans', 'coreFootprint', 'assemble', 'findings'].includes(n) && xs[i - 1] !== n);
+    assert.deepEqual(order, ['readLocal', 'readGitHub', 'readPlans', 'coreFootprint', 'assemble', 'findings']);
+    const local = calls.find((c) => c.name === 'readLocal').arg;
+    assert.equal(local.limits.maxWorktrees, 3);
+    assert.ok(local.limits.budgetMs <= 120000);
+    assert.deepEqual(local.repos.map((r) => r.slug), ['o/alpha', 'o/beta']);
+    assert.equal(calls.find((c) => c.name === 'readGitHub').arg.limits.issues, 5);
+    assert.equal(calls.filter((c) => c.name === 'coreFootprint').length, 2, 'at most corePrs');
+    assert.equal(report.version, 1);
+    assert.equal(report.generated_at, NOW);
+    assert.ok(report.conflicts.length > 0);
+    assert.ok(report.conflicts.every((c) => c.bundle && c.bundle.id === c.id));
+  });
+
+  test('11. a reader that spends the budget leaves the rest skipped, and the report is still built', () => {
+    let t = Date.parse(NOW);
+    const f = fixtureDeps({ clock: () => t });
+    const realLocal = f.deps.readLocal;
+    f.deps.readLocal = (o) => {
+      t += 200000;
+      return realLocal(o);
+    };
+    const report = run.runOverlap({ cwd: '/wt/a5-x', home: '/home/none', env: {}, now: NOW, flags: {}, deps: f.deps });
+    assert.ok(!f.calls.some((c) => c.name === 'readGitHub' || c.name === 'readPlans'));
+    const budget = report.skipped.filter((x) => x.reason === 'budget').map((x) => x.source);
+    assert.deepEqual(budget, ['github', 'plans']);
+    assert.ok(report.units.length > 0);
+    assert.deepEqual(report.sources_missing, ['github', 'plans']);
+  });
+
+  test('wrong-owner: you marks the running session\'s own units only', () => {
+    const { report } = runFixture();
+    const you = report.units.filter((u) => u.you).map((u) => u.key);
+    assert.deepEqual(you, ['o/alpha#branch:feat/x']);
+    assert.equal(report.self.name, 'a5');
+    assert.ok(!report.units.find((u) => u.key === 'o/alpha#branch:fix/12-billing').you, 'a5 claims issue 12, but b7 works in the worktree');
+  });
+
+  describe('in the CLI world', () => {
+    before(() => owners._setPidCheck(() => true));
+    after(() => {
+      owners._setPidCheck(null);
+      ghClient._setRunGh(null);
+      cw.cleanup();
+    });
+
+    test('12. with the fake ledger, PR footprints come from core, at most corePrs', () => {
+      const w = cw.cliWorld({ ledger: true });
+      ghClient._setRunGh(w.fake.gh.run);
+      const one = run.runOverlap({ cwd: w.cwd, home: w.home, env: w.env, now: cw.FIXED_NOW, flags: { limits: { corePrs: 1 } } });
+      const coreUnits = (r) => r.units.filter((u) => u.engine === 'core').map((u) => u.key);
+      assert.equal(coreUnits(one).length, 1);
+      assert.equal(w.fake.ledger.readCalls().filter((c) => c.argv.includes('footprint')).length, 1);
+      assert.equal(one.ledger.configured, true);
+      const all = run.runOverlap({ cwd: w.cwd, home: w.home, env: w.env, now: cw.FIXED_NOW, flags: {} });
+      assert.deepEqual(coreUnits(all).sort(), ['o/alpha#branch:feat/migrate', 'o/alpha#branch:fix/12-billing', 'o/beta#branch:feat/retries']);
+      assert.equal(all.sources.core, 3);
+
+      const plain = cw.cliWorld();
+      const r = run.runOverlap({ cwd: plain.cwd, home: plain.home, env: plain.env, now: cw.FIXED_NOW, flags: {} });
+      assert.deepEqual(coreUnits(r), []);
+      assert.equal(r.ledger.configured, false);
+    });
+
+    test('13. no ledger, no gh, no core: a report from local reads and plans only', () => {
+      const w = cw.cliWorld();
+      ghClient._setRunGh(w.fake.gh.run);
+      const r = run.runOverlap({ cwd: w.cwd, home: w.home, env: w.env, now: cw.FIXED_NOW, flags: { github: false } });
+      assert.equal(w.fake.gh.calls.length, 0);
+      assert.equal(r.sources.github, 'not read');
+      assert.ok(r.units.some((u) => u.kinds.includes('worktree')));
+      assert.ok(r.units.some((u) => u.stage === 'plan'));
+      assert.ok(!r.units.some((u) => u.kinds.includes('pr')));
+      const ab = r.conflicts.find((c) => c.units.includes('o/alpha#branch:feat/a-billing') && c.units.includes('o/alpha#branch:fix/193-dashboard'));
+      assert.deepEqual(ab.shares.values, ['subscription.status']);
+      assert.ok(r.opportunities.length > 0);
+      assert.equal(r.ledger.configured, false);
+    });
+  });
+});
