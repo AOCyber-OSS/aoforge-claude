@@ -118,8 +118,10 @@ function takeClaimLock(s, lock, pid) {
  * Claim the first free slot of 1..count under the per-kind claim lock (TRD 95-04): plugin claimers are serialized,
  * so two of them can never both take the last place. Returns `{slot, dir}`, or null when there is no free place or
  * another claimer holds the lock (the caller tries again on its next poll). With `requireNoHeavyHolder` (TRD 100-01)
- * it also returns null, writing nothing, while a live heavy holder not in `stuckKeys` exists.
- * @param {{kind, count, pid, cwd, command, meta, paths, fs, isAlive, now, requireNoHeavyHolder?, stuckKeys?}} o
+ * it also returns null, writing nothing, while a live heavy holder not in `stuckKeys` exists. With `yieldToHigh`
+ * (`{nowMs, starveMs}`, TRD 100-07: a normal claimer) it returns null, writing nothing, while another live waiter of
+ * the kind is high or starved (priority.cjs).
+ * @param {{kind, count, pid, cwd, command, meta, paths, fs, isAlive, now, requireNoHeavyHolder?, stuckKeys?, yieldToHigh?}} o
  */
 function claimSlot(o) {
   const s = seams(o);
@@ -178,6 +180,12 @@ function claimUnderLock(o, s) {
     const stuckKeys = o.stuckKeys instanceof Set ? o.stuckKeys : new Set();
     const heavy = freeSlots({ ...o, kind: 'heavy' }).held;
     if (heavy.some((h) => !stuckKeys.has(`${h.slot}:${h.pid}`))) return null;
+  }
+  // TRD 100-07 (RES-58): a normal claimer yields while a high (or starved) waiter is queued, re-checked here.
+  if (o.yieldToHigh) {
+    const y = o.yieldToHigh;
+    const waiters = liveWaiters({ paths: s.paths, fs: s.fs, isAlive: s.isAlive, kind: o.kind });
+    if (require('./priority.cjs').highWaiting(waiters, { nowMs: Number.isFinite(y.nowMs) ? y.nowMs : nowMs, starveMs: y.starveMs, exceptPid: o.pid })) return null;
   }
   for (let n = 1; n <= o.count; n++) {
     const dir = path.join(parent, `slot${n}`);
@@ -275,6 +283,12 @@ function enqueue(o) {
     requested_kind: o.requested_kind || null,
     promoted: o.promoted || null,
   };
+  // TRD 100-07: the waiter's class and why (heavy, from the job's own env or cwd), when the runner decided one.
+  if (o.priority && typeof o.priority === 'object') {
+    entry.priority = o.priority.class === 'high' ? 'high' : 'normal';
+    entry.priority_why = o.priority.why || null;
+    entry.priority_path = o.priority.path || null;
+  }
   writeEntry(s, queueFile(s, o.kind, o.pid), entry);
   return entry;
 }

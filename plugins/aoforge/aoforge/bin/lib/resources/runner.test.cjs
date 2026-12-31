@@ -1638,7 +1638,7 @@ test('100-07 8. starvation: A normal behind a high for priority_starve_minutes t
     actions: {
       // At 62 s: A has waited past the 60 s guard; H1 (queued 30 s before A) is still ahead; the holder leaves.
       31: () => {
-        atStarve = priority.orderWaiters(require('./slots.cjs').liveWaiters({ paths: resourcePaths({ home: h.home }), fs, isAlive: () => true }), { nowMs: c.now(), starveMs: STARVE }).map((w) => [w.pid, w.effective.why]);
+        atStarve = priority.orderWaiters(require('./slots.cjs').liveWaiters({ paths: resourcePaths({ home: h.home }), fs, isAlive: () => true, kind: 'heavy' }), { nowMs: c.now(), starveMs: STARVE }).map((w) => [w.pid, w.effective.why]);
         fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true });
         sessionHolder(h, 1, { pid: 6103 });
         fs.rmSync(h1);
@@ -1669,7 +1669,10 @@ test('100-07 9. runJob: AOFORGE_HEAVY_PRIORITY=high in the job\'s env, or its cw
     return [entry.priority, entry.priority_why, entry.priority_path];
   };
   assert.deepEqual(await entryOf((o) => ({ ...o, env: { ...o.env, AOFORGE_HEAVY_PRIORITY: 'high' } })), ['high', 'env', null]);
-  const byPath = await entryOf((o, h) => ({ ...o, cwd: path.join(h.home, 'src', 'aodex', 'flutter') }), (h) => ({ priority_paths: [path.join(h.home, 'src', 'aodex')] }));
+  const byPath = await entryOf((o, h) => {
+    fs.mkdirSync(path.join(h.home, 'src', 'aodex', 'flutter'), { recursive: true });
+    return { ...o, cwd: path.join(h.home, 'src', 'aodex', 'flutter') };
+  }, (h) => ({ priority_paths: [path.join(h.home, 'src', 'aodex')] }));
   assert.equal(byPath[0], 'high');
   assert.equal(byPath[1], 'path');
   assert.ok(byPath[2].endsWith(path.join('src', 'aodex')), byPath[2]);
@@ -1687,6 +1690,7 @@ test('100-07 10. isolation: A\'s env and A\'s cwd under the path raise only A; B
   const c = fx.scriptedClock({ start: T0, actions: { 1: () => { entry = queueEntryOf(h); fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true }); } } });
   const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true });
   const env = { ...opts.env, AOFORGE_HEAVY_PRIORITY: 'high' };
+  fs.mkdirSync(path.join(h.home, 'src', 'aoforge', 'wt'), { recursive: true });
   assert.equal(await runner.runJob({ ...opts, env, cwd: path.join(h.home, 'src', 'aoforge', 'wt'), argv: [fakeJob] }), 0, lines.join(''));
   assert.equal(entry.priority, 'high');
   assert.ok(fs.readFileSync(bFile).equals(bBefore), "B's entry is never written");

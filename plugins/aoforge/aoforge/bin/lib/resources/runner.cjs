@@ -53,6 +53,7 @@ const { classifyArgv, stripProgramPrefixes } = require('./classify-command.cjs')
 const stuck = require('./stuck.cjs');
 const bp = require('./backpressure.cjs');
 const strain = require('./strain.cjs');
+const priority = require('./priority.cjs');
 
 const GIB = 1073741824;
 const POLL_MS = 2000;
@@ -214,6 +215,8 @@ async function waitForSlot(o) {
     : null;
   let limitsError = null;
   let polls = 0;
+  // TRD 100-07: a normal waiter is high after this long (resources.priority_starve_minutes, 30).
+  const starveMs = Number.isFinite(o.starveMs) && o.starveMs > 0 ? o.starveMs : 30 * 60000;
   for (;;) {
     let countChanged = false;
     if (typeof o.readLimits === 'function' && (limits === null || polls > 0)) {
@@ -282,13 +285,22 @@ async function waitForSlot(o) {
     if (!gated) free = slots.freeSlots({ ...base, kind: o.kind, count: limits.count });
     slots.pruneDeadWaiters({ ...base, kind: o.kind });
     const waiters = slots.liveWaiters({ ...base, kind: o.kind });
+    // TRD 100-07 (RES-58): heavy waiters in priority order (high and starved first, FIFO within each class); this
+    // waiter's own place counts from its own entry, or from where it would stand when not queued yet.
+    const nowMs = s.now();
+    const prio = o.kind === 'heavy';
+    const self = { pid: o.pid, since: new Date(start).toISOString(), priority: o.priority && o.priority.class === 'high' ? 'high' : 'normal', priority_why: o.priority ? o.priority.why : null };
+    const order = prio ? priority.orderWaiters(waiters.some((w) => w.pid === o.pid) ? waiters : [...waiters, self], { nowMs, starveMs }) : waiters;
     const mine = waiters.findIndex((w) => w.pid === o.pid);
-    const ahead = mine === -1 ? waiters.length : mine;
+    const place = order.findIndex((w) => w.pid === o.pid);
+    const ahead = prio ? place : mine === -1 ? waiters.length : mine;
+    const myClass = prio ? priority.effectiveOf(self, { nowMs, starveMs }).class : 'normal';
+    const highAhead = prio && myClass !== 'high' ? waiters.filter((w) => w.pid !== o.pid && priority.effectiveOf(w, { nowMs, starveMs }).class === 'high').length : 0;
     const sig = gated && machine.signals ? machine.signals : null;
     const busy = gated && running.length > 0 && sig !== null && !sig.clear;
     let claimRefused = false;
 
-    if (memOk && !busy && ahead < free.free) {
+    if (memOk && !busy && !highAhead && ahead < free.free) {
       const claimOpts = {
         ...base,
         kind: o.kind,
@@ -311,6 +323,8 @@ async function waitForSlot(o) {
         claimOpts.requireNoHeavyHolder = true;
         claimOpts.stuckKeys = new Set(stuckHeld.map((h) => `${h.slot}:${h.pid}`));
       }
+      // TRD 100-07: a normal heavy claimer re-checks, under the claim lock, that no high waiter queued meanwhile.
+      if (prio && myClass !== 'high') claimOpts.yieldToHigh = { nowMs, starveMs };
       const claimed = slots.claimSlot(claimOpts);
       if (claimed) {
         slots.dequeue({ ...base, kind: o.kind, pid: o.pid, selfPid });
@@ -318,7 +332,8 @@ async function waitForSlot(o) {
         return { claimed, waitedMs: waited ? s.now() - start : 0, waited };
       }
       // Gated: a null claim with a free slot means another heavy job started first; the next poll reads the signals.
-      claimRefused = gated;
+      // TRD 100-07: or a high waiter queued between the look and the claim (the next poll yields to it).
+      claimRefused = gated && !(prio && myClass !== 'high' && priority.highWaiting(slots.liveWaiters({ ...base, kind: o.kind }), { nowMs: s.now(), starveMs, exceptPid: o.pid }));
     }
 
     if (!gated) heldNow = markStuck(o, s, slots.freeSlots({ ...base, kind: o.kind, count: limits.count }).held);
@@ -329,6 +344,9 @@ async function waitForSlot(o) {
       reason = critical
         ? `memory: pressure critical, ${gib(effective)} GiB free`
         : `memory: ${gib(effective)} GiB free (after ${gib(recent)} GiB just admitted), this job needs ${gib(limits.admitBytes)} GiB`;
+    } else if (highAhead) {
+      why = 'priority';
+      reason = `priority: ${highAhead} high-priority ${highAhead === 1 ? 'job' : 'jobs'} waiting`;
     } else if (gated && ahead >= free.free) {
       why = 'slots';
       reason = `slots: ${heldNow.length}/${limits.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
@@ -359,6 +377,7 @@ async function waitForSlot(o) {
         reason,
         requested_kind: o.requested_kind || null,
         promoted: o.promoted || null,
+        priority: o.priority || null,
       });
     } else {
       slots.updateQueue({ ...base, kind: o.kind, pid: o.pid, reason });
@@ -366,7 +385,10 @@ async function waitForSlot(o) {
     enqueued = true;
     waited = true;
     const waitedMs = s.now() - start;
-    const position = slots.queuePosition({ ...base, kind: o.kind, pid: o.pid });
+    // TRD 100-07: a heavy waiter's place is its place in the priority order.
+    const position = prio
+      ? priority.orderWaiters(slots.liveWaiters({ ...base, kind: o.kind }), { nowMs: s.now(), starveMs }).findIndex((w) => w.pid === o.pid)
+      : slots.queuePosition({ ...base, kind: o.kind, pid: o.pid });
     // News prints now rather than at the next minute: a holder turning stuck or recovering (95-02), a new limit or
     // a changed set of holders (95-03). Otherwise one line a minute.
     const stuckNow = heldNow.filter((h) => h.stuck && h.stuck.stuck).map((h) => `${h.slot}:${h.pid}`).join(',');
@@ -756,6 +778,8 @@ async function runJob(o) {
     // cache, else one pulse by the cache lock's winner; the pulse's memory also answers the memory rule (100-01).
     // TRD 100-04: the same readers feed the early warning, from the waiter and from the heartbeat.
     const jobCfg = resourceConfig({ home: o.home, fs: ss.fs, env });
+    // TRD 100-07 (RES-58): this job's class, from its own env and cwd, once; heavy only.
+    const jobPriority = priority.priorityOf({ kind, env, cwd: o.cwd, config: jobCfg, home: o.home, realpath: (p) => ss.fs.realpathSync(p) });
     readers = liveReaders({ o, env, paths, fs: ss.fs, now: ss.now, isAlive: ss.isAlive, config: jobCfg });
     const readMachine = kind === 'heavy' ? readers.readMachine(() => rcNow && rcNow.capacity, readMem) : undefined;
     const w = await waitForSlot({
@@ -772,6 +796,8 @@ async function runJob(o) {
       },
       readMachine,
       observe: readers.observeRaw,
+      priority: kind === 'heavy' ? jobPriority : null,
+      starveMs: priority.starveMsOf(jobCfg),
       label,
       requested_kind: asked,
       promoted: promo,

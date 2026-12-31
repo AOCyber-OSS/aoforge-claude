@@ -29,6 +29,6 @@ completed: 2026-12-30
 # Objective 100 TRD 07: Priority lane and memory holds Summary
 
 ## Progress
-- [x] Task 1: Fixtures, settings and priority.cjs — (this commit)
-- [ ] Task 2: The priority lane in the queue, the claim and the runner
-- [ ] Task 3: Two memory holds, the slots view, the docs
+- [x] Task 1: Fixtures, settings and priority.cjs — 417f3f63
+- [x] Task 2: The priority lane in the queue, the claim and the runner — (this commit)
+- [ ] Task 3: Two memory holds, the slots view, the docs — next step: write probe case 12, backpressure cases 13-14, runner case 15 and slots-view/CLI case 16 (RED), then vm_free in probe, the holds in jobSignals and memHoldsOf
