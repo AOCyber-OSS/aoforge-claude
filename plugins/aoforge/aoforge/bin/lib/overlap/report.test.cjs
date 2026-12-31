@@ -6,6 +6,9 @@
 //  14. renderText pins the text for the fixture report: header, both sections, claims with no footprint, Sources,
 //      Skipped and the ledger line; info-level conflicts hidden unless all.
 //  15. toJson: every list an array, ids stable, generated_at from now.
+//  16. The text shows the first 10 opportunities in report order, then `+N more (--all)`; the header keeps the total;
+//      `all` (the flag or the report's scope.all) shows every one; toJson keeps every one; exactly 10 has no line.
+//      wrong-owner: the cap moves "you" onto no other session's line; with all, only a5's own line says you.
 //  Also: wrong-owner: only the running session's own units carry "you".
 
 const { describe, test } = require('node:test');
@@ -36,6 +39,27 @@ function fixtureReport({ flags = {}, reverse = false, skipped = [] } = {}) {
     clock: () => Date.parse(ux.NOW),
   };
   return run.runOverlap({ cwd: '/wt/a5-x', home: '/home/none', env: {}, now: ux.NOW, flags, deps });
+}
+
+/**
+ * A report with `n` sequence opportunities in report order: op-…01 to op-…n, each b7's plan 50-NN before c1's plan
+ * 60-NN, except the 11th, which pairs the running session's branch feat/x (a5, you) with c1's plan 60-11.
+ */
+function manyOpportunities(n) {
+  const pad = (i) => String(i).padStart(2, '0');
+  const units = [{ key: 'o/alpha#branch:feat/x', repo: 'o/alpha', stage: 'branch', branch: 'feat/x', owner: { name: 'a5' }, you: true }];
+  const opportunities = [];
+  for (let i = 1; i <= n; i++) {
+    const before = i === 11 ? 'o/alpha#branch:feat/x' : `o/alpha#plan:50-${pad(i)}`;
+    const after = `o/alpha#plan:60-${pad(i)}`;
+    if (i !== 11) units.push({ key: before, repo: 'o/alpha', stage: 'plan', owner: { name: 'b7' } });
+    units.push({ key: after, repo: 'o/alpha', stage: 'plan', owner: { name: 'c1' } });
+    opportunities.push({
+      id: `op-${String(i).padStart(10, '0')}`, kind: 'sequence', members: [before, after],
+      saving: 'avoids a conflict on 1 shared file(s)', proposal: `Plan 60-${pad(i)} after ${i === 11 ? 'feat/x' : `plan 50-${pad(i)}`}.`,
+    });
+  }
+  return { version: 1, generated_at: '2026-12-30T12:00:00.000Z', repos: ['o/alpha'], units, opportunities, ledger: { configured: true } };
 }
 
 const MIGRATE = ['o/alpha#branch:feat/migrate', 'o/alpha#branch:feat/migrate-2'];
@@ -98,5 +122,27 @@ describe('report', () => {
     const ids = (x) => [...x.conflicts.map((c) => c.id), ...x.opportunities.map((o) => o.id)];
     assert.deepEqual(ids(JSON.parse(rp.toJson(fixtureReport({ reverse: true })))), ids(j));
     assert.deepEqual(JSON.parse(rp.toJson({ version: 1 })).conflicts, [], 'a partial report still has its lists');
+  });
+
+  test('16. the text caps opportunities at 10, then "+N more (--all)"; --all and --json keep every one; wrong-owner: the cap moves "you" onto no other line', () => {
+    const r = manyOpportunities(12);
+    const ids = (t) => [...t.matchAll(/^ {2}(op-[0-9a-f]{10}) {2}/gm)].map((m) => m[1]);
+    const every = r.opportunities.map((o) => o.id);
+    const text = rp.renderText(r);
+    assert.match(text, /^Streamline opportunities in planned work \(12\)$/m, 'the header keeps the total');
+    assert.deepEqual(ids(text), every.slice(0, 10), 'the first 10, in report order');
+    assert.match(text, /^ {4}propose Plan 60-10 after plan 50-10\.\n {2}\+2 more \(--all\)\n/m);
+    assert.equal(text.split('\n').filter((l) => /more \(--all\)/.test(l)).length, 1);
+    // wrong-owner: a5's own opportunity is the 11th; the cap puts "you" on no b7 or c1 line
+    assert.doesNotMatch(text, /, you\)/);
+    assert.match(text, /^ {2}op-0000000001 {2}sequence {2}o\/alpha: plan 50-01 \(b7\) and plan 60-01 \(c1\)$/m);
+
+    const all = rp.renderText(r, { all: true });
+    assert.deepEqual(ids(all), every);
+    assert.doesNotMatch(all, /more \(--all\)/);
+    assert.deepEqual(all.split('\n').filter((l) => /, you\)/.test(l)), ['  op-0000000011  sequence  o/alpha: branch feat/x (a5, you) and plan 60-11 (c1)']);
+    assert.deepEqual(ids(rp.renderText({ ...r, scope: { all: true } })), every, 'a report run with --all shows every one');
+    assert.deepEqual(JSON.parse(rp.toJson(r)).opportunities.map((o) => o.id), every, '--json keeps every one');
+    assert.doesNotMatch(rp.renderText(manyOpportunities(10)), /more \(--all\)/, 'exactly 10: no line');
   });
 });
