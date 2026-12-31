@@ -140,7 +140,8 @@ function run(input, opts = {}) {
     case 'PostToolUse': {
       if (input.tool_name !== 'Agent' && input.tool_name !== 'Task') return null;
       const resp = input.tool_response && typeof input.tool_response === 'object' ? input.tool_response : {};
-      return agents.onPostAgent({ ...base, status: resp.status, agentId: resp.agentId, agentType: input.tool_input && input.tool_input.subagent_type });
+      // Quick 63 (#197): a background launch names its task output file, the liveness clock when no transcript is found.
+      return agents.onPostAgent({ ...base, status: resp.status, agentId: resp.agentId, agentType: input.tool_input && input.tool_input.subagent_type, outputFile: resp.outputFile });
     }
     case 'Stop':
       return agents.reconcile({ ...base, backgroundTasks: input.background_tasks });

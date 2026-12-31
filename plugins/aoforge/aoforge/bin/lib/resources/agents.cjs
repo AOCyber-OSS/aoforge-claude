@@ -16,9 +16,11 @@
  * exactly one: a reservation until its agent first appears, then the agent until it ends. Quick 63 (#197): one
  * reservation per tool_use_id; a call never counts its own, and a refused call keeps none.
  *
- * Liveness: the subagent transcript's mtime is the primary signal (`stale_agent_minutes`); `finished: true` in its
- * meta file is only a fast prune, since some ended agents never get it (93-RESEARCH section 1). Anything started
- * over 24 h ago and any reservation over 120 s old is dropped.
+ * Liveness: the subagent transcript's mtime is the primary signal (`stale_agent_minutes`); with no transcript found,
+ * the task output file a background launch named (`output_file`), else the agent's last registry event (quick 63: an
+ * agent stopped by TaskStop gets no SubagentStop). `finished: true` in its meta file is only a fast prune, since some
+ * ended agents never get it (93-RESEARCH section 1). Anything started over 24 h ago and any reservation over 120 s old
+ * is dropped.
  *
  * A function only ever writes the file of the session it is given. `machineCount` (TRD 96-03) reads every other
  * session's file for the machine-wide total, read only, and never writes one. Writes are lock-guarded (`agents/<session_id>.lock`, a mkdir) and atomic (tmp + rename). A lock that is
@@ -39,6 +41,7 @@ const LOCK_RETRY_MS = 25;
 const LOCK_GIVE_UP_MS = 500;
 const TERMINAL = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled', 'canceled', 'done', 'error']);
 const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const TASK_OUTPUT_RE = /\/tasks\/[A-Za-z0-9_.-]+\.output$/;
 
 function realSleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -266,13 +269,26 @@ function onPostAgent(o) {
     });
   }
   if (o.status === 'async_launched' && o.agentId) {
+    const outputFile = taskOutputPath(o.outputFile);
     return update(o, (reg, s) => {
-      if (reg.agents[o.agentId]) return false;
+      const known = reg.agents[o.agentId];
+      if (known) {
+        if (!outputFile || known.output_file === outputFile) return false;
+        known.output_file = outputFile;
+        return undefined;
+      }
       addAgent(reg, s, o.agentId, o.agentType);
+      if (outputFile) reg.agents[o.agentId].output_file = outputFile;
       return undefined;
     });
   }
   return false;
+}
+
+/** Quick 63 (#197): a background agent's task output file (`/.../tasks/<id>.output`, only ever stat'ed), or null. */
+function taskOutputPath(file) {
+  if (typeof file !== 'string' || file.length > 4096 || !path.isAbsolute(file)) return null;
+  return TASK_OUTPUT_RE.test(file) ? file : null;
 }
 
 function transcriptOf(reg, id) {
@@ -300,12 +316,23 @@ function finished(s, reg, id) {
   }
 }
 
-function lastActivity(s, reg, id) {
+/**
+ * Quick 63 (#197): an agent's last activity, the first found of its transcript's mtime, its task output file's mtime
+ * (a background agent's `<id>.output`, a link to the transcript), then its last registry event; null when none is
+ * known.
+ */
+function activityOf(s, reg, id, a) {
   const m = mtimeOf(s, transcriptOf(reg, id));
   if (m !== null) return m;
-  const a = reg.agents[id] || {};
-  const t = Date.parse(a.last_event_at || a.started_at);
-  return Number.isFinite(t) ? t : 0;
+  const out = mtimeOf(s, taskOutputPath(a && a.output_file));
+  if (out !== null) return out;
+  const t = Date.parse((a && (a.last_event_at || a.started_at)) || '');
+  return Number.isFinite(t) ? t : null;
+}
+
+function lastActivity(s, reg, id) {
+  const t = activityOf(s, reg, id, reg.agents[id]);
+  return t === null ? 0 : t;
 }
 
 /**
@@ -335,16 +362,15 @@ function reconcile(o) {
 /**
  * The liveness rule every count uses (liveCount, admit, machineCount): an agent is gone when its transcript is idle
  * over `staleMs`, when it started over 24 h ago, or when its meta says finished. Quick 63 (#197): an agent stopped by
- * TaskStop gets no SubagentStop, so with no transcript found its last registry event older than `staleMs` is gone too.
+ * TaskStop gets no SubagentStop, so with no transcript found its task output file, else its last registry event, idle
+ * over `staleMs` is gone too (activityOf).
  */
 function agentGone(s, reg, id, a, nowMs, staleMs) {
   const started = Date.parse(a.started_at);
   if (Number.isFinite(started) && nowMs - started > AGENT_MAX_MS) return true;
   if (finished(s, reg, id)) return true;
-  const mtime = mtimeOf(s, transcriptOf(reg, id));
-  if (mtime !== null) return nowMs - mtime > staleMs;
-  const last = Date.parse(a.last_event_at || a.started_at);
-  return Number.isFinite(last) && nowMs - last > staleMs;
+  const last = activityOf(s, reg, id, a);
+  return last !== null && nowMs - last > staleMs;
 }
 
 /** A reservation is live for 120 s. */
