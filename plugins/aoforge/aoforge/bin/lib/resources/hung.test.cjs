@@ -182,7 +182,9 @@ test('100-06 6. orphans: Claude Code\'s wrapper, a shell-snapshot loop and Dart/
   assert.equal(d.orphaned.count, 4);
   assert.deepEqual(d.orphaned.flagged, [901, 910, 4000, 4001]);
   assert.deepEqual(d.orphaned.pids, [900, 901, 910, 4000, 4001], 'the wrapper is folded in; the 12 s old sleep is not a target');
-  assert.deepEqual(d.orphaned.groups.map((g) => [g.rule, g.count]).sort(), [['dart', 2], ['fsmonitor', 1], ['shell', 1]]);
+  const byRule = {};
+  for (const g of d.orphaned.groups) byRule[g.rule] = (byRule[g.rule] || 0) + g.count;
+  assert.deepEqual(byRule, { dart: 2, fsmonitor: 1, shell: 1 }, 'grouped by rule and shape');
   assert.deepEqual(d.sessions, [], 'the tool under A is not flagged');
   assert.equal(hung.toRecord(d, { at: iso(NOW) }).orphaned.count, 4);
 });

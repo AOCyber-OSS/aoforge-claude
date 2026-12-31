@@ -857,6 +857,13 @@ function forbidRealExec() {
     calls.push({ cmd: String(cmd), args: (args || []).map(String) });
     return Promise.reject(new Error(`real async exec called in a test: ${cmd}`));
   };
+  // TRD 100-06: the only real kill (hung.realKill) records and throws, so a stop that reaches it fails the test.
+  const hung = require('../resources/hung.cjs');
+  const originalKill = hung.realKill;
+  hung.realKill = function forbiddenRealKill(pid, sig) {
+    calls.push({ cmd: 'kill', args: [String(sig), String(pid)] });
+    throw new Error(`real kill called in a test: ${sig} ${pid}`);
+  };
   return {
     calls,
     reset: () => {
@@ -865,6 +872,7 @@ function forbidRealExec() {
     restore: () => {
       probe.realExec = original;
       probe.realExecAsync = originalAsync;
+      hung.realKill = originalKill;
     },
   };
 }
