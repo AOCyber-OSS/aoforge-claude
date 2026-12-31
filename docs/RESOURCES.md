@@ -203,7 +203,10 @@ old. The capacity check stops the orphans the same way. A process with a live se
 another session or by the check. No stop ever reaches a Claude session or anything under one: the walk under a
 flagged process stops at any process with its own session file or a `claude` binary, and keeps only the flagged
 process's own session's processes (an orphan's: those with no session at all). As a last check every plan refuses any
-pid with a session other than the caller's own Claude among itself and its ancestors. A heal runs no `ps` until a
+pid whose nearest session at or above it is not the caller's own Claude: a session between the pid and the caller's
+Claude refuses it, and so does a pid with no caller's Claude up its chain. Processes above the caller's Claude never
+count, so a background session (`claude --bg`, run by the launcher `claude --bg-pt`) heals its own helpers. The orphan
+stop keeps the stricter rule: no session anywhere up the chain, launcher included. A heal runs no `ps` until a
 session file names the prompting session. `autoheal: off` stops nothing and still reports and tells. `resources reap --mine` is
 the manual stop for one session's own flagged helpers, `repeat` included.
 
@@ -519,6 +522,19 @@ The machine lock guards the count. When it stays busy for 500 ms, the call is le
 reservation and one stderr line, `[aoforge] gate-agents: the machine agent lock is busy (held by <holder> for <n> ms);
 admitted without the machine count`; the ceilings and the burst cap are skipped then. With no check and no reading
 (off or failed), each session gets 1.
+
+**One reservation per call.** A session that loaded hooks from two plugin copies (seen after a plugin update in a
+running session) runs the gate twice on one Agent call. A reservation is kept per `tool_use_id`: a call never counts
+its own reservation, a second admit keeps the one reservation, and a refused call keeps none, even one the other gate
+wrote for it. Before this, the second gate counted the first's reservation and refused the call, and each refusal left
+a 120-second reservation behind, so retries refused themselves. A gate from a plugin copy older than this fix still
+behaves the old way, so restart a long-running session after the plugin updates.
+
+**A stopped agent stops counting.** An agent's activity is its transcript's last write; with no transcript found, the
+task output file of a background launch (`output_file`, from the Agent tool's result), else its last registry event.
+Idle over `stale_agent_minutes` (180), it is pruned. An agent stopped with TaskStop gets no SubagentStop, so this is
+how it leaves the count. The stop itself writes to the transcript, so a stopped agent counts for up to
+`stale_agent_minutes` after the stop.
 
 Agent memory is recorded as information. At each SubagentStart and SubagentStop, `track-agents.js` samples the memory
 of the session's Claude process tree (`CLAUDE_PID`), leaves out the trees of slot holders (their jobs count as jobs),

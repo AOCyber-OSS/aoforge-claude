@@ -53,6 +53,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A background session heals its own hung helpers** (quick 63). In a `claude --bg` session, which the launcher
+  `claude --bg-pt` runs, the heal and `resources reap --mine` refused every helper of the session, because the plan
+  guard counted the launcher above it as another session. Now only a session between a process and the caller's own
+  Claude counts against it. A process under another session is still refused, and the orphan stop still needs no
+  session anywhere up the chain.
+- **A refused subagent launch no longer leaves a reservation, so retries are no longer refused by it** (quick 63,
+  #197). A session that loaded hooks from two plugin copies, as after a plugin update in a running session, ran the
+  agent gate twice on one Agent call. The second gate counted the first's reservation and refused the call, and each
+  refusal left a 120 s reservation. Now a call never counts its own reservation (keyed by `tool_use_id`), and a refused
+  call keeps none. A gate from an older plugin copy still in a running session behaves the old way until that session
+  restarts.
+- **A subagent stopped with TaskStop stops counting** (quick 63, #197). It gets no SubagentStop. When no transcript is
+  found, it now leaves the count once its task output file, else its last registry event, is idle past
+  `stale_agent_minutes`.
+- **`resources slots` ends its text with a newline** (quick 63), so the next output no longer runs on after `Light
+  slots: N of M held`.
 - **The binary-file check of `monorepo-standards` reads its documented names** (quick 61, plugin 0.1.2). The hook still
   used the names from before the 3.0.0 rename, so `.aoforge/no-binaries.yml` and `AOFORGE_ALLOW_BINARIES=1` did nothing.
   A project that kept `no-binaries.yml` in its old planning directory moves the file to `.aoforge/`: the old place is no
