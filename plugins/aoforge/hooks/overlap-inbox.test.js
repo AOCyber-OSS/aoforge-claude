@@ -9,7 +9,10 @@
 //  2. The next prompt: nothing (already shown); after N prompts, shown again once; after --ack, never again.
 //  2b. No notice storm (Mark 12-30, the rule of 100-06): at most one notice per session per 30 min, carrying every due
 //      bundle; a notice approved inside the window waits for it; a last notice dated in the future does not hold.
-//  3. AOFORGE_OVERLAP_REMIND_EVERY=2 repeats every 2 prompts; an invalid value falls back to 20.
+//  2c. The throttle is shared: the hook and the hung-helper notice (resources/hung.cjs takeOwnNotice) both ask
+//      lib/notice-throttle.cjs, with the session's last notice and the clock; when it holds, neither speaks, and the
+//      hook has no window of its own.
+//  3.AOFORGE_OVERLAP_REMIND_EVERY=2 repeats every 2 prompts; an invalid value falls back to 20.
 //  4. More than 3 due bundles: the 3 newest and "and K more: aof-tools overlap inbox".
 //  4b. One finding with notices under both of the checkout's keys is one line naming both ids.
 //  5. Nothing for this checkout, no state dir, a cwd outside any repo, AOFORGE_OVERLAP=off: exit 0, no output.
@@ -103,6 +106,70 @@ describe('hooks/overlap-inbox.js', () => {
     w.backdate('B', -90);
     const skew = contextOf(fx.runHook(w, w.prompt('B', w.wt.b), { AOFORGE_OVERLAP_REMIND_EVERY: '1' }));
     assert.match(skew, /3 approved bundles/, 'a last notice in the future does not hold anything back');
+  });
+
+  test('2c. the throttle is shared: the hook and the hung-helper notice both ask lib/notice-throttle.cjs', () => {
+    const THROTTLE = path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'notice-throttle.cjs');
+    const throttle = require(THROTTLE);
+    const hung = require('../aoforge/bin/lib/resources/hung.cjs');
+    const N = throttle.NOTICE_EVERY_MS;
+    assert.equal(N, 30 * 60000, 'one notice per session per 30 min (Mark 12-30)');
+    const T = Date.parse('2026-12-31T12:00:00.000Z');
+    const at = (ms) => new Date(ms).toISOString();
+    assert.deepEqual(
+      [at(T - N + 1), at(T - N), at(T + 60000), null, 'not a date'].map((last) => throttle.noticeHeld(last, T)),
+      [true, false, false, false, false],
+      'held inside the window only; a last notice in the future or unreadable holds nothing',
+    );
+
+    // The hung-helper notice asks it, with the session's last notice and the clock.
+    const w = fx.inboxWorld();
+    const noticesDir = path.join(w.base, 'resources-notices');
+    fs.mkdirSync(noticesDir, { recursive: true });
+    const sid = fx.SESSIONS.B;
+    fs.writeFileSync(path.join(noticesDir, `${sid}.json`), JSON.stringify({
+      schema: 1, session_id: sid, at: at(T),
+      findings: [{ fp: `${sid}|zsh -c|800`, rule: 'dead_wait', shape: 'zsh -c', pid: 800, age_s: 172800, reason: 'waits for output from a job that already ended', rss_bytes: 1048576, healable: true }],
+    }));
+    const take = (nowMs) => hung.takeOwnNotice({ paths: { noticesDir }, fs, nowMs, sessionId: sid });
+    const real = throttle.noticeHeld;
+    const asked = [];
+    throttle.noticeHeld = (last, nowMs) => {
+      asked.push([last, nowMs]);
+      return true;
+    };
+    try {
+      assert.equal(take(T), null, 'the shared throttle holds the hung-helper notice');
+    } finally {
+      throttle.noticeHeld = real;
+    }
+    assert.deepEqual(asked, [[null, T]]);
+    assert.match(take(T), /your loop 800 /, 'the real throttle: nothing told yet, so it speaks');
+
+    // The hook asks it too: held when it holds, and free when it is free, whatever the hook's own clock says.
+    const log = path.join(w.base, 'throttle-calls.json');
+    const preload = (answer) => {
+      const file = path.join(w.base, `throttle-${answer}.cjs`);
+      fs.writeFileSync(file, [
+        "'use strict';",
+        `const t = require(${JSON.stringify(THROTTLE)});`,
+        'const calls = [];',
+        `t.noticeHeld = (last, nowMs) => { calls.push([last, nowMs]); return ${answer}; };`,
+        `process.on('exit', () => require('fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(calls)));`,
+      ].join('\n'));
+      return file;
+    };
+    const calls = () => JSON.parse(fs.readFileSync(log, 'utf8'));
+    quiet(fx.runHook(w, w.sessionStart('B', w.wt.b), {}, { preload: preload(true) }), 'held by the shared throttle: nothing at session start');
+    assert.deepEqual(calls().map(([last]) => last), [null], 'asked once, with no last notice yet');
+    assert.ok(Number.isFinite(calls()[0][1]), 'asked with the clock');
+    assert.match(contextOf(fx.runHook(w, w.sessionStart('B', w.wt.b))), /2 approved bundles/, 'the real throttle: nothing told yet');
+    const every = { AOFORGE_OVERLAP_REMIND_EVERY: '1' };
+    quiet(fx.runHook(w, w.prompt('B', w.wt.b), every), 'the real throttle: seconds after the last notice, held');
+    const last = w.seen('B').last_notice_at;
+    assert.match(contextOf(fx.runHook(w, w.prompt('B', w.wt.b), every, { preload: preload(false) })), /2 approved bundles/,
+      'free by the shared throttle: the hook has no window of its own');
+    assert.deepEqual(calls().map(([l]) => l), [last], 'asked with the seen file\'s last notice');
   });
 
   test('3. AOFORGE_OVERLAP_REMIND_EVERY=2, and an invalid value is 20', () => {

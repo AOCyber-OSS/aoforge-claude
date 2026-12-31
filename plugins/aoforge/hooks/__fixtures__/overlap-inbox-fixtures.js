@@ -7,8 +7,9 @@
 //                    sessionStart(who, cwd), prompt(who, cwd, text), addNotice(opts), seenFile(who), seen(who),
 //                    backdate(who, minutes)}
 //   makeNotice({finding, key, unit, text, summary, approvedBy, createdAt}) -> a schema 1 notice
-//   runHook(world, payload, env) -> {status, stdout, stderr, env, json}   the hook as Claude Code runs it: a process,
-//                                                                         the payload on stdin, a temp HOME
+//   runHook(world, payload, env, {preload}) -> {status, stdout, stderr, env, json}   the hook as Claude Code runs it:
+//                                                                         a process, the payload on stdin, a temp HOME;
+//                                                                         `preload` is a file passed to node as -r
 //   snapshot(dir) -> {path: 'd' | 'f:<size>:<sha256 prefix>'}            content, not times: a read changes nothing
 //   SESSIONS {A, B}, cleanup()
 //
@@ -111,12 +112,12 @@ function inboxWorld() {
   };
 }
 
-function runHook(world, payload, env = {}) {
+function runHook(world, payload, env = {}, { preload = null } = {}) {
   const full = {
     PATH: process.env.PATH, HOME: world.home, TMPDIR: os.tmpdir(), AOFORGE_OVERLAP_DIR: world.stateDir, ...HOOK_ENV, ...env,
   };
   for (const [k, v] of Object.entries(full)) if (v === undefined) delete full[k];
-  const r = spawnSync(process.execPath, [HOOK], {
+  const r = spawnSync(process.execPath, preload ? ['-r', preload, HOOK] : [HOOK], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     env: full, cwd: (payload && payload.cwd && fs.existsSync(payload.cwd)) ? payload.cwd : os.tmpdir(),
     encoding: 'utf8', timeout: 30000,
