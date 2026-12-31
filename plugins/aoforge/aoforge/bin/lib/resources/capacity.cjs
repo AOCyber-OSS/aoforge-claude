@@ -514,6 +514,8 @@ function runCheck(opts = {}) {
     cpus: opts.cpus,
     // TRD 96-05: an inline reading from the runner or the gate passes its liveness seam through.
     isAlive: opts.isAlive,
+    // TRD 100-03: the known docker paths tried after ENOENT (tests pass []).
+    dockerPaths: opts.dockerPaths,
     config,
   };
   const reading = kind === 'full' ? readFull(probeOpts) : readLight(probeOpts);

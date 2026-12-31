@@ -14,7 +14,8 @@
  *             (the two counters, TRD 95-06, are optional and cumulative since boot: bytes written to and read from
  *             swap, from `vm_stat` or /proc/vmstat; null when unreadable; 93's readings have neither)
  *       cpu: { count, load1, load5, load15 },
- *       docker: { available, containers: [{ id, name, image, status, session }], vm_memory_bytes,
+ *       docker: { available, cli (TRD 100-03: the docker CLI that ran, null when none), containers: [{ id, name, image,
+ *                 status, session }], vm_memory_bytes,
  *                 disk: { max_bytes, allocated_bytes, host_free_bytes, free_estimate_bytes, source } | null,
  *                 system_df: null | [ { Type, TotalCount, Active, Size, Reclaimable } ] },
  *       slots: { heavy: [holder], light: [holder], held_rss_bytes },
@@ -69,6 +70,8 @@ const DOCKER_PS_ARGV = Object.freeze([
   '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Label "aoforge.session"}}',
 ]);
 const DOCKER_DF_ARGV = Object.freeze(['system', 'df', '--format', '{{json .}}']);
+// TRD 100-03: the container sampler's `docker ps` (id, creation time, the aoforge.session label), typed here.
+const DOCKER_JOB_PS_ARGV = Object.freeze(['ps', '--no-trunc', '--format', '{{.ID}}\t{{.CreatedAt}}\t{{.Label "aoforge.session"}}']);
 
 // ─── Sessions for wrong-session isolation ───
 
@@ -304,6 +307,7 @@ const READING_DEFAULT = Object.freeze({
   cpu: { count: 10, load1: 5.75, load5: 7.41, load15: 8.06 },
   docker: {
     available: true,
+    cli: 'docker',
     containers: [],
     vm_memory_bytes: 10737418240,
     disk: {
@@ -842,10 +846,16 @@ function quietCpuScenario() {
 function forbidRealExec() {
   const probe = require('../resources/probe.cjs');
   const original = probe.realExec;
+  const originalAsync = probe.realExecAsync;
   const calls = [];
   probe.realExec = function forbiddenRealExec(cmd, args) {
     calls.push({ cmd: String(cmd), args: (args || []).map(String) });
     throw new Error(`real exec called in a test: ${cmd}`);
+  };
+  // TRD 100-03: the container sampler's async exec is guarded the same way (recorded, then a rejection).
+  probe.realExecAsync = function forbiddenRealExecAsync(cmd, args) {
+    calls.push({ cmd: String(cmd), args: (args || []).map(String) });
+    return Promise.reject(new Error(`real async exec called in a test: ${cmd}`));
   };
   return {
     calls,
@@ -854,6 +864,7 @@ function forbidRealExec() {
     },
     restore: () => {
       probe.realExec = original;
+      probe.realExecAsync = originalAsync;
     },
   };
 }
@@ -1286,6 +1297,86 @@ function signalsCapacityFile({
   };
 }
 
+/** TRD 100-03: `docker ps` for DOCKER_JOB_PS_ARGV, one `id\tcreatedAt\tsession` line per container ('' without a session). */
+function dockerJobPsText(containers) {
+  return containers.map((c) => [c.id, c.createdAt, c.session === undefined || c.session === null ? '' : c.session].join('\t') + '\n').join('');
+}
+
+/** TRD 100-03: `docker stats --no-stream --format '{{.ID}}\t{{.MemUsage}}'` output, one `id\tmem` line per container. */
+function dockerStatsText(rows) {
+  return rows.map((r) => `${r.id}\t${r.mem}\n`).join('');
+}
+
+/**
+ * TRD 100-03: a makeScenario-style scenario answering `docker` for DOCKER_JOB_PS_ARGV (`ps`, exit `psCode`, after
+ * `psDelayMs`) and for any `stats` argv (exit `statsCode`). `ps` and `stats` are a text or a list of texts: the
+ * k-th call gets the k-th (the last repeats), counted by fakeExecAsync.
+ */
+function containerScenario({ ps = '', stats = '', psCode = 0, statsCode = 0, psDelayMs = 0 } = {}) {
+  const list = (x) => (Array.isArray(x) ? x : [x]);
+  const sc = makeScenario({
+    docker: [
+      { argv: DOCKER_JOB_PS_ARGV.slice(), stdout: list(ps)[0], code: psCode, delay_ms: psDelayMs },
+      { argv: ['stats'], prefix: true, stdout: list(stats)[0], code: statsCode },
+    ],
+  });
+  sc.tools.docker[0].seq = list(ps);
+  sc.tools.docker[1].seq = list(stats);
+  return sc;
+}
+
+/**
+ * TRD 100-03: an async exec `(cmd, args, {timeout}) -> Promise<{status, stdout, stderr, timedOut}>` over a scenario
+ * (matched by the command's basename, like fakeExec): it resolves after the entry's `delay_ms` with a real setTimeout,
+ * rejects with an ETIMEDOUT error at `timeout` when the delay is longer, and rejects with ENOENT for a command named
+ * in `enoent` (exact text, so `docker` can be missing while `/x/bin/docker` answers). Records `calls`
+ * (`{cmd, tool, argv, timeout, at}`) and `pending` (calls not yet settled).
+ */
+function fakeExecAsync(scenario, { enoent = [] } = {}) {
+  const { answer } = require('./resource-shims.cjs');
+  const seen = new Map();
+  function execAsync(cmd, args = [], opts = {}) {
+    const tool = path.basename(String(cmd));
+    const argv = (args || []).map(String);
+    const timeout = opts && Number.isFinite(opts.timeout) ? opts.timeout : undefined;
+    execAsync.calls.push({ cmd: String(cmd), tool, argv, timeout, at: Date.now() });
+    if (enoent.includes(String(cmd))) return Promise.reject(Object.assign(new Error(`spawn ${cmd} ENOENT`), { code: 'ENOENT' }));
+    let entry = answer(scenario, tool, argv);
+    if (entry && Array.isArray(entry.seq)) {
+      const k = seen.get(entry) || 0;
+      seen.set(entry, k + 1);
+      entry = { ...entry, stdout: String(entry.seq[Math.min(k, entry.seq.length - 1)]) };
+    }
+    const res = entry
+      ? { status: entry.code, stdout: entry.stdout, stderr: entry.stderr, timedOut: false }
+      : { status: 1, stdout: '', stderr: `[resource-shim] no match: ${[tool, ...argv].join(' ')}\n`, timedOut: false };
+    const delay = entry ? entry.delay_ms : 0;
+    execAsync.pending += 1;
+    return new Promise((resolve, reject) => {
+      const done = (fn) => {
+        execAsync.pending -= 1;
+        fn();
+      };
+      if (timeout !== undefined && timeout > 0 && delay > timeout) {
+        setTimeout(() => done(() => reject(Object.assign(new Error(`${tool} timed out after ${timeout} ms`), { code: 'ETIMEDOUT' }))), timeout);
+      } else if (delay > 0) {
+        setTimeout(() => done(() => resolve(res)), delay);
+      } else {
+        done(() => resolve(res));
+      }
+    });
+  }
+  execAsync.calls = [];
+  execAsync.pending = 0;
+  return execAsync;
+}
+
+/** TRD 100-03: the slot meta `containers` value the sampler writes: `{count, bytes, items: [{id, bytes}], sampled_at}`. */
+function containersMeta({ items = [], sampledAt } = {}) {
+  const list = items.map((x) => ({ id: x.id, bytes: Math.round(x.gib * GIB) }));
+  return { count: list.length, bytes: list.reduce((n, x) => n + x.bytes, 0), items: list, sampled_at: sampledAt };
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -1293,6 +1384,12 @@ module.exports = {
   PS_TREE_ARGV,
   DOCKER_PS_ARGV,
   DOCKER_DF_ARGV,
+  DOCKER_JOB_PS_ARGV,
+  dockerJobPsText,
+  dockerStatsText,
+  containerScenario,
+  fakeExecAsync,
+  containersMeta,
   SESSION_A,
   SESSION_B,
   deadPid,

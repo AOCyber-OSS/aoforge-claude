@@ -91,6 +91,9 @@ function listHolders(dir, { fs = nodeFs, isAlive: alive = isAlive } = {}) {
       // TRD 100-02: a light request moved to heavy (null for every job before it).
       requested_kind: meta && meta.requested_kind !== undefined ? meta.requested_kind : null,
       promoted: meta && meta.promoted !== undefined ? meta.promoted : null,
+      // TRD 100-03: the job's own container sample and its latest tree RSS sample (the heartbeat writes both).
+      containers: meta && meta.containers !== undefined ? meta.containers : null,
+      rss_sample_bytes: meta && meta.rss_sample_bytes !== undefined ? meta.rss_sample_bytes : null,
     });
   }
   return holders.sort((a, b) => a.slot - b.slot);
