@@ -12,6 +12,9 @@
  *     `worktreeDir`; with no remote there is no origin; plainDir is a dir outside any repo; both are deterministic.
  * F3. nameFileFor builds the name-file object (provisional only for derived and dir), seedNameFile writes it where the
  *     client reads it, waveEnv gives the three Wave ids, and ASSUMPTIONS names each payload field with its source.
+ * F4. The harness-delivered prompts (issue #201): cross-session message, agent message, task notification, system
+ *     reminder and system notification, each a UserPromptSubmit on A1's envelope opening with its envelope; the
+ *     cross-session one carries the harness's sentence after its block; typedWithReminder puts the person's text first.
  *
  * Hermetic: every dir is under os.tmpdir() (TMPDIR points at a scratch dir) and git runs with no global config.
  */
@@ -217,5 +220,32 @@ describe('work-ledger session fixtures', () => {
     const answered = list.find((a) => a.event === 'PostToolUse(AskUserQuestion)');
     assert.equal(answered.status, 'unconfirmed', 'the answer shape is undocumented');
     assert.match(answered.source, /tool_input\.answers and tool_response\.answers/);
+  });
+
+  it('F4. harness-delivered prompts: each a UserPromptSubmit on A1\'s envelope, opening with its envelope', () => {
+    const openers = {
+      crossSession: '<cross-session-message', agentMessage: '<agent-message', taskNotification: '<task-notification',
+      systemReminder: '<system-reminder', systemNotification: '[SYSTEM NOTIFICATION',
+    };
+    assert.deepEqual(Object.keys(sfx.HARNESS_PROMPTS).sort(), Object.keys(openers).sort());
+    assert.ok(Object.isFrozen(sfx.HARNESS_PROMPTS));
+    for (const [kind, opener] of Object.entries(openers)) {
+      const p = sfx.harnessPrompt(kind);
+      assert.deepEqual(Object.keys(p).sort(), [...Object.keys(envelope('UserPromptSubmit')), 'prompt'].sort(), kind);
+      assert.equal(p.hook_event_name, 'UserPromptSubmit');
+      assert.equal(p.session_id, sfx.A1);
+      assert.ok(p.prompt.startsWith(opener), `${kind} opens with ${opener}`);
+    }
+    assert.equal(sfx.harnessPrompt('agentMessage', { session_id: sfx.B7 }).session_id, sfx.B7);
+    assert.equal(sfx.harnessPrompt('taskNotification', { lead: '\n  ' }).prompt, `\n  ${sfx.HARNESS_PROMPTS.taskNotification}`);
+    assert.throws(() => sfx.harnessPrompt('nope'), /no harness prompt nope/);
+
+    const tail = sfx.HARNESS_PROMPTS.crossSession.split('</cross-session-message>')[1];
+    assert.match(tail, /^\n\nThis came from another Claude session/, 'the harness adds a sentence after the block');
+
+    const mixed = sfx.typedWithReminder('b, ship it');
+    assert.ok(mixed.prompt.startsWith('b, ship it\n\n<system-reminder>'), 'the person\'s text first, the reminder after');
+    assert.equal(mixed.hook_event_name, 'UserPromptSubmit');
+    assert.ok(sfx.ASSUMPTIONS.some((a) => a.event === 'UserPromptSubmit (harness-delivered)'));
   });
 });
