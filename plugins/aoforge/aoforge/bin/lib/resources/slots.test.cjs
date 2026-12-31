@@ -245,6 +245,25 @@ test('100-01 9. claimSlot requireNoHeavyHolder: a live heavy holder refuses (not
   );
 });
 
+test('100-07 5. claimSlot yieldToHigh: a normal claimer gets null while another live pid waits high (nothing written), slot1 once it leaves; a starved normal counts; a dead or own entry does not; without the option the claim is as before', (t) => {
+  const { h, base } = setup(t);
+  const live = { ...base, isAlive: fx.aliveOnly([process.pid, 8201, 8301]) };
+  const yieldTo = { nowMs: NOW, starveMs: 30 * 60000 };
+  const claim = (over) => slots.claimSlot({ ...live, kind: 'heavy', count: 2, pid: process.pid, cwd: '/tmp/wt', command: 'go test ./...', meta: meta(), ...over });
+  const high = fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 8201, session_id: fx.SESSION_B.id, since: new Date(NOW - 60000).toISOString(), priority: 'high', priority_why: 'env' });
+  assert.equal(claim({ yieldToHigh: yieldTo }), null);
+  assert.equal(fs.existsSync(path.join(h.heavyDir, 'slot1')), false, 'nothing written');
+  assert.deepEqual(claim({}), { slot: 1, dir: path.join(h.heavyDir, 'slot1') }, 'without the option: as before');
+  fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true });
+  fs.rmSync(high);
+  fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 8301, session_id: fx.SESSION_B.id, since: new Date(NOW - 31 * 60000).toISOString() });
+  assert.equal(claim({ yieldToHigh: yieldTo }), null, 'a normal waiting 31 min is high');
+  fs.rmSync(path.join(h.stateDir, 'queue', 'heavy', '8301.json'));
+  fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 8401, session_id: fx.SESSION_B.id, since: new Date(NOW - 60000).toISOString(), priority: 'high' });
+  fx.writeQueueEntry(h.stateDir, 'heavy', { pid: process.pid, session_id: fx.SESSION_A.id, since: new Date(NOW - 60000).toISOString(), priority: 'high' });
+  assert.deepEqual(claim({ yieldToHigh: yieldTo }), { slot: 1, dir: path.join(h.heavyDir, 'slot1') }, 'a dead high (8401) and the claimer\'s own entry do not hold it');
+});
+
 // Keep this case last (TRD 100-01).
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);

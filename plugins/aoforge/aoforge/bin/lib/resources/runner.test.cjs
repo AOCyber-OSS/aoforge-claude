@@ -1581,6 +1581,134 @@ test('100-03 10. the heartbeat writes the latest tree sample as rss_sample_bytes
 
 // ─── TRD 100-04: heavy waiters and running jobs observe ───
 
+// ─── TRD 100-07: the priority lane ───
+
+const priority = require('./priority.cjs');
+const HIGH_ENV = Object.freeze({ class: 'high', why: 'env', path: null });
+const NORMAL = Object.freeze({ class: 'normal', why: null, path: null });
+const waiterFile = (h, pid, sinceMs, more = {}) => fx.writeQueueEntry(h.stateDir, 'heavy', { pid, session_id: fx.SESSION_B.id, since: new Date(sinceMs).toISOString(), ...more });
+const clearSeq = () => fx.machineSequence([{ load1: 3 }]);
+
+test('100-07 6. ordering: both slots held, B (normal) queued first, A high (env): slot2 frees and A claims it ahead of B; FIFO within high: an earlier high keeps A waiting', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  waiterFile(h, 8101, T0 - 5 * 60000);
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => fs.rmSync(path.join(h.heavyDir, 'slot2'), { recursive: true, force: true }) } });
+  const { opts, lines } = gatedOpts(h, c, clearSeq(), { priority: HIGH_ENV });
+  const r = await runner.waitForSlot(opts);
+  assert.deepEqual(r.claimed, { slot: 2, dir: path.join(h.heavyDir, 'slot2') }, lines.join(''));
+  assert.match(lines[0], /slots: 2\/2 held by .*; 0 ahead; waited 0m00s\n$/, 'A is first in line although B queued first');
+
+  const fifo = fx.makeResourceHome();
+  t.after(fifo.cleanup);
+  sessionHolder(fifo, 1, { pid: 6101 });
+  waiterFile(fifo, 8201, T0 - 60000, { priority: 'high', priority_why: 'path' });
+  const c2 = fx.scriptedClock({ start: T0 });
+  const g = gatedOpts(fifo, c2, clearSeq(), { priority: HIGH_ENV, waitS: 4 });
+  const r2 = await runner.waitForSlot(g.opts);
+  assert.equal(r2.gaveUp, true, 'the earlier high keeps the one free slot');
+  assert.match(g.lines[0], /; 1 ahead; /);
+});
+
+test('100-07 7. a normal waiter yields while a high waits: two slots free, a high queued (held on memory elsewhere): the reason names it, the entry carries priority normal; it claims once the high leaves', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const high = waiterFile(h, 8201, T0 - 60000, { priority: 'high', priority_why: 'env' });
+  let entry = null;
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => { entry = queueEntryOf(h); }, 2: () => fs.rmSync(high) } });
+  const { opts, lines } = gatedOpts(h, c, clearSeq(), { priority: NORMAL });
+  const r = await runner.waitForSlot(opts);
+  assert.deepEqual(r.claimed, { slot: 1, dir: path.join(h.heavyDir, 'slot1') });
+  assert.equal(r.waitedMs, 4000);
+  assert.equal(lines[0], '[aoforge] waiting for a heavy slot: priority: 1 high-priority job waiting; 1 ahead; waited 0m00s\n');
+  assert.deepEqual([entry.priority, entry.priority_why, entry.priority_path, entry.reason], ['normal', null, null, 'priority: 1 high-priority job waiting']);
+});
+
+test('100-07 8. starvation: A normal behind a high for priority_starve_minutes turns high (waited) and claims ahead of a high that queued after that moment; never ahead of the high that was already waiting', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const STARVE = 60000;
+  const h1 = waiterFile(h, 8201, T0 - 30000, { priority: 'high', priority_why: 'env' });
+  let atStarve = null;
+  const c = fx.scriptedClock({
+    start: T0,
+    actions: {
+      // At 62 s: A has waited past the 60 s guard; H1 (queued 30 s before A) is still ahead; the holder leaves.
+      31: () => {
+        atStarve = priority.orderWaiters(require('./slots.cjs').liveWaiters({ paths: resourcePaths({ home: h.home }), fs, isAlive: () => true }), { nowMs: c.now(), starveMs: STARVE }).map((w) => [w.pid, w.effective.why]);
+        fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true });
+        sessionHolder(h, 1, { pid: 6103 });
+        fs.rmSync(h1);
+        // H2 queues after A turned high (A since T0, high from T0 + 60 s).
+        waiterFile(h, 8202, T0 + 61000, { priority: 'high', priority_why: 'path' });
+      },
+      32: () => fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true }),
+    },
+  });
+  const { opts, lines } = gatedOpts(h, c, clearSeq(), { count: 1, priority: NORMAL, starveMs: STARVE, waitS: 120 });
+  const r = await runner.waitForSlot(opts);
+  assert.deepEqual(atStarve, [[8201, 'env'], [process.pid, 'starved']], 'the high already waiting stays ahead');
+  assert.deepEqual(r.claimed, { slot: 1, dir: path.join(h.heavyDir, 'slot1') }, lines.join(''));
+  assert.ok(lines.some((l) => l.includes('priority: 1 high-priority job waiting')), 'it yielded before it starved');
+});
+
+test('100-07 9. runJob: AOFORGE_HEAVY_PRIORITY=high in the job\'s env, or its cwd under a configured priority path, writes priority high (env or path) into its own queue entry; with neither, normal', async (t) => {
+  const entryOf = async (more, config) => {
+    const { h, fakeJob } = shimSetup(t);
+    capacityAt(h, { heavy_slots: 1 });
+    sessionHolder(h, 1, { pid: 6101 });
+    if (config) fs.writeFileSync(resourcePaths({ home: h.home }).globalConfigFile, JSON.stringify({ resources: config(h) }));
+    let entry = null;
+    const c = fx.scriptedClock({ start: T0, actions: { 1: () => { entry = queueEntryOf(h); fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true }); } } });
+    const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true });
+    const o = more(opts, h);
+    assert.equal(await runner.runJob({ ...o, argv: [fakeJob] }), 0, lines.join(''));
+    return [entry.priority, entry.priority_why, entry.priority_path];
+  };
+  assert.deepEqual(await entryOf((o) => ({ ...o, env: { ...o.env, AOFORGE_HEAVY_PRIORITY: 'high' } })), ['high', 'env', null]);
+  const byPath = await entryOf((o, h) => ({ ...o, cwd: path.join(h.home, 'src', 'aodex', 'flutter') }), (h) => ({ priority_paths: [path.join(h.home, 'src', 'aodex')] }));
+  assert.equal(byPath[0], 'high');
+  assert.equal(byPath[1], 'path');
+  assert.ok(byPath[2].endsWith(path.join('src', 'aodex')), byPath[2]);
+  assert.deepEqual(await entryOf((o) => o), ['normal', null, null]);
+});
+
+test('100-07 10. isolation: A\'s env and A\'s cwd under the path raise only A; B\'s entry stays normal and byte-identical; B outside the path is normal', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  capacityAt(h, { heavy_slots: 1 });
+  sessionHolder(h, 1, { pid: 6101 });
+  fs.writeFileSync(resourcePaths({ home: h.home }).globalConfigFile, JSON.stringify({ resources: { priority_paths: [path.join(h.home, 'src', 'aoforge')] } }));
+  const bFile = waiterFile(h, 8101, T0 - 60000);
+  const bBefore = fs.readFileSync(bFile);
+  let entry = null;
+  const c = fx.scriptedClock({ start: T0, actions: { 1: () => { entry = queueEntryOf(h); fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true }); } } });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true });
+  const env = { ...opts.env, AOFORGE_HEAVY_PRIORITY: 'high' };
+  assert.equal(await runner.runJob({ ...opts, env, cwd: path.join(h.home, 'src', 'aoforge', 'wt'), argv: [fakeJob] }), 0, lines.join(''));
+  assert.equal(entry.priority, 'high');
+  assert.ok(fs.readFileSync(bFile).equals(bBefore), "B's entry is never written");
+  assert.equal(priority.effectiveOf(JSON.parse(bBefore), { nowMs: T0, starveMs: 30 * 60000 }).class, 'normal');
+  const cfg = require('./paths.cjs').resourceConfig({ home: h.home });
+  assert.equal(priority.priorityOf({ kind: 'heavy', env: {}, cwd: path.join(h.home, 'src', 'aodex'), config: cfg, home: h.home }).class, 'normal', "B's cwd outside the path");
+  assert.equal(priority.priorityOf({ kind: 'heavy', env: {}, cwd: path.join(h.home, 'src', 'aoforge', 'wt'), config: cfg, home: h.home }).class, 'high', "A's cwd inside");
+});
+
+test('100-07 11. never preempts: a high waiter behind a running normal holder in slot1 never signals or releases it; no override is written', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const before = filesUnder(h.heavyDir);
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts } = gatedOpts(h, c, clearSeq(), { count: 1, priority: HIGH_ENV, waitS: 6 });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.deepEqual(filesUnder(h.heavyDir), before, 'the running holder is untouched');
+  assert.equal(fs.existsSync(resourcePaths({ home: h.home }).overridesFile), false, 'no override');
+});
+
 const strain = require('./strain.cjs');
 const LOAD_25_RAW = { source: 'pulse', why: null, pressure: 'normal', swap: { rate: 0, minutes: 60 }, load1: 25, cpus: 10, source_text: 'reading taken now in 0 ms' };
 
