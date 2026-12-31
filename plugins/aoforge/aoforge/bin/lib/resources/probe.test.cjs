@@ -342,7 +342,8 @@ test('15. Docker not installed: available false, no containers, the reading stil
     }
     return base(cmd, args, o);
   };
-  const r = probe.readLight(baseOpts(h, exec));
+  // TRD 100-03 (named change): no known docker path, so the retry after ENOENT never stats the real machine.
+  const r = probe.readLight(baseOpts(h, exec, { dockerPaths: [] }));
   assert.equal(r.docker.available, false);
   assert.deepEqual(r.docker.containers, []);
   assert.equal(r.errors.filter((e) => e.source === 'docker-ps').length, 1);
@@ -551,6 +552,118 @@ test('98-01 15. failure: sysctl times out and vm_stat exits 1: memory and load n
 });
 
 // Keep this case last (TRD 98-01 case 18).
+// ─── TRD 100-03: docker found after ENOENT; containers charged once ───
+
+const ENOENT_RES = () => ({ status: null, stdout: '', stderr: '', timedOut: false, error: Object.assign(new Error('spawnSync docker ENOENT'), { code: 'ENOENT' }) });
+
+function twoContainerScenario() {
+  return lightScenario({
+    docker: [
+      {
+        argv: fx.DOCKER_PS_ARGV,
+        stdout: fx.dockerPsText([
+          { id: 'c0ffee01', name: 'pg-a', image: 'pgvector/pgvector:pg17', status: 'Up 2 hours', session: fx.SESSION_A.id },
+          { id: 'c0ffee02', name: 'redis-b', image: 'redis:7', status: 'Up 5 minutes' },
+        ]),
+      },
+    ],
+  });
+}
+
+test('100-03 1. launchd: the bare docker gives ENOENT, so the reading runs the known path once and counts its containers', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const cli = path.join(h.home, 'bin', 'docker');
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, '');
+  const base = fakeExec(twoContainerScenario());
+  const dockerCalls = [];
+  const exec = (cmd, args, o) => {
+    if (path.basename(String(cmd)) === 'docker') dockerCalls.push(String(cmd));
+    if (cmd === 'docker') return ENOENT_RES();
+    return base(cmd, args, o);
+  };
+  const r = probe.readLight(baseOpts(h, exec, { dockerPaths: [cli] }));
+  assert.deepEqual(dockerCalls, ['docker', cli], 'the bare name, then the known path once');
+  assert.equal(r.docker.available, true);
+  assert.equal(r.docker.cli, cli);
+  assert.equal(r.docker.containers.length, 2);
+  assert.deepEqual(r.errors.filter((e) => e.source === 'docker-ps'), []);
+});
+
+test('100-03 2. not installed: ENOENT and no known path: available false, the same error text, cli null', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const base = fakeExec(lightScenario());
+  const exec = (cmd, args, o) => (path.basename(String(cmd)) === 'docker' ? ENOENT_RES() : base(cmd, args, o));
+  const r = probe.readLight(baseOpts(h, exec, { dockerPaths: [] }));
+  assert.equal(r.docker.available, false);
+  assert.equal(r.docker.cli, null);
+  assert.deepEqual(r.errors.filter((e) => e.source === 'docker-ps').map((e) => e.message), ['docker is not installed (ENOENT)']);
+  // A known path that is not there is never run.
+  const calls = [];
+  const exec2 = (cmd, args, o) => {
+    if (path.basename(String(cmd)) === 'docker') calls.push(String(cmd));
+    return path.basename(String(cmd)) === 'docker' ? ENOENT_RES() : base(cmd, args, o);
+  };
+  const r2 = probe.readLight(baseOpts(h, exec2, { dockerPaths: [path.join(h.home, 'nowhere', 'docker')] }));
+  assert.deepEqual(calls, ['docker']);
+  assert.equal(r2.docker.available, false);
+});
+
+test('100-03 3. on PATH: the bare docker answers, so no known path is looked at and docker runs once', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const base = diskFs({ imagePath: imagePathFor(h.home) });
+  const looked = [];
+  const spyFs = {
+    ...base,
+    existsSync: (p) => {
+      looked.push(String(p));
+      return fs.existsSync(p);
+    },
+  };
+  const exec = fakeExec(twoContainerScenario());
+  // The default dockerPaths (no seam): none of them may be looked at.
+  const r = probe.readLight({ ...baseOpts(h, exec), fs: spyFs });
+  assert.deepEqual(looked.filter((p) => path.basename(p) === 'docker'), []);
+  assert.equal(exec.calls.filter((c) => c.tool === 'docker').length, 1);
+  assert.equal(r.docker.cli, 'docker');
+  assert.equal(r.docker.containers.length, 2);
+});
+
+test('100-03 4. held memory charges each fresh container once (heavy first, slot order); a stale sample or a dead holder adds 0', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const a = fx.SESSION_A.claudePid;
+  const b = fx.SESSION_B.claudePid;
+  const fresh = NOW - 30000;
+  fx.writeSlotDir(h.heavyDir, 1, { pid: a, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_A.id, containers: fx.containersMeta({ items: [{ id: 'c1', gib: 1 }], sampledAt: fresh }) } });
+  fx.writeSlotDir(h.heavyDir, 2, {
+    pid: b,
+    meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_B.id, containers: fx.containersMeta({ items: [{ id: 'c1', gib: 1 }, { id: 'c2', gib: 0.5 }], sampledAt: fresh }) },
+  });
+  const ps = fx.psText([
+    { pid: a, ppid: 1, rssKiB: 1048576 },
+    { pid: b, ppid: 1, rssKiB: 1048576 },
+  ]);
+  const r = probe.readLight(baseOpts(h, fakeExec(lightScenario({ ps: [{ argv: fx.PS_TREE_ARGV, stdout: ps }] }))));
+  assert.equal(r.slots.held_rss_bytes, 3.5 * fx.GIB, 'two trees, c1 once, c2');
+  assert.equal(r.slots.heavy[0].containers_bytes, 1 * fx.GIB);
+  assert.equal(r.slots.heavy[1].containers_bytes, 0.5 * fx.GIB);
+  assert.equal(r.slots.heavy[0].rss_bytes, 1 * fx.GIB, 'the tree stays the tree');
+
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  fx.writeSlotDir(h2.heavyDir, 1, { pid: a, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_A.id, containers: fx.containersMeta({ items: [{ id: 'c1', gib: 1 }], sampledAt: NOW - 5 * 60000 }) } });
+  fx.writeSlotDir(h2.heavyDir, 2, { pid: fx.deadPid(), meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_B.id, containers: fx.containersMeta({ items: [{ id: 'c2', gib: 2 }], sampledAt: fresh }) } });
+  const ps2 = fx.psText([{ pid: a, ppid: 1, rssKiB: 1048576 }]);
+  const r2 = probe.readLight(baseOpts(h2, fakeExec(lightScenario({ ps: [{ argv: fx.PS_TREE_ARGV, stdout: ps2 }] }))));
+  assert.equal(r2.slots.held_rss_bytes, 1 * fx.GIB, 'the tree only');
+  assert.equal(r2.slots.heavy[0].containers_bytes, 0, 'a 5-minute-old sample');
+  assert.equal(r2.slots.heavy[1].containers_bytes, 0, 'a dead holder');
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

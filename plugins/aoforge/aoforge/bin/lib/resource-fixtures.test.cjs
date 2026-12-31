@@ -1086,3 +1086,58 @@ test('100-02 F2. promotedCapacityFile is the signals record plus limits.light_to
   assert.deepEqual(Object.keys(two.limits.light_to_heavy), ['go test', 'flutter test']);
   assert.equal(two.limits.light_to_heavy['flutter test'].budget_bytes, Math.round(2.08 * fx.GIB));
 });
+
+test('100-03 F1. dockerJobPsText, dockerStatsText and containersMeta give the literal docker lines and the slot meta value', () => {
+  assert.equal(fx.dockerJobPsText([{ id: 'c1', createdAt: '2026-12-28 12:30:05 +0000 UTC', session: '' }]), 'c1\t2026-12-28 12:30:05 +0000 UTC\t\n');
+  assert.equal(
+    fx.dockerJobPsText([
+      { id: 'c1', createdAt: '2026-12-28 12:30:05 +0000 UTC' },
+      { id: 'c2', createdAt: '2026-12-30 17:08:12 -0500 EST', session: fx.SESSION_B.id },
+    ]),
+    `c1\t2026-12-28 12:30:05 +0000 UTC\t\nc2\t2026-12-30 17:08:12 -0500 EST\t${fx.SESSION_B.id}\n`,
+  );
+  assert.equal(fx.dockerStatsText([{ id: 'c1', mem: '1.5GiB / 7.6GiB' }]), 'c1\t1.5GiB / 7.6GiB\n');
+  const sampledAt = Date.parse('2026-12-28T12:31:00.000Z');
+  assert.deepEqual(fx.containersMeta({ items: [{ id: 'c1', gib: 1.5 }], sampledAt }), {
+    count: 1,
+    bytes: 1.5 * fx.GIB,
+    items: [{ id: 'c1', bytes: 1.5 * fx.GIB }],
+    sampled_at: sampledAt,
+  });
+  assert.deepEqual(fx.DOCKER_JOB_PS_ARGV, ['ps', '--no-trunc', '--format', '{{.ID}}\t{{.CreatedAt}}\t{{.Label "aoforge.session"}}']);
+});
+
+test('100-03 F2. containerScenario answers the job ps and any stats argv; fakeExecAsync resolves after the delay, rejects past the timeout and on ENOENT, and records each call', async () => {
+  const ps = fx.dockerJobPsText([{ id: 'c1', createdAt: '2026-12-28 12:30:05 +0000 UTC' }]);
+  const sc = fx.containerScenario({ ps, stats: [fx.dockerStatsText([{ id: 'c1', mem: '1.5GiB / 7.6GiB' }]), fx.dockerStatsText([{ id: 'c1', mem: '2GiB / 7.6GiB' }])] });
+  const ex = fx.fakeExecAsync(sc);
+  assert.deepEqual(await ex('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 }), { status: 0, stdout: ps, stderr: '', timedOut: false });
+  const stats = ['stats', '--no-stream', '--no-trunc', '--format', '{{.ID}}\t{{.MemUsage}}', 'c1'];
+  assert.equal((await ex('docker', stats, { timeout: 3000 })).stdout, 'c1\t1.5GiB / 7.6GiB\n');
+  assert.equal((await ex('docker', stats, { timeout: 3000 })).stdout, 'c1\t2GiB / 7.6GiB\n', 'the second stats answer');
+  assert.equal((await ex('docker', stats, { timeout: 3000 })).stdout, 'c1\t2GiB / 7.6GiB\n', 'the last one repeats');
+  assert.deepEqual(
+    ex.calls.map((c) => [c.cmd, c.argv[0], c.timeout]),
+    [
+      ['docker', 'ps', 3000],
+      ['docker', 'stats', 3000],
+      ['docker', 'stats', 3000],
+      ['docker', 'stats', 3000],
+    ],
+  );
+
+  const slow = fx.fakeExecAsync(fx.containerScenario({ ps, psDelayMs: 60 }));
+  const t0 = Date.now();
+  await assert.rejects(slow('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 20 }), (err) => err.code === 'ETIMEDOUT');
+  assert.ok(Date.now() - t0 >= 15, 'rejects at the timeout, not at once');
+  assert.equal((await slow('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 })).stdout, ps);
+  assert.ok(Date.now() - t0 >= 60);
+
+  const failing = fx.fakeExecAsync(fx.containerScenario({ ps, psCode: 1, statsCode: 1 }));
+  assert.equal((await failing('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 })).status, 1);
+  assert.equal((await failing('docker', stats, { timeout: 3000 })).status, 1);
+
+  const missing = fx.fakeExecAsync(fx.containerScenario({ ps }), { enoent: ['docker'] });
+  await assert.rejects(missing('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 }), (err) => err.code === 'ENOENT');
+  assert.equal((await missing('/x/bin/docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 })).stdout, ps, 'only the names listed are missing');
+});
