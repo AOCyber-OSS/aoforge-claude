@@ -1,6 +1,6 @@
 {
   "current_objective": "99",
-  "current_job": 7,
+  "current_job": 8,
   "total_jobs": 10,
   "progress_pct": 97,
   "status": "executing",
@@ -3534,6 +3534,31 @@
     {
       "objective": "99",
       "summary": "Ledger items are written with harness term; the client refuses human because it changes core's token rule",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "No notice storm",
+      "rationale": "the hook follows 100-06's rule (one line per finding, at most one notice per session per 30 min carrying every due bundle, a future-dated last notice holds nothing) on top of the TRD's every-N-prompts repeat; 100 is not on main yet, so the rule is reimplemented, not imported"
+    },
+    {
+      "objective": "99",
+      "summary": "The hook touches its seen file only when this checkout has notices, so the common prompt is one stat and no module load",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The claim/submit check runs after the verb's own output is written (not before it), so a 20 s check never delays core's answer; stdout and the exit code are never touched",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "An explicit --touches claim is high confidence (the session named the subsystems itself); a GitHub claim stays medium (label) or low (title)",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The check is skipped silently outside a git checkout, so existing ledger CLI tests and non-repo callers never reach GitHub",
       "rationale": null
     }
   ],

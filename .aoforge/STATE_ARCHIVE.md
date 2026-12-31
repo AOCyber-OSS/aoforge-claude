@@ -31707,6 +31707,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: A checkout matches two keys — its own {repo, worktree, branch} and the branch-only {repo, null, branch}, so a PR with no local worktree still reaches whoever checks the branch out
 - [Objective 99]: Acknowledging another checkout's notice needs --for, so a session cannot clear a notice meant for a sibling by accident
 - [Objective 99]: Ledger items are written with harness term; the client refuses human because it changes core's token rule
+- [Objective 99]: No notice storm — the hook follows 100-06's rule (one line per finding, at most one notice per session per 30 min carrying every due bundle, a future-dated last notice holds nothing) on top of the TRD's every-N-prompts repeat; 100 is not on main yet, so the rule is reimplemented, not imported
+- [Objective 99]: The hook touches its seen file only when this checkout has notices, so the common prompt is one stat and no module load
+- [Objective 99]: The claim/submit check runs after the verb's own output is written (not before it), so a 20 s check never delays core's answer; stdout and the exit code are never touched
+- [Objective 99]: An explicit --touches claim is high confidence (the session named the subsystems itself); a GitHub claim stays medium (label) or low (title)
+- [Objective 99]: The check is skipped silently outside a git checkout, so existing ledger CLI tests and non-repo callers never reach GitHub
 
 ## Performance Metrics
 
@@ -32052,3 +32057,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P05 | 45min | 3 tasks | 10 files |
 | Objective 99 P06 | 50min | 3 tasks | 14 files |
 | Objective 99 P07 | 25min | 3 tasks | 14 files |
+| Objective 99 P08 | 40min | 3 tasks | 19 files |
