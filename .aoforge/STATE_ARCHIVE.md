@@ -31684,6 +31684,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 100]: The light_to_heavy reason sits right after the light_slots reason (both paths); the list and its reason are written only when a label moves, inputs.light_budget always
 - [Objective 100]: claimSlot's meta and the queue entry always carry requested_kind and promoted (null when absent), so fx.pluginMeta gains the same two null keys
 - [Objective 100]: The runner decides the lane once from its first readCapacity; readLimits keeps the heavy lane even when a later record drops the label
+- [Objective 100]: A known docker path counts as found when it runs — a spawn error (ENOENT, EACCES) tries the next; a timeout or an exit code returns it
+- [Objective 100]: The sampler also drops a sample when the job exits between its docker ps and its docker stats (no stats after the exit), not only before the meta write
+- [Objective 100]: forbidRealExec also replaces probe.realExecAsync, so a test that forgets the async seam is caught by the same guard
+- [Objective 100]: The light reading's docker gains `cli` (null when none ran); the canonical fx.reading() gains cli — 'docker'
 
 ## Performance Metrics
 
@@ -32024,3 +32028,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 98 P04 | 24min | 3 tasks | 17 files |
 | Objective 100 P01 | 13min | 3 tasks | 10 files |
 | Objective 100 P02 | 9min | 3 tasks | 12 files |
+| Objective 100 P03 | 15min | 3 tasks | 13 files |

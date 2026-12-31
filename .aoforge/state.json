@@ -1,8 +1,8 @@
 {
   "current_objective": "100",
-  "current_job": 2,
+  "current_job": 3,
   "total_jobs": 6,
-  "progress_pct": 96,
+  "progress_pct": 97,
   "status": "executing",
   "last_activity": "2026-12-30",
   "metrics": {
@@ -3420,6 +3420,26 @@
       "objective": "100",
       "summary": "The runner decides the lane once from its first readCapacity; readLimits keeps the heavy lane even when a later record drops the label",
       "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A known docker path counts as found when it runs",
+      "rationale": "a spawn error (ENOENT, EACCES) tries the next; a timeout or an exit code returns it"
+    },
+    {
+      "objective": "100",
+      "summary": "The sampler also drops a sample when the job exits between its docker ps and its docker stats (no stats after the exit), not only before the meta write",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "forbidRealExec also replaces probe.realExecAsync, so a test that forgets the async seam is caught by the same guard",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "The light reading's docker gains `cli` (null when none ran); the canonical fx.reading() gains cli",
+      "rationale": "'docker'"
     }
   ],
   "blockers": [
