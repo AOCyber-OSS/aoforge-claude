@@ -260,6 +260,10 @@ const FLAG_SPEC = deepFreeze({
     ownParser: true,
     reason: 'projects-cli.cjs rejects an unknown flag or subcommand before it reads or writes the registry',
   },
+  overlap: {
+    ownParser: true,
+    reason: 'overlap-cli.cjs rejects an unknown flag or subcommand before it reads or writes anything',
+  },
 
   // Estimation data and telemetry. Their parsers check flags per subcommand and reject before reading or writing.
   tokens: {

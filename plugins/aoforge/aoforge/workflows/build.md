@@ -181,6 +181,8 @@ Pass any inline discussion answers as additional context in the planner prompt.
 
 Push right away (build has no draft review: that is plan-objective step 13.5, which build does not run). Leave the `**Push:**` line out of the planner prompt, so the planner pushes the TRDs itself, and if its return says `**Pushed:** no`, run `node ~/.claude/aoforge/bin/aof-tools.cjs plan push "${OBJECTIVE_NUMBER}"` (in local mode it reports `local mode` and does nothing).
 
+Then run plan-objective step 13.4 (the overlap check; it never blocks).
+
 **Progress tracking (if available):** `TaskUpdate(taskId=plan_task_id, status="completed")`
 
 If `--pause` flag: display the TRD summary, then call AskUserQuestion:

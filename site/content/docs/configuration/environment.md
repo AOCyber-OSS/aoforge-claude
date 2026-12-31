@@ -31,6 +31,8 @@ AOFORGE_ALLOW_RAW_COMMIT=1 git commit -m "..."
 | `AOFORGE_SKIP_ORG_CONTEXT=1` | Skip org-context injection at planning time |
 | `AOFORGE_SKIP_HANDOFF_INJECT=1` | Skip handoff result injection |
 | `AOFORGE_SKIP_HANDOFF_RESULTS=1` | Skip handoff result routing |
+| `AOFORGE_OVERLAP=off` | Silence the overlap check at ledger `claim`/`submit` and the `overlap-inbox` hook |
+| `AOFORGE_OVERLAP_REMIND_EVERY` | Prompts between repeats of an unacknowledged overlap notice (1 to 1000, default 20) |
 
 ## Paths and overrides
 
@@ -40,6 +42,7 @@ AOFORGE_ALLOW_RAW_COMMIT=1 git commit -m "..."
 | `AOFORGE_AUDIT_LOG_PATH` | Where the Stop-hook audit log is written |
 | `AOFORGE_MODEL_PROFILE` | Force a model profile for the session |
 | `AOFORGE_OWNED` | Marks a path as AOForge-managed |
+| `AOFORGE_OVERLAP_DIR` | Where the overlap check keeps its reports, inbox and sweep state (default `~/.claude/aoforge/state/overlap`) |
 
 ## Handoff daemon
 

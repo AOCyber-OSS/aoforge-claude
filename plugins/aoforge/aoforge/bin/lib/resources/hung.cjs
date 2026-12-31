@@ -30,12 +30,15 @@
  *
  * Telling (Mark 12-30, "self-aware, no storm"): the check writes hung.json and one inbox per session with findings,
  * `<stateDir>/notices/<session_id>.json`; a session's hook reads only its own inbox (takeOwnNotice): each finding's
- * fingerprint (session, shape, pid) once, at most one notice per 30 min with every new finding, healed items once.
+ * fingerprint (session, shape, pid) once, at most one notice per 30 min with every new finding (the throttle in
+ * lib/notice-throttle.cjs, shared with the overlap inbox hook), healed items once.
  */
 
 const path = require('path');
 const stuck = require('./stuck.cjs');
 const { RESOURCE_DEFAULTS } = require('./paths.cjs');
+// The per-session 30-minute throttle, shared with hooks/overlap-inbox.js; asked through the module object (a test seam).
+const noticeThrottle = require('../notice-throttle.cjs');
 
 const HUNG_PS_ARGV = Object.freeze(['-axww', '-o', 'pid=,ppid=,etime=,time=,rss=,command=']);
 const HUNG_PS_TIMEOUT_MS = 3000;
@@ -50,7 +53,6 @@ const STALL_S = 1800;
 const PEGGED = 0.9;
 const RECORD_MAX_AGE_MS = 2 * 3600000;
 const INBOX_MAX_AGE_MS = 24 * 3600000;
-const NOTICE_EVERY_MS = 30 * 60000;
 const STALLED_AGAIN_MS = 6 * 3600000;
 const HEAL_EVERY_MS = 10 * 60000;
 const HEALED_WINDOW_MS = 24 * 3600000;
@@ -1020,8 +1022,7 @@ function takeOwnNotice({ paths, fs, nowMs, sessionId, healed = [], healActive = 
     return f.rule === 'stalled' ? nowMs - at < STALLED_AGAIN_MS : true;
   };
   const fresh = findings.filter((f) => !healedPids.has(f.pid) && !announcedRecently(f) && !(healActive && f.healable));
-  const last = Date.parse(seen.last_notice_at);
-  const due = (pending.length || fresh.length) && !(Number.isFinite(last) && nowMs - last < NOTICE_EVERY_MS && nowMs >= last);
+  const due = (pending.length || fresh.length) && !noticeThrottle.noticeHeld(seen.last_notice_at, nowMs);
   if (!due) {
     if (healedNow.length) writeAtomic(fs, seenFile(paths, sessionId), { ...seen, pending_healed: pending });
     return null;

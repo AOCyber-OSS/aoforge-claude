@@ -164,6 +164,7 @@ const BEFORE = [
   ['SessionStart', null, 'upgrade-project.js', null],
   ['SessionStart', null, 'awareness-cache-populate.js', null],
   ['SessionStart', null, 'work-ledger-hook.js', 15],
+  ['SessionStart', null, 'overlap-inbox.js', 5], // TRD 99-08
   ['SessionStart', null, 'classify-session.js', null],
   ['SessionStart', null, 'coexistence-guard.js', null],
   ['Stop', null, 'verify-completion.js', null],
@@ -179,6 +180,7 @@ const BEFORE = [
   ['SubagentStop', null, 'track-agents.js', null],
   ['UserPromptSubmit', null, 'route-intent.js', null],
   ['UserPromptSubmit', null, 'route-results.js', null],
+  ['UserPromptSubmit', null, 'overlap-inbox.js', 5], // TRD 99-08: before the attention entry, which stays last
   ['UserPromptExpansion', null, 'gate-skill-requires.js', null],
   ['PreToolUse', 'Bash', 'pre-bash.js', null],
   ['PreToolUse', 'Edit|Write|MultiEdit', 'gate-edits.js', null],

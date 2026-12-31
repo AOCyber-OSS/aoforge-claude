@@ -1,0 +1,76 @@
+{
+  "data": {
+    "repository": {
+      "nameWithOwner": "o/beta",
+      "issues": {
+        "totalCount": 1,
+        "nodes": [
+          {
+            "number": 12,
+            "title": "Retry failed webhook deliveries",
+            "url": "https://github.com/o/beta/issues/12",
+            "body": "Deliveries that fail are never retried.",
+            "createdAt": "2026-12-22T09:00:00Z",
+            "updatedAt": "2026-12-29T09:00:00Z",
+            "labels": {
+              "nodes": [
+                {
+                  "name": "webhooks"
+                }
+              ]
+            },
+            "assignees": {
+              "nodes": []
+            },
+            "comments": {
+              "nodes": [
+                {
+                  "body": "Claimed by c1 (c1).",
+                  "createdAt": "2026-12-23T09:00:00Z",
+                  "author": {
+                    "login": "lee-fixture"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "pullRequests": {
+        "totalCount": 1,
+        "nodes": [
+          {
+            "number": 3,
+            "title": "Webhook retries with backoff",
+            "url": "https://github.com/o/beta/pull/3",
+            "isDraft": false,
+            "headRefName": "feat/retries",
+            "baseRefName": "main",
+            "updatedAt": "2026-12-29T12:00:00Z",
+            "body": "See o/alpha#12 for the cancel side.",
+            "author": {
+              "login": "lee-fixture"
+            },
+            "files": {
+              "totalCount": 1,
+              "nodes": [
+                {
+                  "path": "internal/webhooks/retry.go",
+                  "changeType": "ADDED"
+                }
+              ]
+            },
+            "closingIssuesReferences": {
+              "nodes": []
+            }
+          }
+        ]
+      }
+    },
+    "rateLimit": {
+      "cost": 1,
+      "remaining": 150,
+      "resetAt": "2026-12-30T01:00:00Z"
+    }
+  }
+}

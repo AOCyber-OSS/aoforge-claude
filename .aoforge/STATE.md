@@ -75,8 +75,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 95 — Resource stalemates and soak fixes (9/9 TRDs, verified; released in v3.4.0 on main, 2026-12-29)
 **Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
 **Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
-**Status:** Objective 100 executed — 7/7 TRDs complete, ready for verification
-Last activity: 2026-12-30 - Completed 100-06 (hung helpers caught) on feat/heavy-follows-load; main: completed quick task 62, the work ledger's SessionStart status shows on screen
+**Objective complete:** 100 — Heavy jobs follow live load (7/7 TRDs, verified; on main via PR #196, 2026-12-31)
+**Status:** Objective 99 executed — 10/10 TRDs complete, ready for verification
+Last activity: 2026-12-31 - Merged main (objective 100, PR #196: heavy jobs follow live load) into feat/overlap-check (objective 99)
 **Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
@@ -185,6 +186,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-31T02:28:54.193Z
+Last session: 2026-12-31T05:07:48.025Z
 Resume file: `None`
-Stopped at: Completed 100-07-priority-lane-and-memory-holds-TRD.md
+Stopped at: Completed 99-10-skill-plan-check-and-docs-TRD.md

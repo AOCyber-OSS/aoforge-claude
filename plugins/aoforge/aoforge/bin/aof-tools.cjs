@@ -1011,6 +1011,19 @@ async function main() {
       break;
     }
 
+    case 'overlap': {
+      // aof-tools overlap [--for <subject>] [--plan <objective>] ... | overlap show — TRD 99-06. Finds work that overlaps
+      // before it conflicts (claims, PRs, branches, worktrees, plans) and proposes bundles. The report's only write is
+      // its state file outside every repo; the module refuses a bad argument before it reads anything.
+      const os = require('os');
+      const { runOverlapCli } = require('./lib/overlap/overlap-cli.cjs');
+      const r = runOverlapCli({ argv: args.slice(1), cwd, home: os.homedir(), env: process.env });
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      process.exitCode = r.code;
+      break;
+    }
+
     case 'program': {
       // aof-tools program check|status <file> — TRD 97-04. The links between the projects of a program and what they leave
       // ready. It reads the program file, its step document and GitHub main, and writes nothing.

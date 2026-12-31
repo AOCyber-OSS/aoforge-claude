@@ -1,10 +1,10 @@
 {
-  "current_objective": "100",
-  "current_job": 7,
-  "total_jobs": 7,
+  "current_objective": "99",
+  "current_job": 10,
+  "total_jobs": 10,
   "progress_pct": 97,
   "status": "ready_for_verification",
-  "last_activity": "2026-12-30",
+  "last_activity": "2026-12-31",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -3385,6 +3385,221 @@
       "objective": "98",
       "summary": "The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old)",
       "rationale": "clear (unknown)`, rather than a shorter label"
+    },
+    {
+      "objective": "99",
+      "summary": "compare checks the repo first (case-insensitive slug); two repos never share a subsystem, file or value",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "parseMap refuses lookaround and backreferences so a map the plugin accepts is one core's RE2 accepts",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "yaml-lite already refuses duplicate keys, so no separate duplicate-key line scan; a key-path line scan only finds error lines",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "coreFootprint refuses anything that is not a github.com pull URL before any spawn",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Line-level diffs use plumbing git diff-index against the merge base",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "because porcelain git diff against the working tree refreshes and rewrites another session's index even with --no-optional-locks; the runner refuses a diff without a ... range",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Repo discovery is its own (main checkout via --git-common-dir)",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "not org-awareness._discoverSiblings",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "which is private and keeps AOForge projects only",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The issue query also reads createdAt",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "so an Owner line in the issue body is dated for the latest-claim rule",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The fake's default request is github-reader's queryFor",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "one copy of the query text",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A merge opportunity is same-repo only",
+      "rationale": "across repos two matched task pairs stay a duplicate"
+    },
+    {
+      "objective": "99",
+      "summary": "as test 13 requires",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A sequence on a shared barrier with no shared file says 'avoids a conflict on the <barrier> barrier' rather than '0 shared file(s)'",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Every active pair with any overlap is a conflicts entry at its level (info kept; the report hides it unless --all), and each carries one bundle",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A plan beside active work is a sequence-after-active opportunity only when they share files or a barrier; a shared subsystem alone is not",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A bundle owner with no session, name or person is 'unknown' and gets no ledger wait (recorded as a note), since a wait needs someone to wait on",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Comment steps include a PR's linked issues as well as the PR and the claimed issue, capped at 6",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The ledger counts as set up only when isConfigured and the aoforge-ledger binary is found",
+      "rationale": "the state dir alone holds session name files on a machine with no ledger"
+    },
+    {
+      "objective": "99",
+      "summary": "Only info-level conflicts are hidden without --all; opportunities are always shown",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A scoped report (--for, --plan) is saved as last.json too; its header names the scope",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Bundles carry a summary ('one PR, owner b7') so the report renders, never recomputes, the vehicle words",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Approval reads only the saved report (what Mark saw), refusing one older than 24 h; it never re-runs the check",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The inbox is written first and is the source of truth; if it cannot be written, no ledger item or comment is made",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A notice is never replaced; the only change allowed is filling bundle.ledger while it is unacknowledged",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "A checkout matches two keys",
+      "rationale": "its own {repo, worktree, branch} and the branch-only {repo, null, branch}, so a PR with no local worktree still reaches whoever checks the branch out"
+    },
+    {
+      "objective": "99",
+      "summary": "Acknowledging another checkout's notice needs --for, so a session cannot clear a notice meant for a sibling by accident",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "Ledger items are written with harness term; the client refuses human because it changes core's token rule",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "No notice storm",
+      "rationale": "the hook follows 100-06's rule (one line per finding, at most one notice per session per 30 min carrying every due bundle, a future-dated last notice holds nothing) on top of the TRD's every-N-prompts repeat; 100 is not on main yet, so the rule is reimplemented, not imported"
+    },
+    {
+      "objective": "99",
+      "summary": "The hook touches its seen file only when this checkout has notices, so the common prompt is one stat and no module load",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The claim/submit check runs after the verb's own output is written (not before it), so a 20 s check never delays core's answer; stdout and the exit code are never touched",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "An explicit --touches claim is high confidence (the session named the subsystems itself); a GitHub claim stays medium (label) or low (title)",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The check is skipped silently outside a git checkout, so existing ledger CLI tests and non-repo callers never reach GitHub",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The sweep's digest wait is the only wait it withdraws",
+      "rationale": "digest-wait.json names it, so a person's other waits (LG-777 in the fixtures) are never touched"
+    },
+    {
+      "objective": "99",
+      "summary": "A withdrawal that fails is kept as stale_lg in digest-wait.json and retried by the next sweep, and digest.json is written so the findings are not lost",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The fingerprint counts conflict- and watch-level conflicts and every opportunity; info findings do not churn the digest",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "seen-repos.json lives only in the overlap state dir, and the claim/submit check (scoped.cjs) passes record",
+      "rationale": "false so it writes nothing"
+    },
+    {
+      "objective": "99",
+      "summary": "schedule.cjs mirrors lib/resources/schedule.cjs instead of importing it, so objective 98/93 files are untouched",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The three routes that went straight to plan-objective step 13.5 (PLANNING COMPLETE with --skip-verify, VERIFICATION PASSED, Force proceed) now go through 13.4, so the check is never skipped by a route",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The surfacing test derives the subcommands and flags from overlap-cli.cjs USAGE, so a documented call cannot drift from the parser",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The live run used AOFORGE_OVERLAP_DIR in a temp dir and AOFORGE_WORK_LEDGER=off, so it wrote nothing to the real ~/.claude/aoforge state",
+      "rationale": null
     },
     {
       "objective": "100",

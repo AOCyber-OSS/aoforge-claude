@@ -255,6 +255,7 @@ const PROBES = {
   'doctor': ['doctor'],
   'resources': ['resources', 'limits'],
   'projects': ['projects', 'list'],
+  'overlap': ['overlap', 'show'],
   'transcript-export': ['transcript-export'],
   'tokens': ['tokens', 'coverage'],
   'calibrate': ['calibrate', '--dry-run'],
