@@ -75,7 +75,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 95 — Resource stalemates and soak fixes (9/9 TRDs, verified; released in v3.4.0 on main, 2026-12-29)
 **Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
 **Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
-**Status:** Executing objective 99 — 8/10 TRDs complete
+**Status:** Executing objective 99 — 9/10 TRDs complete
 Last activity: 2026-12-30 - Merged main (quick task 62, PR #198: the work ledger's SessionStart status shows on screen) into feat/overlap-check (objective 99)
 **Progress:** [██████████] 97%
 
@@ -185,6 +185,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-31T04:37:55.905Z
+Last session: 2026-12-31T04:53:24.842Z
 Resume file: `None`
-Stopped at: Completed 99-08-inbox-hook-and-claim-submit-check-TRD.md
+Stopped at: Completed 99-09-daily-sweep-and-digest-TRD.md

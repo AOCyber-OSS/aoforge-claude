@@ -1,6 +1,6 @@
 {
   "current_objective": "99",
-  "current_job": 8,
+  "current_job": 9,
   "total_jobs": 10,
   "progress_pct": 97,
   "status": "executing",
@@ -3559,6 +3559,31 @@
     {
       "objective": "99",
       "summary": "The check is skipped silently outside a git checkout, so existing ledger CLI tests and non-repo callers never reach GitHub",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The sweep's digest wait is the only wait it withdraws",
+      "rationale": "digest-wait.json names it, so a person's other waits (LG-777 in the fixtures) are never touched"
+    },
+    {
+      "objective": "99",
+      "summary": "A withdrawal that fails is kept as stale_lg in digest-wait.json and retried by the next sweep, and digest.json is written so the findings are not lost",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The fingerprint counts conflict- and watch-level conflicts and every opportunity; info findings do not churn the digest",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "seen-repos.json lives only in the overlap state dir, and the claim/submit check (scoped.cjs) passes record",
+      "rationale": "false so it writes nothing"
+    },
+    {
+      "objective": "99",
+      "summary": "schedule.cjs mirrors lib/resources/schedule.cjs instead of importing it, so objective 98/93 files are untouched",
       "rationale": null
     }
   ],

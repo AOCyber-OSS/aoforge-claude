@@ -31712,6 +31712,11 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: The claim/submit check runs after the verb's own output is written (not before it), so a 20 s check never delays core's answer; stdout and the exit code are never touched
 - [Objective 99]: An explicit --touches claim is high confidence (the session named the subsystems itself); a GitHub claim stays medium (label) or low (title)
 - [Objective 99]: The check is skipped silently outside a git checkout, so existing ledger CLI tests and non-repo callers never reach GitHub
+- [Objective 99]: The sweep's digest wait is the only wait it withdraws — digest-wait.json names it, so a person's other waits (LG-777 in the fixtures) are never touched
+- [Objective 99]: A withdrawal that fails is kept as stale_lg in digest-wait.json and retried by the next sweep, and digest.json is written so the findings are not lost
+- [Objective 99]: The fingerprint counts conflict- and watch-level conflicts and every opportunity; info findings do not churn the digest
+- [Objective 99]: seen-repos.json lives only in the overlap state dir, and the claim/submit check (scoped.cjs) passes record — false so it writes nothing
+- [Objective 99]: schedule.cjs mirrors lib/resources/schedule.cjs instead of importing it, so objective 98/93 files are untouched
 
 ## Performance Metrics
 
@@ -32058,3 +32063,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P06 | 50min | 3 tasks | 14 files |
 | Objective 99 P07 | 25min | 3 tasks | 14 files |
 | Objective 99 P08 | 40min | 3 tasks | 19 files |
+| Objective 99 P09 | 25min | 3 tasks | 13 files |
