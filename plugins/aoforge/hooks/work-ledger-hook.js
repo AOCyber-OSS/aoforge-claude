@@ -31,6 +31,11 @@
  *     (offline, timed out, not signed in, not found) — never an empty list. A machine that never configured the ledger
  *     is silent. awareness-cache-populate's background refresh never reads the ledger (AOFORGE_WORK_LEDGER=off), so
  *     this is the one ledger read at session start.
+ *   SessionStart, on screen (quick 62): the same snapshot also goes to the person as the systemMessage beside that
+ *     additionalContext: `work ledger (<ledger repo>, session <s>): <n> claims, <n> waits on you, <n> waits on others`
+ *     (each count only when there is one), `... no claims` or `... unavailable: <reason>`, then at most 5 entries
+ *     (waits on you first) and `+N more`. The ledger repo is AOFORGE_LEDGER_REPO, else core's production default, so a
+ *     session on the test ledger is plain to see. The name-ask line and the data label stay out of it; no second call.
  *   SessionStart, the session's name (TRD 83-19), before the snapshot: this session's name file
  *     `<stateDir>/sessions/<session id>.json` (work-ledger-session-name.cjs) is written from the payload's
  *     `session_title` (the person's own title, as typed, slugged), else kept when one exists (resume, clear, compact:
@@ -43,7 +48,7 @@
  * NEVER BLOCKS: exit 0 on every path and no decision key. Its PostToolUse output is one additionalContext, lines `work
  * ledger: ...`: a move, a refusal (core's reason and the owner, then `aof-tools ledger show`), or an outage with the
  * exact command to run later (R9: no spool; exit 4 means the ledger is unknown). At Stop the same lines are one
- * systemMessage. A missing or incompatible binary, no sign-in, no session id, or a merge it cannot read is one stderr
+ * systemMessage; at SessionStart an additionalContext for Claude and a systemMessage for the person. A missing or incompatible binary, no sign-in, no session id, or a merge it cannot read is one stderr
  * line; a machine without the ledger is silent. Only this session's items are touched (`--mine`, the payload's session
  * id); a refusal is reported, never retried; nothing is ever claimed.
  *
@@ -82,6 +87,8 @@ const DEADLINE_MS = DEADLINES.PostToolUse;
 const PER_CALL_MS = Object.freeze({ PostToolUse: DEFAULT_TIMEOUT_MS, Stop: DEFAULT_TIMEOUT_MS, SessionStart: 4000 });
 /** SessionStart injects at most this many lines, the header included. */
 const SESSION_START_LINES = 8;
+/** The person's SessionStart status shows at most this many entries under its first line, then `+N more` (quick 62). */
+const SCREEN_ENTRIES = 5;
 /** The Stop heartbeat runs at most once in this many minutes per session. */
 const STOP_MINUTES = 15;
 /** How far in the future a stamp may be before it is treated as a clock that moved back. */
@@ -713,7 +720,16 @@ function sessionStartEvent(payload, env) {
   // wrote, cleaned and capped by the renderer.
   const max = SESSION_START_LINES - 1 - (ask ? 1 : 0);
   const lines = render.renderSnapshotLines(snapshot, { max, label: render.DATA_LABEL });
-  emit('SessionStart', ask ? [ask, ...lines] : lines);
+  // Quick 62: the person's copy, built from the same snapshot (no second call). The name-ask line is Claude's to act
+  // on, so it never goes on screen.
+  let human = null;
+  try {
+    human = require(path.join(LIB, 'work-ledger-session-name.cjs')).humanHandle({ env, home });
+  } catch {
+    // no person known: a wait counts as on you only by core's owner ref
+  }
+  const screen = render.renderSnapshotStatus(snapshot, { repo: client.ledgerRepo(env), human, max: SCREEN_ENTRIES });
+  emit('SessionStart', ask ? [ask, ...lines] : lines, screen);
   if (ctx.errors.length) process.stderr.write(`${ctx.errors.join('\n')}\n`);
 }
 
@@ -746,13 +762,15 @@ function bashOutcome(payload) {
 
 /**
  * One output: Stop's systemMessage or PostToolUse's additionalContext, lines prefixed `work ledger:`; SessionStart's
- * additionalContext as the renderer wrote it (its lines name the work ledger themselves).
+ * additionalContext as the renderer wrote it (its lines name the work ledger themselves), with `screen`, the person's
+ * status lines (quick 62), as its systemMessage.
  */
-function emit(event, lines) {
+function emit(event, lines, screen = []) {
   if (!lines.length) return;
   let out;
   if (event === 'SessionStart') {
     out = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } };
+    if (screen.length) out.systemMessage = screen.join('\n');
   } else {
     const text = lines.map((l) => `work ledger: ${l}`).join('\n');
     out = event === 'Stop' ? { systemMessage: text } : { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } };

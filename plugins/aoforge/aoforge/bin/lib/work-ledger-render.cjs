@@ -16,8 +16,8 @@
  * - Core's instructions (refusal messages, errors, warnings, repair commands, change lines) also go
  *   through `toClientCommand(text, opts.verbs)`, so `aoforge-ledger <verb>` for a verb this client runs
  *   reads `aof-tools ledger <verb>`. Ids, titles and names are data and are never rewritten.
- * - Every renderer returns a string (lines joined by `\n`) except renderSnapshotLines (an array); none
- *   throws on missing or malformed input.
+ * - Every renderer returns a string (lines joined by `\n`) except renderSnapshotLines and renderSnapshotStatus
+ *   (arrays); none throws on missing or malformed input.
  */
 
 // A pure function, and the client module does no I/O at load.
@@ -771,6 +771,61 @@ function renderSnapshotLines(snapshot, opts = {}) {
   ];
 }
 
+/** `1 claim`, `2 claims`: a count and its noun, the plural with an `s` (`wait` in `waits on you` too). */
+function counted(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * Whether an item this session holds is a wait on its own person: a wait whose party is a person (`on.human`, no
+ * session `on.name`) and that person is the session's, from core's owner ref, else `human` (AOFORGE_HUMAN or the
+ * learned human.json). Core decides who a wait is on; this only compares the handle core sent.
+ */
+function waitsOnYou(i, human) {
+  if (text(i.type) !== 'wait') return false;
+  const on = asObject(i.on);
+  const party = text(on.human);
+  if (!party || text(on.name)) return false;
+  const mine = (i.owner && typeof i.owner === 'object' ? text(i.owner.human) : '') || text(human);
+  return Boolean(mine) && party === mine;
+}
+
+/**
+ * readSnapshot's result as the person's status (quick 62, a SessionStart systemMessage), an array: `[]` when not
+ * configured; else the line `work ledger (<repo>, session <s>): <status>`, the status being the counts (claims are the
+ * items that are not waits plus the resource claims; then waits on you and waits on others, each only when there is
+ * one), `no claims`, or `unavailable: <reason>`. Under it at most `max` entries (default 5; waits on you first, then
+ * the claims, then the other waits, each as renderItemLine or renderClaimLine writes it) and `+N more`. It carries no
+ * data label: the person reads it, and every field is already cleaned and capped. opts: `repo` (the ledger, cleaned),
+ * `human` (the session's person when core's owner ref has none), `max`.
+ */
+function renderSnapshotStatus(snapshot, opts = {}) {
+  const s = asObject(snapshot);
+  const o = opts || {};
+  if (s.configured !== true) return [];
+  const head = `work ledger (${text(o.repo) || '?'}, session ${text(s.session) || '?'})`;
+  if (s.available !== true) return [`${head}: unavailable: ${text(s.reason) || 'unknown reason'}`];
+  const items = list(s.items).map(asObject);
+  const onYou = items.filter((i) => waitsOnYou(i, o.human));
+  const otherWaits = items.filter((i) => text(i.type) === 'wait' && !onYou.includes(i));
+  const held = items.filter((i) => text(i.type) !== 'wait');
+  const claims = list(s.claims);
+  const claimCount = held.length + claims.length;
+  const counts = [
+    claimCount ? counted(claimCount, 'claim', 'claims') : '',
+    onYou.length ? `${counted(onYou.length, 'wait', 'waits')} on you` : '',
+    otherWaits.length ? `${counted(otherWaits.length, 'wait', 'waits')} on others` : '',
+  ].filter(Boolean);
+  if (!counts.length) return [`${head}: no claims`];
+  const entries = [
+    ...onYou.map(renderItemLine), ...held.map(renderItemLine), ...claims.map(renderClaimLine), ...otherWaits.map(renderItemLine),
+  ];
+  const max = Number.isInteger(o.max) && o.max > 0 ? o.max : 5;
+  const lines = [`${head}: ${counts.join(', ')}`, ...entries.slice(0, max).map((e) => `  ${e}`)];
+  if (entries.length > max) lines.push(`  +${entries.length - max} more`);
+  return lines;
+}
+
 // ─── One client result ───────────────────────────────────────────────────────
 
 /**
@@ -818,7 +873,7 @@ function renderResult(verb, result, opts = {}) {
 
 module.exports = {
   renderResult, renderItemLine, renderList, renderShow, renderBoard, renderImport, renderRefusal, renderOffline,
-  renderUnavailable, renderSnapshotLines, toClientCommand, sanitize, DATA_LABEL,
+  renderUnavailable, renderSnapshotLines, renderSnapshotStatus, toClientCommand, sanitize, DATA_LABEL,
   renderClaimable, renderOverlaps, renderBeat, renderRequest, renderDecision, renderQueue, renderFootprint,
   renderWait, renderWaitLine,
 };

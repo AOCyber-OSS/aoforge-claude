@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-30T15:53:38.305Z",
+  "generatedAt": "2026-12-31T01:13:37.951Z",
   "version": "3.6.0",
   "packageVersion": "3.6.0",
   "repo": "AOCyber-OSS/aoforge-claude",
@@ -1494,7 +1494,7 @@
       "file": "work-ledger-hook.js",
       "name": "work-ledger-hook",
       "group": "Observability",
-      "purpose": "With the work ledger configured: after a `gh pr merge` that finished (not interrupted, not in the background), moves this session's ledger items linked to that PR to merged; after a release-tag push (`work_ledger.release_tag_patterns`, default `v*` and `ios-v*`), links the tag to this session's on-main items whose merge commit it contains and names the `aof-tools ledger update` that records where it runs. At Stop it renews this session's leases with one run of the binary's `heartbeat`, at most every 15 minutes, and says when a claim is no longer yours or could not be renewed. At session start it tells Claude in at most 8 lines what this session holds (stale marked), or why the ledger is unavailable. Writes run as this session; a refusal names the owner and is never retried. Never claims, never moves an item past merged, never blocks; stops within 35 s (Stop 21 s, session start 9 s).",
+      "purpose": "With the work ledger configured: after a `gh pr merge` that finished (not interrupted, not in the background), moves this session's ledger items linked to that PR to merged; after a release-tag push (`work_ledger.release_tag_patterns`, default `v*` and `ios-v*`), links the tag to this session's on-main items whose merge commit it contains and names the `aof-tools ledger update` that records where it runs. At Stop it renews this session's leases with one run of the binary's `heartbeat`, at most every 15 minutes, and says when a claim is no longer yours or could not be renewed. At session start it tells Claude in at most 8 lines what this session holds (stale marked), or why the ledger is unavailable, and shows you a status line naming the ledger repository and the session (`work ledger (AOCyberAI/aoforge-ledger, session a5): 2 claims, 1 wait on you`) with at most 5 entries under it. Writes run as this session; a refusal names the owner and is never retried. Never claims, never moves an item past merged, never blocks; stops within 35 s (Stop 21 s, session start 9 s).",
       "escape": "AOFORGE_SKIP_WORK_LEDGER_HOOKS=1",
       "events": [
         "SessionStart",
