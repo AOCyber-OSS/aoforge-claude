@@ -29,6 +29,6 @@ completed: 2026-12-31
 # Objective 100 TRD 05: The hooks tell sessions; compatibility end to end; the docs Summary
 
 ## Progress
-- [x] Task 1: The limiter's note names the moved lane; both hooks hand over the early warning once — (this commit)
-- [ ] Task 2: Compatibility end to end through the shim and the runner
+- [x] Task 1: The limiter's note names the moved lane; both hooks hand over the early warning once — b29f5822
+- [x] Task 2: Compatibility end to end through the shim and the runner — (this commit)
 - [ ] Task 3: The docs, CHANGELOG and CLAUDE.md describe the rule
