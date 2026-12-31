@@ -62,7 +62,7 @@ describe('aof-tools overlap', () => {
     assert.match(r.stdout, /^ {4}share {3}files internal\/billing\/sub\.go; values subscription\.status; subsystems billing; barriers -$/m);
     assert.match(r.stdout, / sequence-after-active {2}o\/alpha: /);
     assert.match(r.stdout, /^Sources: \d+ claims .*, 3 PRs, 1 branch \(as of last fetch [^)]+ ago\), 2 worktrees, 4 plans$/m);
-    assert.deepEqual(w.snapshotAll(), before, 'no repo or worktree file changed');
+    assert.deepEqual(w.changedSince(before), [], 'no repo or worktree file changed');
     assert.deepEqual(fs.readdirSync(w.overlapDir), ['last.json']);
     assert.equal(JSON.parse(fs.readFileSync(path.join(w.overlapDir, 'last.json'), 'utf8')).version, 1);
     assert.deepEqual(cli.statePaths({ home: w.home, env: w.env }), { dir: w.overlapDir, last: path.join(w.overlapDir, 'last.json') });
@@ -170,6 +170,6 @@ describe('aof-tools overlap', () => {
     const j = json(runCli(['--json']));
     assert.deepEqual(j.units.filter((u) => u.you).map((u) => u.owner.name), j.units.filter((u) => u.you).map(() => 'a5'));
     assert.ok(j.units.filter((u) => u.you).length > 0);
-    assert.deepEqual(w.snapshotAll(), before);
+    assert.deepEqual(w.changedSince(before), []);
   });
 });

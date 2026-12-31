@@ -38,6 +38,10 @@ const PROGRAM_REMOTE = path.join('program', 'remote.cjs');
 // objective 99 (TRD 99-03): the overlap check's GitHub reader and its claim parser, guarded by their lib-relative paths.
 const OVERLAP_GITHUB = path.join('overlap', 'github-reader.cjs');
 const OVERLAP_CLAIMS = path.join('overlap', 'claims.cjs');
+// objective 99 (TRD 99-07): approval writes its comments through gh-client.ghWrite (so it is guarded but not in
+// NO_DIRECT_WRITE); the inbox never reaches gh at all.
+const OVERLAP_APPROVE = path.join('overlap', 'approve.cjs');
+const OVERLAP_INBOX = path.join('overlap', 'inbox.cjs');
 
 const GUARDED = [
   'gh.cjs', 'gh-pull.cjs', 'gh-issue.cjs', 'gh-project.cjs', 'gh-mapping.cjs', 'gh-body.cjs',
@@ -94,6 +98,8 @@ const GUARDED = [
   PROGRAM_REMOTE,
   // objective 99 (TRD 99-03): one GraphQL read per repo through gh-client.ghRead; the claim parser is pure.
   OVERLAP_GITHUB, OVERLAP_CLAIMS,
+  // objective 99 (TRD 99-07): approve comments through ghWrite only; the inbox is files only.
+  OVERLAP_APPROVE, OVERLAP_INBOX,
 ];
 
 // The store modules that must never write to GitHub themselves; `gh-outbox-flush` is the one writer.
@@ -110,6 +116,7 @@ const NO_DIRECT_WRITE = [
   'gh-legacy-labels.cjs', // objective 78 (TRD 78-09): a detector, reads only
   PROGRAM_REMOTE, // objective 97 (TRD 97-04, D-97-06): never a write of any kind to a member project
   OVERLAP_GITHUB, // objective 99 (TRD 99-03): the overlap check reads; approval (99-07) writes elsewhere
+  OVERLAP_INBOX, // objective 99 (TRD 99-07): the inbox never reaches GitHub
   ...PLANNING_MODULES,
 ];
 

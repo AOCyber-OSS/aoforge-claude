@@ -202,6 +202,6 @@ describe('aof-tools overlap approve', () => {
     assert.equal(approveCli(w, [w.ids.onePr, '--yes', '--owner', 'b7']).code, 0);
     const waits = ledgerVerbs(w).filter((c) => c.argv[0] === 'wait');
     assert.deepEqual(waits.map((c) => c.argv[c.argv.indexOf('--on') + 1]), ['b7']);
-    assert.deepEqual(w.snapshotAll(), before, 'no file in any repo or worktree changed');
+    assert.deepEqual(w.changedSince(before), [], 'no file in any repo or worktree changed');
   });
 });

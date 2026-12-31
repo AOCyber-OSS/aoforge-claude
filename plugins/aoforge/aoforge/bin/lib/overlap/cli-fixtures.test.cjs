@@ -75,8 +75,8 @@ describe('overlap cli world', () => {
     const before = w.snapshotAll();
     fs.mkdirSync(w.env.AOFORGE_OVERLAP_DIR, { recursive: true });
     fs.writeFileSync(path.join(w.env.AOFORGE_OVERLAP_DIR, 'last.json'), '{}\n');
-    assert.deepEqual(w.snapshotAll(), before);
+    assert.deepEqual(w.changedSince(before), []);
     fs.writeFileSync(path.join(w.wt.b, 'stray.txt'), 'x\n');
-    assert.notDeepEqual(w.snapshotAll(), before);
+    assert.ok(w.changedSince(before).includes(path.join(w.wt.b, 'stray.txt')));
   });
 });

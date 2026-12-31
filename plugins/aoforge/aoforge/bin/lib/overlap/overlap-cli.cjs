@@ -9,6 +9,9 @@
  *   overlap inbox [--for <worktree|branch>] [--ack <id>] [--all] [--json]
  *                                             the approved-bundle notices of this checkout (TRD 99-07, inbox.cjs);
  *                                             acknowledging another checkout's notice needs --for
+ *   overlap approve <id> --yes [--owner <session>]
+ *                                             the one command that creates anything (approve.cjs): the inbox notices,
+ *                                             then the ledger item and the comments; run it only after Mark says yes
  *
  * The report never creates a batch, a wait, a comment or a file in any repo: its only write is
  * `<state>/overlap/last.json` (runtimeHome/state/overlap, moved by AOFORGE_OVERLAP_DIR), outside every repo. Creating
@@ -22,10 +25,11 @@ const { runtimeHome } = require('../compat.cjs');
 const { runOverlap } = require('./run.cjs');
 const { renderText, toJson, age } = require('./report.cjs');
 const inbox = require('./inbox.cjs');
+const { approve } = require('./approve.cjs');
 const ledgerClient = require('../work-ledger-client.cjs');
 const sessionNames = require('../work-ledger-session-name.cjs');
 
-const USAGE = 'usage: aof-tools overlap [--for <PR|issue|branch>] [--plan <objective>] [--repo O/N]... [--all] [--json] [--no-github] [--no-local] [--budget <s>] | overlap show [--json] | overlap inbox [--for <worktree|branch>] [--ack <id>] [--all] [--json]';
+const USAGE = 'usage: aof-tools overlap [--for <PR|issue|branch>] [--plan <objective>] [--repo O/N]... [--all] [--json] [--no-github] [--no-local] [--budget <s>] | overlap show [--json] | overlap inbox [--for <worktree|branch>] [--ack <id>] [--all] [--json] | overlap approve <id> --yes [--owner <session>]';
 
 class UsageError extends Error {}
 
@@ -43,10 +47,24 @@ const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseArgs(argv) {
   const args = [...(argv || [])];
   const sub = args.length && !args[0].startsWith('-') ? args.shift() : 'run';
-  if (!['run', 'show', 'inbox'].includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
+  if (!['run', 'show', 'inbox', 'approve'].includes(sub)) throw new UsageError(`unknown subcommand "${sub}"`);
   const flags = { repos: [], json: false };
+  if (sub === 'approve') {
+    const id = args.shift();
+    if (!id || !/^o[vp]-[0-9a-f]{10}$/.test(id)) throw new UsageError(`approve takes a finding id from the report (ov-<10 hex> or op-<10 hex>), not "${id || ''}"`);
+    flags.id = id;
+  }
   while (args.length) {
     const a = args.shift();
+    if (sub === 'approve') {
+      if (a === '--yes') flags.yes = true;
+      else if (a === '--owner') {
+        const v = args.shift();
+        if (v === undefined || v.startsWith('--')) throw new UsageError('--owner needs a session name');
+        flags.owner = v;
+      } else throw new UsageError(`unknown flag ${a} for "overlap approve"`);
+      continue;
+    }
     if (sub === 'show') {
       if (a === '--json' || a === '--raw') flags.json = true;
       else throw new UsageError(`unknown flag ${a} for "overlap show"`);
@@ -202,6 +220,7 @@ function runOverlapCli({ argv = [], cwd = process.cwd(), home, env = process.env
   const nowMs = typeof now === 'number' ? now : (Date.parse(now || '') || Date.now());
   if (sub === 'show') return show({ flags, paths, nowMs });
   if (sub === 'inbox') return inboxCmd({ flags, paths, cwd, home, env, nowMs });
+  if (sub === 'approve') return approve({ id: flags.id, yes: flags.yes, owner: flags.owner, home, env, now: nowMs, stateDir: paths.dir });
 
   const report = runOverlap({
     cwd, home, env, now: nowMs, deps,

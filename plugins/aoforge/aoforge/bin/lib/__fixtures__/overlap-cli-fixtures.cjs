@@ -14,7 +14,7 @@
  *   - with `ledger: true`, the fake aoforge-ledger (work-ledger-fixtures installFakeLedger) answering `footprint`.
  *
  *   cliWorld({ledger, gh}) -> {base, home, cwd, env, main, beta, wt, state, overlapDir, fake: {gh, ledger},
- *                              snapshotAll, cleanup}
+ *                              snapshotAll, changedSince, cleanup}
  *
  * env: HOME (the fake home), AOFORGE_PROJECTS_FILE, AOFORGE_WORK_LEDGER_DIR (the session name files),
  * AOFORGE_OVERLAP_DIR, AOFORGE_SESSION_ID (a5) and a PATH with node and git but no aoforge-ledger (and no gh where the
@@ -112,17 +112,24 @@ function cliWorld({ ledger = false, gh = 'ok' } = {}) {
   }
   const fake = { gh: GH[gh] ? GH[gh]() : null, ledger: fakeLedger };
 
-  const skip = [overlapDir, fakeLedger ? fakeLedger.root : null].filter(Boolean);
-  /** Every path under the world with its mtime and size, except the overlap state dir and the fake ledger's logs. */
+  // Not a repo or worktree: the overlap state dir, the fake ledger's logs, and the work-ledger state dir (session name
+  // files; the client's handshake cache version.json lands there when the ledger is used).
+  const skip = [overlapDir, w.state, fakeLedger ? fakeLedger.root : null].filter(Boolean);
+  /** Every path under the world's repos and worktrees with its mtime and size. */
   function snapshotAll() {
     const all = planFx.snapshot(base);
     for (const k of Object.keys(all)) if (skip.some((d) => k === d || k.startsWith(d + path.sep))) delete all[k];
     return all;
   }
+  /** The paths added, removed or changed since `before` (a snapshotAll result), sorted: [] when nothing changed. */
+  function changedSince(before) {
+    const now = snapshotAll();
+    return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((k) => before[k] !== now[k]).sort();
+  }
 
   return {
     base, home: w.home, cwd: w.cwdOf.a5, env, main: w.main, beta, wt: w.wt, state: w.state, overlapDir, world: w, plans,
-    fake, snapshotAll, cleanup,
+    fake, snapshotAll, changedSince, cleanup,
   };
 }
 

@@ -28,5 +28,5 @@ completed: 2026-12-30
 
 ## Progress
 - [x] Task 1: Approve fixtures (fake inbox, sessions' worktrees, fake ledger, gh cassettes) — 4b9b2712
-- [x] Task 2: inbox.cjs, its format document and `overlap inbox` (test list 1-8) — (this commit)
-- [ ] Task 3: approve.cjs, `overlap approve` and the client's harness option (test list 9-17) — next step: write work-ledger-client.harness.test.cjs (16) and overlap/approve.test.cjs (9-15, 17) on approveWorld, RED, then the client's harness option and approve.cjs
+- [x] Task 2: inbox.cjs, its format document and `overlap inbox` (test list 1-8) — c075f782
+- [x] Task 3: approve.cjs, `overlap approve` and the client's harness option (test list 9-17) — (this commit)
