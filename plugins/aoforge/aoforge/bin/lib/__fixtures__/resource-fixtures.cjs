@@ -1187,6 +1187,32 @@ function machineSequence(states, { availGiB = 16 } = {}) {
 }
 
 /**
+ * TRD 100-02: one `jobRecord` of `label` per GiB value of `gibList` (`peak_rss_bytes` the rounded bytes), kind light by
+ * default; `requested_kind` is set only when given (records before 100-02 have none).
+ */
+function lightRuns(label, gibList, { requested_kind, kind = 'light', session_id = SESSION_A.id, at = '2026-12-29T12:00:00.000Z' } = {}) {
+  return gibList.map((g) => {
+    const r = jobRecord({ at, label, kind, session_id, peak_rss_bytes: Math.round(g * GIB) });
+    if (requested_kind !== undefined) r.requested_kind = requested_kind;
+    return r;
+  });
+}
+
+/**
+ * TRD 100-02: `signalsCapacityFile({now, ageSec})` whose limits move `labels` (`{label: {p90Gib, n}}`) from light to
+ * heavy over a `budgetGib` light budget (job_mem.light the same, the 1.5 GiB default): `limits.light_to_heavy` and
+ * `inputs.light_budget` in rounded bytes, as deriveLimits writes them.
+ */
+function promotedCapacityFile({ now, ageSec = 40, labels = { 'go test': { p90Gib: 2.3, n: 178 } }, budgetGib = 2.1 } = {}) {
+  const r = signalsCapacityFile({ now, ageSec });
+  const budget = Math.round(budgetGib * GIB);
+  r.limits.light_to_heavy = {};
+  for (const [label, { p90Gib, n }] of Object.entries(labels)) r.limits.light_to_heavy[label] = { p90_rss: Math.round(p90Gib * GIB), n, budget_bytes: budget };
+  r.inputs.light_budget = { bytes: budget, job_mem_light: budget, default_bytes: Math.round(1.5 * GIB) };
+  return r;
+}
+
+/**
  * TRD 100-01: write a calm shared pulse cache `<stateDir>/pulse.json` taken `ageSec` before `now`: the pulse
  * pulseSeams' defaults give (32 GiB at 70 % free, 10 cpus, load5 1.2, load15 1.5, 13 GiB of swap with `swapUsedMiB`
  * used, the 12-29 swap counters), with `load1` and the sysctl pressure level `pressure` (1 normal, 2 warn, 4 critical).
@@ -1339,4 +1365,6 @@ module.exports = {
   pulseSequence,
   machineSequence,
   pulseCacheFile,
+  lightRuns,
+  promotedCapacityFile,
 };
