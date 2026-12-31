@@ -88,6 +88,9 @@ function listHolders(dir, { fs = nodeFs, isAlive: alive = isAlive } = {}) {
       claude_pid: meta && meta.claude_pid !== undefined ? meta.claude_pid : null,
       child_pid: meta && meta.child_pid !== undefined ? meta.child_pid : null,
       progress: meta && meta.progress !== undefined ? meta.progress : null,
+      // TRD 100-02: a light request moved to heavy (null for every job before it).
+      requested_kind: meta && meta.requested_kind !== undefined ? meta.requested_kind : null,
+      promoted: meta && meta.promoted !== undefined ? meta.promoted : null,
     });
   }
   return holders.sort((a, b) => a.slot - b.slot);

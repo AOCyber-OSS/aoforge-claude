@@ -764,8 +764,11 @@ function pluginMeta({
   admit_bytes = null,
   progress = null,
   cwd = null,
+  requested_kind = null,
+  promoted = null,
 } = {}) {
-  const meta = { schema: 1, pid, session_id, agent_id, claude_pid, kind, label, started_at, admit_bytes, cwd };
+  // TRD 100-02 (named fixture change): claimSlot also writes requested_kind and promoted, null unless the job asked.
+  const meta = { schema: 1, pid, session_id, agent_id, claude_pid, kind, label, started_at, admit_bytes, cwd, requested_kind, promoted };
   if (child_pid !== null) meta.child_pid = child_pid;
   if (progress !== null) meta.progress = progress;
   return meta;

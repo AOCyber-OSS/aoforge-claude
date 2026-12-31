@@ -154,6 +154,9 @@ function claimUnderLock(o, s) {
       started_at: new Date(nowMs).toISOString(),
       admit_bytes: Number.isFinite(m.admit_bytes) ? m.admit_bytes : null,
       cwd: o.cwd || null,
+      // TRD 100-02: the lane the job asked for and, for a light request moved to heavy, the capacity check's entry.
+      requested_kind: m.requested_kind || null,
+      promoted: m.promoted || null,
     };
     s.fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
     return { slot: n, dir };
@@ -268,6 +271,9 @@ function enqueue(o) {
     cwd: o.cwd || null,
     reason: o.reason || null,
     since: new Date(s.now()).toISOString(),
+    // TRD 100-02: as the slot meta.
+    requested_kind: o.requested_kind || null,
+    promoted: o.promoted || null,
   };
   writeEntry(s, queueFile(s, o.kind, o.pid), entry);
   return entry;

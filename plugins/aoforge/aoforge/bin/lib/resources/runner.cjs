@@ -19,6 +19,10 @@
  * of several waiters exactly one starts. runJob reads the signals from the capacity record when at most 120 s old,
  * else from the pulse every waiter on the machine shares through <stateDir>/pulse.json (one pulse per 120 s, taken by
  * the winner of its O_EXCL lock). The light lane keeps memory and slots only; nothing here pauses or signals a job.
+ *
+ * Large light jobs (TRD 100-02, P-55): a light request whose label the capacity check lists in `light_to_heavy` runs
+ * in the heavy lane from job start (and so under the gate above); its meta, queue entry and job record keep
+ * `requested_kind: 'light'` and `promoted`, so the measure goes on counting it as light.
  */
 
 const nodeFs = require('fs');
@@ -29,7 +33,7 @@ const { resourcePaths, resourceConfig } = require('./paths.cjs');
 const slotDirs = require('./slot-dirs.cjs');
 const slots = require('./slots.cjs');
 const probe = require('./probe.cjs');
-const { readCapacity } = require('./capacity.cjs');
+const { readCapacity, lightToHeavy } = require('./capacity.cjs');
 const { appendHistory } = require('./history.cjs');
 const refresh = require('./refresh.cjs');
 const { classifyArgv, stripProgramPrefixes } = require('./classify-command.cjs');
@@ -147,6 +151,13 @@ function seams(o) {
   };
 }
 
+/** TRD 100-02: ` (moved from light: go test measures 2.3 GiB, over the 2.1 GiB light budget)`, or `` when not moved. */
+function movedText(o) {
+  const p = o.promoted;
+  if (!p || typeof p !== 'object') return '';
+  return ` (moved from light: ${p.label || o.label} measures ${gib(p.p90_rss)} GiB, over the ${gib(p.budget_bytes)} GiB light budget)`;
+}
+
 /** Memory admitted to plugin jobs in the last 60 s (they may not have grown into it yet), other than ours. */
 function recentAdmissions(s, pid) {
   const nowMs = s.now();
@@ -257,7 +268,15 @@ async function waitForSlot(o) {
         pid: o.pid,
         cwd: o.cwd,
         command: o.command,
-        meta: { session_id: o.session_id, agent_id: o.agent_id, claude_pid: o.claude_pid, label: o.label, admit_bytes: limits.admitBytes },
+        meta: {
+          session_id: o.session_id,
+          agent_id: o.agent_id,
+          claude_pid: o.claude_pid,
+          label: o.label,
+          admit_bytes: limits.admitBytes,
+          requested_kind: o.requested_kind || null,
+          promoted: o.promoted || null,
+        },
       };
       // A floor admission (no heavy job running, the signals not read) is re-checked under the claim lock (P-53).
       if (gated && running.length === 0) {
@@ -301,7 +320,18 @@ async function waitForSlot(o) {
       reason = `slots: ${heldNow.length}/${limits.count} held by ${formatHolders(heldNow, s.now()) || 'nobody (another waiter is ahead)'}`;
     }
     if (!enqueued && mine === -1) {
-      slots.enqueue({ ...base, kind: o.kind, pid: o.pid, session_id: o.session_id, agent_id: o.agent_id, label: o.label, cwd: o.cwd, reason });
+      slots.enqueue({
+        ...base,
+        kind: o.kind,
+        pid: o.pid,
+        session_id: o.session_id,
+        agent_id: o.agent_id,
+        label: o.label,
+        cwd: o.cwd,
+        reason,
+        requested_kind: o.requested_kind || null,
+        promoted: o.promoted || null,
+      });
     } else {
       slots.updateQueue({ ...base, kind: o.kind, pid: o.pid, reason });
     }
@@ -317,7 +347,7 @@ async function waitForSlot(o) {
     const whyChanged = gated && lastWhy !== null && why !== lastWhy;
     const news = countChanged || stuckNow !== lastStuck || (lastHeld !== null && heldKey !== lastHeld) || whyChanged;
     if (lastPrint === null || s.now() - lastPrint >= STATUS_EVERY_MS || news) {
-      s.stderr(`[aoforge] waiting for a ${o.kind} slot: ${reason}; ${Math.max(0, position)} ahead; waited ${waitedText(waitedMs)}\n`);
+      s.stderr(`[aoforge] waiting for a ${o.kind} slot${movedText(o)}: ${reason}; ${Math.max(0, position)} ahead; waited ${waitedText(waitedMs)}\n`);
       lastPrint = s.now();
       lastStuck = stuckNow;
     }
@@ -520,7 +550,10 @@ function labelOf(argv) {
  */
 async function runJob(o) {
   const env = o.env || {};
-  const kind = o.kind === 'light' ? 'light' : 'heavy';
+  // TRD 100-02: `asked` is the lane the request named; `kind` is the lane it runs in, decided once at job start.
+  const asked = o.kind === 'light' ? 'light' : 'heavy';
+  let kind = asked;
+  let promo = null;
   const s = seams({ ...o, paths: null });
   if (env.AOFORGE_SLOT) return (await spawnJob(o, s, { ...env }, null)).code;
 
@@ -543,6 +576,11 @@ async function runJob(o) {
       // The refresh is best effort: the job runs on the limits it has.
     }
     label = labelOf(o.argv).label;
+    // TRD 100-02 (P-55): a light request whose label the capacity check measured above the light budget runs heavy,
+    // whoever sent it (the hook, `heavy --light`, `aof-slot --kind light`); a record that changes mid-wait never moves
+    // it back.
+    promo = asked === 'light' ? lightToHeavy(rc.limits, label) : null;
+    if (promo) kind = 'heavy';
     const first = limitsFor(rc, kind, label);
     // TRD 100-01: the capacity record of the latest poll, for the job signals' freshness (no second read).
     let rcNow = rc;
@@ -581,6 +619,8 @@ async function runJob(o) {
       },
       readMachine,
       label,
+      requested_kind: asked,
+      promoted: promo,
       pid,
       session_id: env.CLAUDE_CODE_SESSION_ID || null,
       agent_id: o.agentId || null,
@@ -674,6 +714,8 @@ async function runJob(o) {
         at: new Date(s.now()).toISOString(),
         label,
         kind,
+        requested_kind: asked,
+        promoted: !!promo,
         peak_rss_bytes: peak,
         duration_ms: durationMs,
         waited_ms: waitedMs,

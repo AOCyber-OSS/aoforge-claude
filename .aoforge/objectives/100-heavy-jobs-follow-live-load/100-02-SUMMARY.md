@@ -29,6 +29,6 @@ completed: 2026-12-31
 # Objective 100 TRD 02: Large light jobs run in the heavy lane Summary
 
 ## Progress
-- [x] Task 1: Fixtures; job_mem by asked lane; the light budget and light_to_heavy in the check — (this commit)
-- [ ] Task 2: The runner moves a listed light request to heavy and records why
+- [x] Task 1: Fixtures; job_mem by asked lane; the light budget and light_to_heavy in the check — 15cab8f3
+- [x] Task 2: The runner moves a listed light request to heavy and records why — (this commit)
 - [ ] Task 3: `resources slots` says a job moved from light

@@ -811,6 +811,9 @@ test('98-01 F1. writeWaiters writes literal queue entries; writeHolders writes s
     started_at: '2026-12-30T12:00:00.000Z',
     admit_bytes: null,
     cwd: null,
+    // TRD 100-02 (named expected change): claimSlot's meta, and so pluginMeta, gains these two, null unless asked.
+    requested_kind: null,
+    promoted: null,
   });
   fx.writeHolders(h, 'light', [{ pid: 7201, session_id: fx.SESSION_B.id }]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(h.lightDir, 'slot1', 'meta.json'), 'utf-8')).kind, 'light');
