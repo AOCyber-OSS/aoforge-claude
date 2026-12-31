@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-31
+
 ### Added
 
 - **Overlapping work is found before it conflicts** (objective 99, aoforge-claude#193). `aof-tools overlap` reads
