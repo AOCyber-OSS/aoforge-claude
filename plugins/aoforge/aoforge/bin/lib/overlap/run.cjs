@@ -28,8 +28,7 @@ const opps = require('./opportunities.cjs');
 const asm = require('./assemble.cjs');
 const sc = require('./score.cjs');
 const ledgerClient = require('../work-ledger-client.cjs');
-
-const REPORT_VERSION = 1;
+const { REPORT_VERSION } = require('./report.cjs');
 
 const RUN_LIMITS = Object.freeze({
   budgetMs: 120000,

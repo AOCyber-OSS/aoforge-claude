@@ -60,7 +60,7 @@ describe('report', () => {
       '    propose Plan 50-01 after PR #7 (o/alpha): they share internal/billing/sub.go.',
       'Claims with no footprint (1): o/alpha#22',
       'Sources: 5 claims (1 by linked PR, high; 1 by branch name, medium; 1 by label, medium; 1 by title, low), 3 PRs, 2 branches (as of last fetch 2 h ago), 3 worktrees, 1 plan',
-      'Skipped: o/beta (gh: not signed in); 2 local reads in o/alpha (limit)',
+      'Skipped: 2 local reads in o/alpha (limit); o/beta (gh: not signed in)',
       'No ledger: a bundle can be one PR or a sequence, not a ledger batch.',
       '',
     ].join('\n'));

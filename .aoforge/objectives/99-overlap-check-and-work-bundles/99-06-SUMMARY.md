@@ -27,6 +27,6 @@ completed: 2026-12-30
 # Objective 99 TRD 06: Overlap command and report Summary
 
 ## Progress
-- [x] Task 1: The hermetic CLI world — (this commit)
-- [ ] Task 2: run.cjs and report.cjs (test list 10-15) — next step: write lib/overlap/run.test.cjs (10-13) on cliWorld with injected readers, RED, then run.cjs runOverlap; then report.test.cjs (14-15) and report.cjs
-- [ ] Task 3: overlap-cli.cjs and the command wiring (test list 1-9)
+- [x] Task 1: The hermetic CLI world — 847b63c3
+- [x] Task 2: run.cjs and report.cjs (test list 10-15) — (this commit)
+- [ ] Task 3: overlap-cli.cjs and the command wiring (test list 1-9) — next step: write lib/overlap/overlap-cli.test.cjs cases 1-9 on cliWorld (outermost first), RED, then overlap-cli.cjs, the aof-tools case, help, flag-spec and the PROBE

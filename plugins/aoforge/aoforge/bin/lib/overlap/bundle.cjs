@@ -77,19 +77,21 @@ function vehicleOf(owner, others, shares, ledger) {
   const members = [owner, ...others];
   const sameRepo = members.every((u) => String(u.repo).toLowerCase() === String(owner.repo).toLowerCase());
   const barriers = (shares && shares.barriers) || [];
+  const rest = others.map(labelOf).join(', ');
+  const first = `${labelOf(owner)} lands first, then ${rest}`;
   if (barriers.length) {
-    return { vehicle: 'sequence', reason: `they share the ${barriers.join(', ')} barrier, and a barrier change rides alone: ${labelOf(owner)} lands first` };
+    return { vehicle: 'sequence', reason: `they share the ${barriers.join(', ')} barrier, which rides alone: ${first}` };
   }
   if (sameRepo && members.length > 1 && members.every(isPr)) {
-    if (ledger && ledger.configured) return { vehicle: 'ledger-batch', reason: `${members.length} PRs in ${owner.repo}: one ledger batch, owned by ${ownerOf(owner).label}` };
-    return { vehicle: 'sequence', reason: `${members.length} PRs in ${owner.repo}: ${labelOf(owner)} lands first`, note: NO_LEDGER_NOTE };
+    if (ledger && ledger.configured) return { vehicle: 'ledger-batch', reason: `${members.map(labelOf).join(' and ')} in one ledger batch in ${owner.repo}` };
+    return { vehicle: 'sequence', reason: first, note: NO_LEDGER_NOTE };
   }
   const foldable = (u) => u.stage === 'claim' || (u.files || []).length <= ONE_PR_MAX_FILES;
   if (others.every(foldable)) {
-    const into = owner.branch ? `the branch ${owner.branch}` : labelOf(owner);
-    return { vehicle: 'one-pr', reason: `${others.map(labelOf).join(', ')} folds into ${into} (${labelOf(owner)}): one PR` };
+    const branch = owner.branch && owner.branch !== labelOf(owner) ? ` (${owner.branch})` : '';
+    return { vehicle: 'one-pr', reason: `fold ${rest} into ${labelOf(owner)}${branch}` };
   }
-  return { vehicle: 'sequence', reason: `${others.map(labelOf).join(', ')} is too large to fold in: ${labelOf(owner)} lands first` };
+  return { vehicle: 'sequence', reason: `${rest} is too large to fold in: ${labelOf(owner)} lands first` };
 }
 
 const VEHICLE_WORDS = {
@@ -118,7 +120,8 @@ function githubItems(members) {
 
 /**
  * The proposed bundle of a conflict `{id, units: [keyA, keyB], shares}`: `{id, members, owner: {key, session, name,
- * person, label}, vehicle: 'one-pr'|'ledger-batch'|'sequence', steps, reason, note?}`. Steps, in channel order (Mark
+ * person, label}, vehicle: 'one-pr'|'ledger-batch'|'sequence', summary, steps, reason, note?}` (`summary`: the vehicle
+ * and owner in words, "one PR, owner b7"). Steps, in channel order (Mark
  * 2026-12-30): an `inbox` step per member unit; with a ledger one `ledger-new-batch` (ledger-batch) or one
  * `ledger-wait-owner` (else) step; a `comment` step per GitHub issue or PR of the members, at most 6. The texts say
  * "Proposed"; approve (TRD 99-07) adds "Approved by Mark". The caller (`self`) is never consulted.
@@ -137,7 +140,8 @@ function propose(finding, { units = [], ledger = { configured: false } } = {}) {
   const v = vehicleOf(ownerU, others, finding.shares, ledger);
   const notes = v.note ? [v.note] : [];
   const repo = ownerU.repo;
-  const text = `Overlap ${id}: ${shortRepo(repo)} ${members.map(labelOf).join(' and ')} share ${sharedWords(finding.shares)}. Proposed: ${VEHICLE_WORDS[v.vehicle](owner)}.`;
+  const summary = VEHICLE_WORDS[v.vehicle](owner);
+  const text = `Overlap ${id}: ${shortRepo(repo)} ${members.map(labelOf).join(' and ')} share ${sharedWords(finding.shares)}. Proposed: ${summary}.`;
 
   const steps = members.map((u) => ({ do: 'inbox', target: { repo: u.repo, worktree: u.root || null, branch: u.branch || null, unit: u.key }, text }));
   if (ledger && ledger.configured) {
@@ -156,7 +160,7 @@ function propose(finding, { units = [], ledger = { configured: false } } = {}) {
   }
   for (const item of githubItems(members).slice(0, MAX_COMMENTS)) steps.push({ do: 'comment', target: item, text });
 
-  const out = { id, members: keys, owner, vehicle: v.vehicle, steps, reason: v.reason };
+  const out = { id, members: keys, owner, vehicle: v.vehicle, summary, steps, reason: v.reason };
   if (notes.length) out.note = notes.join('; ');
   return out;
 }
