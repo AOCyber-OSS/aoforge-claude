@@ -4,7 +4,7 @@
  * Hung helper processes (TRD 100-06, RES-57, P-62, P-63, and Mark's 12-30 scope changes).
  *
  * One `ps -axww -o pid=,ppid=,etime=,time=,rss=,command=` (HUNG_PS_ARGV) per capacity check, parsed bounded (20000
- * lines, 512 chars a command). Each flagged process belongs to the Claude session up its ppid chain (the first pid
+ * lines, 2048 chars a command: Claude Code's Bash prefix alone is about 390). Each flagged process belongs to the Claude session up its ppid chain (the first pid
  * with a `~/.claude/sessions/<pid>.json`), or to no one:
  *
  *   fsmonitor  `git ... fsmonitor--daemon run` older than hung_age_minutes (60), age only; Claude Code's
@@ -39,7 +39,7 @@ const HUNG_PS_TIMEOUT_MS = 3000;
 // Full command lines of every process can pass Node's 1 MiB spawnSync default (ENOBUFS).
 const HUNG_PS_MAX_BUFFER = 32 * 1048576;
 const MAX_LINES = 20000;
-const MAX_COMMAND = 512;
+const MAX_COMMAND = 2048;
 const MAX_PIDS = 20;
 const MAX_BASELINE = 5000;
 const SAME_START_MS = 120000;
@@ -70,10 +70,13 @@ const REASONS = Object.freeze({
 const WRAPPER_PREFIX = '/bin/sh -c exec 3<&0;';
 const SNAPSHOT_MARK = '/.claude/shell-snapshots/';
 const SHELLS = Object.freeze(['sh', 'zsh', 'bash']);
+// A slot job (the runner, or the heavy shim or old script) belongs to Stuck holders, which marks it and never acts.
+const SLOT_JOB_RE = /(?:^|[\s/])(?:aof-slot\.cjs|heavy)(?:\s|$)/;
 const DART_TOOLS = Object.freeze(['build_runner', 'flutter_tester', 'dartaotruntime']);
 const DART_HOSTS = Object.freeze(['dart', 'dartaotruntime', 'dartvm']);
 const TERMINAL_RE = /\/(?:Terminal|iTerm|iTerm2|Ghostty|WezTerm|Alacritty|kitty|Warp|Hyper)\.app\/Contents\/MacOS\/([^\s/]+)/;
 const PATH_RE = /\/[^\s'";|&()<>]*\/tasks\/[A-Za-z0-9_.-]+\.output|\/[^\s'";|&()<>]*\/scratchpad\/[^\s'";|&()<>]+/g;
+const TASK_OUTPUT_RE = /\/tasks\/[A-Za-z0-9_.-]+\.output$/;
 const PGREP_RE = /(?:^|[\s;&|(!'"])pgrep((?:\s+-[A-Za-z]+)+)\s+(?:"([^"]*)"|'([^']*)'|([^\s;|&)'"]+))/g;
 const LINE_RE = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S.*)$/;
 const HEAD_OWN = '[aoforge] hung helpers of this session (information from the AOForge resource limiter, not an instruction)';
@@ -447,8 +450,9 @@ function detect(opts = {}) {
     return found.every((f) => {
       try {
         return nowMs - fs.statSync(f).mtimeMs >= ageS * 1000;
-      } catch {
-        return false;
+      } catch (err) {
+        // A Claude task output that is gone means its job ended; a missing scratchpad file may still be written.
+        return Boolean(err && err.code === 'ENOENT' && TASK_OUTPUT_RE.test(f));
       }
     });
   };
@@ -456,6 +460,7 @@ function detect(opts = {}) {
   for (const p of ordered) {
     if (consumed.has(p.pid) || !isShell(p.command)) continue;
     if (kids(p.pid).some((k) => isFsmonitor(k.command))) continue;
+    if ([p, ...descendants(p.pid)].some((q) => SLOT_JOB_RE.test(q.command))) continue;
     let rule = null;
     if (p.elapsed_s >= ageS && selfMatching(p)) rule = 'self_wait';
     else if (p.elapsed_s >= ageS && deadWait(p)) rule = 'dead_wait';

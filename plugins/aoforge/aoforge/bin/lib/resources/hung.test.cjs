@@ -205,6 +205,25 @@ test('100-06 7. shells, flagged: A\'s 12-day loop shell with a sleep child and i
   assert.equal(a.count, 2);
 });
 
+test('100-06 8b. a shell that runs a slot job (the runner or the heavy shim) is a slot holder, never a hung helper: 3 d and flat, not flagged', (t) => {
+  const s = home(t);
+  const rows = [
+    ...BASE,
+    { pid: 640, ppid: 7001, elapsedS: 3 * DAY, cpuS: 0.2, rssKiB: 1600, command: fx.claudeShell('go test ./...') },
+    { pid: 641, ppid: 640, elapsedS: 3 * DAY, cpuS: 0.3, rssKiB: 40000, command: 'node /Users/test/.claude/aoforge/bin/aof-slot.cjs --kind heavy --wait 580 -- go test ./...' },
+    { pid: 642, ppid: 641, elapsedS: 3 * DAY, cpuS: 2.1, rssKiB: 90000, command: 'go test ./...' },
+    { pid: 650, ppid: 7001, elapsedS: 3 * DAY, cpuS: 0.2, rssKiB: 1600, command: fx.claudeShell('~/.local/bin/heavy make test') },
+    { pid: 651, ppid: 650, elapsedS: 3 * DAY, cpuS: 0.1, rssKiB: 1200, command: '/bin/sh /Users/test/.local/bin/heavy make test' },
+    { pid: 652, ppid: 651, elapsedS: 3 * DAY, cpuS: 0.1, rssKiB: 3000, command: 'sleep 30' },
+  ];
+  const baseline = {};
+  for (const r of rows) baseline[r.pid] = { start_ms: NOW - r.elapsedS * 1000, cpu_s: r.cpuS, tree_cpu_s: 100 };
+  baseline[640].tree_cpu_s = 2.6;
+  baseline[650].tree_cpu_s = 0.4;
+  const d = detect(s, rows, { baseline });
+  assert.deepEqual(d.sessions, [], 'Stuck holders mark these; the heal never stops them');
+});
+
 test('100-06 8. shells, healthy: a growing dev server in A, a terminal dev server, an older agent, 20 h, an unreadable registry: none flagged', (t) => {
   const s = home(t);
   const dev = [
@@ -234,14 +253,21 @@ test('100-06 8. shells, healthy: a growing dev server in A, a terminal dev serve
   assert.deepEqual(detect(bad, [...BASE, ...loop]).sessions, [], 'cannot tell: nothing flagged');
 });
 
-test('100-06 9. bounded: 25000 lines parse 20000 (truncated); a 5000-char command is cut to 512; a line with 4 fields is skipped', () => {
+// Was 512 in the first RED commit: Claude Code's Bash prefix is about 390 characters, so 512 cut real wait loops before
+// the path they poll (seen in a read-only dry run on the real machine).
+test('100-06 9. bounded: 25000 lines parse 20000 (truncated); a 5000-char command is cut to 2048; a line with 4 fields is skipped; a real Claude Code loop keeps its polled path', (t) => {
   const rows = [...Array(25000).keys()].map((i) => ({ pid: 10000 + i, ppid: 1, elapsedS: 60, cpuS: 0, rssKiB: 10, command: 'idle' }));
   const big = hung.parseProcs(fx.procTable(rows));
   assert.equal(big.procs.size, 20000);
   assert.equal(big.truncated, true);
   const long = hung.parseProcs(fx.procTable([{ pid: 5, ppid: 1, elapsedS: 60, cpuS: 0, rssKiB: 10, command: `node ${'x'.repeat(4995)}` }]));
-  assert.equal(long.procs.get(5).command.length, 512);
+  assert.equal(long.procs.get(5).command.length, 2048);
   assert.equal(long.truncated, false);
+  const s = home(t);
+  const prefix = "/bin/zsh -c source /Users/test/.claude/shell-snapshots/snapshot-zsh-1797198859344-wd3vkh.sh 2>/dev/null || true && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval ";
+  const gone = path.join(s.h.home, 'tmp', 'claude-501', '-Users-test-Source', 'b6fef2e9-af10-4470-86b6-c9f0d478e1bd', 'tasks', 'bn00ob4nr.output');
+  const loop = { pid: 25340, ppid: 7001, elapsedS: 15 * DAY, cpuS: 9, rssKiB: 1500, command: `${prefix}'until grep -q "EXIT=" ${gone}; do sleep 5; done; grep -n "EXIT=" ${gone} | head -20' < /dev/null && pwd -P >| /tmp/claude-cd13-cwd` };
+  assert.equal(groupOf(detect(s, [...BASE, loop]), 7001, 'dead_wait').count, 1);
   const four = hung.parseProcs(`  123     1      00:10   0:00.01\n${fx.procTable([{ pid: 9, ppid: 1, elapsedS: 5, cpuS: 0, rssKiB: 1, command: 'sleep 1' }])}`);
   assert.deepEqual([...four.procs.keys()], [9]);
   assert.deepEqual(four.procs.get(9), { pid: 9, ppid: 1, elapsed_s: 5, cpu_s: 0, rss_bytes: 1024, command: 'sleep 1' });
@@ -281,7 +307,11 @@ test('100-06 11. dead_wait: a loop polling a task output file or a scratchpad lo
 
   const log = writeAged(path.join(s.h.home, 'scratchpad', 'run.log'), 2 * HOUR);
   assert.equal(groupOf(detect(s, [...BASE, row(7200, log, 18200)]), 7001, 'dead_wait').count, 1);
-  assert.deepEqual(detect(s, [...BASE, row(7200, path.join(s.h.home, 'tmp', 'nowhere', 'tasks', 'zz.output'))]).sessions, [], 'a file that is not there: cannot tell');
+  // A Claude task output file that is gone means its job ended (seen on the real machine: 15-day loops on deleted
+  // outputs); a scratchpad file that is not there may still be written: cannot tell.
+  assert.equal(groupOf(detect(s, [...BASE, row(7200, path.join(s.h.home, 'tmp', 'gone', 'tasks', 'zz.output'), 18300)]), 7001, 'dead_wait').count, 1, 'a task output that is gone');
+  assert.deepEqual(detect(s, [...BASE, row(7200, path.join(s.h.home, 'scratchpad', 'not-yet.log'))]).sessions, [], 'a scratchpad file that is not there: cannot tell');
+  assert.deepEqual(detect(s, [...BASE, row(1800, path.join(s.h.home, 'tmp', 'gone', 'tasks', 'zz.output'))]).sessions, [], 'a gone task output, but the loop is 30 min old');
 });
 
 test('100-06 12. stalled: a busy session with no transcript write and flat CPU, a pegged one, a pegged terminal; not idle, not with a tool running, not with a fresh transcript, not on a young baseline', (t) => {
