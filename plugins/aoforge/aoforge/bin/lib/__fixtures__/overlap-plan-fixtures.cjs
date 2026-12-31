@@ -15,6 +15,15 @@
  *     alpha worktree (b7, feat/tiles): a newer 42-01; 43-invoice-tools/43-01 (Invoice CSV export, monthly summary);
  *                  44-done-on-branch/44-01 with its SUMMARY in the worktree only
  *     beta main    7-exports/7-01 (CSV export, monthly summary, retry failed invoice)
+ *   doneWorld() -> { base, alpha, alphaWt, beta, repos }   finished objectives whose TRDs have no SUMMARY
+ *     alpha main   ROADMAP.md: `- [x] Objective 1:` and `- [x] Objective 18:` (plain), `- [x] **Objective 21: ...**`
+ *                  (bold), `- [ ] **Objective 83: ...**` and a ticked TRD line `- [x] 83-02-board-TRD.md`
+ *                  18-polish/18-03 (complete, plain mark), 21-sync/21-04 (complete, bold mark), 10-phase/10-01 (open:
+ *                  only Objective 1 is marked), 83-ledger/83-02 and 83-04 (open), 83-ledger/83-01 with a slugged
+ *                  `83-01-fixtures-SUMMARY.md` (executed), 06-checks/06-01 also archived in
+ *                  milestones/v1.1-objectives/06-checks/
+ *     alpha worktree (b7, feat/ledger): a stale ROADMAP.md marking nothing; a newer 18-polish/18-03; 83-ledger/83-05
+ *     beta main    ROADMAP.md marking its own `- [x] Objective 83:`; 18-exports/18-01 (beta marks no 18)
  *   plan(o)        an in-memory plan record, for the opportunity pass
  *   snapshot(dir)  every path under dir with its mtime and size
  */
@@ -129,6 +138,78 @@ function planWorld() {
   return { base, alpha, alphaWt, beta, repos };
 }
 
+const ALPHA_ROADMAP = [
+  '# Roadmap: Alpha',
+  '',
+  '## Milestones',
+  '',
+  '- ✅ **v1.1 — Coordination** — Objectives 1, 6, 18, 21 (shipped 2026-05-06)',
+  '- 🚧 **v1.2 — Ledger** — Objectives 83–84 (in progress)',
+  '',
+  '## Objectives',
+  '',
+  '<details>',
+  '<summary>✅ v1.1 Coordination — SHIPPED 2026-05-06</summary>',
+  '',
+  '- [x] Objective 1: GitHub coordination layer (6/6 plans)',
+  '- [x] Objective 18: v1.1 polish bundle (3/3 plans)',
+  '- [x] **Objective 21: Bidirectional GitHub sync** - pull, conflicts and the defaults table (completed 2026-05-01)',
+  '',
+  '</details>',
+  '',
+  '- [ ] **Objective 83: Shared work ledger** - claims and waits',
+  '',
+  '### Objective 83: Shared work ledger',
+  '',
+  'TRDs:',
+  '- [x] 83-01-fixtures-TRD.md — the fake ledger',
+  '- [x] 83-02-board-TRD.md — the board (ticked by hand; no SUMMARY yet)',
+  '- [ ] 83-04-doctor-TRD.md — the doctor check',
+  '',
+].join('\n');
+
+function doneWorld() {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'overlap-done-')));
+  made.push(base);
+  const alpha = path.join(base, 'alpha');
+  const alphaWt = path.join(base, 'alpha-wt-ledger');
+  const beta = path.join(base, 'beta');
+  const obj = (root, dir, file) => path.join(root, '.aoforge', 'objectives', dir, file);
+  const trd = (root, dir, key, slug, files, mtime = T0) => write(obj(root, dir, `${key}-${slug}-TRD.md`), trdText({
+    objective: dir, trd: key.split('-')[1], slug, files,
+    tasks: [{ name: `Task 1: The ${slug} step`, files }],
+  }), mtime);
+
+  // alpha main
+  write(path.join(alpha, '.aoforge', 'ROADMAP.md'), ALPHA_ROADMAP, T0);
+  trd(alpha, '18-polish', '18-03', 'preview', ['lib/init.cjs']);
+  trd(alpha, '21-sync', '21-04', 'loader', ['lib/defaults.cjs']);
+  trd(alpha, '10-phase', '10-01', 'audit', ['lib/audit.cjs']);
+  trd(alpha, '83-ledger', '83-01', 'fixtures', ['lib/ledger-fake.cjs']);
+  write(obj(alpha, '83-ledger', '83-01-fixtures-SUMMARY.md'), '---\nobjective: 83-ledger\n---\n\n# The fake ledger\n', T0);
+  trd(alpha, '83-ledger', '83-02', 'board', ['lib/ledger-board.cjs']);
+  trd(alpha, '83-ledger', '83-04', 'doctor', ['lib/doctor-ledger.cjs']);
+  trd(alpha, '06-checks', '06-01', 'aggregator', ['lib/todos.cjs']);
+  const archived = path.join(alpha, '.aoforge', 'milestones', 'v1.1-objectives', '06-checks');
+  write(path.join(archived, '06-01-aggregator-TRD.md'), trdText({ objective: '06-checks', trd: '01', slug: 'aggregator', files: ['lib/todos.cjs'] }), T0);
+  write(path.join(alpha, '.aoforge', 'milestones', 'v1.1-ROADMAP.md'), '# v1.1 Roadmap (archived)\n', T0);
+
+  // alpha worktree of session b7, branch feat/ledger: branched before the ROADMAP marked anything
+  write(path.join(alphaWt, '.aoforge', 'ROADMAP.md'), '# Roadmap: Alpha\n\n- [ ] Objective 18: v1.1 polish bundle\n- [ ] **Objective 83: Shared work ledger**\n', T0);
+  trd(alphaWt, '18-polish', '18-03', 'preview', ['lib/init.cjs'], T0 + 60000);
+  trd(alphaWt, '83-ledger', '83-05', 'digest', ['lib/ledger-digest.cjs'], T0 + 60000);
+
+  // beta main: its own objective 83 is complete; it has an objective 18 of its own
+  write(path.join(beta, '.aoforge', 'ROADMAP.md'), '# Roadmap: Beta\n\n- [x] Objective 83: Beta exports (2/2 plans)\n', T0);
+  trd(beta, '18-exports', '18-01', 'csv', ['internal/exports/csv.go']);
+
+  const repos = [
+    { repo: 'o/alpha', root: alpha, worktrees: [{ root: alphaWt, branch: 'feat/ledger', owner: 'b7' }] },
+    { repo: 'o/beta', root: beta, worktrees: [] },
+  ];
+  return { base, alpha, alphaWt, beta, repos };
+}
+
 /** An in-memory plan record (the plans reader's shape) for the opportunity pass. */
 function plan(o = {}) {
   const repo = o.repo || 'o/alpha';
@@ -171,4 +252,4 @@ function cleanup() {
   while (made.length) fs.rmSync(made.pop(), { recursive: true, force: true });
 }
 
-module.exports = { trdText, planWorld, plan, snapshot, cleanup, T0 };
+module.exports = { trdText, planWorld, doneWorld, plan, snapshot, cleanup, T0 };
