@@ -1225,3 +1225,30 @@ test('100-06 F3. loopShellRows gives the loop shell and its sleep (or cat) child
   const rec = fx.hungRecord({ at: '2026-12-30T12:00:00.000Z' });
   assert.deepEqual([rec.schema, rec.total.count, rec.total.sessions, rec.sessions.reduce((n, x) => n + x.count, 0), rec.stalled.length], [1, 9, 3, 9, 1]);
 });
+
+// ─── TRD 100-07: the priority and memory-hold fixtures ───
+
+test('100-07 F1-F4. writeQueueEntry takes priority (absent: no key); vmStatText takes inactive and speculative (absent: no line); stateSignals takes holds (absent: four signals); the four new defaults', (t) => {
+  const paths = require('./resources/paths.cjs');
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const plain = JSON.parse(fs.readFileSync(fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 11, session_id: 'a' }), 'utf-8'));
+  assert.deepEqual(Object.keys(plain), ['pid', 'session_id', 'label', 'since', 'reason']);
+  const high = JSON.parse(fs.readFileSync(fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 12, session_id: 'a', priority: 'high', priority_why: 'path', priority_path: '/w/aodex' }), 'utf-8'));
+  assert.deepEqual([high.priority, high.priority_why, high.priority_path], ['high', 'path', '/w/aodex']);
+
+  assert.equal(fx.vmStatText(), fx.vmStatText({}), 'no inactive or speculative line by default');
+  assert.doesNotMatch(fx.vmStatText(), /inactive|speculative/);
+  const vm = fx.vmStatText({ free: 10000, inactive: 50000, speculative: 2000 });
+  assert.match(vm, /^Pages inactive: +50000\.$/m);
+  assert.match(vm, /^Pages speculative: +2000\.$/m);
+
+  const four = fx.stateSignals({ load1: 3 });
+  assert.deepEqual(four.signals.map((x) => x.id), ['memory_pressure', 'swap', 'swap_free', 'load']);
+  const six = fx.stateSignals({ load1: 3, holds: { swapUsedGib: 10.4, memFreePct: 14 } });
+  assert.deepEqual(six.signals.map((x) => [x.id, x.ok]), [['memory_pressure', true], ['swap', true], ['swap_free', true], ['load', true], ['swap_used', false], ['mem_free', false]]);
+  assert.equal(six.failed_text, 'swap used 10.4 GiB > 10; free memory 14% < 20%');
+
+  const cfg = paths.resourceConfig({ home: h.home });
+  assert.deepEqual([cfg.priority_paths, cfg.priority_starve_minutes, cfg.swap_used_ceiling_gib, cfg.mem_free_floor_pct], [[], 30, 10, 20]);
+});

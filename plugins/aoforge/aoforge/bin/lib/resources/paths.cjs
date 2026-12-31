@@ -58,6 +58,14 @@ const RESOURCE_DEFAULTS = deepFreeze({
   // TRD 100-06 (Mark 12-30): own: each session's hook stops its own hung helpers and the hourly check stops orphans;
   // off: nothing is stopped automatically. Any other value is off.
   autoheal: 'own',
+  // TRD 100-07 (Mark 12-30): heavy waiters whose own cwd is under one of these paths are high priority (none by default;
+  // AOFORGE_HEAVY_PRIORITY=high in the job's env does the same); a normal waiter is high after this many minutes.
+  priority_paths: [],
+  priority_starve_minutes: 30,
+  // TRD 100-07 (Mark 12-30): heavy admission also holds while swap used is over this many GiB or free memory (vm_stat
+  // free + inactive + speculative over the total) is under this percent, while a heavy job runs; 0 turns a hold off.
+  swap_used_ceiling_gib: 10,
+  mem_free_floor_pct: 20,
 });
 
 function checkKind(kind) {

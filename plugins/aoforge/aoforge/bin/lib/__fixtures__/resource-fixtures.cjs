@@ -125,12 +125,17 @@ function sysctlText({
  * macOS `vm_stat` output (TRD 95-06), the four lines the 2026-12-29 machine printed after the header: each line is
  * the name, the value right-aligned to column 52, then `.` (53 characters).
  */
-function vmStatText({ pageSize = 16384, free = 5108, pageouts = 1517576, swapins = 181003761, swapouts = 190277902 } = {}) {
+function vmStatText({ pageSize = 16384, free = 5108, inactive, speculative, pageouts = 1517576, swapins = 181003761, swapouts = 190277902 } = {}) {
   const line = (name, v) => `${name}${String(v).padStart(52 - name.length)}.`;
+  // TRD 100-07: the inactive and speculative pages (the free-memory hold), printed only when given.
+  const more = [];
+  if (inactive !== undefined) more.push(line('Pages inactive:', inactive));
+  if (speculative !== undefined) more.push(line('Pages speculative:', speculative));
   return (
     [
       `Mach Virtual Memory Statistics: (page size of ${pageSize} bytes)`,
       line('Pages free:', free),
+      ...more,
       line('Pageouts:', pageouts),
       line('Swapins:', swapins),
       line('Swapouts:', swapouts),
@@ -1016,11 +1021,16 @@ function installOldHeavy(home, { text = OLD_HEAVY_SCRIPT, mode = 0o755 } = {}) {
 }
 
 /** Write a plugin waiter's queue entry; returns its path. */
-function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot' } = {}) {
+function writeQueueEntry(stateDir, kind, { pid, session_id, label = 'go test', since = '2026-12-28T12:30:00.000Z', reason = 'no free heavy slot', priority, priority_why, priority_path } = {}) {
   const dir = path.join(stateDir, 'queue', kind);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${pid}.json`);
-  fs.writeFileSync(file, JSON.stringify({ pid, session_id, label, since, reason }) + '\n');
+  const entry = { pid, session_id, label, since, reason };
+  // TRD 100-07: the waiter's class and why, only when given (entries before 100-07 have neither).
+  if (priority !== undefined) entry.priority = priority;
+  if (priority_why !== undefined) entry.priority_why = priority_why;
+  if (priority_path !== undefined) entry.priority_path = priority_path;
+  fs.writeFileSync(file, JSON.stringify(entry) + '\n');
   return file;
 }
 
@@ -1125,6 +1135,7 @@ function stateSignals({
   swapTotalGib = 8,
   floorGib = 3,
   sourceText = 'reading taken now in 0 ms',
+  holds,
 } = {}) {
   const p = PRESSURE_WORDS[pressure] ? pressure : null;
   const memory = { id: 'memory_pressure', ok: p !== 'critical', unknown: p === null, text: p === null ? 'memory pressure unknown' : PRESSURE_WORDS[p], pressure: p };
@@ -1172,6 +1183,8 @@ function stateSignals({
   };
 
   const signals = [memory, swap, swapFree, load];
+  // TRD 100-07: the two memory holds after the four, only with `holds` (as jobSignals with its holds input).
+  if (holds) signals.push(...holdSignals(holds));
   const failing = signals.filter((s) => !s.ok);
   return {
     clear: failing.length === 0,
@@ -1181,6 +1194,29 @@ function stateSignals({
     failed_text: failing.map((s) => s.text).join('; '),
     source_text: sourceText,
   };
+}
+
+/** TRD 100-07: the swap_used and mem_free hold literals for `{swapUsedGib, memFreePct, ceilingGib = 10, floorPct = 20}`. */
+function holdSignals({ swapUsedGib, memFreePct, ceilingGib = 10, floorPct = 20 } = {}) {
+  const pct = (x) => String(Math.round(x * 10) / 10);
+  const used = Number.isFinite(swapUsedGib) ? swapUsedGib * GIB : null;
+  const ceil = ceilingGib > 0 ? ceilingGib : null;
+  let swapUsed;
+  if (ceil === null) swapUsed = { ok: true, unknown: false, text: 'swap used ceiling off' };
+  else if (used === null) swapUsed = { ok: true, unknown: true, text: 'swap used unknown' };
+  else if (swapUsedGib > ceil) swapUsed = { ok: false, unknown: false, text: `swap used ${swapUsedGib.toFixed(1)} GiB > ${ceil}` };
+  else swapUsed = { ok: true, unknown: false, text: `swap used ${swapUsedGib.toFixed(1)} GiB, at or under the ${ceil} GiB ceiling` };
+  const free = Number.isFinite(memFreePct) ? memFreePct : null;
+  const floor = floorPct > 0 ? floorPct : null;
+  let memFree;
+  if (floor === null) memFree = { ok: true, unknown: false, text: 'free memory floor off' };
+  else if (free === null) memFree = { ok: true, unknown: true, text: 'free memory unknown' };
+  else if (free < floor) memFree = { ok: false, unknown: false, text: `free memory ${pct(free)}% < ${floor}%` };
+  else memFree = { ok: true, unknown: false, text: `free memory ${pct(free)}%, at or over the ${floor}% floor` };
+  return [
+    { id: 'swap_used', ...swapUsed, used_bytes: used, ceiling_gib: Number.isFinite(ceilingGib) ? ceilingGib : null },
+    { id: 'mem_free', ...memFree, free_pct: free, floor_pct: Number.isFinite(floorPct) ? floorPct : null },
+  ];
 }
 
 /**
@@ -1598,6 +1634,8 @@ module.exports = {
   signalsCapacityFile,
   pulseSequence,
   machineSequence,
+  stateSignals,
+  holdSignals,
   pulseCacheFile,
   lightRuns,
   promotedCapacityFile,
