@@ -98,3 +98,18 @@ test('96-04. max_agents_per_session is null by default and 3 when global-config 
   fs.writeFileSync(file, JSON.stringify({ resources: { max_agents_per_session: 3 } }));
   assert.equal(paths.resourceConfig({ home: h.home }).max_agents_per_session, 3);
 });
+
+test('100-01 4. swap_free_floor_gib is 3 by default (global-config sets it); pulseFile and pulseLockFile sit in the state dir', (t) => {
+  assert.equal(paths.RESOURCE_DEFAULTS.swap_free_floor_gib, 3);
+  const h = makeResourceHome();
+  t.after(h.cleanup);
+  assert.equal(paths.resourceConfig({ home: h.home }).swap_free_floor_gib, 3, 'no file: the default');
+  const p = paths.resourcePaths({ home: h.home });
+  assert.equal(p.pulseFile, path.join(p.stateDir, 'pulse.json'));
+  assert.equal(p.pulseLockFile, path.join(p.stateDir, 'pulse.lock'));
+  assert.equal(paths.resourcePaths({ home: h.home, env: { AOFORGE_RESOURCES_DIR: '/x/res' } }).pulseFile, '/x/res/pulse.json');
+  const file = p.globalConfigFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ resources: { swap_free_floor_gib: 0 } }));
+  assert.equal(paths.resourceConfig({ home: h.home }).swap_free_floor_gib, 0);
+});

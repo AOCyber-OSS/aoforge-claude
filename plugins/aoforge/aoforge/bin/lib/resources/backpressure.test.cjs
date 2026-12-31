@@ -377,6 +377,255 @@ test('98-01 17. edge: a home with no queue or slot dirs gives zeros and creates 
   assert.deepEqual(fs.readdirSync(home), []);
 });
 
+// ─── TRD 100-01 Task 2: jobSignals (the four job signals) and the shared pulse cache ───
+
+/** The jobSignals input of case 1 (every signal clear), with `over` replacing any field. */
+function jobInputs(over = {}) {
+  return {
+    pressure: 'normal',
+    swap: { rate: 0, minutes: 62, ignoredWhy: null },
+    swap_free_bytes: 6 * GIB,
+    swap_total_bytes: 8 * GIB,
+    load1: 3.18,
+    cpus: 10,
+    config: config(),
+    source_text: 'reading taken now in 0 ms',
+    ...over,
+  };
+}
+
+const swapAt = (gibH, minutes = 60) => ({ rate: gibH * GIB, minutes, ignoredWhy: null });
+
+test('100-01 1. jobSignals all clear: four signals in order, the exact text, the source passed through; the fixture types the same', () => {
+  const js = bp.jobSignals(jobInputs());
+  assert.equal(js.clear, true);
+  assert.deepEqual(js.failed, []);
+  assert.equal(js.failed_text, '');
+  assert.equal(js.source_text, 'reading taken now in 0 ms');
+  assert.equal(
+    js.text,
+    'memory pressure normal; swap written out at 0.0 GiB/h over 62m, under 1 GiB/h; free swap 6.0 GiB, at or over the 3 GiB floor; load1 3.18 under 10 cpus',
+  );
+  assert.deepEqual(
+    js.signals.map((s) => [s.id, s.ok, s.unknown]),
+    [
+      ['memory_pressure', true, false],
+      ['swap', true, false],
+      ['swap_free', true, false],
+      ['load', true, false],
+    ],
+  );
+  assert.deepEqual(js.signals[2], { id: 'swap_free', ok: true, unknown: false, text: 'free swap 6.0 GiB, at or over the 3 GiB floor', free_bytes: 6 * GIB, total_bytes: 8 * GIB, floor_gib: 3 });
+  assert.equal('light' in js, false, 'no light queue: jobs never read the queue');
+  assert.deepEqual(js, fx.machineSequence([{ load1: 3.18 }])({ signals: true }).signals, 'the fixture literals agree with jobSignals');
+});
+
+test('100-01 2. jobSignals: load 10.00 on 10 fails, 9.99 is clear; swap 2.1 GiB/h fails; critical fails, warn is clear; all unknown is clear', () => {
+  const full = bp.jobSignals(jobInputs({ load1: 10 }));
+  assert.deepEqual(full.failed, ['load']);
+  assert.equal(full.failed_text, 'load1 10.00 at or above 10 cpus');
+  assert.equal(bp.jobSignals(jobInputs({ load1: 9.99 })).clear, true);
+  const swapping = bp.jobSignals(jobInputs({ swap: swapAt(2.1) }));
+  assert.deepEqual(swapping.failed, ['swap'], '6 GiB free is over the floor: swap alone');
+  assert.equal(swapping.failed_text, 'swap written out at 2.1 GiB/h over 60m (limit 1 GiB/h)');
+  const critical = bp.jobSignals(jobInputs({ pressure: 'critical' }));
+  assert.deepEqual(critical.failed, ['memory_pressure']);
+  assert.equal(critical.failed_text, 'memory pressure critical');
+  const warn = bp.jobSignals(jobInputs({ pressure: 'warn' }));
+  assert.equal(warn.clear, true);
+  assert.equal(warn.signals[0].text, 'memory pressure warn (not critical)');
+  const unknown = bp.jobSignals(
+    jobInputs({ pressure: null, swap: { rate: null, minutes: null, ignoredWhy: 'no reading 10 min to 3 h old' }, swap_free_bytes: null, swap_total_bytes: null, load1: null, cpus: null }),
+  );
+  assert.equal(unknown.clear, true);
+  assert.deepEqual(unknown.signals.map((s) => s.unknown), [true, true, true, true]);
+  assert.equal(unknown.text, 'memory pressure unknown; swap rate unknown (no reading 10 min to 3 h old); free swap unknown; load1 unknown');
+  assert.equal(bp.jobSignals({ config: config() }).clear, true, 'no input at all is unknown and clear');
+});
+
+test('100-01 3. Mark\'s option 1: under the free-swap floor fails only with swap written out; exactly the floor, no swap configured and floor 0 are clear', () => {
+  const free = 1.6 * GIB;
+  const total = 14 * GIB;
+  const notWriting = bp.jobSignals(jobInputs({ swap_free_bytes: free, swap_total_bytes: total, swap: swapAt(0.2) }));
+  assert.equal(notWriting.clear, true);
+  assert.equal(notWriting.signals[2].text, 'free swap 1.6 GiB under the 3 GiB floor, swap not being written out');
+  assert.equal(notWriting.signals[2].unknown, false);
+  const rateUnknown = bp.jobSignals(jobInputs({ swap_free_bytes: free, swap_total_bytes: total, swap: { rate: null, minutes: null, ignoredWhy: 'no reading 10 min to 3 h old' } }));
+  assert.equal(rateUnknown.clear, true);
+  assert.equal(rateUnknown.signals[2].text, 'free swap 1.6 GiB under the 3 GiB floor, swap rate unknown');
+  const writing = bp.jobSignals(jobInputs({ swap_free_bytes: free, swap_total_bytes: total, swap: swapAt(2.1) }));
+  assert.deepEqual(writing.failed, ['swap', 'swap_free']);
+  assert.equal(writing.signals[2].text, 'free swap 1.6 GiB under the 3 GiB floor and swap is being written out');
+  assert.equal(
+    writing.failed_text,
+    'swap written out at 2.1 GiB/h over 60m (limit 1 GiB/h); free swap 1.6 GiB under the 3 GiB floor and swap is being written out',
+  );
+  const atFloor = bp.jobSignals(jobInputs({ swap_free_bytes: 3 * GIB, swap_total_bytes: total, swap: swapAt(2.1) }));
+  assert.deepEqual(atFloor.failed, ['swap'], 'exactly 3.0 GiB is at the floor');
+  assert.equal(atFloor.signals[2].text, 'free swap 3.0 GiB, at or over the 3 GiB floor');
+  const noSwap = bp.jobSignals(jobInputs({ swap_free_bytes: 0, swap_total_bytes: 0, swap: swapAt(2.1) }));
+  assert.equal(noSwap.signals[2].ok, true);
+  assert.equal(noSwap.signals[2].text, 'no swap configured (free swap ignored)');
+  const off = bp.jobSignals(jobInputs({ swap_free_bytes: free, swap_total_bytes: total, swap: swapAt(2.1), config: config({ swap_free_floor_gib: 0 }) }));
+  assert.deepEqual(off.failed, ['swap']);
+  assert.equal(off.signals[2].text, 'free swap floor off');
+  const loose = bp.jobSignals(jobInputs({ swap_free_bytes: free, swap_total_bytes: total, swap: swapAt(2.1), config: config({ swap_free_floor_gib: 1 }) }));
+  assert.equal(loose.signals[2].text, 'free swap 1.6 GiB, at or over the 1 GiB floor', 'the floor as configured');
+});
+
+/** A signals record whose reading has `total` and `used` swap bytes. */
+function swapRecord({ ageSec = 40, total, used }) {
+  const r = fx.signalsCapacityFile({ now: NOW, ageSec });
+  r.reading.swap = { ...r.reading.swap, total_bytes: total, used_bytes: used };
+  return r;
+}
+
+function pulseCacheOf(h) {
+  const p = resourcePaths({ home: h.home, env: {} });
+  return { file: p.pulseFile, lockFile: p.pulseLockFile, fs };
+}
+
+test('100-01 4. evaluate is unchanged; machineSignals with a pulseCache returns free and total swap; without one its result is the 98-01 shape', (t) => {
+  const ev = bp.evaluate(inputs());
+  assert.equal(
+    ev.text,
+    'heavy queue 2 waiting for 2 slot(s) (2 held); memory pressure normal; swap written out at 0.0 GiB/h over 62m, under 1 GiB/h; load1 3.18 under 10 cpus; light queue 0 waiting (not a signal)',
+  );
+  assert.equal(ev.signals.some((s) => s.id === 'swap_free'), false, 'the agent gate never sees free swap');
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const used = Math.round(12.4 * GIB);
+  const record = swapRecord({ total: 14 * GIB, used });
+  const withCache = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse: pulseOver(), pulseCache: pulseCacheOf(h) });
+  assert.equal(withCache.source, 'record');
+  assert.equal(withCache.swap_free_bytes, 14 * GIB - used);
+  assert.equal(withCache.swap_total_bytes, 14 * GIB);
+  assert.equal(bp.jobSignals({ ...withCache, config: config() }).signals[2].text, 'free swap 1.6 GiB under the 3 GiB floor, swap rate unknown');
+  const without = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse: pulseOver() });
+  assert.equal('swap_free_bytes' in without, false);
+  assert.equal('swap_total_bytes' in without, false);
+  // A reading with no swap numbers gives null, never NaN.
+  const noSwap = fx.signalsCapacityFile({ now: NOW, ageSec: 40 });
+  noSwap.reading.swap = null;
+  const n = bp.machineSignals({ record: noSwap, nowMs: NOW, env: {}, config: config(), pulse: pulseOver(), pulseCache: pulseCacheOf(h) });
+  assert.deepEqual([n.swap_free_bytes, n.swap_total_bytes], [null, null]);
+  assert.deepEqual(fs.readdirSync(h.stateDir).filter((f) => f.startsWith('pulse')), [], 'a fresh record takes no pulse and writes no cache');
+});
+
+test('100-01 5. the cache: a 40 s old pulse.json answers with no pulse; at 130 s old one pulse rewrites it atomically and removes the lock', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 1800 });
+  const file = fx.pulseCacheFile(h, { now: NOW, ageSec: 40, load1: 4.5 });
+  const pulse = pulseOver({ load: [11, 9, 7] });
+  const cached = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse, pulseCache: pulseCacheOf(h) });
+  assert.deepEqual(pulse.seams.calls, [], 'no pulse');
+  assert.equal(cached.source, 'cache');
+  assert.equal(cached.source_text, `pulse at ${hhmm(NOW - 40000)}, 40 s old (shared)`);
+  assert.equal(cached.age_ms, 40000);
+  assert.deepEqual([cached.pressure, cached.load1, cached.cpus], ['normal', 4.5, 10]);
+  assert.deepEqual(cached.swap, { rate: 0, minutes: 29, ignoredWhy: null }, 'the cache (40 s old) against the record 30 min old: 29m');
+  assert.equal(cached.swap_free_bytes, 13958643712 - 2048 * fx.MIB);
+
+  fx.pulseCacheFile(h, { now: NOW, ageSec: 130 });
+  const fresh = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse, pulseCache: pulseCacheOf(h) });
+  assert.deepEqual(pulse.seams.calls.map((c) => c.cmd), ['sysctl', 'vm_stat'], 'one pulse');
+  assert.equal(fresh.source, 'pulse');
+  assert.equal(fresh.load1, 11);
+  const written = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  assert.deepEqual(Object.keys(written), ['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors']);
+  assert.equal(written.at, new Date(NOW).toISOString());
+  assert.equal(written.cpu.load1, 11);
+  assert.deepEqual(fs.readdirSync(h.stateDir).filter((f) => f.startsWith('pulse')), ['pulse.json'], 'no .tmp and no lock left');
+  // A cache that does not parse is no cache.
+  fs.writeFileSync(file, '{ not json');
+  const broken = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse: pulseOver(), pulseCache: pulseCacheOf(h) });
+  assert.equal(broken.source, 'pulse');
+});
+
+test('100-01 6. a lost lock: a fresh pulse.lock takes no pulse (the record with its age, or none); a lock 11 s old is taken over', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const pc = pulseCacheOf(h);
+  fs.writeFileSync(pc.lockFile, '7002 another reader\n');
+  fs.utimesSync(pc.lockFile, (NOW - 3000) / 1000, (NOW - 3000) / 1000);
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 180, load1: 6 });
+  const pulse = pulseOver();
+  const lost = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse, pulseCache: pc });
+  assert.deepEqual(pulse.seams.calls, []);
+  assert.equal(lost.source, 'record');
+  assert.equal(lost.load1, 6);
+  assert.equal(lost.source_text, `reading at ${hhmm(NOW - 180000)}, 3 min old (no new reading: another reader is taking a new one)`);
+  const none = bp.machineSignals({ record: null, nowMs: NOW, env: {}, config: config(), pulse, pulseCache: pc });
+  assert.deepEqual(pulse.seams.calls, []);
+  assert.equal(none.source_text, 'no reading (another reader is taking a new one)');
+  const js = bp.jobSignals({ ...none, config: config() });
+  assert.equal(js.clear, true);
+  assert.deepEqual(js.signals.map((s) => s.unknown), [true, true, true, true]);
+  assert.equal(fs.readFileSync(pc.lockFile, 'utf-8'), '7002 another reader\n', 'the other reader\'s lock is left alone');
+
+  fs.utimesSync(pc.lockFile, (NOW - 11000) / 1000, (NOW - 11000) / 1000);
+  const taken = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse, pulseCache: pc });
+  assert.equal(taken.source, 'pulse');
+  assert.deepEqual(pulse.seams.calls.map((c) => c.cmd), ['sysctl', 'vm_stat']);
+  assert.equal(fs.existsSync(pc.lockFile), false, 'the stale lock was taken over and removed');
+  assert.equal(fs.existsSync(pc.file), true);
+});
+
+test('100-01 7. bounded: four waiters every 2 s and two heartbeats every 60 s over 300 s take three pulses (t 0, 122, 244)', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 1800 });
+  let clockMs = NOW;
+  const pulses = [];
+  const pulse = () => {
+    pulses.push(clockMs);
+    return probe.readPulse({ ...fx.pulseSeams(), now: () => clockMs });
+  };
+  let reads = 0;
+  for (let s = 0; s <= 300; s += 2) {
+    clockMs = NOW + s * 1000;
+    const callers = s % 60 === 0 ? 6 : 4;
+    for (let i = 0; i < callers; i++) {
+      bp.machineSignals({ record, nowMs: clockMs, env: {}, config: config(), pulse, pulseCache: pulseCacheOf(h) });
+      reads += 1;
+    }
+  }
+  assert.equal(reads, 151 * 4 + 6 * 2);
+  assert.deepEqual(pulses.map((ms) => (ms - NOW) / 1000), [0, 122, 244]);
+});
+
+test('100-01 8. isolation: A\'s and B\'s waiters read the same cache and get the same signals; the cache names neither; A never deletes B\'s lock', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 1800 });
+  const envA = { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id, CLAUDE_PID: String(fx.SESSION_A.claudePid) };
+  const envB = { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id, CLAUDE_PID: String(fx.SESSION_B.claudePid) };
+  const pulseA = pulseOver({ load: [12, 9, 7] });
+  const a = bp.machineSignals({ record, nowMs: NOW, env: envA, config: config(), pulse: pulseA, pulseCache: pulseCacheOf(h) });
+  const pulseB = pulseOver();
+  const b = bp.machineSignals({ record, nowMs: NOW + 2000, env: envB, config: config(), pulse: pulseB, pulseCache: pulseCacheOf(h) });
+  assert.deepEqual(pulseB.seams.calls, [], 'B used A\'s pulse');
+  assert.equal(a.source, 'pulse');
+  assert.equal(b.source, 'cache');
+  assert.deepEqual(bp.jobSignals({ ...b, config: config() }).failed, bp.jobSignals({ ...a, config: config() }).failed);
+  assert.deepEqual([b.load1, b.pressure, b.swap_free_bytes], [a.load1, a.pressure, a.swap_free_bytes]);
+  const text = fs.readFileSync(resourcePaths({ home: h.home, env: {} }).pulseFile, 'utf-8');
+  for (const s of [fx.SESSION_A.id, fx.SESSION_B.id, fx.SESSION_A.id.slice(0, 8), fx.SESSION_B.id.slice(0, 8), 'label', 'session', 'pid']) {
+    assert.ok(!text.includes(s), `pulse.json names ${s}`);
+  }
+
+  // B holds the lock while the cache is stale: A takes no pulse and leaves B's lock byte-identical.
+  const pc = pulseCacheOf(h);
+  fx.pulseCacheFile(h, { now: NOW, ageSec: 300 });
+  fs.writeFileSync(pc.lockFile, `${fx.SESSION_B.claudePid} b-token\n`);
+  fs.utimesSync(pc.lockFile, NOW / 1000, NOW / 1000);
+  const before = fs.readFileSync(pc.lockFile);
+  const lostA = bp.machineSignals({ record, nowMs: NOW + 1000, env: envA, config: config(), pulse: pulseOver(), pulseCache: pc });
+  assert.equal(lostA.why, 'another reader is taking a new one');
+  assert.ok(fs.readFileSync(pc.lockFile).equals(before), 'B\'s lock is untouched');
+});
+
 // Keep this case last (TRD 98-01 case 18, the 95-02 convention).
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
