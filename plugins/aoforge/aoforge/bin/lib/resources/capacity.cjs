@@ -519,7 +519,15 @@ function runCheck(opts = {}) {
     dockerPaths: opts.dockerPaths,
     config,
   };
+  // TRD 100-06: the hung step for the check only (an inline reading passes `inline`), on the last check's baseline.
+  let hungDetected = null;
+  const hung = opts.inline ? null : require('./hung.cjs');
+  if (hung) {
+    const prior = hung.readBaseline({ paths: c.paths, fs: c.fs });
+    Object.assign(probeOpts, { hung: true, hungBaseline: prior.baseline, hungBaselineAt: prior.at, onHung: (d) => { hungDetected = d; } });
+  }
   const reading = kind === 'full' ? readFull(probeOpts) : readLight(probeOpts);
+  if (hung && hungDetected) afterHung({ hung, c, config, reading, detected: hungDetected, stop: opts.stop });
   const hctx = { paths: c.paths, fs: c.fs, now: c.now };
   const recent = readHistory('capacity', { ...hctx, sinceMs: PREVIOUS_WINDOW_MS });
   // TRD 95-06: the window reading is the newest one 10 min to 3 h before this reading, not simply the newest.
@@ -552,6 +560,32 @@ function runCheck(opts = {}) {
   appendHistory('capacity', historyLine(reading, d, kind), hctx);
   pruneHistory(hctx);
   return record;
+}
+
+/**
+ * TRD 100-06 (Mark 12-30): with autoheal own, stop the orphans (no live session up their chain; TERM, KILL after 5 s),
+ * then write hung.json (with the baseline) and one inbox per session. The check sends nothing itself. A failure here
+ * is one reading error; it never fails the check.
+ */
+function afterHung({ hung, c, config, reading, detected, stop }) {
+  try {
+    const nowMs = c.now();
+    let stopped = { count: 0, pids: [] };
+    if (config.autoheal === 'own') {
+      const plan = hung.planOrphans(detected);
+      if (plan.flagged.length) {
+        const r = hung.stopPids({ pids: plan.pids, flagged: plan.flagged, ...(stop || {}) });
+        const left = new Set(r.left);
+        stopped = { count: r.stopped, pids: plan.flagged.filter((p) => !left.has(p)) };
+      }
+      hung.recordCheckHeal({ paths: c.paths, fs: c.fs, nowMs, count: stopped.count });
+    }
+    if (reading.hung) reading.hung.orphans_stopped = stopped;
+    hung.writeRecord({ paths: c.paths, fs: c.fs, detected, at: reading.at, orphansStopped: stopped });
+    hung.writeInboxes({ paths: c.paths, fs: c.fs, detected, at: reading.at });
+  } catch (err) {
+    reading.errors.push({ source: 'hung', message: err.message });
+  }
 }
 
 function defaultAdmit(config) {

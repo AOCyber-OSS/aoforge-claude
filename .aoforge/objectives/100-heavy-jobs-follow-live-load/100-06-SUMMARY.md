@@ -29,6 +29,6 @@ completed: 2026-12-30
 # Objective 100 TRD 06: Hung helper processes are caught, healed and told to their own session Summary
 
 ## Progress
-- [x] Task 1: Fixtures, settings and hung.cjs: parse, attribute, the rules, the plans, the stop and the texts — (this commit)
-- [ ] Task 2: The check records, writes the inboxes and stops orphans; route-results heals and tells; the early warning
-- [ ] Task 3: `resources` shows it, `resources reap --mine`, doctor check 45 and the docs
+- [x] Task 1: Fixtures, settings and hung.cjs: parse, attribute, the rules, the plans, the stop and the texts — d87fd9e4
+- [x] Task 2: The check records, writes the inboxes and stops orphans; route-results heals and tells; the early warning — (this commit)
+- [ ] Task 3: `resources` shows it, `resources reap --mine`, doctor check 45 and the docs — next step: write resources-cli cases 20-22 and doctor case 23 (RED), then the overview line, `reap --mine` and doctor-checks/45-hung-helpers.cjs

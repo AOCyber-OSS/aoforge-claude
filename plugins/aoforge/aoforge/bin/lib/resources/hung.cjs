@@ -36,6 +36,8 @@ const { RESOURCE_DEFAULTS } = require('./paths.cjs');
 
 const HUNG_PS_ARGV = Object.freeze(['-axww', '-o', 'pid=,ppid=,etime=,time=,rss=,command=']);
 const HUNG_PS_TIMEOUT_MS = 3000;
+// Full command lines of every process can pass Node's 1 MiB spawnSync default (ENOBUFS).
+const HUNG_PS_MAX_BUFFER = 32 * 1048576;
 const MAX_LINES = 20000;
 const MAX_COMMAND = 512;
 const MAX_PIDS = 20;
@@ -802,7 +804,7 @@ function autoHeal({ paths, fs, nowMs, sessionId, env = {}, config, exec, kill, i
   if (Number.isFinite(last) && nowMs - last < HEAL_EVERY_MS && nowMs >= last) return { ran: false, active: true, why: 'throttled', healed: [] };
   const heals = (m && Array.isArray(m.heals) ? m.heals : []).filter((h) => nowMs - Date.parse(h && h.at) < HEALED_WINDOW_MS);
   writeAtomic(fs, marker, { at: iso(nowMs), heals });
-  const res = exec('ps', HUNG_PS_ARGV.slice(), { timeout: HUNG_PS_TIMEOUT_MS });
+  const res = exec('ps', HUNG_PS_ARGV.slice(), { timeout: HUNG_PS_TIMEOUT_MS, maxBuffer: HUNG_PS_MAX_BUFFER });
   if (!res || res.error || res.status !== 0) return { ran: false, active: false, why: 'ps failed', healed: [] };
   const parsed = parseProcs(res.stdout);
   const own = ownClaude({ procs: parsed, selfPid, fs, sessionsDir, env });
@@ -973,6 +975,7 @@ function hasFindings(record) {
 module.exports = {
   HUNG_PS_ARGV,
   HUNG_PS_TIMEOUT_MS,
+  HUNG_PS_MAX_BUFFER,
   HEAL_RULES,
   REAP_CMD,
   parseProcs,

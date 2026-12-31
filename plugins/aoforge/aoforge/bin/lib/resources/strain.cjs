@@ -207,6 +207,9 @@ function observe({ paths, fs = nodeFs, nowMs, judged, isAlive = slotDirs.isAlive
     running,
     waiting,
   };
+  // TRD 100-06: the machine-wide hung-helper summary, from a hung.json at most 2 h old with anything in it.
+  const helpers = helpersSummary(paths, fs, nowMs);
+  if (helpers) notice.helpers = helpers;
   writeJsonAtomic(fs, paths.earlyWarningFile, notice);
   prune(fs, paths, nowMs);
   return { episode: since, written: notice };
@@ -242,6 +245,24 @@ function waitingText(w) {
 }
 
 /** The notice as one line of text, framed as information. */
+function helpersSummary(paths, fs, nowMs) {
+  try {
+    const hung = require('./hung.cjs');
+    const rec = hung.readRecord({ paths, fs, nowMs });
+    if (!hung.hasFindings(rec)) return null;
+    return hung.machineSummary(rec, { healed: hung.healedCount({ paths, fs, nowMs }) });
+  } catch {
+    return null;
+  }
+}
+
+/** Control characters out, cut at `max`; quotes kept (the summary quotes session names it already cleaned). */
+function plain(s, max) {
+  // eslint-disable-next-line no-control-regex
+  const t = String(s).replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
 function renderNotice(n) {
   const sinceMs = Date.parse(n.since);
   const atMs = Date.parse(n.at);
@@ -250,7 +271,8 @@ function renderNotice(n) {
   const running = n.running || {};
   return (
     `${HEAD}: since ${Number.isFinite(sinceMs) ? hhmm(sinceMs) : '?'} (${mins} min): ${clean(n.text, 400)}. ` +
-    `Top jobs: ${jobs}. ${Number(running.heavy) || 0} heavy and ${Number(running.light) || 0} light running, ${waitingText(n.waiting)}. ${SEE}`
+    `Top jobs: ${jobs}. ${Number(running.heavy) || 0} heavy and ${Number(running.light) || 0} light running, ${waitingText(n.waiting)}. ` +
+    `${typeof n.helpers === 'string' && n.helpers ? `Stuck helpers: ${plain(n.helpers, 300)}. ` : ''}${SEE}`
   );
 }
 

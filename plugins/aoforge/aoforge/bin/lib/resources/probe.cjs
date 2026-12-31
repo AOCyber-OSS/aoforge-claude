@@ -72,8 +72,9 @@ const TOP_WORKTREES = 20;
 const PRESSURE_LEVELS = Object.freeze({ 1: 'normal', 2: 'warn', 4: 'critical' });
 const UNITS = Object.freeze({ K: 1024, M: 1048576, G: 1073741824, T: 1099511627776 });
 
-function realExec(cmd, args, { timeout = 3000 } = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+function realExec(cmd, args, { timeout = 3000, maxBuffer = 1048576 } = {}) {
+  // TRD 100-06: the hung table (`ps -axww`) passes a larger maxBuffer; every other call keeps Node's 1 MiB.
+  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
   return {
     status: r.status,
     stdout: r.stdout || '',
@@ -133,6 +134,11 @@ function withDefaults(opts = {}) {
     execAsync: opts.execAsync || ((cmd, args, o) => module.exports.realExecAsync(cmd, args, o)),
     dockerCli: opts.dockerCli,
     dockerPaths: Array.isArray(opts.dockerPaths) ? opts.dockerPaths : defaultDockerPaths(opts.home),
+    // TRD 100-06: the hung step runs only for the capacity check (never an inline reading or the pulse).
+    hung: opts.hung === true,
+    hungBaseline: opts.hungBaseline,
+    hungBaselineAt: opts.hungBaselineAt,
+    onHung: opts.onHung,
   };
 }
 
@@ -683,9 +689,43 @@ function readLight(opts = {}) {
     step('agents', () => {
       reading.agents = readAgents(o, p, config);
     });
+    if (o.hung) {
+      reading.hung = null;
+      step('ps-hung', () => {
+        reading.hung = readHung(o, errors, p, config, reading.at);
+      });
+    }
   }
   reading.took_ms = o.now() - t0;
   return reading;
+}
+
+/**
+ * TRD 100-06: one `ps -axww` table for the hung helper rules (hung.cjs), its record in the reading (no baseline) and the
+ * full result through `o.onHung` (the check writes hung.json, the inboxes and stops orphans). Required here, not at the
+ * top: hung.cjs requires stuck.cjs, which requires this module.
+ */
+function readHung(o, errors, p, config, at) {
+  const hung = require('./hung.cjs');
+  const res = o.exec('ps', hung.HUNG_PS_ARGV.slice(), { timeout: hung.HUNG_PS_TIMEOUT_MS, maxBuffer: hung.HUNG_PS_MAX_BUFFER });
+  const failure = execFailure('ps', res, hung.HUNG_PS_TIMEOUT_MS);
+  if (failure) {
+    errors.push({ source: 'ps-hung', message: failure });
+    return null;
+  }
+  const d = hung.detect({
+    procs: hung.parseProcs(res.stdout),
+    nowMs: o.now(),
+    baseline: o.hungBaseline,
+    baselineAt: o.hungBaselineAt,
+    config,
+    fs: o.fs,
+    sessionsDir: p.claudeSessionsDir,
+    projectsDir: p.claudeProjectsDir,
+    readRegistry: hung.registryReader({ paths: p, fs: o.fs }),
+  });
+  if (typeof o.onHung === 'function') o.onHung(d);
+  return hung.toRecord(d, { at });
 }
 
 /**

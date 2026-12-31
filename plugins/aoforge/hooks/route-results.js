@@ -144,6 +144,40 @@ function collectEarlyWarning(sessionId) {
   }
 }
 
+/**
+ * TRD 100-06 (Mark 12-30): this session's own hung helpers. With autoheal own (and no NO_REFRESH), heal them first
+ * (at most once per 10 min, one fresh ps, only this session's own tree); then its own notice from its own inbox only.
+ * '' when nothing is due or anything fails.
+ */
+function collectHung(sessionId) {
+  if (!sessionId) return '';
+  try {
+    const fs = require('fs');
+    const os = require('os');
+    const lib = path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'resources');
+    const { resourcePaths, resourceConfig } = require(path.join(lib, 'paths.cjs'));
+    const hung = require(path.join(lib, 'hung.cjs'));
+    const env = process.env;
+    const home = os.homedir();
+    const paths = resourcePaths({ home, env });
+    let heal = { active: false, healed: [] };
+    try {
+      const probe = require(path.join(lib, 'probe.cjs'));
+      heal = hung.autoHeal({
+        paths, fs, nowMs: Date.now(), sessionId, env, config: resourceConfig({ home, fs, env }),
+        exec: (cmd, args, o) => probe.realExec(cmd, args, o), selfPid: process.pid,
+        sessionsDir: paths.claudeSessionsDir, projectsDir: paths.claudeProjectsDir,
+      });
+    } catch {
+      heal = { active: false, healed: [] };
+    }
+    if (process.env.AOFORGE_SKIP_NOTICES === '1') return '';
+    return hung.takeOwnNotice({ paths, fs, nowMs: Date.now(), sessionId, healed: heal.healed, healActive: Boolean(heal.active) }) || '';
+  } catch {
+    return '';
+  }
+}
+
 // The catch-all delivery: every fresh, unclaimed, unconsumed record, whatever its address. takeResults has
 // already claimed, rendered and marked them by the time it returns.
 function collectHandoff() {
@@ -157,11 +191,13 @@ function main() {
   const handoffText = collectHandoff();
   const noticeText = collectNotices();
   const warningText = collectEarlyWarning(sessionId);
+  const hungText = collectHung(sessionId);
 
   const parts = [];
   if (handoffText) parts.push(handoffText);
   if (noticeText) parts.push(noticeText);
   if (warningText) parts.push(warningText);
+  if (hungText) parts.push(hungText);
   if (parts.length === 0) return;
 
   emit(parts.join('\n\n'));

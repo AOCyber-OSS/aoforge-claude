@@ -96,6 +96,8 @@ function resourcePaths({ home, env = {} } = {}) {
     noticesDir: path.join(stateDir, 'notices'),
     hungHealDir: path.join(stateDir, 'hung-heal'),
     claudeSessionsDir: path.join(home, '.claude', 'sessions'),
+    // TRD 100-06: Claude Code's transcripts (<projects>/<cwd slug>/<session id>.jsonl), read for the stalled rule.
+    claudeProjectsDir: path.join(home, '.claude', 'projects'),
     heavySlotsDir,
     lightSlotsDir,
     slotsDir: (kind) => (checkKind(kind) === 'heavy' ? heavySlotsDir : lightSlotsDir),
