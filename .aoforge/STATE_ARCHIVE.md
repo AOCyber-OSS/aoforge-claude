@@ -31717,6 +31717,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: The fingerprint counts conflict- and watch-level conflicts and every opportunity; info findings do not churn the digest
 - [Objective 99]: seen-repos.json lives only in the overlap state dir, and the claim/submit check (scoped.cjs) passes record — false so it writes nothing
 - [Objective 99]: schedule.cjs mirrors lib/resources/schedule.cjs instead of importing it, so objective 98/93 files are untouched
+- [Objective 99]: The three routes that went straight to plan-objective step 13.5 (PLANNING COMPLETE with --skip-verify, VERIFICATION PASSED, Force proceed) now go through 13.4, so the check is never skipped by a route
+- [Objective 99]: The surfacing test derives the subcommands and flags from overlap-cli.cjs USAGE, so a documented call cannot drift from the parser
+- [Objective 99]: The live run used AOFORGE_OVERLAP_DIR in a temp dir and AOFORGE_WORK_LEDGER=off, so it wrote nothing to the real ~/.claude/aoforge state
 
 ## Performance Metrics
 
@@ -32064,3 +32067,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P07 | 25min | 3 tasks | 14 files |
 | Objective 99 P08 | 40min | 3 tasks | 19 files |
 | Objective 99 P09 | 25min | 3 tasks | 13 files |
+| Objective 99 P10 | 15min | 2 tasks | 15 files |

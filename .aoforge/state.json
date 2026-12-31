@@ -1,10 +1,10 @@
 {
   "current_objective": "99",
-  "current_job": 9,
+  "current_job": 10,
   "total_jobs": 10,
   "progress_pct": 97,
-  "status": "executing",
-  "last_activity": "2026-12-30",
+  "status": "ready_for_verification",
+  "last_activity": "2026-12-31",
   "metrics": {
     "jobs_completed": 0,
     "jobs_failed": 0,
@@ -3584,6 +3584,21 @@
     {
       "objective": "99",
       "summary": "schedule.cjs mirrors lib/resources/schedule.cjs instead of importing it, so objective 98/93 files are untouched",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The three routes that went straight to plan-objective step 13.5 (PLANNING COMPLETE with --skip-verify, VERIFICATION PASSED, Force proceed) now go through 13.4, so the check is never skipped by a route",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The surfacing test derives the subcommands and flags from overlap-cli.cjs USAGE, so a documented call cannot drift from the parser",
+      "rationale": null
+    },
+    {
+      "objective": "99",
+      "summary": "The live run used AOFORGE_OVERLAP_DIR in a temp dir and AOFORGE_WORK_LEDGER=off, so it wrote nothing to the real ~/.claude/aoforge state",
       "rationale": null
     }
   ],

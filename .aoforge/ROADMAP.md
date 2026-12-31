@@ -533,4 +533,4 @@ TRDs:
 - [x] 99-07-approve-and-inbox-TRD.md — (W7) `overlap approve <id> --yes`: the harness-neutral inbox (`overlap inbox`, docs/OVERLAP-INBOX.md), then the ledger item and at most 6 comments
 - [x] 99-08-inbox-hook-and-claim-submit-check-TRD.md — (W8) the Claude Code inbox hook (SessionStart, UserPromptSubmit) and the check on claim and submit
 - [x] 99-09-daily-sweep-and-digest-TRD.md — (W9) the daily sweep into the waiting-on-Mark digest and its LaunchAgent
-- [ ] 99-10-skill-plan-check-and-docs-TRD.md — (W10) /aoforge:overlap, plan-objective step 13.4, build, docs, full suite, read-only live run
+- [x] 99-10-skill-plan-check-and-docs-TRD.md — (W10) /aoforge:overlap, plan-objective step 13.4, build, docs, full suite, read-only live run
