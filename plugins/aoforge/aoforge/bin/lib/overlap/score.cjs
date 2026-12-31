@@ -16,7 +16,7 @@
 
 const fp = require('./footprint.cjs');
 const { CONFIDENCE } = require('./assemble.cjs');
-const { findingId, labelOf, planKeyOf } = require('./bundle.cjs');
+const { findingId, labelOf, planKeyOf, propose } = require('./bundle.cjs');
 const { opportunityId } = require('./opportunities.cjs');
 
 const WEIGHTS = Object.freeze({ barrier: 4, value: 3, file: 2, subsystem: 1, subsystemDefaultMap: 0.25 });
@@ -95,10 +95,11 @@ function sequenceAfterActive(plan, active, s) {
 }
 
 /**
- * `{conflicts: [{id, level, score, raw, units: [keyA, keyB], shares, same_owner}], opportunities: [...streamline
- * entries, ...sequence-after-active entries]}`. Conflicts sort by score (highest first), then id.
+ * `{conflicts: [{id, level, score, raw, units: [keyA, keyB], shares, same_owner, bundle}], opportunities:
+ * [...streamline entries, ...sequence-after-active entries]}`. Conflicts sort by score (highest first), then id; each
+ * carries `propose(conflict, {units, ledger, self})`.
  */
-function findings(units, { opportunities = [] } = {}) {
+function findings(units, { opportunities = [], ledger = { configured: false }, self = null } = {}) {
   const byKey = new Map();
   for (const u of units || []) if (u && u.key && !byKey.has(u.key)) byKey.set(u.key, u);
   const us = [...byKey.values()].sort((x, y) => cmp(x.key, y.key));
@@ -125,6 +126,7 @@ function findings(units, { opportunities = [] } = {}) {
       conflicts.push({ id: findingId(keys), level, score: s.score, raw: s.raw, units: keys, shares: s.shares, same_owner: same });
     }
   }
+  for (const c of conflicts) c.bundle = propose(c, { units: us, ledger, self });
   conflicts.sort((x, y) => y.score - x.score || cmp(x.id, y.id));
   sequenced.sort((x, y) => y.score - x.score || cmp(x.members.join('\n'), y.members.join('\n')));
   return { conflicts, opportunities: [...(opportunities || []), ...sequenced] };

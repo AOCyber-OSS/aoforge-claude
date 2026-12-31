@@ -28,5 +28,5 @@ completed: 2026-12-30
 
 ## Progress
 - [x] Task 1: Unit fixtures (sources in the shapes of 99-02 to 99-04) — e9f687bc
-- [x] Task 2: assemble.cjs, units of work and claim matching (test list 1-9) — (this commit)
-- [ ] Task 3: score.cjs and bundle.cjs (test list 10-19) — next step: write lib/overlap/score.test.cjs cases 10-14 on ux.unit(), RED, then score.cjs findings(); then bundle.test.cjs 15-19 and bundle.cjs propose()/findingId
+- [x] Task 2: assemble.cjs, units of work and claim matching (test list 1-9) — 30d37fd0
+- [x] Task 3: score.cjs and bundle.cjs (test list 10-19) — (this commit)
