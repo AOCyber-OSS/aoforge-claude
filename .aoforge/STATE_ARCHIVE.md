@@ -31677,6 +31677,49 @@ STATE.md stays lean; this file grows over time.
 - [Objective 98]: The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored
 - [Objective 98]: resources limits takes the gate's pulse for a record over 120 s old or with no reading of its own (a 96 record), so 96-06 9's 'no sysctl call' became 'sysctl and vm_stat only, capacity.json byte-identical'
 - [Objective 98]: The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old) — clear (unknown)`, rather than a shorter label
+- [Objective 99]: compare checks the repo first (case-insensitive slug); two repos never share a subsystem, file or value
+- [Objective 99]: parseMap refuses lookaround and backreferences so a map the plugin accepts is one core's RE2 accepts
+- [Objective 99]: yaml-lite already refuses duplicate keys, so no separate duplicate-key line scan; a key-path line scan only finds error lines
+- [Objective 99]: coreFootprint refuses anything that is not a github.com pull URL before any spawn
+- [Objective 99]: Line-level diffs use plumbing git diff-index against the merge base
+- [Objective 99]: because porcelain git diff against the working tree refreshes and rewrites another session's index even with --no-optional-locks; the runner refuses a diff without a ... range
+- [Objective 99]: Repo discovery is its own (main checkout via --git-common-dir)
+- [Objective 99]: not org-awareness._discoverSiblings
+- [Objective 99]: which is private and keeps AOForge projects only
+- [Objective 99]: The issue query also reads createdAt
+- [Objective 99]: so an Owner line in the issue body is dated for the latest-claim rule
+- [Objective 99]: The fake's default request is github-reader's queryFor
+- [Objective 99]: one copy of the query text
+- [Objective 99]: A merge opportunity is same-repo only — across repos two matched task pairs stay a duplicate
+- [Objective 99]: as test 13 requires
+- [Objective 99]: A sequence on a shared barrier with no shared file says 'avoids a conflict on the <barrier> barrier' rather than '0 shared file(s)'
+- [Objective 99]: Every active pair with any overlap is a conflicts entry at its level (info kept; the report hides it unless --all), and each carries one bundle
+- [Objective 99]: A plan beside active work is a sequence-after-active opportunity only when they share files or a barrier; a shared subsystem alone is not
+- [Objective 99]: A bundle owner with no session, name or person is 'unknown' and gets no ledger wait (recorded as a note), since a wait needs someone to wait on
+- [Objective 99]: Comment steps include a PR's linked issues as well as the PR and the claimed issue, capped at 6
+- [Objective 99]: The ledger counts as set up only when isConfigured and the aoforge-ledger binary is found — the state dir alone holds session name files on a machine with no ledger
+- [Objective 99]: Only info-level conflicts are hidden without --all; opportunities are always shown
+- [Objective 99]: A scoped report (--for, --plan) is saved as last.json too; its header names the scope
+- [Objective 99]: Bundles carry a summary ('one PR, owner b7') so the report renders, never recomputes, the vehicle words
+- [Objective 99]: Approval reads only the saved report (what Mark saw), refusing one older than 24 h; it never re-runs the check
+- [Objective 99]: The inbox is written first and is the source of truth; if it cannot be written, no ledger item or comment is made
+- [Objective 99]: A notice is never replaced; the only change allowed is filling bundle.ledger while it is unacknowledged
+- [Objective 99]: A checkout matches two keys — its own {repo, worktree, branch} and the branch-only {repo, null, branch}, so a PR with no local worktree still reaches whoever checks the branch out
+- [Objective 99]: Acknowledging another checkout's notice needs --for, so a session cannot clear a notice meant for a sibling by accident
+- [Objective 99]: Ledger items are written with harness term; the client refuses human because it changes core's token rule
+- [Objective 99]: No notice storm — the hook follows 100-06's rule (one line per finding, at most one notice per session per 30 min carrying every due bundle, a future-dated last notice holds nothing) on top of the TRD's every-N-prompts repeat; 100 is not on main yet, so the rule is reimplemented, not imported
+- [Objective 99]: The hook touches its seen file only when this checkout has notices, so the common prompt is one stat and no module load
+- [Objective 99]: The claim/submit check runs after the verb's own output is written (not before it), so a 20 s check never delays core's answer; stdout and the exit code are never touched
+- [Objective 99]: An explicit --touches claim is high confidence (the session named the subsystems itself); a GitHub claim stays medium (label) or low (title)
+- [Objective 99]: The check is skipped silently outside a git checkout, so existing ledger CLI tests and non-repo callers never reach GitHub
+- [Objective 99]: The sweep's digest wait is the only wait it withdraws — digest-wait.json names it, so a person's other waits (LG-777 in the fixtures) are never touched
+- [Objective 99]: A withdrawal that fails is kept as stale_lg in digest-wait.json and retried by the next sweep, and digest.json is written so the findings are not lost
+- [Objective 99]: The fingerprint counts conflict- and watch-level conflicts and every opportunity; info findings do not churn the digest
+- [Objective 99]: seen-repos.json lives only in the overlap state dir, and the claim/submit check (scoped.cjs) passes record — false so it writes nothing
+- [Objective 99]: schedule.cjs mirrors lib/resources/schedule.cjs instead of importing it, so objective 98/93 files are untouched
+- [Objective 99]: The three routes that went straight to plan-objective step 13.5 (PLANNING COMPLETE with --skip-verify, VERIFICATION PASSED, Force proceed) now go through 13.4, so the check is never skipped by a route
+- [Objective 99]: The surfacing test derives the subcommands and flags from overlap-cli.cjs USAGE, so a documented call cannot drift from the parser
+- [Objective 99]: The live run used AOFORGE_OVERLAP_DIR in a temp dir and AOFORGE_WORK_LEDGER=off, so it wrote nothing to the real ~/.claude/aoforge state
 - [Objective 100]: machineSignals adds swap_free_bytes/swap_total_bytes only when a pulseCache is passed (the runner), so the agent gate's and resources limits' result stays the 98-01 shape key for key and every 98-01 deepEqual case passes unchanged
 - [Objective 100]: A floor or clear-signal claim that comes back null is reported as 'machine busy — another heavy job is starting; <n> heavy running' (n re-counted after the claim); the next poll reads the signals
 - [Objective 100]: The pulse lock holds a token (pid, time, random) and is removed only while it still holds ours, so a reader whose lock was taken over never deletes another's
@@ -32041,6 +32084,16 @@ STATE.md stays lean; this file grows over time.
 | Objective 98 P02 | 44min | 3 tasks | 6 files |
 | Objective 98 P03 | 19min | 3 tasks | 7 files |
 | Objective 98 P04 | 24min | 3 tasks | 17 files |
+| Objective 99 P01 | 23min | 3 tasks | 7 files |
+| Objective 99 P02 | 60min | 3 tasks | 6 files |
+| Objective 99 P03 | 45min | 3 tasks | 9 files |
+| Objective 99 P04 | 25min | 3 tasks | 6 files |
+| Objective 99 P05 | 45min | 3 tasks | 10 files |
+| Objective 99 P06 | 50min | 3 tasks | 14 files |
+| Objective 99 P07 | 25min | 3 tasks | 14 files |
+| Objective 99 P08 | 40min | 3 tasks | 19 files |
+| Objective 99 P09 | 25min | 3 tasks | 13 files |
+| Objective 99 P10 | 15min | 2 tasks | 15 files |
 | Objective 100 P01 | 13min | 3 tasks | 10 files |
 | Objective 100 P02 | 9min | 3 tasks | 12 files |
 | Objective 100 P03 | 15min | 3 tasks | 13 files |

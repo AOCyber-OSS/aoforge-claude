@@ -554,7 +554,7 @@ Task(
 TaskUpdate(taskId=plan_task_id, status="completed")
 ```
 
-- **`## PLANNING COMPLETE`:** Display TRD count and the return's `**Estimate:**` block as is. If the return says `**Pushed:** no` and step 13.5 will be skipped (`--auto`, `--gaps` or `workflow.auto_advance`), push now: `node ~/.claude/aoforge/bin/aof-tools.cjs plan push "${objective_number}"` (in local mode it reports `local mode` and does nothing). When step 13.5 will run, push nothing yet: step 13.5 pushes after the user approves the drafts. If `--skip-verify` or `job_checker_enabled` is false (from init): skip to step 13.5. Otherwise: step 11.
+- **`## PLANNING COMPLETE`:** Display TRD count and the return's `**Estimate:**` block as is. If the return says `**Pushed:** no` and step 13.5 will be skipped (`--auto`, `--gaps` or `workflow.auto_advance`), push now: `node ~/.claude/aoforge/bin/aof-tools.cjs plan push "${objective_number}"` (in local mode it reports `local mode` and does nothing). When step 13.5 will run, push nothing yet: step 13.5 pushes after the user approves the drafts. If `--skip-verify` or `job_checker_enabled` is false (from init): skip to step 13.4. Otherwise: step 11.
 - **`## CHECKPOINT REACHED`:** Present it to the user, get the response, then spawn a continuation of the planner with that response. A `decision` checkpoint is asked with the Checkpoint question below; other types are free text.
 - **`## PLANNING INCONCLUSIVE`:** Show the attempts, then ask with the Inconclusive question below.
 - **`## RESEARCH NEEDED`:** The planner detected a novel domain with no research and wrote no TRDs. It is a subagent and cannot spawn the researcher, so you do. Spawn objective-researcher exactly as in step 6 (same banner, prompt and spawn call; handle its return as in step 6), appending the returned **Signals** to the research prompt's `<additional_context>` as `**Novel-domain signals (why research was triggered):** {signals}`. Then re-run the step 1 init so `has_research` and `research_content` are refreshed, and re-spawn the planner (step 9) with the new research. Allow at most one re-spawn: a second `## RESEARCH NEEDED` is handled as `## PLANNING INCONCLUSIVE`. If `--skip-research` was passed, the planner never emits this (step 9 passes the flag); if it does anyway, handle it as `## PLANNING INCONCLUSIVE` rather than overriding the flag.
@@ -683,7 +683,7 @@ Task(
 TaskUpdate(taskId=checker_task_id, status="completed", description="Checker verdict: {passed | issues remain}")
 ```
 
-- **`## VERIFICATION PASSED`:** Display confirmation. If checker output contains low-confidence plans (score <7 in Confidence Assessment table), display a note: `Note: Plan(s) {NN} scored below 7/10 confidence. Consider /aoforge:research-objective for [topic] before execution.` Don't block — just inform. Proceed to step 13.5.
+- **`## VERIFICATION PASSED`:** Display confirmation. If checker output contains low-confidence plans (score <7 in Confidence Assessment table), display a note: `Note: Plan(s) {NN} scored below 7/10 confidence. Consider /aoforge:research-objective for [topic] before execution.` Don't block — just inform. Proceed to step 13.4.
 - **`## ISSUES FOUND`:** Display issues, check iteration count, proceed to step 13.
 
 ## 13. Revision Loop (Max 3 Iterations)
@@ -765,8 +765,20 @@ AskUserQuestion([
 ```
 
 - If "Provide guidance": ask for the guidance in plain prose, spawn the planner with the revision prompt above (the guidance goes in `**User review changes:**`), then spawn the checker again (step 11). Step 12 routes as usual, and with issues still open this question is asked again.
-- If "Force proceed": continue to step 13.5 and note the remaining issues in the plan (`Verification: Passed with override` in `<offer_next>`).
+- If "Force proceed": continue to step 13.4 and note the remaining issues in the plan (`Verification: Passed with override` in `<offer_next>`).
 - If "Abandon": stop and display that planning was abandoned; the TRDs written so far stay in place.
+
+## 13.4 Check the New TRDs Against Active Work
+
+**Skip if:** `--gaps` flag (gap-closure TRDs fix this objective's own work). It runs in every other mode, `--auto` included, once the revision loop has settled, so the revised TRDs are what gets checked.
+
+Check this objective's TRDs against active work (claimed issues, open PRs, pushed branches, every session's worktree) and the other plans, as one plain command:
+
+```bash
+node ~/.claude/aoforge/bin/aof-tools.cjs overlap --plan "${objective_number}"
+```
+
+Show its output as is. This step only reads and never blocks planning. A conflict or opportunity is information for the plan Mark reviews, and a failure or a `Skipped` line is shown and planning carries on. Keep the conflict and opportunity lines, or `none`, for step 13.5. Never run approve, sweep or schedule here: approving a bundle is Mark's call, through `/aoforge:overlap`. Continue to step 13.5.
 
 ## 13.5 Review TRD Drafts (plan mode)
 
@@ -794,6 +806,7 @@ Put in the plan, as the draft for review:
 - Objective {X}: {name} — {goal}; {N} TRDs in {M} waves; checker: {verdict, confidence}
 - The wave table, then per TRD: file name, wave, `depends_on`, requirements, its objective in one line, task names and `files_modified`
 - The estimate table
+- Overlap with active work: the conflicts and opportunities step 13.4 printed (or "none")
 - On approval: push the TRDs (`plan push`), then step 14
 
 ```

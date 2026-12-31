@@ -180,6 +180,30 @@ says what it needs from this or another project with `needs:` in its
 per-machine list of names and paths that sibling scanning reads. The program file,
 the states and the findings are in [Work across projects](/docs/guides/cross-project/).
 
+### Overlapping work
+
+```bash
+aof-tools overlap                                  # conflicts in active work, streamline opportunities in plans
+aof-tools overlap --for <PR|issue|branch>          # what overlaps one piece of work
+aof-tools overlap --plan <objective>               # one objective's TRDs against active work
+aof-tools overlap show                             # the last report, with its age
+aof-tools overlap approve <id> --yes               # make one proposed bundle real
+aof-tools overlap inbox                            # this worktree's approved-bundle notices
+aof-tools overlap sweep                            # every repo this machine knows (the daily sweep)
+aof-tools overlap schedule install                 # the 04:00 LaunchAgent (macOS)
+```
+
+`overlap` reads claimed issues, open PRs and pushed branches on GitHub, every local
+worktree (read only, never a fetch), the session names and the planned TRDs, and
+proposes a bundle per conflict: one PR, a ledger batch or a sequence. It creates
+nothing until `approve <id> --yes`, which writes inbox notices, then the ledger
+item, then at most 6 comments, and never messages a session directly. plan-objective
+runs it on new TRDs (step 13.4, never blocking), ledger `claim` and `submit` run a
+scoped check, and `/aoforge:overlap` asks before approving. With no ledger there is
+no ledger item, and the daily sweep writes `digest.json`. `AOFORGE_OVERLAP=off`
+silences the claim/submit check and the inbox hook. Detail: the user guide's
+Overlapping work section.
+
 ### Intent model
 
 ```bash

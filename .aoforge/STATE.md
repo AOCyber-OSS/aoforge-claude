@@ -75,7 +75,9 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 95 — Resource stalemates and soak fixes (9/9 TRDs, verified; released in v3.4.0 on main, 2026-12-29)
 **Objective complete:** 96 — Limits derived from the machine (6/6 TRDs, verified 6/6; on main via PR #184, 2026-12-29)
 **Objective complete:** 97 — Cross-project links and program status (completed 2026-12-30, 6/6 TRDs)
-**Status:** Objective 100 executed — 7/7 TRDs complete, ready for verification
+**Objective complete:** 100 — Heavy jobs follow live load (7/7 TRDs, verified; on main via PR #196, 2026-12-31)
+**Objective complete:** 99 — Overlap check and work bundles (10/10 TRDs, verified 5/5; on main via PR #200, 2026-12-31)
+**Status:** Objectives 99 and 100 complete; quick 63 (#197 agent gate, background-session heal) ready to land
 Last activity: 2026-12-31 - Completed quick task 63 on fix/heal-bg-and-agent-gate: background sessions heal their own helpers, agent-gate reservation fixes (#197), slots newline
 **Progress:** [██████████] 97%
 
@@ -186,6 +188,6 @@ None
 
 ## Session Continuity
 
-Last session: 2026-12-31T02:28:54.193Z
+Last session: 2026-12-31T05:07:48.025Z
 Resume file: `None`
-Stopped at: Completed 100-07-priority-lane-and-memory-holds-TRD.md
+Stopped at: Completed 99-10-skill-plan-check-and-docs-TRD.md

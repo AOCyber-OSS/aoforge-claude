@@ -235,6 +235,8 @@ function hookEnv(world) {
     AOFORGE_AUDIT_LOG_PATH: path.join(world.home, 'audit.log'),
     AOFORGE_HANDOFF_PID_FILE: path.join(world.home, 'aoforge-watch.pid'),
     AOFORGE_OUTBOX_DIR: path.join(world.home, 'outbox'),
+    // TRD 99-08: overlap-inbox.js reads the overlap inbox; never the real state dir.
+    AOFORGE_OVERLAP_DIR: path.join(world.home, 'overlap'),
     AOFORGE_SKIP_TRANSCRIPT_EXPORT: '1',
     AOFORGE_SKIP_PRUNE: '1',
     AOFORGE_RESOURCES_NO_REFRESH: '1',
