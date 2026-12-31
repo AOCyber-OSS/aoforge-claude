@@ -1,9 +1,9 @@
 {
-  "current_objective": "98",
-  "current_job": 4,
-  "total_jobs": 4,
-  "progress_pct": 97,
-  "status": "ready_for_verification",
+  "current_objective": "100",
+  "current_job": 1,
+  "total_jobs": 6,
+  "progress_pct": 96,
+  "status": "executing",
   "last_activity": "2026-12-30",
   "metrics": {
     "jobs_completed": 0,
@@ -3385,6 +3385,26 @@
       "objective": "98",
       "summary": "The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old)",
       "rationale": "clear (unknown)`, rather than a shorter label"
+    },
+    {
+      "objective": "100",
+      "summary": "machineSignals adds swap_free_bytes/swap_total_bytes only when a pulseCache is passed (the runner), so the agent gate's and resources limits' result stays the 98-01 shape key for key and every 98-01 deepEqual case passes unchanged",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A floor or clear-signal claim that comes back null is reported as 'machine busy",
+      "rationale": "another heavy job is starting; <n> heavy running' (n re-counted after the claim); the next poll reads the signals"
+    },
+    {
+      "objective": "100",
+      "summary": "The pulse lock holds a token (pid, time, random) and is removed only while it still holds ours, so a reader whose lock was taken over never deletes another's",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "swap_free is unknown (and clear) when the swap rate is unknown",
+      "rationale": "it cannot be judged without the rate"
     }
   ],
   "blockers": [

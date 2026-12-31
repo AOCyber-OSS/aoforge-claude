@@ -539,7 +539,7 @@ Jobs:
 **TRDs**: 6 plans (6 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, docker output and a fake clock, with wrong-session isolation cases; CI runs the full suite)
 
 TRDs:
-- [ ] 100-01-live-heavy-admission-TRD.md — (W1) heavy admission by four live job signals (free-swap floor included) every poll, the floor, the reason
+- [x] 100-01-live-heavy-admission-TRD.md — (W1) heavy admission by four live job signals (free-swap floor included) every poll, the floor, the reason
 - [ ] 100-02-large-light-jobs-run-heavy-TRD.md — (W2) job_mem by asked lane, the light budget, `light_to_heavy`; the runner moves listed light jobs; `resources slots`
 - [ ] 100-03-containers-charged-TRD.md — (W3) a job's containers sampled with the docker CLI and charged to it; docker found under launchd
 - [ ] 100-04-early-warning-TRD.md — (W4) episodes, the notice file, observers in the runner; `resources` and `resources limits`

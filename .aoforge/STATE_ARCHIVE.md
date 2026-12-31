@@ -31677,6 +31677,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 98]: The `default_agent_mem_gib ignored` text left the agents_total reason and stays only in inputs.agent_cost.ignored
 - [Objective 98]: resources limits takes the gate's pulse for a record over 120 s old or with no reading of its own (a 96 record), so 96-06 9's 'no sysctl call' became 'sysctl and vm_stat only, capacity.json byte-identical'
 - [Objective 98]: The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old) — clear (unknown)`, rather than a shorter label
+- [Objective 100]: machineSignals adds swap_free_bytes/swap_total_bytes only when a pulseCache is passed (the runner), so the agent gate's and resources limits' result stays the 98-01 shape key for key and every 98-01 deepEqual case passes unchanged
+- [Objective 100]: A floor or clear-signal claim that comes back null is reported as 'machine busy — another heavy job is starting; <n> heavy running' (n re-counted after the claim); the next poll reads the signals
+- [Objective 100]: The pulse lock holds a token (pid, time, random) and is removed only while it still holds ours, so a reader whose lock was taken over never deletes another's
+- [Objective 100]: swap_free is unknown (and clear) when the swap rate is unknown — it cannot be judged without the rate
 
 ## Performance Metrics
 
@@ -32015,3 +32019,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 98 P02 | 44min | 3 tasks | 6 files |
 | Objective 98 P03 | 19min | 3 tasks | 7 files |
 | Objective 98 P04 | 24min | 3 tasks | 17 files |
+| Objective 100 P01 | 13min | 3 tasks | 10 files |
