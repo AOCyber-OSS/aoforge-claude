@@ -23,6 +23,14 @@
  * Large light jobs (TRD 100-02, P-55): a light request whose label the capacity check lists in `light_to_heavy` runs
  * in the heavy lane from job start (and so under the gate above); its meta, queue entry and job record keep
  * `requested_kind: 'light'` and `promoted`, so the measure goes on counting it as light.
+ *
+ * Containers (TRD 100-03, P-56): a job `labelOf` marks `creates_containers` (go test, npm|pnpm|yarn test,
+ * `docker compose up -d`) gets a third timer: every 30 s (first after 10 s) one async `docker ps` lists the containers
+ * created since the job started (2 s of clock skew allowed) and not labelled aoforge.session for another session, and
+ * one `docker stats` sizes them, 3 s each; the sample goes into the job's own meta (`containers`), its peak into the
+ * record (`containers_peak_bytes`). One sample at a time; a docker failure stops the sampler; the job's exit drops a
+ * sample still in flight. It never blocks the event loop, so signal forwarding and the heartbeat run while docker
+ * answers. The heartbeat also writes the latest tree sample (`rss_sample_bytes`).
  */
 
 const nodeFs = require('fs');
@@ -51,6 +59,10 @@ const NOTICE_OWN_WRITE_MS = 2000;
 const MAX_BEAT_FAILURES = 3;
 const PS_TIMEOUT_MS = 2000;
 const SLOTS_HINT = 'node ~/.claude/aoforge/bin/aof-tools.cjs resources slots';
+// TRD 100-03: the container sampler's timers and the host/VM clock skew a container's creation time may carry.
+const CONTAINER_FIRST_MS = 10000;
+const CONTAINER_EVERY_MS = 30000;
+const CONTAINER_SKEW_MS = 2000;
 
 function gib(bytes) {
   return (bytes / GIB).toFixed(1);
@@ -369,7 +381,7 @@ function signalNumber(signal) {
  * Spawn the job and resolve with `{code, signal}`; samples the tree RSS while it runs when `sample` is given.
  * ENOENT -> code 127 with a `command not found` line.
  */
-function spawnJob(o, s, env, sample, beat) {
+function spawnJob(o, s, env, sample, beat, containers) {
   return new Promise((resolve) => {
     let child;
     let settled = false;
@@ -380,6 +392,8 @@ function spawnJob(o, s, env, sample, beat) {
       if (settled) return;
       settled = true;
       for (const t of timers) clearTimeout(t);
+      // A container sample still in flight writes nothing after this (TRD 100-03).
+      if (containers) containers.stop();
       for (const [sig, fn] of handlers) signalSource.removeListener(sig, fn);
       resolve(result);
     };
@@ -431,6 +445,16 @@ function spawnJob(o, s, env, sample, beat) {
       const interval = Number.isFinite(o.heartbeatEveryMs) ? o.heartbeatEveryMs : HEARTBEAT_EVERY_MS;
       every(beat, interval, interval);
     }
+    if (containers && child.pid) {
+      // Async: the tick starts the sample and returns, so it never holds up a signal or a beat.
+      every(
+        () => {
+          containers.sample();
+        },
+        Number.isFinite(o.containerFirstMs) ? o.containerFirstMs : CONTAINER_FIRST_MS,
+        Number.isFinite(o.containerEveryMs) ? o.containerEveryMs : CONTAINER_EVERY_MS,
+      );
+    }
     if (o.onSpawn) o.onSpawn(child);
   });
 }
@@ -441,7 +465,7 @@ function spawnJob(o, s, env, sample, beat) {
  * sampling us. When the job turns stuck it prints one notice into our own stderr (the owner session's Bash output),
  * at most once per `stuck_minutes`; it never signals anything (P-20).
  */
-function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, platform, procRoot }) {
+function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, platform, procRoot, rssSample }) {
   let entry = null;
   let noticeAt = null;
   let failures = 0;
@@ -488,7 +512,83 @@ function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, p
       );
       noticeAt = nowMs;
     }
-    slots.updateSlotMeta({ paths, fs: s.fs, dir, pid, patch: { progress: { ...entry, sampled_at: nowMs, notice_at: noticeAt } } });
+    // TRD 100-03: the latest tree RSS sample beside the progress (null before the first sample).
+    const rss = rssSample ? rssSample() : null;
+    slots.updateSlotMeta({ paths, fs: s.fs, dir, pid, patch: { progress: { ...entry, sampled_at: nowMs, notice_at: noticeAt }, rss_sample_bytes: Number.isFinite(rss) ? rss : null } });
+  };
+}
+
+/** The stats line for `id`: the exact id, else one that is a prefix of the other (a short id). */
+function statsBytes(used, id) {
+  if (used.has(id)) return used.get(id);
+  for (const [k, v] of used) if (k && (k.startsWith(id) || id.startsWith(k))) return v;
+  return 0;
+}
+
+/**
+ * The container sampler of one job (TRD 100-03): `{sample, stop, peak}`. `sample()` never rejects; it runs at most
+ * one `docker ps` and one `docker stats`, skips while the previous sample is in flight, stops for good at a docker
+ * failure, and writes nothing once `stop()` ran (the job exited).
+ */
+function makeContainerSampler({ o, s, paths, dir, pid, started, sessionId }) {
+  let exited = false;
+  let failed = false;
+  let inFlight = false;
+  let peak = null;
+  let cli = o.dockerCli;
+  const dockerOpts = () => ({ execAsync: o.execAsync, fs: s.fs, home: o.home, dockerCli: cli, dockerPaths: o.dockerPaths });
+  const failure = (what, r) => probe.execFailure(what, r.res, probe.DOCKER_PS_TIMEOUT_MS) || (r.cli === null ? 'docker not found' : null);
+  const sample = async () => {
+    if (exited || failed || inFlight) return;
+    inFlight = true;
+    try {
+      const ps = await probe.runDockerAsync(dockerOpts(), probe.DOCKER_JOB_PS_ARGV, probe.DOCKER_PS_TIMEOUT_MS);
+      if (exited) return;
+      if (failure('docker ps', ps)) {
+        failed = true;
+        return;
+      }
+      cli = ps.cli;
+      const mine = [];
+      for (const line of String(ps.res.stdout || '').split('\n')) {
+        if (!line.trim()) continue;
+        const [id, created, owner] = line.split('\t');
+        const at = probe.parseDockerCreated(created);
+        const who = String(owner || '').trim();
+        if (!id || !id.trim() || at === null || at < started - CONTAINER_SKEW_MS) continue;
+        if (who && who !== sessionId) continue;
+        if (!mine.includes(id.trim())) mine.push(id.trim());
+      }
+      let items = [];
+      if (mine.length) {
+        const st = await probe.runDockerAsync(dockerOpts(), [...probe.DOCKER_STATS_ARGV, ...mine], probe.DOCKER_PS_TIMEOUT_MS);
+        if (exited) return;
+        if (failure('docker stats', st)) {
+          failed = true;
+          return;
+        }
+        const used = new Map();
+        for (const line of String(st.res.stdout || '').split('\n')) {
+          const [id, mem] = line.split('\t');
+          if (id && id.trim()) used.set(id.trim(), probe.parseMemUsage(mem));
+        }
+        items = mine.map((id) => ({ id, bytes: statsBytes(used, id) }));
+      }
+      const bytes = items.reduce((n, x) => n + x.bytes, 0);
+      peak = peak === null ? bytes : Math.max(peak, bytes);
+      slots.updateSlotMeta({ paths, fs: s.fs, dir, pid, patch: { containers: { count: items.length, bytes, items, sampled_at: s.now() } } });
+    } catch {
+      // A failed sample is skipped; the job keeps running.
+    } finally {
+      inFlight = false;
+    }
+  };
+  return {
+    sample,
+    stop: () => {
+      exited = true;
+    },
+    peak: () => peak,
   };
 }
 
@@ -544,7 +644,8 @@ function labelOf(argv) {
  * Run `argv` under a slot of `kind`.
  * @param {{argv: string[], kind?: 'heavy'|'light', waitS: number, agentId?: string, env?: object, cwd?: string,
  *          home: string, spawn?, onSpawn?, stdio?, signals?, exec?, readMemory?, now?, sleep?, stderr?, fs?,
- *          sampleFirstMs?, sampleEveryMs?, spawnDetached?}} o
+ *          sampleFirstMs?, sampleEveryMs?, spawnDetached?, execAsync?, dockerCli?, dockerPaths?, containerFirstMs?,
+ *          containerEveryMs?}} o
  * A missing or stale capacity check starts one detached `resources check` first (refresh.cjs); it is never awaited.
  * @returns {Promise<number>} the job's exit code, 128 + signal, 127 not found, or 75 when the wait expired
  */
@@ -561,6 +662,7 @@ async function runJob(o) {
   let claimed = null;
   let waitedMs = 0;
   let label;
+  let createsContainers = false;
   let paths;
   try {
     paths = resourcePaths({ home: o.home, env });
@@ -568,14 +670,16 @@ async function runJob(o) {
     const readCap = o.readCapacity || readCapacity;
     // TRD 96-05: with no usable check, a light reading on the spot (the caller's machine seams), written as the
     // check, so later polls and other sessions read it with no second reading.
-    const capOpts = { home: o.home, env, fs: ss.fs, now: ss.now, inline: true, exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus, isAlive: o.isAlive };
+    const capOpts = { home: o.home, env, fs: ss.fs, now: ss.now, inline: true, exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus, isAlive: o.isAlive, dockerPaths: o.dockerPaths };
     const rc = readCap(capOpts);
     try {
       refresh.maybeRefresh({ home: o.home, env, fs: ss.fs, now: ss.now, spawnDetached: o.spawnDetached, readCapacity: () => rc });
     } catch {
       // The refresh is best effort: the job runs on the limits it has.
     }
-    label = labelOf(o.argv).label;
+    const lab = labelOf(o.argv);
+    label = lab.label;
+    createsContainers = lab.creates_containers === true;
     // TRD 100-02 (P-55): a light request whose label the capacity check measured above the light budget runs heavy,
     // whoever sent it (the hook, `heavy --light`, `aof-slot --kind light`); a record that changes mid-wait never moves
     // it back.
@@ -662,11 +766,13 @@ async function runJob(o) {
 
   const exec = o.exec || probe.realExec;
   let peak = null;
+  let lastRss = null;
   const sample = (childPid) => {
     try {
       const res = exec('ps', probe.PS_TREE_ARGV.slice(), { timeout: 2000 });
       if (res && res.status === 0) {
         const rss = probe.treeRss(res.stdout, childPid);
+        lastRss = rss;
         if (rss > 0 && (peak === null || rss > peak)) peak = rss;
       }
     } catch {
@@ -694,12 +800,16 @@ async function runJob(o) {
       label,
       platform: o.platform || process.platform,
       procRoot: o.procRoot,
+      rssSample: () => lastRss,
     });
   } catch {
     // No heartbeat: the job still runs; observers sample it themselves.
   }
   const started = s.now();
-  const result = await spawnJob({ ...o, onSpawn }, s, { ...env, AOFORGE_SLOT: `${kind}:${claimed.slot}` }, sample, beat);
+  const containers = createsContainers
+    ? makeContainerSampler({ o, s, paths, dir: claimed.dir, pid, started, sessionId: env.CLAUDE_CODE_SESSION_ID || null })
+    : null;
+  const result = await spawnJob({ ...o, onSpawn }, s, { ...env, AOFORGE_SLOT: `${kind}:${claimed.slot}` }, sample, beat, containers);
   const durationMs = s.now() - started;
   try {
     slots.releaseSlot({ paths, fs: s.fs, dir: claimed.dir, pid });
@@ -717,6 +827,8 @@ async function runJob(o) {
         requested_kind: asked,
         promoted: !!promo,
         peak_rss_bytes: peak,
+        // TRD 100-03: null when the sampler never sampled (no containers expected, or docker failed), 0 for none.
+        containers_peak_bytes: containers ? containers.peak() : null,
         duration_ms: durationMs,
         waited_ms: waitedMs,
         exit: result.code,

@@ -103,8 +103,14 @@ function percentile(sorted, p) {
   return sorted[Math.max(1, Math.ceil((p / 100) * sorted.length)) - 1];
 }
 
+/** TRD 100-03: a job's measured size, its tree peak plus its containers' peak (either may be absent). */
+function jobSize(r) {
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  return n(r.peak_rss_bytes) + n(r.containers_peak_bytes);
+}
+
 function summarise(records, minSamples) {
-  const rss = records.map((r) => r.peak_rss_bytes).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  const rss = records.map(jobSize).filter((v) => v > 0).sort((a, b) => a - b);
   const ms = records.map((r) => r.duration_ms).filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
   const enough = records.length >= minSamples;
   return {

@@ -29,6 +29,6 @@ completed: 2026-12-31
 # Objective 100 TRD 03: Containers are charged to the job that started them Summary
 
 ## Progress
-- [x] Task 1: Fixtures; docker found after ENOENT; the reading charges fresh container samples once — (this commit)
-- [ ] Task 2: The runner's container sampler and the job's measured size
+- [x] Task 1: Fixtures; docker found after ENOENT; the reading charges fresh container samples once — b6f597ec
+- [x] Task 2: The runner's container sampler and the job's measured size — (this commit)
 - [ ] Task 3: Running jobs count their containers in the check; `resources slots` shows them
