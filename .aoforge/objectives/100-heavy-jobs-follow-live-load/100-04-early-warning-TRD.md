@@ -102,9 +102,14 @@ Writes elsewhere in the family use a temp file and `renameSync` (`writeJsonAtomi
 </anti_patterns>
 
 <error_recovery>
-- Existing heartbeat cases (95-02) now call the observer each beat. With a fresh record no command runs; with a stale
-  one a pulse runs through their fake exec. If a case counts exec calls, give it `AOFORGE_RESOURCES_NO_REFRESH=1`
-  (then the stale reading is no observation and nothing runs) or name the change.
+- **Pinned tests (name each in the SUMMARY; fix the fixture, never the assertion):** runner.test.cjs heartbeat cases
+  `95-02 1.` to `95-02 4b.` now call the observer each beat; with a fresh record or a fresh shared pulse cache no
+  command runs, so give each a calm `fx.pulseCacheFile(h, {now})` (100-01) or `AOFORGE_RESOURCES_NO_REFRESH=1` (then
+  the stale reading is no observation and nothing runs). `96-05 9.`, `96-05 13.` and `95-03 1.` to `10.` keep their
+  100-01 fixture changes. resources-cli.test.cjs cases that compare the whole output or fixed line positions:
+  `16.`, `6 (93-08).`, `96-06 1.`, `96-06 8.` (bare `resources`: the early-warning line prints only when a notice is
+  active, so with none line 0 is still the took-a-reading line), `98-04 1.`, `98-04 3.` (exactly one pulse: the new
+  lines reuse the one machineSignals result) and `98-04 6.` (`--json` keys: only additions).
 - If two strain cases interfere, they share a state dir: every case uses its own `fx.makeResourceHome()`.
 - `resources limits` output is pinned by resources-cli cases; the three new lines are appended after the existing
   backpressure lines, so earlier lines keep their positions; name any case that compares the whole text.
@@ -172,18 +177,20 @@ and ends with its guard case.
   <name>Task 2: Heavy waiters and running jobs observe</name>
   <files>plugins/aoforge/aoforge/bin/lib/resources/runner.cjs, plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs</files>
   <action>
-Test list cases 11-14.
+Test list cases 11-14 and 13b.
 - `readMachine` (100-01) also returns `raw` (the machineSignals result). `waitForSlot` takes an optional
   `o.observe(raw)`; for heavy waiters it is called after `readMachine` when at least `OBSERVE_EVERY_MS` passed since
   its last call (the first poll included), inside try/catch.
 - `makeHeartbeat` takes an optional `observe()`; each beat calls it after the meta patch, inside try/catch.
 - `runJob` builds both: `observeRaw(raw)` skips a stale reading (`raw.source === 'none'`, or `'record'` with a `why`),
   else `strain.observe({paths, fs, nowMs, judged: strain.judge({...raw, config}), isAlive})`; the heartbeat's
-  `observe()` reads the capacity record (`readCapacity`, not inline), takes `machineSignals` with the same pulse as
-  `readMachine`, then `observeRaw`. Light jobs observe from their heartbeat only.
+  `observe()` reads the capacity record (`readCapacity`, not inline), takes `machineSignals` with the same pulse and
+  the same shared `pulseCache` as `readMachine` (100-01: `<stateDir>/pulse.json`, one pulse per 120 s on the machine,
+  a lost lock takes none), then `observeRaw`. Light jobs observe from their heartbeat only. A waiter whose poll skipped
+  the signals (the floor: no heavy job running) observes nothing that poll.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs plugins/aoforge/aoforge/bin/lib/resources/strain.test.cjs` exits 0</verify>
-  <done>Cases 11-14 pass with RED evidence; every existing runner case passes or is named as an expected change.</done>
+  <done>Cases 11-14 and 13b pass with RED evidence; every pinned runner case passes with its named fixture change.</done>
   <recovery>If a heartbeat case's job now outlives its fake clock, the observer's pulse advanced the clock through `stepMs`: give that case a fresh record so no pulse runs.</recovery>
 </task>
 
@@ -206,11 +213,10 @@ Test list cases 15-18.
   ```
   `--json` adds `heavy_jobs_now {clear, floor, heavy_running, failed, failed_text, signals, source, source_text}`,
   `light_to_heavy` (the map or null), `light_budget` (inputs.light_budget or null) and `early_warning` (the notice or
-  null); every existing key stays. Help text in the CLI's USAGE (if it lists `limits` lines) mentions the three. Close
-  with one full suite.
+  null); every existing key stays. Help text in the CLI's USAGE (if it lists `limits` lines) mentions the three.
   </action>
-  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/resources/strain.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs` exits 0; then the full suite under the load rule</verify>
-  <done>Cases 15-18 pass with RED evidence; resources-cli.test.cjs ends with its `forbidRealExec` case passing; the full suite fails only on the known base failures.</done>
+  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/resources/strain.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs` exits 0</verify>
+  <done>Cases 15-18 pass with RED evidence; resources-cli.test.cjs ends with its `forbidRealExec` case passing; then push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate.</done>
   <recovery>If a 98-04 case of `resources limits` now sees two pulses, the heavy line called machineSignals again: reuse the one result.</recovery>
 </task>
 
@@ -239,7 +245,8 @@ The runner (runner.test.cjs):
 
 11. A heavy waiter at load1 25 on 10 (fresh pulses), polling every 2 s for 70 s of fake time, calls observe 3 times (0, 30, 60 s); held back at load1 25 for 190 s with B's heavy holder, the notice exists in the temp state dir and names B's job.
 12. No observation: a light waiter never calls observe; a heavy waiter under `AOFORGE_RESOURCES_NO_REFRESH=1` with a 3 min old record calls the observer but writes nothing (stale reading).
-13. The heartbeat observes each beat with a fresh pulse; an observe that throws leaves the job's exit 0 and the heartbeat running.
+13. The heartbeat observes each beat from a fresh shared pulse cache (no command); an observe that throws leaves the job's exit 0 and the heartbeat running.
+13b. Shared pulses: three running jobs' heartbeats (60 s) and two heavy waiters (2 s polls) in one temp home over 5 min of fake time with a stale record make at most 3 pulses in all (counted on the fake `vm_stat`); a heartbeat that loses the cache lock takes no pulse and observes nothing that beat.
 14. Isolation: after A's waiter writes the notice, B's slot meta and queue entries are byte-identical and `early-warning-seen/` is empty (observe never writes a marker).
 
 `resources` and `resources limits` (resources-cli.test.cjs, `fx.signalsCapacityFile` and fake pulses):
@@ -251,15 +258,13 @@ The runner (runner.test.cjs):
 
 <validation_gates>
 <test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/strain.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs plugins/aoforge/aoforge/bin/lib/resources/resources-cli.test.cjs plugins/aoforge/aoforge/bin/lib/resources/paths.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs</test>
-<test>~/.local/bin/heavy npm test (once, at the end of the TRD, only when the 5-minute load in `uptime` is under 10; run_in_background)</test>
+<test>full suite: push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate (no local `npm test`)</test>
 </validation_gates>
 
 <verification>
-- Post the SUMMARY, run `node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <worktree> trd finalize 100-04`, then the full
-  suite, then post the SUMMARY again with the full-suite line.
-- Full suite: read `uptime` first; at a 5-minute load of 10 or more wait 5 minutes and read it again (up to 6 times).
-  No run-anyway fallback: if it never drops, record the readings and say the full suite was not run.
-- Full-suite failures are only the known base ones (aoforge-watch and handoff-e2e without node-pty).
+- Post the SUMMARY (`aof-tools summary post`) and run `node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <worktree> trd
+  finalize 100-04`, then push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate (no local `npm test`). Record its result in the SUMMARY when it
+  reports; known base failures only (aoforge-watch and handoff-e2e without node-pty).
 - Every case uses its own `fx.makeResourceHome()`; nothing reads the real `~/.claude`, `~/.cache/heavy-slots` or
   `~/.local/bin`, and no test leaves a file in the real resources state dir.
 </verification>
@@ -274,6 +279,5 @@ The runner (runner.test.cjs):
 <output>
 After completion, create `.aoforge/objectives/100-heavy-jobs-follow-live-load/100-04-SUMMARY.md` via `aof-tools summary
 post`, quoting case 6's rendered notice and case 16's three `heavy jobs now` lines as printed, and listing every
-named expected test change. Executors: scoped tests through `~/.local/bin/heavy --light`; one full
-`~/.local/bin/heavy npm test` at the end under the load rule; no subagents.
+named expected test change. Executors: scoped tests through `~/.local/bin/heavy --light`; no full local `npm test` (CI runs it); no subagents.
 </output>

@@ -194,10 +194,10 @@ Test list cases 10-14.
 Test list cases 15-16. In `holderRows` and `waiterRows`, append (last, unpadded, after any STUCK text)
 `  (light -> heavy: <p90> GiB p90 over the <budget> GiB light budget)` when the holder's or waiter's `promoted` is an
 object. `--json` (`slotsView`) already carries the holder and waiter objects; check `promoted` and `requested_kind`
-are in them. Rows without it are byte-identical. Close with one full suite (see verification).
+are in them. Rows without it are byte-identical.
   </action>
-  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/slots-view.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs` exits 0; then the full suite under the load rule</verify>
-  <done>Cases 15-16 pass with RED evidence; slots-view.test.cjs ends with its `forbidRealExec` case passing; the full suite fails only on the known base failures.</done>
+  <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/slots-view.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs` exits 0</verify>
+  <done>Cases 15-16 pass with RED evidence; slots-view.test.cjs ends with its `forbidRealExec` case passing; then push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate.</done>
   <recovery>If a column shifts in an existing row, the text was added inside the padded columns: move it after the last column.</recovery>
 </task>
 
@@ -237,15 +237,13 @@ The runner (runner.test.cjs, temp home, fake spawn):
 
 <validation_gates>
 <test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/resources/history.test.cjs plugins/aoforge/aoforge/bin/lib/resources/capacity.test.cjs plugins/aoforge/aoforge/bin/lib/resources/runner.test.cjs plugins/aoforge/aoforge/bin/lib/resources/slots-view.test.cjs plugins/aoforge/aoforge/bin/lib/resource-fixtures.test.cjs</test>
-<test>~/.local/bin/heavy npm test (once, at the end of the TRD, only when the 5-minute load in `uptime` is under 10; run_in_background)</test>
+<test>full suite: push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate (no local `npm test`)</test>
 </validation_gates>
 
 <verification>
-- Post the SUMMARY, run `node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <worktree> trd finalize 100-02`, then the full
-  suite, then post the SUMMARY again with the full-suite line.
-- Full suite: read `uptime` first; at a 5-minute load of 10 or more wait 5 minutes and read it again (up to 6 times).
-  No run-anyway fallback: if it never drops, record the readings and say the full suite was not run.
-- Full-suite failures are only the known base ones (aoforge-watch and handoff-e2e without node-pty).
+- Post the SUMMARY (`aof-tools summary post`) and run `node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <worktree> trd
+  finalize 100-02`, then push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate (no local `npm test`). Record its result in the SUMMARY when it
+  reports; known base failures only (aoforge-watch and handoff-e2e without node-pty).
 - `rg -n "lightToHeavy" plugins/aoforge/aoforge/bin/lib/resources/runner.cjs` finds the one call; nothing reads the
   real `~/.claude`, `~/.cache/heavy-slots` or `~/.local/bin`.
 </verification>
@@ -259,6 +257,5 @@ The runner (runner.test.cjs, temp home, fake spawn):
 <output>
 After completion, create `.aoforge/objectives/100-heavy-jobs-follow-live-load/100-02-SUMMARY.md` via `aof-tools summary
 post`, quoting case 3's reason, case 12's waiting line and case 15's row as printed, and listing every named expected
-test change. Executors: scoped tests through `~/.local/bin/heavy --light`; one full `~/.local/bin/heavy npm test` at
-the end under the load rule; no subagents.
+test change. Executors: scoped tests through `~/.local/bin/heavy --light`; no full local `npm test` (CI runs it); no subagents.
 </output>

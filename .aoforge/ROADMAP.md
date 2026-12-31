@@ -530,12 +530,13 @@ Jobs:
 **Goal:** A heavy job gets a slot only while the machine keeps up, judged live at the moment it asks (load, swap being written out, memory pressure, the waiting queue) and not by an hourly memory number; large "light" jobs and the containers jobs start are counted; and sessions get an early warning before the machine locks up (issue aoforge-claude#195, the 2026-12-30 lock-up, Mark: "asap").
 **Depends on:** Objective 98
 **Success criteria:**
-1. A heavy slot is granted only when the 98 backpressure signals are clear (load1 under the core count, swap not being written out, memory pressure not critical) on top of the memory budget, read live at admission: the reading if at most 120 s old, otherwise a pulse; a waiting job re-checks on every poll, so slots shrink within seconds of a spike and grow back when it passes. Heavy admission also waits while free swap is under `resources.swap_free_floor_gib` (3 GiB, Mark 12-30; ignored with no swap configured).
+1. A heavy slot is granted only when the 98 backpressure signals are clear (load1 under the core count, swap not being written out, memory pressure not critical) on top of the memory budget, read live at admission: the reading if at most 120 s old, otherwise a pulse; a waiting job re-checks on every poll, so slots shrink within seconds of a spike and grow back when it passes. Heavy admission also waits while free swap is under `resources.swap_free_floor_gib` (3 GiB) and swap is being written out (Mark 12-30; ignored with no swap configured).
 2. A job whose label has a measured size above the light budget runs in the heavy lane, whatever its command shape, with the reason in `resources slots`.
 3. Containers a job starts (docker run, compose, testcontainers) are charged to that job's slot while they run, and the capacity reading counts running containers correctly.
 4. When the signals stay bad (for example load over 2x cores or swap-out above the rule for a few minutes), every session gets one early-warning notice naming the top jobs, through the harness-neutral notice path, and `resources` shows it.
 5. Nothing an operator already set is loosened: overrides, ceilings and the `heavy` shim keep working, and the docs, CHANGELOG and CLAUDE.md describe the rule.
-**TRDs**: 5 plans (5 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, docker output and a fake clock, with wrong-session isolation cases)
+6. Hung helper processes (old `git fsmonitor--daemon run`, large idle same-shape groups, orphaned Dart/Flutter tools, shells left by finished agents) are counted per owning session on each check, shown in `resources`, doctor and the early warning, and each session is told of its own with the command to stop them; AOForge never stops another session's processes (Mark 12-30).
+**TRDs**: 6 plans (6 waves, linear: one executor at a time; every TRD `type: tdd` on fake readings, queue and slot states, docker output and a fake clock, with wrong-session isolation cases; CI runs the full suite)
 
 TRDs:
 - [ ] 100-01-live-heavy-admission-TRD.md — (W1) heavy admission by four live job signals (free-swap floor included) every poll, the floor, the reason
@@ -543,3 +544,4 @@ TRDs:
 - [ ] 100-03-containers-charged-TRD.md — (W3) a job's containers sampled with the docker CLI and charged to it; docker found under launchd
 - [ ] 100-04-early-warning-TRD.md — (W4) episodes, the notice file, observers in the runner; `resources` and `resources limits`
 - [ ] 100-05-hooks-compat-and-docs-TRD.md — (W5) the limiter's note and UserPromptSubmit deliver once per session; shim E2E; docs, CHANGELOG, CLAUDE.md
+- [ ] 100-06-hung-helpers-caught-TRD.md — (W6) hung helper processes counted per session; `resources`, doctor, the notices; `reap --mine`

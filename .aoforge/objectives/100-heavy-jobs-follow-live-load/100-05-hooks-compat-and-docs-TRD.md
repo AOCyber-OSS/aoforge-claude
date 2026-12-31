@@ -154,11 +154,18 @@ Test list cases 1-6, one at a time.
 Test list cases 7-11, through real `/bin/sh bin/heavy` and `aof-slot.cjs` processes (`fx.shimRun`, PATH shims, temp
 HOME, `AOFORGE_RESOURCES_NO_REFRESH=1` in their env, capacity records at most 120 s old so no spawned runner takes a
 pulse). B's live heavy holder is a slot dir whose owner pid is the test process itself (alive). Labels are what
-`runner.labelOf(argv).label` gives for the argv the case runs. RED: put main's runner in place (`git show
-main:plugins/aoforge/aoforge/bin/lib/resources/runner.cjs > plugins/aoforge/aoforge/bin/lib/resources/runner.cjs`; a
-plain redirect, not `--output`), run cases 7-9 and record the failures, then restore it with `git checkout --
-plugins/aoforge/aoforge/bin/lib/resources/runner.cjs` and check `git status --short`. No production change in this
-task.
+`runner.labelOf(argv).label` gives for the argv the case runs. RED against the pre-objective code, from a temp copy
+only (the worktree file is never overwritten and nothing runs `git checkout --`):
+  ```
+  RED=$(mktemp -d /private/tmp/aof-100-05-red.XXXXXX)
+  git archive main plugins/aoforge/aoforge/bin | tar -x -C "$RED"          (main's bin tree, runner.cjs included)
+  cp plugins/aoforge/aoforge/bin/heavy-shim.test.cjs "$RED/plugins/aoforge/aoforge/bin/"
+  cp plugins/aoforge/aoforge/bin/lib/__fixtures__/resource-fixtures.cjs "$RED/plugins/aoforge/aoforge/bin/lib/__fixtures__/"
+  ~/.local/bin/heavy --light node --test --test-name-pattern="^(7|8|9)\." "$RED/plugins/aoforge/aoforge/bin/heavy-shim.test.cjs"
+  rm -rf "$RED"
+  ```
+  Record the failures as the RED evidence (a case whose fixture cannot load against main's modules is recorded as
+  such). `git status --short` afterwards shows only this task's test file. No production change in this task.
   </action>
   <verify>`~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/heavy-shim.test.cjs plugins/aoforge/aoforge/bin/aof-slot.test.cjs` exits 0</verify>
   <done>Cases 7-11 pass, each with RED evidence against the pre-objective runner where it applies; `git diff --quiet main -- plugins/aoforge/aoforge/bin/heavy` exits 0.</done>
@@ -166,10 +173,10 @@ task.
 </task>
 
 <task type="auto" tdd="false">
-  <name>Task 3: The docs, CHANGELOG and CLAUDE.md describe the rule; full suite</name>
+  <name>Task 3: The docs, CHANGELOG and CLAUDE.md describe the rule</name>
   <files>docs/RESOURCES.md, docs/HOOKS-REFERENCE.md, docs/AOF-TOOLS-REFERENCE.md, docs/USER-GUIDE.md, site/content/docs/guides/machine-resources.md, CHANGELOG.md, CLAUDE.md</files>
   <action>
-<!-- TDD-EXCEPTION: documentation only; the doc guards and the full suite are the checks -->
+<!-- TDD-EXCEPTION: documentation only; the doc guards and CI's full suite are the checks -->
 - `docs/RESOURCES.md`: the rule block gains the heavy-admission lines (memory, slots, the four job signals with the
   free-swap floor, the floor, freshness), the light-to-heavy lines and the container line; "Waiting" shows the
   `machine busy` line as 100-01 printed it; new short sections "Large light jobs", "Containers" and "Early warning"
@@ -190,11 +197,11 @@ task.
   - `- \`limit-heavy.js\` — PreToolUse(Bash) via pre-bash; routes heavy jobs to \`bin/aof-slot.cjs\`. Off: an \`AOFORGE_LIMIT=off\` prefix, \`resources.enabled\` false.`
     becomes `- \`limit-heavy.js\` — Bash via pre-bash; routes heavy jobs to \`bin/aof-slot.cjs\`, admitted by live load. Off: \`AOFORGE_LIMIT=off\`, \`resources.enabled\` false.`
   - `- \`route-results.js\` — UserPromptSubmit; queued notices, and the catch-all for handoff results no other hook took, each delivered once.`
-    becomes `- \`route-results.js\` — UserPromptSubmit; queued notices, the load warning and handoff results no other hook took, each delivered once.`
-- Close with one full suite (see verification).
+    becomes `- \`route-results.js\` — UserPromptSubmit; queued notices, machine warnings and handoff results no other hook took, each delivered once.`
+-
   </action>
-  <verify>`node -e 'const n=require("fs").readFileSync("CLAUDE.md","utf8").length; if(n>19997){console.error(n);process.exit(1)}'` exits 0; `~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs plugins/aoforge/aoforge/bin/lib/rg-flag-guard.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs` exits 0; then the full suite under the load rule</verify>
-  <done>The doc guards pass; CLAUDE.md is at most 19997 characters; the CHANGELOG entry is under `[Unreleased]`; the full suite fails only on the known base failures.</done>
+  <verify>`node -e 'const n=require("fs").readFileSync("CLAUDE.md","utf8").length; if(n>19997){console.error(n);process.exit(1)}'` exits 0; `~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs plugins/aoforge/aoforge/bin/lib/rg-flag-guard.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs` exits 0</verify>
+  <done>The doc guards pass; CLAUDE.md is at most 19997 characters; the CHANGELOG entry is under `[Unreleased]`; then push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate.</done>
   <recovery>If CLAUDE.md measures over 19997, a replacement did not match exactly: diff the two lines against the text above, never trim another section.</recovery>
 </task>
 
@@ -222,15 +229,13 @@ Compatibility end to end (heavy-shim.test.cjs, real processes):
 <validation_gates>
 <test>~/.local/bin/heavy --light node --test plugins/aoforge/hooks/limit-heavy.test.js plugins/aoforge/hooks/route-results.test.js plugins/aoforge/hooks/pre-bash-equivalence.test.js plugins/aoforge/aoforge/bin/heavy-shim.test.cjs plugins/aoforge/aoforge/bin/aof-slot.test.cjs</test>
 <test>~/.local/bin/heavy --light node --test plugins/aoforge/aoforge/bin/lib/doc-refs.repo.test.cjs plugins/aoforge/aoforge/bin/lib/context-budget.repo.test.cjs plugins/aoforge/aoforge/bin/lib/hook-inventory.test.cjs plugins/aoforge/aoforge/bin/lib/rg-flag-guard.test.cjs plugins/aoforge/aoforge/bin/lib/dispatch-completeness.test.cjs</test>
-<test>~/.local/bin/heavy npm test (once, at the end of the TRD, only when the 5-minute load in `uptime` is under 10; run_in_background)</test>
+<test>full suite: push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate (no local `npm test`)</test>
 </validation_gates>
 
 <verification>
-- Post the SUMMARY, run `node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <worktree> trd finalize 100-05`, then the full
-  suite, then post the SUMMARY again with the full-suite line.
-- Full suite: read `uptime` first; at a 5-minute load of 10 or more wait 5 minutes and read it again (up to 6 times).
-  No run-anyway fallback: if it never drops, record the readings and say the full suite was not run.
-- Full-suite failures are only the known base ones (aoforge-watch and handoff-e2e without node-pty).
+- Post the SUMMARY (`aof-tools summary post`) and run `node ~/.claude/aoforge/bin/aof-tools.cjs --cwd <worktree> trd
+  finalize 100-05`, then push the branch and update the draft PR; CI's `test (npm test, gated)` is the full-suite gate (no local `npm test`). Record its result in the SUMMARY when it
+  reports; known base failures only (aoforge-watch and handoff-e2e without node-pty).
 - `git diff --quiet main -- plugins/aoforge/aoforge/bin/heavy plugins/aoforge/hooks/hooks.json` exits 0.
 - Nothing in this TRD edits the live `~/.local/bin/heavy` or any file under the real `~/.claude`.
 </verification>
@@ -246,6 +251,6 @@ Compatibility end to end (heavy-shim.test.cjs, real processes):
 <output>
 After completion, create `.aoforge/objectives/100-heavy-jobs-follow-live-load/100-05-SUMMARY.md` via `aof-tools summary
 post`, quoting case 1's note and case 8's exit-75 line as printed, and the CLAUDE.md length before and after.
-Executors: scoped tests through `~/.local/bin/heavy --light`; one full `~/.local/bin/heavy npm test` at the end under
-the load rule; no subagents.
+Executors: scoped tests through `~/.local/bin/heavy --light`; no full local `npm test` (CI runs it); no
+subagents.
 </output>
