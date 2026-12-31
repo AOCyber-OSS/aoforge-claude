@@ -208,4 +208,26 @@ None. `resources.autoheal` defaults to `own`; `"autoheal": "off"` under `"resour
 
 TRD 100-07 (priority lane and memory holds), added by the coordinator, follows.
 
+## Addendum: verifier fix (2026-12-31)
+
+The objective verification (100-VERIFICATION.md, first run at 8a90ecef) found a blocker in this TRD. `detect` passed a flagged shell's descendants to `add()` without checking who owned them. Any descendant 60 minutes old or more went into the kill list, and `planFor` skipped only the caller's own Claude pid. So a Claude session started under session A's flagged shell, along with that session's children, could land in A's heal and `reap --mine` plans. The same was true under an orphaned shell-snapshot shell, which feeds the hourly orphan stop. In every one of these paths the session would get TERM, then KILL. The verifier also warned that `old-layout.legacy.test.cjs` case c ran a real `ps -axww` through route-results' autoHeal.
+
+Fixed test first, at the coordinator's request:
+
+| Commit | Type | What |
+|---|---|---|
+| 051aa9a1 | test | fixture `crossSessionRows` and its case F4 |
+| 3669c520 | test | RED: hung 24 (heal, reap), 25 (orphans), 26 (the guard), 27 (no ps without this session's file); resources-cli 21b (`reap --mine`); old-layout c (a recording fake `ps` on PATH) |
+| bfe480a4 | fix | GREEN: `ownDescendants` stops at any Claude session (a session file or a `claude` binary) and keeps only the owner's processes (none for an orphan); `guardOf` in planFor and planOrphans refuses, as `guarded`, any pid with another session among itself and its ancestors, and every pid of a result with no process table; autoHeal returns `no session file for this session` before its marker write and `ps`; old-layout's hook env carries the HOOK_ENV seams |
+| 5f317431 | docs | RESOURCES.md, the site guide, CHANGELOG |
+
+| Phase | Command | Exit Code | Expected |
+|---|---|---|---|
+| RED | `heavy --light node --test --test-name-pattern "100-06 2[4-7]" .../hung.test.cjs` | 1 | FAIL (correct): case 24 pids `[600, 630, 7003, 7010, 7020, 7021]` |
+| RED | `heavy --light node --test --test-name-pattern "100-06 21b" .../resources-cli.test.cjs` | 1 | FAIL (correct): `stopped 29 of 29` |
+| RED | `heavy --light node --test .../old-layout.legacy.test.cjs` | 1 | FAIL (correct): fake ps recorded `-axww -o pid=,ppid=,etime=,time=,rss=,command=` |
+| GREEN | hung, resources-cli, old-layout, capacity, probe, route-results, resource-fixtures, stack-neutrality + regex-escape, doc-refs, changelog (each a single file) | 0 | PASS: 22, 34, 7, 63, 27, 35, 56, 15, 17, 7 |
+
+Deviation: besides the coordinator's per-test seam, the autoHeal pre-check means every spawned route-results with a hermetic HOME now skips the `ps`. That includes handoff-e2e, planning-layout.legacy, coexistence-guard.legacy and upgrade-project. A real session always has its own file, and ownClaude already refused without one, so the heal behaves the same in production.
+
 ## Self-Check: PASSED
