@@ -18,8 +18,11 @@
  *   Notification idle_prompt, auth_*     nothing
  *   Stop (not stop_hook_active)          resolve permission (the turn ended); open question when the final paragraph
  *                                        asks something (extractQuestion), with the message's artifacts
- *   UserPromptSubmit / Interrupt         resolve every automatic record, answered / dismissed in the session
- *   PermissionDenied                     resolve permission, dismissed in the session
+ *   UserPromptSubmit / Interrupt         resolve every automatic record, answered / dismissed in the session; a prompt
+ *                                        the harness delivered (prompt-origin.isHarnessPrompt: a cross-session or agent
+ *                                        message, a task notification, a system reminder or notification) → nothing,
+ *                                        since only the person answers (issue #201)
+ *   PermissionDenied                    resolve permission, dismissed in the session
  *   PostToolUse(Failure) of another tool resolve permission, answered in the session (the dialog was answered)
  *   SessionEnd                           withdraw every automatic record, the session ended
  *
@@ -43,7 +46,8 @@
  * and when the person answers runs `update <lg> --state resolved|withdrawn --reason R [--answer A]`. Offline and
  * timeouts are retried (3 attempts, 30 s apart); a refusal is final. No person known, nothing is written.
  *
- * Node builtins only: hooks load this module (the client is loaded only when the worker writes). classify, appendOps,
+ * Node builtins and prompt-origin.cjs only: hooks load this module (the client is loaded only when the worker writes).
+ * classify, appendOps,
  * readState and startWorker never throw.
  */
 
@@ -51,6 +55,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+
+const { isHarnessPrompt } = require('./prompt-origin.cjs');
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -344,7 +350,7 @@ function classifyUnguarded(p) {
       return ops;
     }
     case 'UserPromptSubmit':
-      return [resolveOp('auto', ANSWERED)];
+      return isHarnessPrompt(p.prompt) ? [] : [resolveOp('auto', ANSWERED)];
     case 'Interrupt':
       return [resolveOp('auto', DISMISSED)];
     case 'SessionEnd':

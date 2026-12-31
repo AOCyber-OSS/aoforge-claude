@@ -16,7 +16,10 @@
  *                                        while the marker is there
  *   PermissionDenied                     resolve permission (dismissed)
  *   Stop                                 resolve permission; open question when the turn ends on one
- *   UserPromptSubmit                     resolve every automatic wait (answered in the session), and promptEvent below
+ *   UserPromptSubmit                     resolve every automatic wait (answered in the session), and promptEvent below;
+ *                                        a prompt the harness delivered (prompt-origin.cjs: a cross-session or agent
+ *                                        message, a task notification, a system reminder or notification) resolves
+ *                                        nothing and gets no (b) or (c): only the person answers (issue #201)
  *   Interrupt                            resolve every automatic wait (dismissed)
  *   SessionEnd                           withdraw every automatic wait (the detached worker outlives SessionEnd's budget)
  * The marker is created with an open permission op and removed with a resolve of permission or auto, or a withdraw.
@@ -211,10 +214,13 @@ function unrecordedLine(r) {
 
 /**
  * What UserPromptSubmit adds beside its resolve: `{lines, sessionTitle, ops}`. The state is read before the resolve is
- * appended (the resolve drops a record never written).
+ * appended (the resolve drops a record never written). A prompt the harness delivered (prompt-origin, issue #201: a
+ * cross-session message, an agent message, a task notification, a system reminder or notification) is not the person's
+ * turn: only the title is synced, and (b) and (c) wait for the person's next prompt.
  */
 function promptEvent(ctx, payload) {
   const sessionTitle = syncName(ctx, payload);
+  if (lib('prompt-origin.cjs').isHarnessPrompt(payload.prompt)) return { lines: [], sessionTitle, ops: [] };
   const state = ctx.attn.readState(ctx.sessionId, { env: ctx.env, home: ctx.home });
   const lines = [];
   const ops = [];
