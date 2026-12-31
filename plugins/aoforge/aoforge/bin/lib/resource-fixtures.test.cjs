@@ -944,3 +944,108 @@ test('98-03 F5. backpressureCapacityFile is the 98 shape: every key of the 96 re
   assert.equal(m.limits.agents_total, 8);
   assert.equal('backpressure' in m.inputs, false);
 });
+
+// ─── TRD 100-01: a machine that changes per poll, a pulse sequence and a pulse cache file ───
+
+test('100-01 F1. machineSequence: a readMachine seam whose signals follow the states (the last repeats), null when not asked; it counts calls and throws on demand', () => {
+  const seq = fx.machineSequence([{ load1: 32.1 }, { load1: 4 }]);
+  const first = seq({ signals: true });
+  assert.deepEqual(first.memory, { memory: { total_bytes: 32 * fx.GIB, available_bytes: 16 * fx.GIB, available_pct: null, pressure: 'normal' }, swap: null, cpu: {}, errors: [] });
+  assert.equal(first.signals.clear, false);
+  assert.deepEqual(first.signals.failed, ['load']);
+  assert.equal(first.signals.failed_text, 'load1 32.10 at or above 10 cpus');
+  assert.equal(first.signals.source_text, 'reading taken now in 0 ms');
+  assert.deepEqual(
+    first.signals.signals.map((s) => [s.id, s.ok, s.unknown]),
+    [
+      ['memory_pressure', true, false],
+      ['swap', true, false],
+      ['swap_free', true, false],
+      ['load', false, false],
+    ],
+  );
+  const second = seq({ signals: true });
+  assert.equal(second.signals.clear, true);
+  assert.equal(second.signals.failed_text, '');
+  assert.equal(
+    second.signals.text,
+    'memory pressure normal; swap written out at 0.0 GiB/h over 62m, under 1 GiB/h; free swap 6.0 GiB, at or over the 3 GiB floor; load1 4.00 under 10 cpus',
+  );
+  assert.equal(seq({ signals: true }).signals.clear, true, 'the last state repeats');
+  assert.equal(seq({ signals: false }).signals, null, 'not asked: no signals');
+  assert.equal(seq.calls, 4);
+  assert.equal(seq.signalCalls, 3);
+
+  const busy = fx.machineSequence([{ load1: 3, pressure: 'critical', swapRateGibH: 2.1, minutes: 60, swapFreeGib: 1.6, swapTotalGib: 14, sourceText: 'reading at 12:00, 40 s old' }], { availGiB: 1 })({ signals: true });
+  assert.equal(busy.memory.memory.available_bytes, 1 * fx.GIB);
+  assert.equal(busy.memory.memory.pressure, 'critical');
+  assert.deepEqual(busy.signals.failed, ['memory_pressure', 'swap', 'swap_free']);
+  assert.equal(
+    busy.signals.failed_text,
+    'memory pressure critical; swap written out at 2.1 GiB/h over 60m (limit 1 GiB/h); free swap 1.6 GiB under the 3 GiB floor and swap is being written out',
+  );
+  assert.equal(busy.signals.source_text, 'reading at 12:00, 40 s old');
+  const unknown = fx.machineSequence([{ load1: null, pressure: null, swapRateGibH: null, swapFreeGib: null }])({ signals: true });
+  assert.equal(unknown.signals.clear, true);
+  assert.equal(unknown.signals.text, 'memory pressure unknown; swap rate unknown (no reading 10 min to 3 h old); free swap unknown; load1 unknown');
+
+  const boom = fx.machineSequence(['throw']);
+  assert.throws(() => boom({ signals: true }), /^Error: machine read failed$/);
+  assert.throws(() => boom({ signals: false }), /^Error: machine read failed$/);
+  assert.equal(boom.calls, 2);
+});
+
+test('100-01 F2. pulseSequence: the i-th sysctl answer carries loads[i] as load1 (the last repeats); calls recorded with timeout 1000 through probe.readPulse', () => {
+  const probe = require('./resources/probe.cjs');
+  const p = fx.pulseSequence([30, 3]);
+  assert.equal(p.platform, 'darwin');
+  assert.equal(p.cpus(), 10);
+  const a = probe.readPulse(p);
+  const b = probe.readPulse(p);
+  const c = probe.readPulse(p);
+  assert.deepEqual([a.cpu.load1, b.cpu.load1, c.cpu.load1], [30, 3, 3]);
+  assert.deepEqual([a.cpu.load5, a.cpu.load15], [1.2, 1.5], 'load5 and load15 as pulseSeams');
+  assert.deepEqual(a.errors, []);
+  assert.equal(a.memory.pressure, 'normal');
+  assert.deepEqual(
+    p.calls,
+    [
+      { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+      { cmd: 'vm_stat', args: [], timeout: 1000 },
+      { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+      { cmd: 'vm_stat', args: [], timeout: 1000 },
+      { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+      { cmd: 'vm_stat', args: [], timeout: 1000 },
+    ],
+  );
+  assert.equal(
+    fx.pulseSequence([12]).exec('sysctl', fx.SYSCTL_ARGV, {}).stdout,
+    fx.sysctlText({ levelPct: 70, pressure: 1, load: [12, 1.2, 1.5], cpus: 10, swapUsedMiB: 2048 }),
+  );
+  assert.equal(fx.pulseSequence([12], { levelPct: 10 }).exec('sysctl', fx.SYSCTL_ARGV, {}).stdout, fx.sysctlText({ levelPct: 10, pressure: 1, load: [12, 1.2, 1.5], cpus: 10, swapUsedMiB: 2048 }));
+  assert.throws(() => p.exec('docker', ['ps'], {}), /^Error: unexpected command in a pulse: docker$/);
+});
+
+test('100-01 F3. pulseCacheFile writes a calm <stateDir>/pulse.json ageSec before now, naming no session, job or pid', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const now = Date.parse('2026-12-30T12:00:00.000Z');
+  const file = fx.pulseCacheFile(h, { now, ageSec: 40 });
+  assert.equal(file, path.join(h.stateDir, 'pulse.json'));
+  const c = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  assert.deepEqual(Object.keys(c), ['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors']);
+  assert.equal(c.schema, 1);
+  assert.equal(c.at, '2026-12-30T11:59:20.000Z');
+  assert.equal(c.took_ms, 30);
+  assert.deepEqual(c.memory, { total_bytes: 34359738368, available_bytes: 24051816858, available_pct: 70, pressure: 'normal' });
+  assert.deepEqual(c.swap, { total_bytes: 13958643712, used_bytes: 2147483648, swapouts_bytes: 190277902 * 16384, swapins_bytes: 181003761 * 16384 });
+  assert.deepEqual(c.cpu, { count: 10, load1: 1.2, load5: 1.2, load15: 1.5 });
+  assert.deepEqual(c.errors, []);
+  const text = fs.readFileSync(file, 'utf-8');
+  for (const s of [fx.SESSION_A.id, fx.SESSION_B.id, 'session', 'label', 'pid']) assert.ok(!text.includes(s), `the cache names ${s}`);
+  const busy = JSON.parse(fs.readFileSync(fx.pulseCacheFile(h, { now, load1: 30, pressure: 4, swapUsedMiB: 12288 }), 'utf-8'));
+  assert.equal(busy.at, '2026-12-30T12:00:00.000Z');
+  assert.equal(busy.cpu.load1, 30);
+  assert.equal(busy.memory.pressure, 'critical');
+  assert.equal(busy.swap.used_bytes, 12288 * fx.MIB);
+});
