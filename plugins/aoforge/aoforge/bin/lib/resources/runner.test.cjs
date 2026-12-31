@@ -1246,6 +1246,131 @@ test('100-01 27. AOFORGE_RESOURCES_NO_REFRESH=1, a record 3 min old at load1 30 
   assert.ok(gaveUp.includes(`(machine busy: load1 30.00 at or above 10 cpus (reading at ${hhmmLocal(T0 - 180000)}, 3 min old (no new reading: off)); 1 heavy running)`), gaveUp);
 });
 
+// ─── TRD 100-02: a listed light request runs in the heavy lane ───
+
+const G = (x) => Math.round(x * GIB);
+const GO_TEST_PROMO = { label: 'go test', p90_rss: G(2.3), n: 178, budget_bytes: G(2.1) };
+
+/** A `go` on the shim PATH that is the fake job (so `go test ...` is labelled `go test` and runs nothing real). */
+function goShim(shim) {
+  const go = path.join(shim.binDir, 'go');
+  fs.copyFileSync(path.join(shim.binDir, 'fake-job'), go);
+  fs.chmodSync(go, 0o755);
+  return { PATH: [shim.binDir, path.dirname(process.execPath)].join(path.delimiter) };
+}
+
+function writePromoted(h, now = Date.now(), more = {}) {
+  fs.writeFileSync(resourcePaths({ home: h.home }).capacityFile, JSON.stringify(fx.promotedCapacityFile({ now, ...more })));
+}
+
+const metaOf = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf-8'));
+
+test('100-02 10. moved: a light `go test -run TestX ./pkg` with go test listed runs in heavy slot1; meta and record say heavy, asked light, promoted', async (t) => {
+  const { h, shim } = shimSetup(t);
+  writePromoted(h);
+  let meta = null;
+  const { opts, lines } = jobOpts(h, { onSpawn: () => { meta = metaOf(path.join(h.heavyDir, 'slot1')); } });
+  const env = { ...opts.env, ...goShim(shim) };
+  const code = await runner.runJob({ ...opts, env, kind: 'light', argv: ['go', 'test', '-run', 'TestX', './pkg'] });
+  assert.equal(code, 0, lines.join(''));
+  assert.deepEqual(fs.readdirSync(h.lightDir), [], 'the light dir stays empty');
+  assert.equal(meta.kind, 'heavy');
+  assert.equal(meta.requested_kind, 'light');
+  assert.deepEqual(meta.promoted, GO_TEST_PROMO);
+  assert.equal(shim.records('fake-job')[0].env.AOFORGE_SLOT, 'heavy:1');
+  const [rec] = jobs(h);
+  assert.deepEqual([rec.label, rec.kind, rec.requested_kind, rec.promoted, rec.exit], ['go test', 'heavy', 'light', true, 0]);
+  assert.deepEqual(lines, [], 'silent: it claimed at once');
+});
+
+test('100-02 11. not listed: a light request whose label is not in light_to_heavy stays light, promoted null in meta and false in the record', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  writePromoted(h);
+  let meta = null;
+  const { opts } = jobOpts(h, { onSpawn: () => { meta = metaOf(path.join(h.lightDir, 'slot1')); } });
+  assert.equal(await runner.runJob({ ...opts, kind: 'light', argv: [fakeJob, '--exit', '0'] }), 0);
+  assert.deepEqual(fs.readdirSync(h.heavyDir), []);
+  assert.deepEqual([meta.kind, meta.requested_kind, meta.promoted], ['light', 'light', null]);
+  const [rec] = jobs(h);
+  assert.deepEqual([rec.kind, rec.requested_kind, rec.promoted], ['light', 'light', false]);
+});
+
+test('100-02 12. waiting while moved: the line names the move; the queue entry carries it; a record rewritten without the list mid-wait keeps the job heavy', async (t) => {
+  const { h, shim } = shimSetup(t);
+  writePromoted(h, T0);
+  sessionHolder(h, 1, { pid: 6101 });
+  sessionHolder(h, 2, { pid: 6102, session: SESSION_C });
+  let entry = null;
+  const c = fx.scriptedClock({
+    start: T0,
+    actions: {
+      1: () => {
+        entry = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'queue', 'heavy', `${process.pid}.json`), 'utf-8'));
+        fs.writeFileSync(resourcePaths({ home: h.home }).capacityFile, JSON.stringify(fx.signalsCapacityFile({ now: T0, ageSec: 40 })));
+        fs.rmSync(path.join(h.heavyDir, 'slot2'), { recursive: true, force: true });
+      },
+    },
+  });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true });
+  const env = { ...opts.env, ...goShim(shim) };
+  assert.equal(await runner.runJob({ ...opts, env, kind: 'light', argv: ['go', 'test', '-run', 'TestX', './pkg'] }), 0, lines.join(''));
+  assert.equal(
+    lines[0],
+    '[aoforge] waiting for a heavy slot (moved from light: go test measures 2.3 GiB, over the 2.1 GiB light budget): slots: 2/2 held by slot1 session bbbbbbbb go test 5m, slot2 session cccccccc go test 5m; 0 ahead; waited 0m00s\n',
+  );
+  assert.deepEqual(entry.promoted, GO_TEST_PROMO);
+  assert.equal(entry.requested_kind, 'light');
+  assert.ok(lines.includes('[aoforge] got heavy slot 2 after 0m02s\n'), lines.join(''));
+  assert.deepEqual(fs.readdirSync(h.lightDir), [], 'never moved back to light');
+  const [rec] = history.readHistory('jobs', { paths: resourcePaths({ home: h.home }), fs, now: c.now, sinceMs: 3600000 });
+  assert.deepEqual([rec.kind, rec.requested_kind, rec.promoted], ['heavy', 'light', true]);
+});
+
+test('100-02 13. never moved: a heavy request for a listed label stays heavy (promoted false); no capacity file (NO_REFRESH) moves nothing', async (t) => {
+  const { h, shim } = shimSetup(t);
+  writePromoted(h);
+  let meta = null;
+  const { opts } = jobOpts(h, { onSpawn: () => { meta = metaOf(path.join(h.heavyDir, 'slot1')); } });
+  const env = { ...opts.env, ...goShim(shim) };
+  assert.equal(await runner.runJob({ ...opts, env, kind: 'heavy', argv: ['go', 'test', './...'] }), 0);
+  assert.deepEqual([meta.kind, meta.requested_kind, meta.promoted], ['heavy', 'heavy', null]);
+  assert.deepEqual([jobs(h)[0].kind, jobs(h)[0].requested_kind, jobs(h)[0].promoted], ['heavy', 'heavy', false]);
+
+  const off = shimSetup(t);
+  let lightMeta = null;
+  const j2 = jobOpts(off.h, { onSpawn: () => { lightMeta = metaOf(path.join(off.h.lightDir, 'slot1')); } });
+  const env2 = { ...j2.opts.env, ...goShim(off.shim), AOFORGE_RESOURCES_NO_REFRESH: '1' };
+  assert.equal(await runner.runJob({ ...j2.opts, env: env2, kind: 'light', argv: ['go', 'test', '-run', 'TestX', './pkg'] }), 0, j2.lines.join(''));
+  assert.deepEqual([lightMeta.kind, lightMeta.requested_kind, lightMeta.promoted], ['light', 'light', null]);
+  assert.deepEqual(fs.readdirSync(off.h.heavyDir), []);
+});
+
+test('100-02 14. isolation: go test measured from B\'s runs moves A\'s light request; A\'s record names A; B\'s light holder and queue entry stay byte-identical', async (t) => {
+  const { h, shim } = shimSetup(t);
+  const paths = resourcePaths({ home: h.home });
+  const at = new Date(Date.now() - 86400000).toISOString();
+  const hctx = { paths, fs, now: () => Date.now() };
+  for (const r of [
+    ...fx.lightRuns('node --test', Array(50).fill(0.5), { session_id: fx.SESSION_B.id, at }),
+    ...fx.lightRuns('go test', [3, 3, 3, 3, 3], { session_id: fx.SESSION_B.id, at }),
+  ]) history.appendHistory('jobs', r, hctx);
+  capacity.runCheck({ home: h.home, fs, kind: 'light', ...fx.machineSeams() });
+  const rec0 = JSON.parse(fs.readFileSync(paths.capacityFile, 'utf-8'));
+  assert.deepEqual(Object.keys(rec0.limits.light_to_heavy), ['go test']);
+  assert.ok(!JSON.stringify(rec0.limits.light_to_heavy).includes(fx.SESSION_B.id.slice(0, 8)), 'the list names no session');
+  fx.writeSlotDir(h.lightDir, 1, { pid: 6301, command: 'node --test a.test.cjs', meta: fx.pluginMeta({ pid: 6301, session_id: fx.SESSION_B.id, kind: 'light', label: 'node --test', started_at: at }) });
+  const bQueue = fx.writeQueueEntry(h.stateDir, 'light', { pid: 6302, session_id: fx.SESSION_B.id, label: 'node --test' });
+  const bFiles = [path.join(h.lightDir, 'slot1', 'owner'), path.join(h.lightDir, 'slot1', 'meta.json'), bQueue];
+  const before = bFiles.map((f) => fs.readFileSync(f));
+  const { opts, lines } = jobOpts(h, { isAlive: () => true });
+  const env = { ...opts.env, ...goShim(shim) };
+  assert.equal(await runner.runJob({ ...opts, env, kind: 'light', argv: ['go', 'test', '-run', 'TestX', './pkg'] }), 0, lines.join(''));
+  const mine = jobs(h).filter((r) => r.session_id === fx.SESSION_A.id);
+  assert.equal(mine.length, 1);
+  assert.deepEqual([mine[0].kind, mine[0].requested_kind, mine[0].promoted], ['heavy', 'light', true]);
+  bFiles.forEach((f, i) => assert.ok(fs.readFileSync(f).equals(before[i]), `${path.basename(f)} is byte-identical`));
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
