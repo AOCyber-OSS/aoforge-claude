@@ -31695,6 +31695,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 100]: Pruning goes by the episode key in the file name (claim-<key>, <key>--<session>), never by mtime, so a fake clock and a real one agree
 - [Objective 100]: limit-heavy reads the capacity record only (readCapacity, never inline) for the moved-lane text; the command keeps --kind light and the runner moves the job
 - [Objective 100]: route-results reads stdin only when it is not a TTY, and validates the session id before any marker is written
+- [Objective 100]: Auto-heal is own-tree only — the session file found by a fresh ppid walk must be the prompting session's, CLAUDE_PID (when set) the same process, and no target is under 60 min old; the check stops only orphans whose chain root is Claude Code's or a Dart/Flutter tool under pid 1
+- [Objective 100]: Sessions are told only from their own inbox (notices/<session_id>.json), each finding once and at most one notice per 30 min; the check sends nothing; Mark sees one machine-wide summary in resources, doctor 45 and the early warning
+- [Objective 100]: A shell that runs a slot job belongs to Stuck holders and is never healed, so 'AOForge will not stop a stuck holder' stays true
+- [Objective 100]: A loop polling a Claude task output file that is gone counts as waiting on a job that ended; a missing scratchpad file still cannot tell
 
 ## Performance Metrics
 
@@ -32038,3 +32042,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 100 P03 | 15min | 3 tasks | 13 files |
 | Objective 100 P04 | 13min | 3 tasks | 10 files |
 | Objective 100 P05 | 12min | 3 tasks | 12 files |
+| Objective 100 P06 | 55min | 3 tasks | 26 files |

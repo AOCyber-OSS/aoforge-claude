@@ -1,9 +1,9 @@
 {
   "current_objective": "100",
-  "current_job": 5,
+  "current_job": 6,
   "total_jobs": 6,
   "progress_pct": 97,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-30",
   "metrics": {
     "jobs_completed": 0,
@@ -3474,6 +3474,26 @@
     {
       "objective": "100",
       "summary": "route-results reads stdin only when it is not a TTY, and validates the session id before any marker is written",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "Auto-heal is own-tree only",
+      "rationale": "the session file found by a fresh ppid walk must be the prompting session's, CLAUDE_PID (when set) the same process, and no target is under 60 min old; the check stops only orphans whose chain root is Claude Code's or a Dart/Flutter tool under pid 1"
+    },
+    {
+      "objective": "100",
+      "summary": "Sessions are told only from their own inbox (notices/<session_id>.json), each finding once and at most one notice per 30 min; the check sends nothing; Mark sees one machine-wide summary in resources, doctor 45 and the early warning",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A shell that runs a slot job belongs to Stuck holders and is never healed, so 'AOForge will not stop a stuck holder' stays true",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A loop polling a Claude task output file that is gone counts as waiting on a job that ended; a missing scratchpad file still cannot tell",
       "rationale": null
     }
   ],
