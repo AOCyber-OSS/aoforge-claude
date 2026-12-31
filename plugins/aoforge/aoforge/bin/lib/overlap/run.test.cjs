@@ -13,8 +13,12 @@
 //  11 (99-08). --for touches:<a,b>: a claim unit of the running session with the intent footprint (the named
 //      subsystems, their declared writes and reads, no barriers), reported against the others; an undeclared name is a
 //      warning. 11b: flags.only narrows the repos.
+//  11 (99-09). A run records the repos it discovered in seen-repos.json (root, slug, last_seen), newest first, at most
+//      30, none older than 30 days, never inside a repo; flags.record false writes nothing.
 //  Also: wrong-owner: the running session is labelled you only on its own units.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -186,6 +190,33 @@ describe('runOverlap', () => {
       assert.deepEqual(r.repos.map((x) => x.slug), ['o/alpha']);
       assert.ok(!r.units.some((u) => u.repo === 'o/beta'));
       assert.ok(!w.fake.gh.calls.some((c) => c.argv.includes('name=beta')));
+    });
+
+    test('11 (99-09). a run records its repos in seen-repos.json: at most 30, none over 30 days old, never in a repo', () => {
+      const w = cw.cliWorld();
+      ghClient._setRunGh(w.fake.gh.run);
+      const file = path.join(w.overlapDir, 'seen-repos.json');
+      const old = Array.from({ length: 35 }, (_, i) => ({
+        root: `/gone/r${String(i).padStart(2, '0')}`, slug: null,
+        last_seen: i < 5 ? '2026-11-20T00:00:00.000Z' : `2026-12-${String(1 + (i % 28)).padStart(2, '0')}T00:00:00.000Z`,
+      }));
+      fs.mkdirSync(w.overlapDir, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ version: 1, repos: old }));
+      const before = w.snapshotAll();
+      run.runOverlap({ cwd: w.cwd, home: w.home, env: w.env, now: cw.FIXED_NOW, flags: { github: false } });
+      const seen = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.equal(seen.version, 1);
+      assert.equal(seen.repos.length, 30);
+      assert.deepEqual(seen.repos.slice(0, 2).map((r) => r.root).sort(), [w.beta, w.main].sort(), 'this run\'s repos first');
+      assert.deepEqual(seen.repos.find((r) => r.root === w.main), { root: w.main, slug: 'o/alpha', last_seen: '2026-12-30T00:00:00.000Z' });
+      const cutoff = Date.parse(cw.FIXED_NOW) - 30 * 86400000;
+      assert.ok(seen.repos.every((r) => Date.parse(r.last_seen) >= cutoff), 'over 30 days old: dropped');
+      for (let i = 1; i < seen.repos.length; i++) assert.ok(seen.repos[i - 1].last_seen >= seen.repos[i].last_seen, 'newest first');
+      assert.deepEqual(w.changedSince(before), [], 'never inside a repo or worktree');
+
+      const kept = fs.readFileSync(file, 'utf8');
+      run.runOverlap({ cwd: w.cwd, home: w.home, env: w.env, now: '2026-12-31T00:00:00Z', flags: { github: false, record: false } });
+      assert.equal(fs.readFileSync(file, 'utf8'), kept, 'record: false writes nothing (the claim/submit check)');
     });
   });
 });
