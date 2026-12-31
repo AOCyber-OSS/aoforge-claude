@@ -156,10 +156,37 @@ function subjectUnits(subject, units, currentRepo) {
   return hit.map((u) => u.key).sort(cmp);
 }
 
+const TOUCHES = /^touches:(.*)$/;
+
+/**
+ * `--for touches:<a,b>` (TRD 99-08, `ledger claim LG-n --touches a,b`): the running session's own claim of those
+ * subsystems of the current repo, `<repo>#claim:touches`, with their intent footprint (the named subsystems, their
+ * declared writes and reads, no files, no barriers). `{unit, warnings}`, `{unit: null, warnings}` with no checkout or
+ * no name, or null when the subject is not a touches subject.
+ */
+function touchesUnit(subject, { repoKey, maps, self }) {
+  const m = TOUCHES.exec(String(subject || ''));
+  if (!m) return null;
+  const names = m[1].split(',').map((s) => s.trim()).filter(Boolean);
+  if (!repoKey) return { unit: null, warnings: ['touches: no checkout of a repository here, so no claim to compare'] };
+  if (!names.length) return { unit: null, warnings: ['touches: no subsystem named'] };
+  const map = maps[repoKey] || fp.defaultMap();
+  const intent = fp.intentFootprint(map, { repo: repoKey, subsystems: names });
+  const unit = {
+    key: `${repoKey}#claim:touches`, repo: repoKey, branch: null, kinds: ['claim'], stage: 'claim',
+    title: `this session's claim of ${names.join(', ')}`, links: [], files: [], root: null,
+    // high: the session named these subsystems itself (a GitHub claim matched by label is medium, by title low).
+    footprint: intent.footprint, confidence: 'high',
+    owner: { session: (self && self.sessionId) || null, name: (self && self.name) || null, person: null, source: 'self', confidence: 'high' },
+  };
+  return { unit, warnings: intent.unknown.map((n) => `touches: ${n} is not a subsystem of ${repoKey}'s footprint map`) };
+}
+
 /**
  * The report: `{version, generated_at, cwd, scope, self, ledger, repos, conflicts, opportunities, unmatched_claims, units,
  * sources, sources_missing, skipped, warnings}`. flags: `repos` (extra GitHub slugs), `forSubject`, `plan`, `all`,
- * `github` (default true), `local` (default true), `budgetMs`, `limits` ({corePrs, coreMs, local, github, plans}).
+ * `github` (default true), `local` (default true), `budgetMs`, `limits` ({corePrs, coreMs, local, github, plans}), `only`
+ * (repo keys: discovery keeps just these, TRD 99-08). `forSubject` may be `touches:<a,b>` (touchesUnit).
  * `deps` replaces readers for tests.
  */
 function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags = {}, deps = {} } = {}) {
@@ -175,11 +202,13 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
   // Repos: this checkout's, the registry's, the configured siblings', then --repo slugs with no checkout.
   const found = D.discoverRepos({ cwd, home, env, configPaths: D.siblingPaths(cwd, { home, env }) }) || { repos: [] };
   warnings.push(...(found.warnings || []));
-  const repos = (found.repos || []).map((r) => ({ ...r }));
+  const keyOf = (r) => r.slug || `local:${r.name}`;
+  // flags.only (TRD 99-08, the claim/submit check): only the repos with these keys, plus --repo slugs.
+  const only = Array.isArray(flags.only) ? new Set(flags.only.map(lc)) : null;
+  const repos = (found.repos || []).filter((r) => !only || only.has(lc(keyOf(r)))).map((r) => ({ ...r }));
   for (const slug of flags.repos || []) {
     if (!repos.some((r) => lc(r.slug) === lc(slug))) repos.push({ root: null, name: String(slug).split('/').pop(), slug });
   }
-  const keyOf = (r) => r.slug || `local:${r.name}`;
   const checkouts = repos.filter((r) => r.root);
   const here = D.currentCheckout({ cwd, env }) || {};
   const currentRepo = (checkouts.find((r) => here.main && r.root === here.main) || {});
@@ -285,6 +314,11 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
     self,
   });
   warnings.push(...(assembled.warnings || []));
+  const touches = touchesUnit(flags.forSubject, { repoKey: currentRepo.root ? keyOf(currentRepo) : null, maps, self });
+  if (touches) {
+    warnings.push(...touches.warnings);
+    if (touches.unit) assembled.units = [...assembled.units, touches.unit].sort((a, b) => cmp(a.key, b.key));
+  }
   const ledger = { configured: Boolean(D.ledgerReady({ env, home })) };
   const result = D.findings(assembled.units, { opportunities: streamlined, ledger, self });
 
@@ -293,7 +327,7 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
   let conflicts = result.conflicts;
   let opportunities = result.opportunities;
   if (scope.for) {
-    const keys = subjectUnits(scope.for, assembled.units, currentRepo.slug || null);
+    const keys = touches ? (touches.unit ? [touches.unit.key] : []) : subjectUnits(scope.for, assembled.units, currentRepo.slug || null);
     scope.units = keys;
     if (keys.length === 0) scope.error = `no unit of work matches ${scope.for}`;
     conflicts = conflicts.filter((c) => c.units.some((k) => keys.includes(k)));

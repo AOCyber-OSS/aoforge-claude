@@ -28,5 +28,5 @@ completed: 2026-12-30
 
 ## Progress
 - [x] Task 1: Inbox hook fixtures (two sessions' worktrees, notices, payloads) — 8d5ccaca
-- [x] Task 2: hooks/overlap-inbox.js and its registration (test list 1-9) — (this commit)
-- [ ] Task 3: The check on claim and submit (test list 10-14)
+- [x] Task 2: hooks/overlap-inbox.js and its registration (test list 1-9) — 3780f12c
+- [x] Task 3: The check on claim and submit (test list 10-14) — (this commit)

@@ -13,6 +13,7 @@
 //      file.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { describe, test, after } = require('node:test');
@@ -24,22 +25,34 @@ const mapFx = require('./__fixtures__/overlap-map-fixtures.cjs');
 
 const TOOLS = path.join(__dirname, '..', 'aof-tools.cjs');
 const GH_FAKE = path.join(__dirname, '__fixtures__', 'overlap-gh-fake.cjs');
+const READER = path.join(__dirname, 'overlap', 'github-reader.cjs');
+const SCOPED = path.join(__dirname, 'overlap', 'scoped.cjs');
 const PR7 = 'https://github.com/o/alpha/pull/7';
 
-after(() => cw.cleanup());
+const dirs = [];
+after(() => {
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  cw.cleanup();
+});
 
-/** A `gh` script answering from the overlap cassettes (OVL_FAKE_GH ok|fail), logging every argv to OVL_FAKE_GH_LOG. */
+/**
+ * A `gh` script answering the scoped run's query from the overlap cassettes (OVL_FAKE_GH ok|fail), logging every argv
+ * to OVL_FAKE_GH_LOG. It lives outside the world, so the world's snapshot sees only what the CLI writes.
+ */
 function fakeGhEnv(w, mode = 'ok') {
-  const dir = path.join(w.base, 'gh-bin');
-  fs.mkdirSync(dir, { recursive: true });
-  const log = path.join(w.base, 'gh-calls.jsonl');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovl-gh-bin-'));
+  dirs.push(dir);
+  const log = path.join(dir, 'gh-calls.jsonl');
   const script = [
     `#!${process.execPath}`,
     "'use strict';",
     "const fs = require('fs');",
     `const ghFx = require(${JSON.stringify(GH_FAKE)});`,
+    `const { queryFor, GH_LIMITS } = require(${JSON.stringify(READER)});`,
+    `const { SCOPED_GITHUB } = require(${JSON.stringify(SCOPED)});`,
+    'const query = queryFor({ ...GH_LIMITS, ...SCOPED_GITHUB });',
     "const down = { fail: 'gh: not signed in' };",
-    "const fake = process.env.OVL_FAKE_GH === 'fail' ? ghFx.fakeGitHub({ repos: { 'o/alpha': down, 'o/beta': down } }) : ghFx.fakeGitHub();",
+    "const fake = ghFx.fakeGitHub({ query, ...(process.env.OVL_FAKE_GH === 'fail' ? { repos: { 'o/alpha': down, 'o/beta': down } } : {}) });",
     'const argv = process.argv.slice(2);',
     'const r = fake.run(argv);',
     "fs.appendFileSync(process.env.OVL_FAKE_GH_LOG, JSON.stringify({ argv, wrote: fake.writes.length }) + '\\n');",

@@ -20,12 +20,23 @@ const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const cw = require('../__fixtures__/overlap-cli-fixtures.cjs');
+const ghFx = require('../__fixtures__/overlap-gh-fake.cjs');
 const ghClient = require('../gh-client.cjs');
+const { queryFor, GH_LIMITS } = require('./github-reader.cjs');
 const owners = require('./owners.cjs');
 const scoped = require('./scoped.cjs');
 
 const PR7 = 'https://github.com/o/alpha/pull/7';
 const LINE = /^overlap: o[vp]-[0-9a-f]{10} (conflict|watch|info) .+: .+$/;
+const DOWN = { fail: 'gh: not signed in' };
+
+/** The gh fake for the scoped run's own query (its 30/30 caps); `down` answers every repo with a sign-in failure. */
+function scopedGh(down = false) {
+  const query = queryFor({ ...GH_LIMITS, ...scoped.SCOPED_GITHUB });
+  const gh = ghFx.fakeGitHub({ query, ...(down ? { repos: { 'o/alpha': DOWN, 'o/beta': DOWN } } : {}) });
+  ghClient._setRunGh(gh.run);
+  return gh;
+}
 
 const check = (w, verb, positional, forward = positional, extra = {}) =>
   scoped.scopedCheck({ verb, positional, forward, cwd: w.cwd, env: w.env, home: w.home, now: cw.FIXED_NOW, ...extra });
@@ -60,7 +71,7 @@ describe('the overlap check on claim and submit', () => {
 
   test('12. submit, claim and claim --touches report the overlaps of that work', () => {
     const w = cw.cliWorld({ ledger: true });
-    ghClient._setRunGh(w.fake.gh.run);
+    scopedGh();
     const sub = check(w, 'submit', [PR7]).lines;
     assert.ok(sub.length >= 2 && sub.length <= 4, sub.join('\n'));
     for (const l of sub.slice(0, -1)) assert.match(l, LINE);
@@ -76,24 +87,24 @@ describe('the overlap check on claim and submit', () => {
     assert.ok(touches.some((l) => /fix\/193-dashboard/.test(l) && /values subscription\.status/.test(l)), touches.join('\n'));
 
     const none = cw.cliWorld();
-    ghClient._setRunGh(none.fake.gh.run);
+    scopedGh();
     assert.deepEqual(check(none, 'claim', ['LG-212'], ['LG-212', '--touches', 'nosuch']).lines, [], 'nothing to report: no line');
   });
 
   test('13. a failing check is one skipped line; off and outside a checkout read nothing', () => {
-    const down = cw.cliWorld({ gh: 'fail' });
-    ghClient._setRunGh(down.fake.gh.run);
+    const down = cw.cliWorld();
+    scopedGh(true);
     const r = check(down, 'submit', [PR7]).lines;
     assert.equal(r.length, 1);
-    assert.match(r[0], /^overlap check skipped: .*not signed in/);
+    assert.match(r[0], /^overlap check skipped: github o\/alpha: .*not signed in/);
 
     const w = cw.cliWorld();
-    ghClient._setRunGh(w.fake.gh.run);
+    const gh = scopedGh();
     const budget = check(w, 'submit', [PR7], [PR7], { budgetMs: 0 }).lines;
     assert.equal(budget.length, 1);
     assert.match(budget[0], /^overlap check skipped: .*budget/);
 
-    const calls = w.fake.gh.calls.length;
+    const calls = gh.calls.length;
     assert.deepEqual(check(w, 'submit', [PR7], [PR7], { env: { ...w.env, AOFORGE_OVERLAP: 'off' } }).lines, []);
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ovl-scoped-'));
     try {
@@ -101,12 +112,12 @@ describe('the overlap check on claim and submit', () => {
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }
-    assert.equal(w.fake.gh.calls.length, calls, 'no GitHub read when off or outside a checkout');
+    assert.equal(gh.calls.length, calls, 'no GitHub read when off or outside a checkout');
   });
 
   test('14. wrong-owner: the check creates nothing, and never names the session\'s own unit as the other', () => {
     const w = cw.cliWorld({ ledger: true });
-    ghClient._setRunGh(w.fake.gh.run);
+    const gh = scopedGh();
     const before = w.snapshotAll();
     const lines = [
       ...check(w, 'claim', ['LG-212']).lines,
@@ -116,8 +127,8 @@ describe('the overlap check on claim and submit', () => {
     assert.ok(lines.length > 0);
     const verbs = w.fake.ledger.readCalls().map((c) => c.argv[0]);
     assert.ok(!verbs.includes('new') && !verbs.includes('wait') && !verbs.includes('claim'), verbs.join(' '));
-    assert.equal(w.fake.gh.writes.length, 0);
-    assert.equal(w.fake.gh.calls.filter((c) => c.argv[1] === 'comment').length, 0);
+    assert.equal(gh.writes.length, 0);
+    assert.ok(gh.calls.length > 0 && gh.calls.every((c) => c.argv[0] === 'api'), 'GitHub reads only');
     assert.equal(fs.existsSync(path.join(w.overlapDir, 'inbox')), false, 'no inbox notice');
     assert.equal(fs.existsSync(path.join(w.overlapDir, 'last.json')), false, 'the saved report is the full run\'s, not this one\'s');
     assert.deepEqual(w.changedSince(before), []);
