@@ -27,5 +27,5 @@ completed: 2026-12-31
 # Objective 99 TRD 10: Skill, plan check and docs Summary
 
 ## Progress
-- [x] Task 1: Surfacing test, the skill and the workflow steps (test list 1-7) — (this commit)
-- [ ] Task 2: Docs, CLAUDE.md, the full suite and a read-only live run
+- [x] Task 1: Surfacing test, the skill and the workflow steps (test list 1-7) — 2cde980e
+- [x] Task 2: Docs, CLAUDE.md, the full suite and a read-only live run — (this commit)
