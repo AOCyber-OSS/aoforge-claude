@@ -1579,6 +1579,177 @@ test('100-03 10. the heartbeat writes the latest tree sample as rss_sample_bytes
   assert.deepEqual(fs.readFileSync(bMeta), before, 'B\'s meta untouched');
 });
 
+// ─── TRD 100-04: heavy waiters and running jobs observe ───
+
+const strain = require('./strain.cjs');
+const LOAD_25_RAW = { source: 'pulse', why: null, pressure: 'normal', swap: { rate: 0, minutes: 60 }, load1: 25, cpus: 10, source_text: 'reading taken now in 0 ms' };
+
+/** readMachine over machineSequence that also returns the raw machineSignals result when it read the signals. */
+function rawMachine(states, raw) {
+  const seq = fx.machineSequence(states);
+  const fn = (q) => {
+    const r = seq(q);
+    return q && q.signals ? { ...r, raw } : r;
+  };
+  return fn;
+}
+
+/** Patch strain.observe for one case: `impl` gets the call; the original comes back after the case. */
+function patchObserve(t, impl) {
+  const original = strain.observe;
+  const calls = [];
+  strain.observe = (args) => {
+    calls.push(args);
+    return impl ? impl(args, original) : original(args);
+  };
+  t.after(() => {
+    strain.observe = original;
+  });
+  return calls;
+}
+
+test('100-04 11. a heavy waiter observes at most every 30 s (0, 30, 60 s over 70 s of 2 s polls); held back at load1 25 for 190 s behind B, the notice names B\'s job', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  sessionHolder(h, 1, { pid: 6101 });
+  const seen = [];
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts } = gatedOpts(h, c, rawMachine([{ load1: 25 }], LOAD_25_RAW), { waitS: 70, observe: () => seen.push(c.now() - T0) });
+  const r = await runner.waitForSlot(opts);
+  assert.equal(r.gaveUp, true);
+  assert.deepEqual(seen, [0, 30000, 60000]);
+
+  const { h: h2, fakeJob } = shimSetup(t);
+  fx.sampledHolder(h2, 'heavy', 1, { pid: 6101, session_id: fx.SESSION_B.id, label: 'go test', rssGib: 4, startedAt: new Date(T0 - 10 * 60000).toISOString() });
+  writeSignalsRecord(h2, { ageSec: 180, heavySlots: 2 });
+  const pulse = fx.pulseSequence([25]);
+  const c2 = fx.scriptedClock({ start: T0 });
+  const { opts: o2 } = jobOpts(h2, { now: c2.now, sleep: c2.sleep, isAlive: () => true, waitS: 190, readMemory: undefined, exec: pulseExec(pulse) });
+  assert.equal(await runner.runJob({ ...o2, argv: [fakeJob] }), 75);
+  const notice = JSON.parse(fs.readFileSync(resourcePaths({ home: h2.home }).earlyWarningFile, 'utf-8'));
+  assert.equal(notice.episode, T0);
+  assert.equal(notice.at, new Date(T0 + 180000).toISOString());
+  assert.equal(notice.text, 'load1 25.00 over 2 x 10 cpus');
+  assert.deepEqual(notice.top_jobs.map((j) => [j.label, j.session_id]), [['go test', fx.SESSION_B.id]]);
+  assert.deepEqual(notice.waiting, { heavy: 1, light: 0 }, 'A itself, waiting');
+});
+
+test('100-04 12. no observation: a light waiter never calls observe; a heavy waiter under AOFORGE_RESOURCES_NO_REFRESH=1 with a 3 min old record observes the stale reading and writes nothing', async (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.writeSlotDir(h.lightDir, 1, { pid: 6201, meta: holderMeta({ kind: 'light', session_id: fx.SESSION_B.id }) });
+  const seen = [];
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts } = waitOpts(h, c, { kind: 'light', count: 1, waitS: 60, isAlive: () => true, readMachine: rawMachine([{ load1: 25 }], LOAD_25_RAW), observe: () => seen.push(c.now()) });
+  assert.equal((await runner.waitForSlot(opts)).gaveUp, true);
+  assert.deepEqual(seen, [], 'a light waiter reads no signals and observes nothing');
+
+  const { h: h2, fakeJob } = shimSetup(t);
+  sessionHolder(h2, 1, { pid: 6101 });
+  writeSignalsRecord(h2, { ageSec: 180, heavySlots: 2, load1: 30 });
+  const calls = patchObserve(t);
+  const pulse = fx.pulseSequence([3]);
+  const c2 = fx.scriptedClock({ start: T0 });
+  const { opts: o2 } = jobOpts(h2, { now: c2.now, sleep: c2.sleep, isAlive: () => true, waitS: 40, readMemory: undefined, exec: pulseExec(pulse) });
+  const env = { ...o2.env, AOFORGE_RESOURCES_NO_REFRESH: '1' };
+  assert.equal(await runner.runJob({ ...o2, env, argv: [fakeJob] }), 75);
+  assert.deepEqual(calls, [], 'the stale reading is no observation');
+  const p = resourcePaths({ home: h2.home });
+  assert.equal(fs.existsSync(p.strainFile), false);
+  assert.equal(fs.existsSync(p.earlyWarningFile), false);
+});
+
+test('100-04 13. the heartbeat observes each beat from a fresh shared pulse cache (no command); an observe that throws leaves exit 0 and the heartbeat running', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  fx.pulseCacheFile(h, { now: T0, load1: 25 });
+  const calls = patchObserve(t);
+  const m = beatMachine({ stepMs: 0 });
+  const execCalls = [];
+  const exec = (cmd, args, o) => {
+    execCalls.push(path.basename(String(cmd)));
+    return m.exec(cmd, args, o);
+  };
+  const { spy, metas } = spyFs();
+  const { opts } = jobOpts(h, { fs: spy, exec, now: m.now, onSpawn: m.onSpawn, heartbeatEveryMs: 20, kind: 'light' });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob, '--ms', '300'] }), 0);
+  const beats = metas.filter((x) => x.progress).length;
+  assert.ok(beats >= 3, `beats: ${beats}`);
+  assert.equal(calls.length, beats, 'one observation per beat');
+  for (const c of calls) {
+    assert.equal(c.nowMs, T0);
+    assert.equal(c.judged.text, 'load1 25.00 over 2 x 10 cpus');
+  }
+  assert.deepEqual([...new Set(execCalls)].filter((x) => x === 'sysctl' || x === 'vm_stat'), [], 'the cache answers: no pulse');
+
+  const { h: h2, fakeJob: job2 } = shimSetup(t);
+  fx.pulseCacheFile(h2, { now: T0, load1: 25 });
+  strain.observe = () => {
+    throw new Error('observer broke');
+  };
+  const m2 = beatMachine({ stepMs: 0 });
+  const s2 = spyFs();
+  const { opts: o2, lines } = jobOpts(h2, { fs: s2.spy, exec: m2.exec, now: m2.now, onSpawn: m2.onSpawn, heartbeatEveryMs: 20 });
+  assert.equal(await runner.runJob({ ...o2, argv: [job2, '--ms', '300'] }), 0);
+  assert.ok(s2.metas.filter((x) => x.progress).length >= 3, 'the heartbeat kept beating');
+  assert.ok(!lines.join('').includes('observer broke'), 'a failed observer prints nothing');
+});
+
+test('100-04 13b. shared pulses: three heartbeats (60 s) and two heavy waiters (2 s polls) over 5 min with a stale record take at most 3 pulses; a lost cache lock takes none and observes nothing', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeSignalsRecord(h, { ageSec: 600, heavySlots: 2 });
+  const paths = resourcePaths({ home: h.home });
+  const pulse = fx.pulseSequence([25]);
+  let now = T0;
+  const clockNow = () => now;
+  const config = require('./paths.cjs').RESOURCE_DEFAULTS;
+  const reader = () =>
+    runner.liveReaders({ o: { home: h.home, exec: pulse.exec, platform: 'darwin', cpus: () => 10 }, env: {}, paths, fs, now: clockNow, isAlive: () => true, config });
+  const beats = [reader(), reader(), reader()];
+  const waiters = [reader(), reader()];
+  const record = () => JSON.parse(fs.readFileSync(paths.capacityFile, 'utf-8'));
+  const memory = () => ({ memory: { available_bytes: 16 * GIB, pressure: 'normal' } });
+  for (let sec = 0; sec <= 300; sec += 2) {
+    now = T0 + sec * 1000;
+    for (const w of waiters) {
+      const r = w.readMachine(record, memory)({ signals: true });
+      assert.ok(r.raw && r.signals, 'the waiter reads the signals and the raw result');
+    }
+    if (sec % 60 === 0) for (const b of beats) b.observeBeat();
+  }
+  const vmStat = pulse.calls.filter((c) => c.cmd === 'vm_stat').length;
+  assert.ok(vmStat >= 1 && vmStat <= 3, `pulses: ${vmStat}`);
+
+  // A heartbeat whose stale cache is being refreshed by another reader (its lock held) takes no pulse, observes nothing.
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  writeSignalsRecord(h2, { ageSec: 600, heavySlots: 2 });
+  const p2 = resourcePaths({ home: h2.home });
+  fx.pulseCacheFile(h2, { now: T0, ageSec: 600, load1: 25 });
+  fs.writeFileSync(p2.pulseLockFile, 'another reader\n');
+  const pulse2 = fx.pulseSequence([25]);
+  const lost = runner.liveReaders({ o: { home: h2.home, exec: pulse2.exec, platform: 'darwin', cpus: () => 10 }, env: {}, paths: p2, fs, now: () => T0, isAlive: () => true, config });
+  lost.observeBeat();
+  assert.deepEqual(pulse2.calls, [], 'no pulse');
+  assert.equal(fs.existsSync(p2.strainFile), false, 'nothing observed');
+});
+
+test('100-04 14. isolation: after A\'s waiter writes the notice, B\'s slot meta and queue entry are byte-identical and no delivery marker exists', async (t) => {
+  const { h, fakeJob } = shimSetup(t);
+  const bDir = fx.sampledHolder(h, 'heavy', 1, { pid: 6101, session_id: fx.SESSION_B.id, label: 'go test', rssGib: 4, startedAt: new Date(T0 - 10 * 60000).toISOString() });
+  const bQueue = fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 6102, session_id: fx.SESSION_B.id, since: new Date(T0 - 60000).toISOString() });
+  const before = [fs.readFileSync(path.join(bDir, 'meta.json')), fs.readFileSync(path.join(bDir, 'owner')), fs.readFileSync(bQueue)];
+  writeSignalsRecord(h, { ageSec: 180, heavySlots: 2 });
+  const pulse = fx.pulseSequence([25]);
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 190, readMemory: undefined, exec: pulseExec(pulse) });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  const p = resourcePaths({ home: h.home });
+  assert.ok(fs.existsSync(p.earlyWarningFile), 'the notice was written');
+  assert.deepEqual([fs.readFileSync(path.join(bDir, 'meta.json')), fs.readFileSync(path.join(bDir, 'owner')), fs.readFileSync(bQueue)], before);
+  assert.equal(fs.existsSync(p.earlyWarningSeenDir) ? fs.readdirSync(p.earlyWarningSeenDir).length : 0, 0, 'observe never writes a marker');
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
