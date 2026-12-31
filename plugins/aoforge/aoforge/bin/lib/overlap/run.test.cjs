@@ -10,6 +10,9 @@
 //  12. Core: with the fake ledger installed and a local checkout, PR footprints come from core (engine core), at most
 //      RUN_LIMITS.corePrs; with none, the plugin's.
 //  13. No ledger, no gh, no core: a report from local reads and plans only.
+//  11 (99-08). --for touches:<a,b>: a claim unit of the running session with the intent footprint (the named
+//      subsystems, their declared writes and reads, no barriers), reported against the others; an undeclared name is a
+//      warning. 11b: flags.only narrows the repos.
 //  Also: wrong-owner: the running session is labelled you only on its own units.
 
 const { describe, test, before, after } = require('node:test');
@@ -147,6 +150,42 @@ describe('runOverlap', () => {
       assert.deepEqual(ab.shares.values, ['subscription.status']);
       assert.ok(r.opportunities.length > 0);
       assert.equal(r.ledger.configured, false);
+    });
+
+    test('11 (99-08). --for touches:billing is a claim of this session with the intent footprint, against the others', () => {
+      const w = cw.cliWorld();
+      ghClient._setRunGh(w.fake.gh.run);
+      let seen = null;
+      const r = run.runOverlap({
+        cwd: w.cwd, home: w.home, env: w.env, now: cw.FIXED_NOW, flags: { forSubject: 'touches:billing,nosuch' },
+        deps: { findings: (units, o) => { seen = units; return sc.findings(units, o); } },
+      });
+      const key = 'o/alpha#claim:touches';
+      assert.deepEqual(r.scope.units, [key]);
+      assert.equal(r.scope.error, null);
+      const unit = seen.find((u) => u.key === key);
+      assert.equal(unit.stage, 'claim');
+      assert.deepEqual(unit.footprint.subsystems, ['billing']);
+      assert.deepEqual(unit.footprint.writes, ['subscription.status']);
+      assert.deepEqual(unit.footprint.reads, []);
+      assert.deepEqual(unit.footprint.barriers, []);
+      assert.deepEqual(unit.files, []);
+      const compact = r.units.find((u) => u.key === key);
+      assert.equal(compact.you, true, 'its own claim');
+      assert.equal(compact.owner.name, 'a5');
+      assert.ok(r.conflicts.length > 0 && r.conflicts.every((c) => c.units.includes(key)));
+      const dash = r.conflicts.find((c) => c.units.includes('o/alpha#branch:fix/193-dashboard'));
+      assert.deepEqual(dash.shares.values, ['subscription.status']);
+      assert.ok(r.warnings.some((x) => /touches: nosuch is not a subsystem of o\/alpha/.test(x)), r.warnings.join('\n'));
+    });
+
+    test('11b (99-08). flags.only narrows the repos to the named keys; wrong-owner: another repo\'s work is not read', () => {
+      const w = cw.cliWorld();
+      ghClient._setRunGh(w.fake.gh.run);
+      const r = run.runOverlap({ cwd: w.cwd, home: w.home, env: w.env, now: cw.FIXED_NOW, flags: { only: ['o/alpha'] } });
+      assert.deepEqual(r.repos.map((x) => x.slug), ['o/alpha']);
+      assert.ok(!r.units.some((u) => u.repo === 'o/beta'));
+      assert.ok(!w.fake.gh.calls.some((c) => c.argv.includes('name=beta')));
     });
   });
 });
