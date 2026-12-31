@@ -423,3 +423,58 @@ describe('upgrade notices', () => {
     assert.equal(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, expected);
   });
 });
+
+// ─── TRD 100-05: the machine early warning at UserPromptSubmit (cases 3 and 5) ───
+
+describe('early warning (TRD 100-05)', () => {
+  const fx = require('../aoforge/bin/lib/__fixtures__/resource-fixtures.cjs');
+  const strain = require('../aoforge/bin/lib/resources/strain.cjs');
+  const { resourcePaths } = require('../aoforge/bin/lib/resources/paths.cjs');
+  const { HOOK_ENV } = require('./__fixtures__/resource-hook-fixtures.js');
+  const iso = (ms) => new Date(ms).toISOString();
+  let h;
+  beforeEach(() => { h = fx.makeResourceHome(); });
+  afterEach(() => h.cleanup());
+
+  function writeNotice(ageMin = 5) {
+    const now = Date.now();
+    const n = fx.earlyWarningNotice({ episode: now - (ageMin + 3) * 60000, since: iso(now - (ageMin + 3) * 60000), at: iso(now - ageMin * 60000) });
+    fs.writeFileSync(resourcePaths({ home: h.home }).earlyWarningFile, JSON.stringify(n) + '\n');
+    return n;
+  }
+
+  function promptRun(input, env = {}) {
+    const cwd = path.join(h.home, 'cwd');
+    fs.mkdirSync(cwd, { recursive: true });
+    const r = spawnSync(process.execPath, [HOOK_PATH], { cwd, input, encoding: 'utf-8', env: { PATH: process.env.PATH, HOME: h.home, ...HOOK_ENV, ...env }, timeout: 20000 });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : null;
+  }
+  const forSession = (id, env) => promptRun(JSON.stringify({ session_id: id, hook_event_name: 'UserPromptSubmit', prompt: 'next' }), env);
+  const seen = () => {
+    const dir = resourcePaths({ home: h.home }).earlyWarningSeenDir;
+    return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+  };
+
+  test('100-05 3. the warning once per session: A gets it, A\'s second prompt gets nothing, B still gets it', () => {
+    const n = writeNotice();
+    const text = strain.renderNotice(n);
+    assert.equal(forSession(fx.SESSION_A.id), text);
+    assert.equal(forSession(fx.SESSION_A.id), null);
+    assert.equal(forSession(fx.SESSION_B.id), text);
+    assert.deepEqual(seen(), [`${n.episode}--${fx.SESSION_A.id}`, `${n.episode}--${fx.SESSION_B.id}`].sort());
+  });
+
+  test('100-05 5. off and edge: AOFORGE_SKIP_NOTICES=1 shows nothing and leaves it for A; empty stdin or ../x writes no marker; 31 min old is never shown', () => {
+    const text = strain.renderNotice(writeNotice());
+    assert.equal(forSession(fx.SESSION_A.id, { AOFORGE_SKIP_NOTICES: '1' }), null);
+    assert.deepEqual(seen(), []);
+    assert.equal(forSession(fx.SESSION_A.id), text, 'still unconsumed for A');
+    assert.equal(promptRun(''), null);
+    assert.equal(forSession('../x'), null);
+    assert.equal(promptRun('{not json'), null);
+    assert.deepEqual(seen().length, 1, 'only A\'s marker');
+    writeNotice(31);
+    assert.equal(forSession(fx.SESSION_B.id), null, '31 min old');
+  });
+});
