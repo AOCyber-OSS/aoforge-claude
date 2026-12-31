@@ -1172,3 +1172,52 @@ test('100-04 F1. sampledHolder writes a slot dir whose meta carries rss_sample_b
   assert.deepEqual(Object.keys(n), ['schema', 'kind', 'episode', 'since', 'at', 'parts', 'text', 'top_jobs', 'running', 'waiting']);
   assert.equal(fx.earlyWarningNotice({ at: '2026-12-28T13:00:00.000Z' }).at, '2026-12-28T13:00:00.000Z');
 });
+
+// ─── TRD 100-06: hung helper process tables ───
+
+test('100-06 F1. procTable pads the HUNG ps columns as ps does: etime d-hh:mm:ss, time m:ss.cc, rss in KiB', () => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  assert.equal(
+    fx.procTable([{ pid: 501, ppid: 7001, elapsedS: 93600, cpuS: 1.25, rssKiB: 2048, command: 'git fsmonitor--daemon run' }]),
+    ' 501  7001 1-02:00:00   0:01.25   2048 git fsmonitor--daemon run\n',
+  );
+  assert.equal(fx.procTable([]), '');
+  assert.deepEqual(fx.HUNG_PS_ARGV, ['-axww', '-o', 'pid=,ppid=,etime=,time=,rss=,command=']);
+  const two = fx.procTable([
+    { pid: 12, ppid: 1, elapsedS: 3540, cpuS: 3725.5, rssKiB: 100, command: 'node /w/worker.js' },
+    { pid: 13, ppid: 12, elapsedS: 7200, cpuS: 0, rssKiB: 1, command: 'sleep 30' },
+  ]);
+  assert.equal(two, '  12     1      59:00  62:05.50    100 node /w/worker.js\n  13    12   02:00:00   0:00.00      1 sleep 30\n');
+});
+
+test('100-06 F2. fsmonitorRows gives n wrapper + git pairs under the Claude pid, 2048 KiB each, ageMin old', () => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  const rows = fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 500, ageMin: 90 });
+  assert.deepEqual(rows.map((r) => [r.pid, r.ppid]), [[500, 7001], [501, 500], [502, 7001], [503, 502]]);
+  assert.ok(rows.every((r) => r.rssKiB === 2048 && r.elapsedS === 5400));
+  assert.equal(rows[0].command, '/bin/sh -c exec 3<&0; "$@" & watcher=$!; wait $watcher git -c protocol.ext.allow=never -c core.alternateRefsCommand=git for-each-ref --format=%(objectname) fsmonitor--daemon run');
+  assert.equal(rows[1].command, 'git -c protocol.ext.allow=never -c core.alternateRefsCommand=git for-each-ref --format=%(objectname) fsmonitor--daemon run');
+});
+
+test('100-06 F3. loopShellRows gives the loop shell and its sleep (or cat) child; the three hung settings and the two paths', (t) => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  const paths = require('./resources/paths.cjs');
+  const rows = fx.loopShellRows({ claudePid: 7001, pid: 600, ageDays: 12, child: 'sleep' });
+  assert.deepEqual(rows.map((r) => [r.pid, r.ppid, r.command]), [
+    [600, 7001, 'zsh -c while true; do ...; sleep 30; done'],
+    [601, 600, 'sleep 30'],
+  ]);
+  assert.equal(rows[0].elapsedS, 12 * 86400);
+  const cat = fx.loopShellRows({ claudePid: 7001, pid: 610, ageDays: 11, child: 'cat' });
+  assert.deepEqual(cat.map((r) => [r.pid, r.ppid, r.command, r.elapsedS]), [
+    [610, 7001, 'bash -c cat /tmp/fifo', 11 * 86400],
+    [611, 610, 'cat /tmp/fifo', 11 * 86400],
+  ]);
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const cfg = paths.resourceConfig({ home: h.home });
+  assert.deepEqual([cfg.hung_age_minutes, cfg.hung_same_shape_min, cfg.hung_shell_age_hours], [60, 10, 24]);
+  const p = paths.resourcePaths({ home: h.home });
+  assert.equal(p.hungFile, path.join(p.stateDir, 'hung.json'));
+  assert.equal(p.hungSeenDir, path.join(p.stateDir, 'hung-seen'));
+});

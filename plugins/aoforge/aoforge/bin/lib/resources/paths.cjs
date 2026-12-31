@@ -50,6 +50,11 @@ const RESOURCE_DEFAULTS = deepFreeze({
   // TRD 100-01 (Mark 12-30): with swap written out at swap_growth_gib_per_hour, heavy jobs wait while free swap is
   // under this many GiB; 0 turns it off. Heavy jobs only, never agents.
   swap_free_floor_gib: 3,
+  // TRD 100-06 (P-62): hung helper processes. A helper counts from this age; a group of one shape counts when it has
+  // more than hung_same_shape_min idle processes; a left-over shell from hung_shell_age_hours.
+  hung_age_minutes: 60,
+  hung_same_shape_min: 10,
+  hung_shell_age_hours: 24,
 });
 
 function checkKind(kind) {
@@ -82,6 +87,9 @@ function resourcePaths({ home, env = {} } = {}) {
     strainFile: path.join(stateDir, 'strain.json'),
     earlyWarningFile: path.join(stateDir, 'early-warning.json'),
     earlyWarningSeenDir: path.join(stateDir, 'early-warning-seen'),
+    // TRD 100-06: the hung helper summary and CPU baseline, and the per-session notice markers.
+    hungFile: path.join(stateDir, 'hung.json'),
+    hungSeenDir: path.join(stateDir, 'hung-seen'),
     claudeSessionsDir: path.join(home, '.claude', 'sessions'),
     heavySlotsDir,
     lightSlotsDir,

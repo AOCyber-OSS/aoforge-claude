@@ -1414,6 +1414,66 @@ function earlyWarningNotice(over = {}) {
   };
 }
 
+// ─── TRD 100-06: hung helper process tables (literal ps lines) ───
+
+const HUNG_PS_ARGV = Object.freeze(['-axww', '-o', 'pid=,ppid=,etime=,time=,rss=,command=']);
+const FSMONITOR_GIT = 'git -c protocol.ext.allow=never -c core.alternateRefsCommand=git for-each-ref --format=%(objectname) fsmonitor--daemon run';
+const FSMONITOR_WRAPPER = `/bin/sh -c exec 3<&0; "$@" & watcher=$!; wait $watcher ${FSMONITOR_GIT}`;
+
+const two = (n) => String(n).padStart(2, '0');
+
+/** `ps etime` as ps prints it: `d-hh:mm:ss` from a day, `hh:mm:ss` from an hour, else `mm:ss`. */
+function etimeText(sec) {
+  const s = Math.floor(sec);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = `${two(m)}:${two(s % 60)}`;
+  if (d) return `${d}-${two(h)}:${rest}`;
+  return h ? `${two(h)}:${rest}` : rest;
+}
+
+/** macOS `ps time`: `m:ss.cc`. */
+function cpuText(cpuS) {
+  const cs = Math.round(cpuS * 100);
+  const m = Math.floor(cs / 6000);
+  const rest = cs - m * 6000;
+  return `${m}:${two(Math.floor(rest / 100))}.${two(rest % 100)}`;
+}
+
+/** The HUNG_PS_ARGV text for rows `{pid, ppid, elapsedS, cpuS, rssKiB, command}`, padded as ps pads its columns. */
+function procTable(rows) {
+  return rows
+    .map((r) => `${String(r.pid).padStart(4)} ${String(r.ppid).padStart(5)} ${etimeText(r.elapsedS).padStart(10)} ${cpuText(r.cpuS).padStart(9)} ${String(r.rssKiB).padStart(6)} ${r.command}\n`)
+    .join('');
+}
+
+/** n Claude Code fsmonitor pairs: a `/bin/sh -c exec 3<&0; ...` wrapper under `claudePid` and its git child. */
+function fsmonitorRows({ claudePid, n, firstPid, ageMin, cpuS = 0.4, rssKiB = 2048 }) {
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const wrapper = firstPid + 2 * i;
+    rows.push({ pid: wrapper, ppid: claudePid, elapsedS: ageMin * 60, cpuS: 0.01, rssKiB, command: FSMONITOR_WRAPPER });
+    rows.push({ pid: wrapper + 1, ppid: wrapper, elapsedS: ageMin * 60, cpuS, rssKiB, command: FSMONITOR_GIT });
+  }
+  return rows;
+}
+
+/** A polling loop a finished agent left (a `sleep 30` child), or a shell stuck on `cat /tmp/fifo`. */
+function loopShellRows({ claudePid, pid, ageDays, child = 'sleep', cpuS }) {
+  const age = ageDays * 86400;
+  if (child === 'cat') {
+    return [
+      { pid, ppid: claudePid, elapsedS: age, cpuS: cpuS === undefined ? 0.02 : cpuS, rssKiB: 1200, command: 'bash -c cat /tmp/fifo' },
+      { pid: pid + 1, ppid: pid, elapsedS: age, cpuS: 0.01, rssKiB: 600, command: 'cat /tmp/fifo' },
+    ];
+  }
+  return [
+    { pid, ppid: claudePid, elapsedS: age, cpuS: cpuS === undefined ? 2.5 : cpuS, rssKiB: 1600, command: 'zsh -c while true; do ...; sleep 30; done' },
+    { pid: pid + 1, ppid: pid, elapsedS: 12, cpuS: 0, rssKiB: 800, command: 'sleep 30' },
+  ];
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -1506,4 +1566,10 @@ module.exports = {
   pulseCacheFile,
   lightRuns,
   promotedCapacityFile,
+  HUNG_PS_ARGV,
+  FSMONITOR_GIT,
+  FSMONITOR_WRAPPER,
+  procTable,
+  fsmonitorRows,
+  loopShellRows,
 };
