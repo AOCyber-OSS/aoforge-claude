@@ -101,7 +101,7 @@ describe('overlap inbox', () => {
     assert.equal(first.ok, true);
     assert.equal(first.status, 'written');
     const dir = path.join(stateDir, 'inbox', inbox.keyHash(n.key));
-    assert.deepEqual(fs.readdirSync(dir).sort(), [`${n.id}.json`, 'key.json']);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['key.json', `${n.id}.json`]);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'key.json'), 'utf8')), { schema: 1, ...n.key });
     assert.equal(inbox.writeNotice({ stateDir, notice: { ...n, text: 'something else' } }).status, 'unchanged');
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, `${n.id}.json`), 'utf8')).text, n.text);
