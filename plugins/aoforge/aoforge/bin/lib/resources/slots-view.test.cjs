@@ -203,6 +203,48 @@ test('95-04 6. one count: limit 1 with A in slot1 and an old script in slot2 rea
 });
 
 // Keep this case last (TRD 95-02).
+test('100-02 15. a moved holder\'s row and a moved waiter\'s row end with the move; --json carries promoted and requested_kind; every other row is byte-identical', (t) => {
+  const { h, now } = setup(t);
+  const G = (x) => Math.round(x * fx.GIB);
+  const promoted = { label: 'go test', p90_rss: G(2.3), n: 178, budget_bytes: G(2.1) };
+  pluginSlot(h, 2, { now });
+  fx.writeQueueEntry(h.stateDir, 'heavy', { pid: B.claudePid, session_id: B.id, label: 'npm test', since: new Date(now - 60000).toISOString(), reason: 'slots: 2/2 held' });
+  const cwd = '/Users/x/src/aodex/go';
+  const qFile = path.join(h.stateDir, 'queue', 'heavy', '424242.json');
+  const write = (p) => {
+    const asked = p ? 'light' : null;
+    fx.writeSlotDir(h.heavyDir, 1, {
+      pid: process.pid,
+      cwd,
+      command: 'go test -run TestX ./pkg',
+      meta: fx.pluginMeta({ pid: process.pid, session_id: A.id, label: 'go test', started_at: new Date(now - 4 * 60000).toISOString(), cwd, requested_kind: asked, promoted: p }),
+    });
+    fs.writeFileSync(qFile, JSON.stringify({ pid: 424242, session_id: A.id, label: 'go test', since: new Date(now - 30000).toISOString(), reason: 'slots: 2/2 held', requested_kind: asked, promoted: p }) + '\n');
+  };
+  const look = () => slotsView({ home: h.home, env: { CLAUDE_CODE_SESSION_ID: B.id }, now: () => now, fs, exec: fx.fakeExec(fx.quietCpuScenario()), platform: 'darwin', isAlive: () => true });
+  write(null);
+  const before = formatSlotsView(look()).split('\n');
+  write(promoted);
+  const v = look();
+  const after = formatSlotsView(v).split('\n');
+  const moved = '  (light -> heavy: 2.3 GiB p90 over the 2.1 GiB light budget)';
+  assert.equal(after.length, before.length);
+  const changed = [];
+  after.forEach((line, i) => {
+    if (line === before[i]) return;
+    assert.equal(line, before[i] + moved, 'a moved row is its old row plus the move, last and unpadded');
+    changed.push(i);
+  });
+  assert.equal(changed.length, 2, after.join('\n'));
+  assert.ok(after[changed[0]].startsWith('  slot1 '), after[changed[0]]);
+  assert.ok(after[changed[1]].includes('slots: 2/2 held') && after[changed[1]].includes(A.id.slice(0, 8)), after[changed[1]]);
+  const json = JSON.parse(JSON.stringify(v));
+  assert.deepEqual([json.heavy.holders[0].requested_kind, json.heavy.holders[0].promoted], ['light', promoted]);
+  assert.deepEqual([json.heavy.holders[1].requested_kind, json.heavy.holders[1].promoted], [null, null]);
+  const w = json.heavy.waiters.find((x) => x.pid === 424242);
+  assert.deepEqual([w.requested_kind, w.promoted], ['light', promoted]);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
