@@ -5,7 +5,9 @@
  *
  * Finished objectives first: an objective that any copy's `.aoforge/ROADMAP.md` marks complete (`- [x] Objective 18:`
  * or `- [x] **Objective 18: ...**`, and not also left `- [ ]` in that same file) is skipped whole, in every copy of
- * the repo, without listing or reading it. A mark covers its own repo only.
+ * the repo, without listing or reading it; so is an archived one, a directory whose name any copy also holds under
+ * `.aoforge/milestones/v<N>-objectives/` (the archive itself is never read for plans). A mark or an archive covers
+ * its own repo only.
  *
  * Then listings, reads last: one readdir per objective directory decides what is planned (a TRD whose SUMMARY exists
  * in ANY copy of the repo is executed; an objective whose VERIFICATION says `status: passed` is skipped whole), and
@@ -26,6 +28,8 @@ const TRD_FILE = /^(\d+(?:\.\d+)?-\d+)-.*-TRD\.md$/;
 const SUMMARY_FILE = /^(\d+(?:\.\d+)?-\d+)-SUMMARY\.md$/;
 const VERIFICATION_FILE = /-VERIFICATION\.md$/;
 const OBJECTIVE_DIR = /^(\d+(?:\.\d+)?)-/;
+// Where `milestone complete` archives a milestone's objective directories (objective.cjs getArchivedObjectiveDirs).
+const MILESTONE_ARCHIVE = /^v[\d.]+-objectives$/;
 // A ROADMAP.md checklist line for a whole objective; a TRD line (`- [x] 83-01-x-TRD.md`) is not one.
 const OBJECTIVE_MARK = /^\s*[-*+]\s+\[([ xX])\]\s+(?:\*\*)?Objective\s+(\d+(?:\.\d+)?)\b/;
 
@@ -135,8 +139,16 @@ function readPlans({ repos = [], limits = PLAN_LIMITS, fs = fsDefault } = {}) {
     const copies = [{ kind: 'main', root: r.root, branch: null, owner: null },
       ...(r.worktrees || []).filter((x) => x && x.root).map((x) => ({ kind: 'worktree', root: x.root, branch: x.branch || null, owner: x.owner || null }))];
     const complete = new Set();
-    for (const copy of copies) for (const n of completedIn(copy.root)) complete.add(n);
+    const archived = new Set();
+    for (const copy of copies) {
+      for (const n of completedIn(copy.root)) complete.add(n);
+      const milestones = path.join(copy.root, '.aoforge', 'milestones');
+      for (const a of (readdir(milestones) || []).filter((x) => MILESTONE_ARCHIVE.test(x))) {
+        for (const name of readdir(path.join(milestones, a)) || []) archived.add(name);
+      }
+    }
     const finished = (dirName) => {
+      if (archived.has(dirName)) return true;
       const m = OBJECTIVE_DIR.exec(dirName);
       return Boolean(m) && complete.has(canonicalNumber(m[1]));
     };
