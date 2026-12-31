@@ -497,3 +497,18 @@ test('quick 63 2b. a refusal leaves no reservation for its tool_use_id, even one
   assert.deepEqual([no.allowed, no.count, fb.read(A).pending], [false, 1, []]);
   assert.equal(agents.admit({ ...o, limit: 2, toolUseId: 'toolu_g' }).allowed, true, 'the retry is admitted');
 });
+
+test('quick 63 2d. a stopped agent with no transcript (TaskStop sends no SubagentStop) is gone once its last event is older than staleMinutes; B\'s are never pruned or counted by A', (t) => {
+  const s = setup(t);
+  const at = (min) => new Date(NOW96 - min * 60000).toISOString();
+  const ag = (min) => ({ type: 'aoforge:planner', started_at: at(min), last_event_at: at(min) });
+  fx.writeAgentRegistry(s.h.stateDir, fx.agentRegistry({ sessionId: A, agents: { stopped: ag(200), young: ag(10) } }));
+  const bFile = fx.writeAgentRegistry(s.h.stateDir, fx.agentRegistry({ sessionId: B, agents: { bstopped: ag(200), bfresh: ag(10) }, claude_pid: fx.SESSION_B.claudePid }));
+  const bBefore = fs.readFileSync(bFile, 'utf-8');
+  assert.equal(agents.liveCount({ ...s.base, now: () => NOW96, sessionId: A, staleMinutes: 300 }).count, 2, 'under staleMinutes it still counts');
+  const a = machineAdmit(s, A, { toolUseId: 'toolu_a', ceiling: 2 });
+  assert.deepEqual([a.allowed, a.why, a.count, a.machine, a.agents.map((x) => x.id)], [true, 'room', 1, 2, ['young']], 'the stopped one no longer holds the ceiling');
+  assert.deepEqual(Object.keys(s.read(A).agents), ['young'], 'the prune is saved in A\'s own file');
+  assert.equal(fs.readFileSync(bFile, 'utf-8'), bBefore, 'B\'s file is never written by A');
+  assert.deepEqual(agents.machineCount({ paths: s.paths, fs, now: () => NOW96, staleMinutes: 180 }).by_session, { [A]: 2, [B]: 1 });
+});
