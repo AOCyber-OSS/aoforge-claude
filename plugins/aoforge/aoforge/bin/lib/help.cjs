@@ -304,6 +304,12 @@ const COMMANDS = {
     mutates: true,
     details: 'The registry is ~/.claude/aoforge/projects.json (AOFORGE_PROJECTS_FILE moves it). It is per machine: the paths are absolute and are never written into a project or shared. add stores the main checkout, also when it is given a linked worktree, under the directory name unless a name is given; adding a name again updates its path.',
   },
+  'overlap': {
+    usage: 'aof-tools overlap [--for <PR|issue|branch>] [--plan <objective>] [--repo O/N]... [--all] [--json] [--no-github] [--no-local] [--budget <s>] | overlap show [--json]',
+    summary: 'Work that overlaps before it conflicts (objective 99): claimed issues, open PRs and pushed branches, local worktrees and planned TRDs, scored by shared barriers, values, files and subsystems; conflicts in active work and streamline opportunities in planned work are shown apart, each conflict with a proposed bundle. `show` prints the last report with its age.',
+    mutates: true,
+    details: 'Reads, within one time budget (--budget, default 120 s): the repos of this checkout, the project registry and awareness.sibling_repos; their worktrees and pushed branches (read only, never a fetch); the session name files; GitHub claims and PRs with one capped request per repo (--no-github skips it); the planned TRDs; and core footprints of PRs when aoforge-ledger is installed. Whatever it cannot read is listed under Skipped. --for keeps what overlaps one PR, issue or branch; --plan checks one objective\'s TRDs against active work and other plans; info-level conflicts show with --all. Its only write is ~/.claude/aoforge/state/overlap/last.json (AOFORGE_OVERLAP_DIR moves it). It proposes and never acts: approving a bundle is a separate command, run only after Mark says yes.',
+  },
   'program': {
     usage: 'aof-tools program check|status <file> [--json]',
     summary: 'The links between the projects of a program file: `check` lists what is wrong with them, `status` what is done, ready, blocked (by what) or unknown (why), and the longest chain.',

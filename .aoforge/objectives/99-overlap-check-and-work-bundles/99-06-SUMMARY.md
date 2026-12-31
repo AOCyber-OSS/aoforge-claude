@@ -28,5 +28,5 @@ completed: 2026-12-30
 
 ## Progress
 - [x] Task 1: The hermetic CLI world — 847b63c3
-- [x] Task 2: run.cjs and report.cjs (test list 10-15) — (this commit)
-- [ ] Task 3: overlap-cli.cjs and the command wiring (test list 1-9) — next step: write lib/overlap/overlap-cli.test.cjs cases 1-9 on cliWorld (outermost first), RED, then overlap-cli.cjs, the aof-tools case, help, flag-spec and the PROBE
+- [x] Task 2: run.cjs and report.cjs (test list 10-15) — dfe9ad6f
+- [x] Task 3: overlap-cli.cjs and the command wiring (test list 1-9) — (this commit)
