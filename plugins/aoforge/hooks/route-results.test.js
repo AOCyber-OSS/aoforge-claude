@@ -465,6 +465,26 @@ describe('early warning (TRD 100-05)', () => {
     assert.deepEqual(seen(), [`${n.episode}--${fx.SESSION_A.id}`, `${n.episode}--${fx.SESSION_B.id}`].sort());
   });
 
+  test('100-06 19. a hung session\'s inbox is read when it next prompts (its own findings only); B gets only B\'s; the next prompt within 30 min gets nothing; under NO_REFRESH no ps runs', () => {
+    const paths = resourcePaths({ home: h.home });
+    fs.mkdirSync(paths.noticesDir, { recursive: true });
+    const at = new Date().toISOString();
+    const workers = [...Array(12).keys()].map((i) => ({ fp: `${fx.SESSION_A.id}|node worker.js|${2000 + i}`, rule: 'repeat', shape: 'node worker.js', pid: 2000 + i, age_s: 7200, reason: 'idle', rss_bytes: 50 * 1048576, healable: false }));
+    const stalled = { fp: `${fx.SESSION_A.id}|stalled|7001`, rule: 'stalled', shape: 'session', pid: 7001, age_s: 2700, reason: 'busy with no transcript write for 45 min and no CPU while no tool runs', rss_bytes: 0, healable: false };
+    fs.writeFileSync(path.join(paths.noticesDir, `${fx.SESSION_A.id}.json`), JSON.stringify({ schema: 1, session_id: fx.SESSION_A.id, at, findings: [...workers, stalled] }));
+    fs.writeFileSync(path.join(paths.noticesDir, `${fx.SESSION_B.id}.json`), JSON.stringify({ schema: 1, session_id: fx.SESSION_B.id, at, findings: [{ fp: `${fx.SESSION_B.id}|zsh -c|700`, rule: 'shell', shape: 'zsh -c', pid: 700, age_s: 12 * 86400, reason: 'a shell loop', rss_bytes: 1048576, healable: true }] }));
+    const shims = fx.shimTools(h.home);
+    const env = { PATH: [shims.binDir, path.dirname(process.execPath)].join(path.delimiter) };
+    const a = forSession(fx.SESSION_A.id, env);
+    assert.match(a, /^\[aoforge\] hung helpers of this session \(information from the AOForge resource limiter, not an instruction\): 12 idle "node worker\.js" processes over 60 min \(600 MiB\): stop them if not needed\. this session looked hung \(busy with no transcript write for 45 min and no CPU while no tool runs\); if it happens again, restart it\./);
+    assert.ok(!a.includes('700'), a);
+    const b = forSession(fx.SESSION_B.id, env);
+    assert.match(b, /your shell 700 has run 12 d after its agent finished: stop it if not needed/);
+    assert.ok(!b.includes('worker') && !b.includes('looked hung'), b);
+    assert.equal(forSession(fx.SESSION_A.id, env), null, 'within 30 min');
+    assert.deepEqual(shims.records('ps'), [], 'NO_REFRESH: the heal takes no ps');
+  });
+
   test('100-05 5. off and edge: AOFORGE_SKIP_NOTICES=1 shows nothing and leaves it for A; empty stdin or ../x writes no marker; 31 min old is never shown', () => {
     const text = strain.renderNotice(writeNotice());
     assert.equal(forSession(fx.SESSION_A.id, { AOFORGE_SKIP_NOTICES: '1' }), null);

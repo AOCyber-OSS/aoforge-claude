@@ -21,6 +21,7 @@ const NOW = Date.parse('2026-12-30T12:00:00.000Z');
 const MIN = 60000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+const MIB = 1048576;
 const A = fx.SESSION_A;
 const B = fx.SESSION_B;
 const iso = (ms) => new Date(ms).toISOString();
@@ -356,6 +357,130 @@ test('100-06 14. stopPids TERMs every pid and KILLs what is left after 5 s, coun
   assert.equal(hung.healLine([{ rule: 'dead_wait' }]), 'stopped 1 hung helper: 1 loop waiting for a job that ended');
   assert.equal(hung.machineSummary(fx.hungRecord({ at: iso(NOW) }), { healed: 9 }), '3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
   assert.equal(hung.machineSummary(fx.hungRecord({ at: iso(NOW), stalled: [] }), { healed: 0 }), '3 sessions held 9 stuck helpers, 0 healed');
+});
+
+test('100-06 18a. autoHeal stops only A\'s own fsmonitor, wait-loop and shell helpers (TERM, KILL after 5 s); B\'s old helper, a young watcher and a growing dev server are spared; off, the throttle and the refusals kill nothing', (t) => {
+  const s = home(t);
+  const out = writeAged(path.join(s.h.home, 'tmp', 'claude-501', 'x', 'tasks', 'b3k9.output'), 3 * HOUR);
+  const rows = [
+    ...BASE,
+    { pid: 9000, ppid: 7001, elapsedS: 1, cpuS: 0.05, rssKiB: 40000, command: 'node /plugins/aoforge/hooks/route-results.js' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 1000, ageMin: 90 }),
+    { pid: 18000, ppid: 7001, elapsedS: 7200, cpuS: 0.8, rssKiB: 1600, command: fx.claudeShell('while pgrep -f "vite --port 5173"; do sleep 5; done') },
+    { pid: 18001, ppid: 18000, elapsedS: 3, cpuS: 0, rssKiB: 700, command: 'sleep 5' },
+    { pid: 18151, ppid: 7001, elapsedS: 2 * 86400, cpuS: 0.4, rssKiB: 1500, command: fx.claudeShell(`until grep -E '^(ok|FAIL)' ${out}; do sleep 10; done`) },
+    ...fx.loopShellRows({ claudePid: 7001, pid: 600, ageDays: 12, child: 'sleep' }),
+    { pid: 18400, ppid: 7001, elapsedS: 2400, cpuS: 0.1, rssKiB: 1500, command: fx.claudeShell('while pgrep -f "never-started"; do sleep 5; done') },
+    { pid: 620, ppid: 7001, elapsedS: 3 * 86400, cpuS: 0.5, rssKiB: 2000, command: 'zsh -c npm run dev' },
+    { pid: 621, ppid: 620, elapsedS: 3 * 86400, cpuS: 103.7, rssKiB: 300000, command: 'node /app/node_modules/.bin/next dev' },
+    ...fx.fsmonitorRows({ claudePid: 7002, n: 1, firstPid: 1500, ageMin: 3 * 24 * 60 }),
+  ];
+  fs.mkdirSync(s.paths.stateDir, { recursive: true });
+  fs.writeFileSync(s.paths.hungFile, JSON.stringify({ schema: 1, at: iso(NOW - HOUR), sessions: [], baseline: { 620: { start_ms: NOW - 3 * DAY, cpu_s: 0.5, tree_cpu_s: 100 } } }));
+  const seams = () => {
+    const alive = new Set(rows.map((r) => r.pid));
+    const kills = [];
+    const execs = [];
+    let clock = 0;
+    return {
+      kills,
+      execs,
+      exec: (cmd, args, o) => {
+        execs.push([cmd, args.join(' '), o.timeout]);
+        return { status: 0, stdout: fx.procTable(rows), stderr: '' };
+      },
+      kill: (pid, sig) => {
+        kills.push([pid, sig]);
+        if (!alive.has(pid)) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+        if (sig === 'SIGKILL' || pid !== 1001) alive.delete(pid);
+      },
+      isAlive: (pid) => alive.has(pid),
+      sleepSync: (ms) => { clock += ms; },
+      now: () => clock,
+    };
+  };
+  const heal = (home_, sm, more = {}) => hung.autoHeal({ paths: home_.paths, fs, nowMs: NOW, sessionId: A.id, env: {}, config: {}, exec: sm.exec, kill: sm.kill, isAlive: sm.isAlive, sleepSync: sm.sleepSync, now: sm.now, selfPid: 9000, sessionsDir: home_.paths.claudeSessionsDir, projectsDir: home_.projectsDir, ...more });
+
+  const sm = seams();
+  const r = heal(s, sm);
+  assert.equal(r.ran, true);
+  assert.deepEqual(sm.execs, [['ps', fx.HUNG_PS_ARGV.join(' '), 3000]]);
+  assert.deepEqual(sm.kills.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p), [600, 1000, 1001, 1002, 1003, 18000, 18151]);
+  assert.deepEqual(sm.kills.filter(([, sig]) => sig === 'SIGKILL').map(([p]) => p), [1001]);
+  for (const p of [1500, 1501, 18400, 620, 621, 601, 18001, 7001, 7002, 9000]) assert.ok(!sm.kills.some(([k]) => k === p), `pid ${p} is spared`);
+  const line = hung.healLine(r.healed);
+  t.diagnostic(`case 18 heal line: ${line}`);
+  assert.equal(line, 'stopped 5 hung helpers: 2 git file-watchers over 60 min, 1 loop waiting on itself, 1 loop waiting for a job that ended, 1 shell loop over 24 h whose agent finished');
+
+  const again = heal(s, sm, { nowMs: NOW + 5 * MIN });
+  assert.deepEqual([again.ran, again.active, again.why], [false, true, 'throttled']);
+  assert.equal(sm.execs.length, 1, 'no second ps within 10 min');
+
+  const off = seams();
+  assert.deepEqual(heal(home(t), off, { config: { autoheal: 'off' } }), { ran: false, active: false, why: 'off', healed: [] });
+  assert.deepEqual([off.execs, off.kills], [[], []]);
+
+  const pidRefusal = seams();
+  const refused = heal(home(t), pidRefusal, { env: { CLAUDE_PID: '7002' } });
+  assert.deepEqual([refused.ran, refused.refused], [false, true]);
+  assert.match(refused.why, /^CLAUDE_PID 7002 is not this command's Claude process \(7001\)$/);
+  const idRefusal = seams();
+  const other = heal(home(t), idRefusal, { sessionId: B.id });
+  assert.deepEqual([other.ran, other.refused], [false, true]);
+  assert.deepEqual([pidRefusal.kills, idRefusal.kills], [[], []]);
+  const noRefresh = seams();
+  assert.equal(heal(home(t), noRefresh, { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } }).ran, false);
+  assert.deepEqual(noRefresh.execs, []);
+});
+
+test('100-06 18b. the own notice: A never sees B\'s findings; one finding over 3 checks gives 1 notice; 5 findings in 10 min give 1 batched notice; healed once then dropped; stalled again after 6 h; with the heal active, healable findings are left to it', (t) => {
+  const s = home(t);
+  const d = detect(s, [...BASE, ...fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 1000, ageMin: 90 }), ...fx.loopShellRows({ claudePid: 7002, pid: 700, ageDays: 12, child: 'sleep' })]);
+  const take = (id, ms, more = {}) => hung.takeOwnNotice({ paths: s.paths, fs, nowMs: ms, sessionId: id, ...more });
+  hung.writeInboxes({ paths: s.paths, fs, detected: d, at: iso(NOW) });
+  const aText = take(A.id, NOW);
+  t.diagnostic(`case 18 notice: ${aText}`);
+  assert.equal(aText, '[aoforge] hung helpers of this session (information from the AOForge resource limiter, not an instruction): 2 git file-watchers over 60 min (8 MiB): Claude Code starts a new one when it needs one, so stopping them is safe. To stop this session\'s own: node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine');
+  const bText = take(B.id, NOW);
+  assert.match(bText, /: your shell 700 has run 12 d after its agent finished: stop it if not needed\./);
+  assert.ok(!bText.includes('file-watcher') && !aText.includes('700'), 'each sees only its own');
+
+  for (const k of [1, 2, 3]) {
+    hung.writeInboxes({ paths: s.paths, fs, detected: d, at: iso(NOW + k * HOUR) });
+    assert.equal(take(A.id, NOW + k * HOUR + MIN), null, `the same finding at check ${k}`);
+  }
+
+  const T = NOW + 4 * HOUR;
+  const inboxFile = path.join(s.paths.noticesDir, `${A.id}.json`);
+  const loop = (pid) => ({ fp: `${A.id}|zsh -c|${pid}`, rule: 'dead_wait', shape: 'zsh -c', pid, age_s: 2 * 86400, reason: 'waits for output from a job that already ended', rss_bytes: MIB, healable: true });
+  const inbox = (ms, pids) => fs.writeFileSync(inboxFile, JSON.stringify({ schema: 1, session_id: A.id, at: iso(ms), findings: pids.map(loop) }));
+  inbox(T, [800]);
+  assert.match(take(A.id, T), /your loop 800 has waited 2 d for a job that already ended: stop it if not needed/);
+  for (let i = 1; i <= 5; i++) {
+    inbox(T + 2 * i * MIN, [800, ...[...Array(i).keys()].map((k) => 801 + k)]);
+    assert.equal(take(A.id, T + 2 * i * MIN + 10000), null, `finding ${i} within 30 min of the last notice`);
+  }
+  const batch = take(A.id, T + 31 * MIN);
+  assert.equal((batch.match(/your loop \d+ /g) || []).length, 5, batch);
+  assert.ok(!batch.includes('loop 800'));
+
+  const healed = [{ rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', pid: 1001 }];
+  assert.equal(take(A.id, T + 40 * MIN, { healed }), null, 'inside the 30 min: kept for the next notice');
+  assert.match(take(A.id, T + 62 * MIN), /: stopped 1 hung helper: 1 git file-watcher over 60 min\./);
+  assert.equal(take(A.id, T + 93 * MIN), null, 'healed items are announced once, then dropped');
+
+  const U = T + 3 * HOUR;
+  const stalled = { fp: `${A.id}|stalled|7001`, rule: 'stalled', shape: 'session', pid: 7001, age_s: 2700, reason: 'busy with no transcript write for 45 min and no CPU while no tool runs', rss_bytes: 0, healable: false };
+  fs.writeFileSync(inboxFile, JSON.stringify({ schema: 1, session_id: A.id, at: iso(U), findings: [stalled] }));
+  assert.match(take(A.id, U), /this session looked hung \(busy with no transcript write for 45 min and no CPU while no tool runs\); if it happens again, restart it\.$/);
+  fs.writeFileSync(inboxFile, JSON.stringify({ schema: 1, session_id: A.id, at: iso(U + HOUR), findings: [stalled] }));
+  assert.equal(take(A.id, U + HOUR), null);
+  fs.writeFileSync(inboxFile, JSON.stringify({ schema: 1, session_id: A.id, at: iso(U + 6 * HOUR + MIN), findings: [stalled] }));
+  assert.match(take(A.id, U + 6 * HOUR + MIN), /this session looked hung/, 'again after 6 h');
+
+  inbox(U + 7 * HOUR, [900]);
+  assert.equal(take(A.id, U + 7 * HOUR, { healActive: true }), null, 'the heal will stop it');
+  assert.match(take(A.id, U + 7 * HOUR + 31 * MIN), /your loop 900 /, 'autoheal off (no heal): still told');
 });
 
 test('no test in this file called the real exec or the real kill', () => {

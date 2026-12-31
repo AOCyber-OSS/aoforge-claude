@@ -226,3 +226,27 @@ test('10. readNotice: a 10 min old notice is returned; a 31 min old one is null;
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
+
+// ─── TRD 100-06: the machine-wide hung-helper summary in the early warning ───
+
+test('100-06 17. a notice written with a hung.json 30 min old carries the machine summary before See:; 3 h old or missing leaves the 100-04 text', (t) => {
+  const summaryOf = (ageMs, heal = true) => {
+    const { paths } = home(t);
+    fs.mkdirSync(paths.stateDir, { recursive: true });
+    if (ageMs !== null) fs.writeFileSync(paths.hungFile, JSON.stringify(fx.hungRecord({ at: new Date(at(180) - ageMs).toISOString() })));
+    if (heal) {
+      fs.mkdirSync(paths.hungHealDir, { recursive: true });
+      fs.writeFileSync(path.join(paths.hungHealDir, 'check.json'), JSON.stringify({ at: new Date(at(0)).toISOString(), heals: [{ at: new Date(at(0)).toISOString(), count: 9 }] }));
+    }
+    const o = observer(paths);
+    for (const sec of [0, 60, 120]) o(sec);
+    return o(180).written;
+  };
+  const n = summaryOf(30 * 60000);
+  assert.equal(n.helpers, '3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+  assert.ok(strain.renderNotice(n).endsWith(' Stuck helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API". See: node ~/.claude/aoforge/bin/aof-tools.cjs resources'), strain.renderNotice(n));
+  const old = summaryOf(3 * 3600000);
+  assert.equal(old.helpers, undefined);
+  assert.ok(/ waiting\. See: node /.test(strain.renderNotice(old)), 'the 100-04 text');
+  assert.equal(summaryOf(null).helpers, undefined);
+});

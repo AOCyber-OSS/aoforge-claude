@@ -1195,3 +1195,92 @@ test('100-03 12. a running job counts its tree plus its containers at admit: 1 G
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
+
+// ─── TRD 100-06: the check's hung step, hung.json, the inboxes and the orphan stop ───
+
+test('100-06 16. runCheck (not inline) reads the baseline, writes hung.json and one inbox per session, stops only the orphans (TERM, KILL after 5 s); autoheal off stops nothing; an inline reading takes no hung ps', (t) => {
+  const { resourcePaths } = require('./paths.cjs');
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const workers = [...Array(12).keys()].map((i) => ({ pid: 2000 + i, ppid: 7002, elapsedS: 7200, cpuS: 3.1, rssKiB: 51200, command: 'node /w/worker.js' }));
+  const rows = [
+    { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+    { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+    { pid: 6001, ppid: 1, elapsedS: 30 * 86400, cpuS: 11, rssKiB: 4000, command: '-zsh' },
+    { pid: 7002, ppid: 6001, elapsedS: 20 * 86400, cpuS: 800, rssKiB: 500000, command: 'claude' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 1, firstPid: 1000, ageMin: 90 }),
+    ...workers,
+    { pid: 900, ppid: 1, elapsedS: 5400, cpuS: 0.01, rssKiB: 2048, command: fx.FSMONITOR_WRAPPER },
+    { pid: 901, ppid: 900, elapsedS: 5400, cpuS: 0.4, rssKiB: 2048, command: fx.FSMONITOR_GIT },
+    { pid: 4000, ppid: 1, elapsedS: 10800, cpuS: 4, rssKiB: 90000, command: 'flutter_tester' },
+  ];
+  const setup = () => {
+    const h = fx.makeResourceHome();
+    t.after(h.cleanup);
+    const paths = resourcePaths({ home: h.home });
+    fx.writeClaudeSession(h.home, { pid: 7001, sessionId: fx.SESSION_A.id, name: 'Biz org API' });
+    fx.writeClaudeSession(h.home, { pid: 7002, sessionId: fx.SESSION_B.id, name: 'B session' });
+    const baseline = {};
+    for (const w of workers) baseline[w.pid] = { start_ms: NOW - 7200000, cpu_s: 3.0, tree_cpu_s: 3.0 };
+    fs.mkdirSync(paths.stateDir, { recursive: true });
+    fs.writeFileSync(paths.hungFile, JSON.stringify({ schema: 1, at: new Date(NOW - HOUR).toISOString(), sessions: [], baseline }));
+    const inner = fakeExec(scenario());
+    const hungCalls = [];
+    const exec = (cmd, args = [], o = {}) => {
+      if (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG) {
+        hungCalls.push(o.timeout);
+        return { status: 0, stdout: fx.procTable(rows), stderr: '' };
+      }
+      return inner(cmd, args, o);
+    };
+    const alive = new Set([900, 901, 4000]);
+    const kills = [];
+    let clock = 0;
+    const stop = {
+      kill: (pid, sig) => {
+        kills.push([pid, sig]);
+        if (!alive.has(pid)) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+        if (sig === 'SIGKILL' || pid !== 901) alive.delete(pid);
+      },
+      isAlive: (pid) => alive.has(pid),
+      sleepSync: (ms) => { clock += ms; },
+      now: () => clock,
+    };
+    return { h, paths, exec, hungCalls, kills, stop };
+  };
+
+  const s = setup();
+  const rec = capacity.runCheck({ ...checkOpts(s.h), exec: s.exec, stop: s.stop });
+  assert.deepEqual(s.hungCalls, [3000]);
+  const b = rec.reading.hung.sessions.find((x) => x.session_id === fx.SESSION_B.id);
+  assert.deepEqual([b.count, b.groups[0].rule], [12, 'repeat'], 'the baseline from hung.json');
+  assert.deepEqual(rec.reading.hung.orphans_stopped, { count: 2, pids: [901, 4000] });
+  assert.equal(rec.reading.hung.baseline, undefined);
+  const written = JSON.parse(fs.readFileSync(s.paths.hungFile, 'utf-8'));
+  assert.equal(written.schema, 1);
+  assert.deepEqual(written.baseline[2000], { start_ms: NOW - 7200000, cpu_s: 3.1, tree_cpu_s: 3.1 });
+  assert.deepEqual(fs.readdirSync(s.paths.stateDir).filter((n) => n.endsWith('.tmp')), []);
+  assert.deepEqual(s.kills.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p), [900, 901, 4000]);
+  assert.deepEqual(s.kills.filter(([, sig]) => sig === 'SIGKILL').map(([p]) => p), [901]);
+  for (const p of [1000, 1001, 7001, 7002, ...workers.map((w) => w.pid)]) assert.ok(!s.kills.some(([k]) => k === p), `pid ${p} has a live session up its chain`);
+  const inbox = (sid) => JSON.parse(fs.readFileSync(path.join(s.paths.noticesDir, `${sid}.json`), 'utf-8'));
+  assert.deepEqual(inbox(fx.SESSION_A.id).findings.map((f) => [f.rule, f.pid]), [['fsmonitor', 1001]]);
+  assert.deepEqual(new Set(inbox(fx.SESSION_B.id).findings.map((f) => f.rule)), new Set(['repeat']));
+  assert.equal(inbox(fx.SESSION_B.id).findings.length, 12);
+  assert.ok(inbox(fx.SESSION_A.id).findings.every((f) => f.fp.startsWith(`${fx.SESSION_A.id}|`)));
+  assert.deepEqual(fs.readdirSync(s.paths.noticesDir).filter((n) => n.endsWith('.seen.json')), [], 'the check delivers nothing');
+
+  const off = setup();
+  fs.writeFileSync(off.paths.globalConfigFile, JSON.stringify({ resources: { autoheal: 'off' } }));
+  const offRec = capacity.runCheck({ ...checkOpts(off.h), exec: off.exec, stop: off.stop });
+  assert.deepEqual(off.kills, []);
+  assert.deepEqual(offRec.reading.hung.orphans_stopped, { count: 0, pids: [] });
+  assert.equal(offRec.reading.hung.orphaned.count, 2, 'still reported');
+
+  const inline = setup();
+  fs.rmSync(inline.paths.hungFile);
+  capacity.readCapacity({ ...checkOpts(inline.h), exec: inline.exec, stop: inline.stop, inline: true });
+  assert.deepEqual(inline.hungCalls, []);
+  assert.equal(fs.existsSync(inline.paths.hungFile), false);
+  assert.equal(fs.existsSync(inline.paths.noticesDir), false);
+  assert.deepEqual(inline.kills, []);
+});

@@ -667,3 +667,44 @@ test('100-03 4. held memory charges each fresh container once (heavy first, slot
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
+
+// ─── TRD 100-06: the hung step ───
+
+test('100-06 15. readLight({hung: true}) takes one HUNG ps (timeout 3000), keeps the record (no baseline) and hands the full result to onHung; without hung: no call, no key; ps exiting 1: one ps-hung error, hung null, the rest as before', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.writeClaudeSession(h.home, { pid: 7001, sessionId: fx.SESSION_A.id, name: 'Biz org API' });
+  const rows = [
+    { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+    { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 1000, ageMin: 90 }),
+  ];
+  const seams = fx.machineSeams();
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const timeouts = [];
+  const answer = (status) => (cmd, args = [], o = {}) => {
+    if (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG) {
+      timeouts.push(o.timeout);
+      return status === 0 ? { status: 0, stdout: fx.procTable(rows), stderr: '' } : { status: 1, stdout: '', stderr: 'ps: boom\n' };
+    }
+    return seams.exec(cmd, args, o);
+  };
+  const opts = (exec, more = {}) => ({ exec, fs, platform: 'darwin', home: h.home, env: {}, now: () => NOW, cpus: () => 10, procRoot: '/nonexistent-proc', ...more });
+  let full = null;
+  const r = probe.readLight(opts(answer(0), { hung: true, hungBaseline: {}, onHung: (d) => { full = d; } }));
+  assert.deepEqual(timeouts, [3000]);
+  assert.equal(r.hung.schema, 1);
+  assert.deepEqual([r.hung.sessions[0].session_id, r.hung.sessions[0].count], [fx.SESSION_A.id, 2]);
+  assert.equal(r.hung.baseline, undefined);
+  assert.ok(full && full.baseline && full.baseline[1001], 'the full result carries the baseline');
+
+  timeouts.length = 0;
+  const plain = probe.readLight(opts(answer(0)));
+  assert.deepEqual(timeouts, []);
+  assert.equal('hung' in plain, false);
+
+  const bad = probe.readLight(opts(answer(1), { hung: true }));
+  assert.equal(bad.hung, null);
+  assert.deepEqual(bad.errors.filter((e) => e.source === 'ps-hung').length, 1);
+  assert.deepEqual(bad.errors.filter((e) => e.source !== 'ps-hung'), r.errors);
+});
