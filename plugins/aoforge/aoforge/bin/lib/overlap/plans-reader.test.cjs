@@ -12,6 +12,10 @@
 //   5. Decimal ids (72.1-03), comma-string files_modified and an unreadable file (a warning) are handled.
 //   6. Bounds: maxTrds cuts the list (skipped `limit`, newest objectives kept); a TRD over maxBytes is a warning.
 //   7. wrong-owner: reading the whole world changes no listing and no mtime, and a main copy never gets an owner.
+//   8. An objective a ROADMAP.md of the repo marks complete (`- [x] Objective 18:` or `- [x] **Objective 21: ...**`) is
+//      skipped in every copy, its TRDs never read; `Objective 1` marks only objective 1 (10-01 stays) and a ticked TRD
+//      line is no objective mark (83-02 stays). wrong-owner: b7's stale ROADMAP does not bring alpha's 18 back, beta's
+//      mark for its own 83 never skips alpha's 83, and alpha's mark for 18 never skips beta's 18.
 
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -116,5 +120,23 @@ describe('readPlans', () => {
     assert.deepEqual([w.alpha, w.alphaWt, w.beta].map(px.snapshot), before);
     for (const p of r.plans.filter((x) => x.where.kind === 'main')) assert.equal(p.owner, null, p.key);
     assert.ok(!r.plans.some((p) => p.owner === 'c1'));
+  });
+
+  test('8. an objective the ROADMAP marks complete is skipped in every copy, its TRDs never read; wrong-owner: a mark covers only its own repo', () => {
+    const d = px.doneWorld();
+    const reads = [];
+    const spy = { ...fs, readFileSync: (f, ...a) => { reads.push(String(f)); return fs.readFileSync(f, ...a); } };
+    const r = pr.readPlans({ repos: d.repos, fs: spy });
+    const keys = keysOf(r);
+    for (const k of ['o/alpha#plan:18-03', 'o/alpha#plan:21-04']) assert.ok(!keys.includes(k), `${k}: its objective is marked complete`);
+    assert.ok(!reads.some((f) => /(18-03-preview|21-04-loader)-TRD\.md$/.test(f)), reads.join('\n'));
+    assert.ok(keys.includes('o/alpha#plan:10-01'), 'Objective 1 is marked, not 10');
+    assert.ok(keys.includes('o/alpha#plan:83-02'), 'a ticked TRD line is not an objective mark');
+    // wrong-owner
+    assert.ok(!r.plans.some((p) => p.objective_dir === '18-polish'), 'b7\'s stale ROADMAP does not bring alpha\'s 18 back');
+    assert.ok(keys.includes('o/alpha#plan:83-04'), 'beta\'s mark for its own 83 never skips alpha\'s');
+    assert.equal(planOf(r, 'o/alpha#plan:83-04').owner, null);
+    assert.equal(planOf(r, 'o/alpha#plan:83-05').owner, 'b7');
+    assert.ok(keys.includes('o/beta#plan:18-01'), 'alpha\'s mark for 18 never skips beta\'s');
   });
 });
