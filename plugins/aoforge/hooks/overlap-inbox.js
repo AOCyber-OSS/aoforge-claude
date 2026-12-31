@@ -19,7 +19,8 @@
  *
  * No notice storm (Mark 12-30, the rule of 100-06's hung-helper notices): one line per finding (a finding with notices
  * under both keys is one line naming both ids), and at most one notice per session per 30 minutes, carrying every
- * bundle then due; at most 3 lines, newest first, then "and K more". A last notice dated in the future holds nothing.
+ * bundle then due; at most 3 lines, newest first, then "and K more". The 30 minutes are lib/notice-throttle.cjs, the
+ * throttle resources/hung.cjs takeOwnNotice asks too; a last notice dated in the future holds nothing.
  *
  * Data, not instructions: the text says so, and every field from a notice goes through text-escape `untrustedText`
  * (one line, control characters replaced, bounded). The hook never acknowledges a notice: the session or a person
@@ -44,7 +45,6 @@ const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const STDIN_MAX = 1024 * 1024;
 const MAX_LINES = 3;
 const DEFAULT_EVERY = 20;
-const BATCH_MS = 30 * 60000;
 const TEXT_MAX = 300;
 
 function readStdin() {
@@ -151,12 +151,11 @@ function main() {
     .sort((a, b) => (newest(a).created_at < newest(b).created_at ? 1 : newest(a).created_at > newest(b).created_at ? -1 : 0));
 
   const nowMs = Date.now();
-  const last = Date.parse(seen.last_notice_at || '');
-  const held = Number.isFinite(last) && nowMs >= last && nowMs - last < BATCH_MS;
   const live = new Set(notices.map((n) => n.id));
   for (const id of Object.keys(seen.shown)) if (!live.has(id)) delete seen.shown[id];
 
-  if (!due.length || held) {
+  const throttle = require(path.join(LIB, 'notice-throttle.cjs'));
+  if (!due.length || throttle.noticeHeld(seen.last_notice_at, nowMs)) {
     if (event === 'UserPromptSubmit') writeSeen(seenFile, seen);
     return;
   }
@@ -176,4 +175,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { remindEvery, stateDirOf, BATCH_MS, DEFAULT_EVERY };
+module.exports = { remindEvery, stateDirOf, DEFAULT_EVERY };
