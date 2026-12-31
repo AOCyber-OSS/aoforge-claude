@@ -309,7 +309,8 @@ function deriveLimits({ reading, previous = null, stats = { byLabel: {}, byKind:
     .filter((h) => h && h.alive !== false)
     .reduce((sum, h) => {
       const kindAdmit = admit[h.kind === 'light' ? '*light' : '*heavy'];
-      return sum + Math.max(Number(h.rss_bytes) || 0, Number(h.admit_bytes) || kindAdmit || 0);
+      // TRD 100-03: the job's tree plus its own containers (the reading charged each container once).
+      return sum + Math.max((Number(h.rss_bytes) || 0) + (Number(h.containers_bytes) || 0), Number(h.admit_bytes) || kindAdmit || 0);
     }, 0);
   const jobs = Math.max(held, atAdmit);
   const freeForAgents = budget - heldBack - jobs;

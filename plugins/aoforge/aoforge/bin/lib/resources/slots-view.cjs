@@ -4,7 +4,8 @@
  * Who holds, who waits (TRD 93-08, RES-08): every slot of each kind with its holder (a session's job or the old
  * `~/.local/bin/heavy` script), every plugin waiter in queue order with its reason, and the caller's own session
  * marked `(you)` when a holder's attributed session (meta, else the process tree) is CLAUDE_CODE_SESSION_ID.
- * Each holder carries the stuck check's verdict (TRD 95-02); a light request moved to heavy (TRD 100-02) says so last. Read-only: nothing here claims, releases, prunes or
+ * Each holder carries the stuck check's verdict (TRD 95-02); a holder's fresh container sample (TRD 100-03) and a
+ * light request moved to heavy (TRD 100-02) are said at the end of its row. Read-only: nothing here claims, releases, prunes or
  * signals.
  *
  *   slotsView({home, env, now, fs, isAlive, exec, platform, procRoot}) -> {heavy, light, capacity, you, stuck_error}
@@ -19,6 +20,7 @@ const slotDirs = require('./slot-dirs.cjs');
 const { readCapacity } = require('./capacity.cjs');
 const { ageText, holderAgeMs, stuckIdle } = require('./runner.cjs');
 const stuck = require('./stuck.cjs');
+const { CONTAINER_FRESH_MS } = require('./probe.cjs');
 
 const COMMAND_MAX = 60;
 const REASON_MAX = 100;
@@ -121,6 +123,14 @@ function movedText(promoted) {
   return `  (light -> heavy: ${g(promoted.p90_rss)} GiB p90 over the ${g(promoted.budget_bytes)} GiB light budget)`;
 }
 
+/** TRD 100-03: `  +2 containers 3.0 GiB` for a fresh (at most 120 s old) sample with containers, else ``. */
+function containersText(c, nowMs) {
+  if (!c || typeof c !== 'object' || !(Number(c.count) > 0) || !Number.isFinite(c.sampled_at)) return '';
+  if (nowMs - c.sampled_at > CONTAINER_FRESH_MS) return '';
+  const gib = Number.isFinite(c.bytes) ? (c.bytes / GIB).toFixed(1) : '?';
+  return `  +${c.count} container${c.count === 1 ? '' : 's'} ${gib} GiB`;
+}
+
 function holderRows(list, nowMs) {
   const rows = list.map((h) => ({
     slot: `slot${h.slot}`,
@@ -130,12 +140,14 @@ function holderRows(list, nowMs) {
     pid: `pid ${h.pid === null ? '?' : h.pid}`,
     cwd: shortCwd(h.cwd),
     stuck: !h.dead && h.stuck && h.stuck.stuck ? `  STUCK ${stuckIdle(h.stuck)}` : '',
+    containers: h.dead ? '' : containersText(h.containers, nowMs),
     moved: movedText(h.promoted),
   }));
   const w = (k) => Math.max(0, ...rows.map((r) => r[k].length));
   const [ws, ww, wl, wa] = [w('slot'), w('who'), w('label'), w('age')];
-  // The stuck text, then the move (TRD 100-02), go last, unpadded: rows without them keep the columns they always had.
-  return rows.map((r) => `  ${r.slot.padEnd(ws)}  ${r.who.padEnd(ww)}  ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.pid}  ${r.cwd}${r.stuck}${r.moved}`);
+  // The stuck text, the containers (TRD 100-03), then the move (TRD 100-02) go last, unpadded: rows without them keep
+  // the columns they always had.
+  return rows.map((r) => `  ${r.slot.padEnd(ws)}  ${r.who.padEnd(ww)}  ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.pid}  ${r.cwd}${r.stuck}${r.containers}${r.moved}`);
 }
 
 function waiterRows(list, nowMs) {

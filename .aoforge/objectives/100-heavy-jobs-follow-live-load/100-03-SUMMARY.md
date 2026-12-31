@@ -30,5 +30,5 @@ completed: 2026-12-31
 
 ## Progress
 - [x] Task 1: Fixtures; docker found after ENOENT; the reading charges fresh container samples once — b6f597ec
-- [x] Task 2: The runner's container sampler and the job's measured size — (this commit)
-- [ ] Task 3: Running jobs count their containers in the check; `resources slots` shows them
+- [x] Task 2: The runner's container sampler and the job's measured size — f4b4c745
+- [x] Task 3: Running jobs count their containers in the check; `resources slots` shows them — (this commit)
