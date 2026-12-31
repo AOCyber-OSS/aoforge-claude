@@ -75,13 +75,18 @@ function aoforgeDirsUnder(dir) {
   return found;
 }
 
-/** The hook environment: the fixture's hermetic env, this repository's plugin, the one pre-rename variable. */
+/**
+ * The hook environment: the fixture's hermetic env, this repository's plugin, the one pre-rename variable, and the
+ * resource limiter's test seams (no new machine reading, a fixed cpu count), so no hook reads this machine.
+ */
 function hookEnv(p) {
   return {
     ...p.env,
     CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT,
     [`${NAMES.envPrefix}SKIP_PRUNE`]: '1',
     [`${NAMES.envPrefix}SKIP_TRANSCRIPT_EXPORT`]: '1',
+    [`${NAMES.envPrefix}RESOURCES_NO_REFRESH`]: '1',
+    [`${NAMES.envPrefix}RESOURCES_CPUS`]: '16',
     [LEGACY_VAR]: '1',
   };
 }

@@ -21,7 +21,10 @@
  *              or a pegged terminal app: detected, never stopped
  *
  * Stops (stopPids: TERM, KILL after 5 s) only ever take a plan: planHeal / planReap (one session's own groups) or
- * planOrphans (no live session up the chain); no target is under 60 min old. The only kill is `realKill`, looked up
+ * planOrphans (no live session up the chain); no target is under 60 min old. No plan holds a Claude session or
+ * anything under another one (verifier finding, 12-30): a flagged process's subtree stops at any session (its own
+ * session file, or a `claude` binary) and keeps only its owner's processes, and the plans refuse, as `guarded`, any pid
+ * with a session other than the caller's own Claude among itself and its ancestors. The only kill is `realKill`, looked up
  * when a stop runs, so a test guard replaces it. This module reads no environment, home directory or clock: every
  * path, time and seam is passed in.
  *
@@ -325,6 +328,42 @@ function detect(opts = {}) {
     }
     return out;
   };
+  // A Claude session: a process with its own session file, or a `claude` binary (a spare, or one whose file is gone).
+  const isSessionProc = (q) => Boolean(sessionAt(q.pid)) || argv0(q.command) === 'claude';
+  // A flagged process's own subtree (verifier finding, 12-30): the walk stops at any Claude session, never taking it
+  // or anything under it, and keeps only processes of the flagged one's owner (no owner at all, for an orphan).
+  const ownDescendants = (pid, own) => {
+    const want = own ? own.claude_pid : null;
+    const out = [];
+    const seen = new Set([pid]);
+    const queue = [pid];
+    while (queue.length) {
+      for (const k of kids(queue.shift())) {
+        if (seen.has(k.pid)) continue;
+        seen.add(k.pid);
+        if (isSessionProc(k)) continue;
+        const o = owner(k.pid);
+        if ((o ? o.claude_pid : null) !== want) continue;
+        out.push(k);
+        queue.push(k.pid);
+      }
+    }
+    return out;
+  };
+  // The plan guard's view: every Claude session among `pid` and its ancestors; null when the table cannot tell (the
+  // pid or a parent is missing, or the chain is longer than MAX_HOPS).
+  const chainOf = (pid) => {
+    let cur = map.get(pid);
+    if (!cur) return null;
+    const found = [];
+    for (let hops = 0; hops < stuck.MAX_HOPS; hops++) {
+      if (isSessionProc(cur)) found.push(cur.pid);
+      if (!Number.isInteger(cur.ppid) || cur.ppid <= 1 || cur.ppid === cur.pid) return found;
+      cur = map.get(cur.ppid);
+      if (!cur) return null;
+    }
+    return null;
+  };
   const treeMemo = new Map();
   const treeCpu = (pid, visiting = new Set()) => {
     if (treeMemo.has(pid)) return treeMemo.get(pid);
@@ -483,7 +522,7 @@ function detect(opts = {}) {
       });
       if (older) continue;
     }
-    add(at.target(), rule, shapeOf(p.command), p, descendants(p.pid));
+    add(at.target(), rule, shapeOf(p.command), p, ownDescendants(p.pid, at.own));
   }
 
   for (const p of ordered) {
@@ -587,7 +626,7 @@ function detect(opts = {}) {
   const keep = ordered.filter((p) => p.elapsed_s >= ageS || sessionAt(p.pid) || TERMINAL_RE.test(p.command)).slice(0, MAX_BASELINE);
   for (const p of keep) nextBaseline[p.pid] = { start_ms: startOf(p), cpu_s: p.cpu_s, tree_cpu_s: treeCpu(p.pid) };
 
-  return {
+  const result = {
     sessions: sessionsOut,
     orphaned,
     stalled,
@@ -595,6 +634,9 @@ function detect(opts = {}) {
     truncated,
     baseline: nextBaseline,
   };
+  // Not enumerable: the plans read it, the record and the JSON never carry it.
+  Object.defineProperty(result, 'chainOf', { value: chainOf, enumerable: false });
+  return result;
 }
 
 // ─── the record (hung.json, reading.hung) and the inboxes ───
@@ -698,22 +740,42 @@ function writeInboxes({ paths, fs, detected, at }) {
 
 // ─── plans and the stop ───
 
+/**
+ * The final guard on every plan (verifier finding, 12-30): `ok(pid)` from the detect result's process table. A result
+ * without one (a record read back, a hand-built object) cannot tell, so every pid is refused. Refused pids are listed
+ * in `guarded`, present only when there is one.
+ */
+function guardOf(detected, allowed) {
+  const chainOf = detected && typeof detected.chainOf === 'function' ? detected.chainOf : () => null;
+  const guarded = new Set();
+  const ok = (pid) => {
+    const chain = chainOf(pid);
+    if (Array.isArray(chain) && allowed(pid, chain)) return true;
+    guarded.add(pid);
+    return false;
+  };
+  const finish = (plan) => (guarded.size ? { ...plan, guarded: sortNum(guarded) } : plan);
+  return { ok, finish };
+}
+
 function planFor(detected, claudePid, rules) {
   if (!Number.isInteger(claudePid)) return { refused: 'no session' };
   const s = (detected.sessions || []).find((x) => x.claude_pid === claudePid);
+  // Never the caller's own Claude, never another Claude session, never a process with one up its chain.
+  const { ok, finish } = guardOf(detected, (pid, chain) => pid !== claudePid && chain.every((x) => x === claudePid));
   const pids = new Set();
   const flagged = new Set();
   const items = [];
   for (const g of s ? s.groups : []) {
     if (rules && !rules.includes(g.rule)) continue;
-    for (const p of g.pids) if (p !== claudePid) pids.add(p);
+    for (const p of g.pids) if (ok(p)) pids.add(p);
     for (const it of g.items || []) {
-      if (it.pid === claudePid) continue;
+      if (!ok(it.pid)) continue;
       flagged.add(it.pid);
       items.push({ rule: g.rule, shape: g.shape, pid: it.pid, age_s: it.age_s });
     }
   }
-  return { pids: sortNum(pids), flagged: sortNum(flagged), items: items.sort((a, b) => a.pid - b.pid) };
+  return finish({ pids: sortNum(pids), flagged: sortNum(flagged), items: items.sort((a, b) => a.pid - b.pid) });
 }
 
 /** Every flagged group of the session whose Claude pid is `claudePid` (manual `reap --mine`). */
@@ -726,11 +788,16 @@ function planHeal(detected, claudePid) {
   return planFor(detected, claudePid, HEAL_RULES);
 }
 
-/** The orphans: no live session up their chain. */
+/** The orphans: no live session up their chain, and none in it (the guard refuses any pid with a session there). */
 function planOrphans(detected) {
   const o = detected.orphaned || { pids: [], flagged: [], groups: [] };
+  const { ok, finish } = guardOf(detected, (pid, chain) => chain.length === 0);
   const items = (o.groups || []).flatMap((g) => (g.items || []).map((it) => ({ rule: g.rule, shape: g.shape, pid: it.pid, age_s: it.age_s })));
-  return { pids: sortNum(o.pids || []), flagged: sortNum(o.flagged || []), items: items.sort((a, b) => a.pid - b.pid) };
+  return finish({
+    pids: sortNum((o.pids || []).filter(ok)),
+    flagged: sortNum((o.flagged || []).filter(ok)),
+    items: items.filter((it) => ok(it.pid)).sort((a, b) => a.pid - b.pid),
+  });
 }
 
 /** The one place AOForge signals a process. */
@@ -793,6 +860,23 @@ function ownClaude({ procs, selfPid, fs, sessionsDir, env = {} }) {
   return own;
 }
 
+/** Whether a `<pid>.json` in the Claude sessions directory names `sessionId` (read only; any error is no). */
+function hasSessionFile({ fs, sessionsDir, sessionId }) {
+  if (!sessionsDir) return false;
+  let names;
+  try {
+    names = fs.readdirSync(sessionsDir);
+  } catch {
+    return false;
+  }
+  for (const name of names) {
+    if (!/^\d+\.json$/.test(name)) continue;
+    const f = readJson(fs, path.join(sessionsDir, name));
+    if (f && f.sessionId === sessionId) return true;
+  }
+  return false;
+}
+
 /**
  * The automatic heal for the prompting session (route-results, Mark 12-30): at most once per 10 min, one fresh `ps`,
  * only the session's own fsmonitor, self_wait, dead_wait and shell helpers, TERM then KILL after 5 s.
@@ -807,7 +891,10 @@ function autoHeal({ paths, fs, nowMs, sessionId, env = {}, config, exec, kill, i
   const m = readJson(fs, marker);
   const last = m ? Date.parse(m.at) : NaN;
   if (Number.isFinite(last) && nowMs - last < HEAL_EVERY_MS && nowMs >= last) return { ran: false, active: true, why: 'throttled', healed: [] };
-  const heals = (m && Array.isArray(m.heals) ? m.heals : []).filter((h) => nowMs - Date.parse(h && h.at) < HEALED_WINDOW_MS);
+  // The heal needs this session's own file (ownClaude below would refuse without it), so without one, such as a
+  // hermetic test home, it reads no process table and writes nothing.
+  if (!hasSessionFile({ fs, sessionsDir, sessionId })) return { ran: false, active: false, why: 'no session file for this session', healed: [] };
+  const heals =(m && Array.isArray(m.heals) ? m.heals : []).filter((h) => nowMs - Date.parse(h && h.at) < HEALED_WINDOW_MS);
   writeAtomic(fs, marker, { at: iso(nowMs), heals });
   const res = exec('ps', HUNG_PS_ARGV.slice(), { timeout: HUNG_PS_TIMEOUT_MS, maxBuffer: HUNG_PS_MAX_BUFFER });
   if (!res || res.error || res.status !== 0) return { ran: false, active: false, why: 'ps failed', healed: [] };
