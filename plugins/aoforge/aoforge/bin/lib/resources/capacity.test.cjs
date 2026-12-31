@@ -1065,6 +1065,122 @@ test('96-05 8. session B\'s live override heavy_slots=1 applies over the inline-
 });
 
 // TRD 98-03 case 11. Keep this case last (the 95-02 convention).
+// ─── TRD 100-02: large light jobs run heavy (the light budget and light_to_heavy) ───
+
+const G = (x) => Math.round(x * GIB);
+
+/** Stats with the light lane's p90 `lightGib` (n 30) and the light-asked runs per label `{label: [p90Gib, n]}`. */
+function lightStats(lightGib, labels = {}) {
+  const byLightLabel = {};
+  for (const [label, [p90, n]] of Object.entries(labels)) byLightLabel[label] = { n, p90_rss: p90 === null ? null : G(p90) };
+  return { byLabel: {}, byKind: { light: { n: 30, p90_rss: G(lightGib) } }, byLightLabel };
+}
+
+const reasonOf = (r, key) => r.reasons.find((x) => x.startsWith(`${key} `));
+
+test('100-02 3. a label whose light runs measure 2.3 GiB over the 2.08 GiB light budget is listed in light_to_heavy with its reason', () => {
+  const r = derive(idleReading(), { stats: lightStats(2.08, { 'go test': [2.3, 6] }) });
+  assert.deepEqual(r.limits.light_to_heavy, { 'go test': { p90_rss: G(2.3), n: 6, budget_bytes: G(2.08) } });
+  assert.deepEqual(r.derived.light_to_heavy, r.limits.light_to_heavy);
+  assert.equal(
+    reasonOf(r, 'light_to_heavy'),
+    'light_to_heavy 1: go test 2.3 GiB (p90 of 6 light runs) over the 2.1 GiB light budget (max of 2.1 per light job and 1.5 default_job_mem_gib.light)',
+  );
+  assert.deepEqual(r.inputs.light_budget, { bytes: G(2.08), job_mem_light: G(2.08), default_bytes: G(1.5) });
+});
+
+test('100-02 4. the floor: light jobs at 1.1 GiB give a 1.5 GiB budget; a label at 1.4 stays, one at 1.6 moves', () => {
+  const r = derive(idleReading(), { stats: lightStats(1.1, { 'dart analyze': [1.4, 10], 'flutter test': [1.6, 10] }) });
+  assert.deepEqual(Object.keys(r.limits.light_to_heavy), ['flutter test']);
+  assert.equal(r.limits.light_to_heavy['flutter test'].budget_bytes, G(1.5));
+  assert.equal(
+    reasonOf(r, 'light_to_heavy'),
+    'light_to_heavy 1: flutter test 1.6 GiB (p90 of 10 light runs) over the 1.5 GiB light budget (max of 1.1 per light job and 1.5 default_job_mem_gib.light)',
+  );
+  assert.deepEqual(r.inputs.light_budget, { bytes: G(1.5), job_mem_light: G(1.1), default_bytes: G(1.5) });
+});
+
+test('100-02 5. edges: exactly the budget stays; n 4 never moves; no light history writes no light_to_heavy and no reason, the budget at its default', () => {
+  const at = derive(idleReading(), { stats: lightStats(2.08, { 'go test': [2.08, 20], 'flutter test': [9, 4] }) });
+  assert.equal('light_to_heavy' in at.limits, false);
+  assert.equal('light_to_heavy' in at.derived, false);
+  assert.equal(reasonOf(at, 'light_to_heavy'), undefined);
+  const none = derive(idleReading());
+  assert.equal('light_to_heavy' in none.limits, false);
+  assert.equal(none.reasons.some((x) => x.startsWith('light_to_heavy')), false);
+  assert.deepEqual(none.inputs.light_budget, { bytes: G(1.5), job_mem_light: G(1.5), default_bytes: G(1.5) });
+});
+
+test('100-02 6. stable: the moved label\'s runs recorded kind heavy, requested_kind light give the same budget and the same list', () => {
+  const asked = (kind) => ({ requested_kind: 'light', kind, at: '2026-12-27T12:00:00.000Z' });
+  const base = [...fx.lightRuns('node --test', Array(85).fill(1), { at: '2026-12-27T12:00:00.000Z' }), ...fx.lightRuns('flutter test', Array(8).fill(1.8), { at: '2026-12-27T12:00:00.000Z' })];
+  const before = history.jobStats([...base, ...fx.lightRuns('go test', Array(7).fill(2.5), { at: '2026-12-27T12:00:00.000Z' })], { now: NOW });
+  const after = history.jobStats([...base, ...fx.lightRuns('go test', Array(7).fill(2.5), asked('heavy'))], { now: NOW });
+  const a = derive(idleReading(), { stats: before });
+  const b = derive(idleReading(), { stats: after });
+  assert.deepEqual(Object.keys(a.limits.light_to_heavy), ['go test']);
+  assert.equal(a.inputs.light_budget.bytes, G(1.8));
+  assert.deepEqual(b.limits.light_to_heavy, a.limits.light_to_heavy, 'moving go test never pulls flutter test over');
+  assert.deepEqual(b.inputs.light_budget, a.inputs.light_budget);
+});
+
+test('100-02 7. two labels move, the bigger first in the reason', () => {
+  const r = derive(idleReading(), { stats: lightStats(2.08, { 'flutter test': [2.14, 102], 'go test': [2.26, 178], 'node --test': [0.35, 60] }) });
+  assert.deepEqual(Object.keys(r.limits.light_to_heavy), ['go test', 'flutter test']);
+  assert.equal(
+    reasonOf(r, 'light_to_heavy'),
+    'light_to_heavy 2: go test 2.3 GiB (p90 of 178 light runs), flutter test 2.1 GiB (p90 of 102 light runs) over the 2.1 GiB light budget (max of 2.1 per light job and 1.5 default_job_mem_gib.light)',
+  );
+});
+
+test('100-02 8. the fallback path keeps a moved label; an override leaves it; readCapacity returns it in rc.limits; lightToHeavy finds it or null', (t) => {
+  const noMem = fx.reading({ memory: { total_bytes: null, available_bytes: null, available_pct: null, pressure: null } });
+  const stats = lightStats(2.08, { 'go test': [2.3, 6] });
+  const fb = derive(noMem, { stats });
+  assert.equal(fb.reasons[0], 'memory reading unavailable; fixed fallback heavy 2, light 1, 1 agent per session');
+  assert.deepEqual(fb.limits.light_to_heavy, { 'go test': { p90_rss: G(2.3), n: 6, budget_bytes: G(2.08) } });
+  assert.equal(fb.inputs.light_budget.bytes, G(2.08));
+  const override = { heavy_slots: 1, expires_at: new Date(NOW + HOUR).toISOString(), set_by: fx.SESSION_B.id, reason: 'soak' };
+  const over = derive(idleReading(), { stats, override });
+  assert.equal(over.limits.heavy_slots, 1);
+  assert.deepEqual(over.limits.light_to_heavy, fb.limits.light_to_heavy);
+
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { resourcePaths } = require('./paths.cjs');
+  fs.writeFileSync(resourcePaths({ home: h.home }).capacityFile, JSON.stringify(fx.promotedCapacityFile({ now: NOW })));
+  capacity.writeOverride({ home: h.home, now: () => NOW }, { values: { heavy_slots: 1 }, hours: 1, set_by: fx.SESSION_B.id, reason: 'soak' });
+  const rc = capacity.readCapacity({ home: h.home, fs, now: () => NOW });
+  assert.equal(rc.limits.heavy_slots, 1);
+  assert.deepEqual(rc.limits.light_to_heavy, { 'go test': { p90_rss: G(2.3), n: 178, budget_bytes: G(2.1) } });
+  assert.deepEqual(capacity.lightToHeavy(rc.limits, 'go test'), { label: 'go test', p90_rss: G(2.3), n: 178, budget_bytes: G(2.1) });
+  assert.equal(capacity.lightToHeavy(rc.limits, 'node --test'), null);
+  assert.equal(capacity.lightToHeavy({}, 'go test'), null);
+  assert.equal(capacity.lightToHeavy(null, 'go test'), null);
+  assert.equal(capacity.lightToHeavy({ light_to_heavy: { 'go test': 'yes' } }, 'go test'), null);
+  assert.equal(capacity.lightToHeavy({ light_to_heavy: [] }, 'go test'), null);
+});
+
+test('100-02 9. additive: runCheck with a moved label still writes every key of the 98 record, schema 1, plus light_to_heavy and light_budget', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const { resourcePaths } = require('./paths.cjs');
+  const hctx = { paths: resourcePaths({ home: h.home }), fs, now: () => NOW };
+  const at = '2026-12-27T12:00:00.000Z';
+  for (const r of [...fx.lightRuns('node --test', Array(50).fill(0.5), { at }), ...fx.lightRuns('go test', [3, 3, 3, 3, 3], { at })]) history.appendHistory('jobs', r, hctx);
+  idleCheck(h);
+  const written = JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8'));
+  assert.equal(written.schema, 1);
+  const bp = fx.backpressureCapacityFile();
+  for (const key of Object.keys(bp)) assert.ok(key in written, `top level ${key}`);
+  for (const key of Object.keys(bp.limits)) assert.ok(key in written.limits, `limits ${key}`);
+  for (const key of Object.keys(bp.inputs)) assert.ok(key in written.inputs, `inputs ${key}`);
+  assert.deepEqual(Object.keys(written.limits.light_to_heavy), ['go test']);
+  assert.deepEqual(written.derived_limits.light_to_heavy, written.limits.light_to_heavy);
+  assert.ok(written.reasons.some((x) => x.startsWith('light_to_heavy 1: go test 3.0 GiB (p90 of 5 light runs) over the 1.5 GiB light budget')), written.reasons.join('\n'));
+  assert.equal(written.inputs.light_budget.bytes, G(1.5));
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

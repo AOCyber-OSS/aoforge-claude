@@ -84,3 +84,34 @@ test('4. jobStats: nearest-rank percentiles per label and kind; fewer than 5 sam
   assert.equal(stats.byKind.light.p90_rss, null);
   assert.deepEqual(history.jobStats([], { now }).byLabel, {});
 });
+
+// ─── TRD 100-02: a job counts by the lane it asked for ───
+
+const AT_100 = Date.parse('2026-12-30T12:00:00.000Z');
+
+test('100-02 1. byKind counts the asked lane: five heavy runs asked light count as light; records with no requested_kind count by kind', () => {
+  const moved = fx.lightRuns('go test', [2, 2, 3, 3, 4], { requested_kind: 'light', kind: 'heavy' });
+  const heavy = [6, 6, 7, 7, 8].map((g) => fx.jobRecord({ at: '2026-12-29T12:00:00.000Z', label: 'go test', kind: 'heavy', peak_rss_bytes: g * GIB }));
+  const stats = history.jobStats([...moved, ...heavy], { now: AT_100 });
+  assert.equal(stats.byKind.light.n, 5);
+  assert.equal(stats.byKind.light.p90_rss, 4 * GIB);
+  assert.equal(stats.byKind.heavy.n, 5);
+  assert.equal(stats.byKind.heavy.p90_rss, 8 * GIB, 'the moved runs are not in heavy');
+  const plain = history.jobStats(fx.lightRuns('node --test', [1, 1, 1, 1, 1]), { now: AT_100 });
+  assert.equal(plain.byKind.light.n, 5, 'no requested_kind: counted by kind');
+  assert.equal(plain.byKind.heavy.n, 0);
+});
+
+test('100-02 2. byLightLabel: the light-asked runs of each label (n, p90), null under 5 runs; heavy-asked runs are not in it', () => {
+  const records = [
+    ...fx.lightRuns('go test', [1, 1, 2, 2, 3, 6]),
+    ...fx.lightRuns('flutter test', [2, 2, 2, 2]),
+    ...[9, 9, 9, 9, 9].map((g) => fx.jobRecord({ at: '2026-12-29T12:00:00.000Z', label: 'go test', kind: 'heavy', peak_rss_bytes: g * GIB })),
+  ];
+  const stats = history.jobStats(records, { now: AT_100 });
+  assert.deepEqual(stats.byLightLabel['go test'], { n: 6, p90_rss: 6 * GIB });
+  assert.deepEqual(stats.byLightLabel['flutter test'], { n: 4, p90_rss: null });
+  assert.deepEqual(Object.keys(stats.byLightLabel).sort(), ['flutter test', 'go test']);
+  assert.deepEqual(history.jobStats([], { now: AT_100 }).byLightLabel, {});
+  assert.equal(stats.byLabel['go test'].n, 11, 'byLabel still mixes both lanes');
+});

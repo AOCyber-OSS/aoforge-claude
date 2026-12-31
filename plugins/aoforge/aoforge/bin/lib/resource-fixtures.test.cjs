@@ -1049,3 +1049,37 @@ test('100-01 F3. pulseCacheFile writes a calm <stateDir>/pulse.json ageSec befor
   assert.equal(busy.memory.pressure, 'critical');
   assert.equal(busy.swap.used_bytes, 12288 * fx.MIB);
 });
+
+// ─── TRD 100-02: light runs per label and a record that moves a label to heavy ───
+
+test('100-02 F1. lightRuns gives one literal job record per GiB value, kind light, no requested_kind key unless given', () => {
+  const runs = fx.lightRuns('go test', [1, 2, 6]);
+  assert.equal(runs.length, 3);
+  assert.deepEqual(runs.map((r) => [r.label, r.kind, r.peak_rss_bytes]), [
+    ['go test', 'light', 1 * fx.GIB],
+    ['go test', 'light', 2 * fx.GIB],
+    ['go test', 'light', 6 * fx.GIB],
+  ]);
+  for (const r of runs) {
+    assert.equal('requested_kind' in r, false);
+    assert.equal(r.schema, 1);
+    assert.equal(r.at, '2026-12-29T12:00:00.000Z');
+    assert.equal(r.session_id, fx.SESSION_A.id);
+  }
+  const moved = fx.lightRuns('go test', [2.5], { requested_kind: 'light', kind: 'heavy', session_id: fx.SESSION_B.id, at: '2026-12-30T09:00:00.000Z' });
+  assert.deepEqual([moved[0].kind, moved[0].requested_kind, moved[0].session_id, moved[0].at], ['heavy', 'light', fx.SESSION_B.id, '2026-12-30T09:00:00.000Z']);
+  assert.equal(moved[0].peak_rss_bytes, Math.round(2.5 * fx.GIB));
+});
+
+test('100-02 F2. promotedCapacityFile is the signals record plus limits.light_to_heavy and inputs.light_budget, in literal bytes', () => {
+  const now = Date.parse('2026-12-30T12:00:00.000Z');
+  const r = fx.promotedCapacityFile({ now });
+  assert.equal(r.schema, 1);
+  assert.equal(r.checked_at, '2026-12-30T11:59:20.000Z');
+  assert.deepEqual(r.limits.light_to_heavy, { 'go test': { p90_rss: Math.round(2.3 * fx.GIB), n: 178, budget_bytes: Math.round(2.1 * fx.GIB) } });
+  assert.deepEqual(r.inputs.light_budget, { bytes: Math.round(2.1 * fx.GIB), job_mem_light: Math.round(2.1 * fx.GIB), default_bytes: Math.round(1.5 * fx.GIB) });
+  assert.equal(r.limits.heavy_slots, 2);
+  const two = fx.promotedCapacityFile({ now, labels: { 'go test': { p90Gib: 2.26, n: 178 }, 'flutter test': { p90Gib: 2.14, n: 102 } }, budgetGib: 2.08 });
+  assert.deepEqual(Object.keys(two.limits.light_to_heavy), ['go test', 'flutter test']);
+  assert.equal(two.limits.light_to_heavy['flutter test'].budget_bytes, Math.round(2.08 * fx.GIB));
+});
