@@ -334,14 +334,17 @@ function reconcile(o) {
 
 /**
  * The liveness rule every count uses (liveCount, admit, machineCount): an agent is gone when its transcript is idle
- * over `staleMs`, when it started over 24 h ago, or when its meta says finished.
+ * over `staleMs`, when it started over 24 h ago, or when its meta says finished. Quick 63 (#197): an agent stopped by
+ * TaskStop gets no SubagentStop, so with no transcript found its last registry event older than `staleMs` is gone too.
  */
 function agentGone(s, reg, id, a, nowMs, staleMs) {
-  const mtime = mtimeOf(s, transcriptOf(reg, id));
   const started = Date.parse(a.started_at);
-  const stale = mtime !== null && nowMs - mtime > staleMs;
-  const tooOld = Number.isFinite(started) && nowMs - started > AGENT_MAX_MS;
-  return stale || tooOld || finished(s, reg, id);
+  if (Number.isFinite(started) && nowMs - started > AGENT_MAX_MS) return true;
+  if (finished(s, reg, id)) return true;
+  const mtime = mtimeOf(s, transcriptOf(reg, id));
+  if (mtime !== null) return nowMs - mtime > staleMs;
+  const last = Date.parse(a.last_event_at || a.started_at);
+  return Number.isFinite(last) && nowMs - last > staleMs;
 }
 
 /** A reservation is live for 120 s. */
