@@ -257,6 +257,18 @@ describe('9. wrong-owner no-write', () => {
     }
   });
 
+  test('every porcelain git diff passes --no-ext-diff and --no-textconv, so no repo-configured program runs', () => {
+    const runner = gx.recordingRunner(realRunner);
+    lr._setGitRunner(runner);
+    read({ wantLines: () => true });
+    const diffs = runner.log.filter((argv) => subcommandOf(argv)[0] === 'diff');
+    assert.ok(diffs.length > 0, 'the read ran at least one git diff');
+    for (const argv of diffs) {
+      assert.ok(argv.includes('--no-ext-diff'), argv.join(' '));
+      assert.ok(argv.includes('--no-textconv'), argv.join(' '));
+    }
+  });
+
   test('wrong-owner: the runner refuses a fetch, a write-form symbolic-ref and --output, spawning nothing', () => {
     const runner = gx.recordingRunner(realRunner);
     lr._setGitRunner(runner);
