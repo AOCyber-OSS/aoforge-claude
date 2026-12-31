@@ -31693,6 +31693,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: A merge opportunity is same-repo only — across repos two matched task pairs stay a duplicate
 - [Objective 99]: as test 13 requires
 - [Objective 99]: A sequence on a shared barrier with no shared file says 'avoids a conflict on the <barrier> barrier' rather than '0 shared file(s)'
+- [Objective 99]: Every active pair with any overlap is a conflicts entry at its level (info kept; the report hides it unless --all), and each carries one bundle
+- [Objective 99]: A plan beside active work is a sequence-after-active opportunity only when they share files or a barrier; a shared subsystem alone is not
+- [Objective 99]: A bundle owner with no session, name or person is 'unknown' and gets no ledger wait (recorded as a note), since a wait needs someone to wait on
+- [Objective 99]: Comment steps include a PR's linked issues as well as the PR and the claimed issue, capped at 6
 
 ## Performance Metrics
 
@@ -32035,3 +32039,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P02 | 60min | 3 tasks | 6 files |
 | Objective 99 P03 | 45min | 3 tasks | 9 files |
 | Objective 99 P04 | 25min | 3 tasks | 6 files |
+| Objective 99 P05 | 45min | 3 tasks | 10 files |
