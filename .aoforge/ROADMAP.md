@@ -546,4 +546,4 @@ TRDs:
 - [x] 100-04-early-warning-TRD.md — (W4) episodes, the notice file, observers in the runner; `resources` and `resources limits`
 - [x] 100-05-hooks-compat-and-docs-TRD.md — (W5) the limiter's note and UserPromptSubmit deliver once per session; shim E2E; docs, CHANGELOG, CLAUDE.md
 - [x] 100-06-hung-helpers-caught-TRD.md — (W6) hung helper processes caught and healed per session; `resources`, doctor, the notices; `reap --mine`
-- [ ] 100-07-priority-lane-and-memory-holds-TRD.md — (W7) a priority lane for heavy waiters (env or path, starvation guard, claim lock) and two memory holds (swap used, free memory)
+- [x] 100-07-priority-lane-and-memory-holds-TRD.md — (W7) a priority lane for heavy waiters (env or path, starvation guard, claim lock) and two memory holds (swap used, free memory)

@@ -31699,6 +31699,10 @@ STATE.md stays lean; this file grows over time.
 - [Objective 100]: Sessions are told only from their own inbox (notices/<session_id>.json), each finding once and at most one notice per 30 min; the check sends nothing; Mark sees one machine-wide summary in resources, doctor 45 and the early warning
 - [Objective 100]: A shell that runs a slot job belongs to Stuck holders and is never healed, so 'AOForge will not stop a stuck holder' stays true
 - [Objective 100]: A loop polling a Claude task output file that is gone counts as waiting on a job that ended; a missing scratchpad file still cannot tell
+- [Objective 100]: A heavy waiter's class comes only from its own process (its env, its cwd), decided once at job start, so one session can never raise another's waiter
+- [Objective 100]: A starved normal is keyed by the moment it turned high (since + 30 min) — it passes highs that queued later, never ones already waiting
+- [Objective 100]: The two holds sit before load in the signal list (load stays last, so every pinned reason and line still ends with it) and appear only in the runner's path and resources limits' heavy jobs now; the agent gate's result keeps its 98-01 keys
+- [Objective 100]: priority_paths is a config setting only; resources limits --set keeps its four slot keys
 
 ## Performance Metrics
 
@@ -32043,3 +32047,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 100 P04 | 13min | 3 tasks | 10 files |
 | Objective 100 P05 | 12min | 3 tasks | 12 files |
 | Objective 100 P06 | 55min | 3 tasks | 26 files |
+| Objective 100 P07 | 25min | 3 tasks | 23 files |

@@ -1,9 +1,9 @@
 {
   "current_objective": "100",
-  "current_job": 6,
+  "current_job": 7,
   "total_jobs": 7,
   "progress_pct": 97,
-  "status": "executing",
+  "status": "ready_for_verification",
   "last_activity": "2026-12-30",
   "metrics": {
     "jobs_completed": 0,
@@ -3494,6 +3494,26 @@
     {
       "objective": "100",
       "summary": "A loop polling a Claude task output file that is gone counts as waiting on a job that ended; a missing scratchpad file still cannot tell",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A heavy waiter's class comes only from its own process (its env, its cwd), decided once at job start, so one session can never raise another's waiter",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A starved normal is keyed by the moment it turned high (since + 30 min)",
+      "rationale": "it passes highs that queued later, never ones already waiting"
+    },
+    {
+      "objective": "100",
+      "summary": "The two holds sit before load in the signal list (load stays last, so every pinned reason and line still ends with it) and appear only in the runner's path and resources limits' heavy jobs now; the agent gate's result keeps its 98-01 keys",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "priority_paths is a config setting only; resources limits --set keeps its four slot keys",
       "rationale": null
     }
   ],
