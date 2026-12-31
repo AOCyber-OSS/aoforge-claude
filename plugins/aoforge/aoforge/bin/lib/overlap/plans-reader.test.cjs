@@ -19,6 +19,8 @@
 //   9. An archived objective (a directory of that name under `.aoforge/milestones/v<N>-objectives/`, as `milestone
 //      complete` leaves it) is skipped, with its copy left in `.aoforge/objectives/` never read and the archive's own
 //      TRDs never plans. wrong-owner: alpha's archive never skips another repo's directory of the same name.
+//  10. A slugged SUMMARY (`83-01-fixtures-SUMMARY.md`, the TRD 53-02 pairing core uses) marks its TRD executed, as
+//      `83-01-SUMMARY.md` does; a SUMMARY of another TRD key (83-01) never marks 83-02 or 83-04 executed.
 
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -159,5 +161,11 @@ describe('readPlans', () => {
     const both = pr.readPlans({ repos: [...d.repos, { repo: 'o/gamma', root: gamma, worktrees: [] }] });
     assert.ok(keysOf(both).includes('o/gamma#plan:06-01'));
     assert.ok(!keysOf(both).includes('o/alpha#plan:06-01'));
+  });
+
+  test('10. a slugged SUMMARY marks its TRD executed; it never marks another TRD key', () => {
+    const d = px.doneWorld();
+    const r = pr.readPlans({ repos: d.repos });
+    assert.deepEqual(keysOf(r), ['o/alpha#plan:10-01', 'o/alpha#plan:83-02', 'o/alpha#plan:83-04', 'o/alpha#plan:83-05', 'o/beta#plan:18-01']);
   });
 });
