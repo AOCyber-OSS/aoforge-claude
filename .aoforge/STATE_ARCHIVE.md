@@ -31681,6 +31681,9 @@ STATE.md stays lean; this file grows over time.
 - [Objective 100]: A floor or clear-signal claim that comes back null is reported as 'machine busy — another heavy job is starting; <n> heavy running' (n re-counted after the claim); the next poll reads the signals
 - [Objective 100]: The pulse lock holds a token (pid, time, random) and is removed only while it still holds ours, so a reader whose lock was taken over never deletes another's
 - [Objective 100]: swap_free is unknown (and clear) when the swap rate is unknown — it cannot be judged without the rate
+- [Objective 100]: The light_to_heavy reason sits right after the light_slots reason (both paths); the list and its reason are written only when a label moves, inputs.light_budget always
+- [Objective 100]: claimSlot's meta and the queue entry always carry requested_kind and promoted (null when absent), so fx.pluginMeta gains the same two null keys
+- [Objective 100]: The runner decides the lane once from its first readCapacity; readLimits keeps the heavy lane even when a later record drops the label
 
 ## Performance Metrics
 
@@ -32020,3 +32023,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 98 P03 | 19min | 3 tasks | 7 files |
 | Objective 98 P04 | 24min | 3 tasks | 17 files |
 | Objective 100 P01 | 13min | 3 tasks | 10 files |
+| Objective 100 P02 | 9min | 3 tasks | 12 files |

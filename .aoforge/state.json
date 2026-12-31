@@ -1,6 +1,6 @@
 {
   "current_objective": "100",
-  "current_job": 1,
+  "current_job": 2,
   "total_jobs": 6,
   "progress_pct": 96,
   "status": "executing",
@@ -3405,6 +3405,21 @@
       "objective": "100",
       "summary": "swap_free is unknown (and clear) when the swap rate is unknown",
       "rationale": "it cannot be judged without the rate"
+    },
+    {
+      "objective": "100",
+      "summary": "The light_to_heavy reason sits right after the light_slots reason (both paths); the list and its reason are written only when a label moves, inputs.light_budget always",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "claimSlot's meta and the queue entry always carry requested_kind and promoted (null when absent), so fx.pluginMeta gains the same two null keys",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "The runner decides the lane once from its first readCapacity; readLimits keeps the heavy lane even when a later record drops the label",
+      "rationale": null
     }
   ],
   "blockers": [
