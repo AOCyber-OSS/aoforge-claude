@@ -30,5 +30,5 @@ completed: 2026-12-31
 
 ## Progress
 - [x] Task 1: The limiter's note names the moved lane; both hooks hand over the early warning once — b29f5822
-- [x] Task 2: Compatibility end to end through the shim and the runner — (this commit)
-- [ ] Task 3: The docs, CHANGELOG and CLAUDE.md describe the rule
+- [x] Task 2: Compatibility end to end through the shim and the runner — c9d39a16
+- [x] Task 3: The docs, CHANGELOG and CLAUDE.md describe the rule — (this commit)
