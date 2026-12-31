@@ -59,6 +59,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   longer read, so its allowed paths are blocked until then.
 - **The plugin's tests run in `npm test` and CI**, and the rename guard refuses a NUL byte in a text file. One such byte
   had hidden the hook from the guard.
+- **Only you answer a wait on you** (quick 64, #201). `work-ledger-attention.js` took every prompt as your answer, so
+  a message from another session closed a question you never answered. A prompt that Claude Code delivers itself, one
+  that opens with `<cross-session-message`, `<agent-message`, `<task-notification`, `<system-reminder` or `[SYSTEM
+  NOTIFICATION`, now leaves every wait open. Such a prompt also no longer brings the reminder that tells the session to
+  close an explicit wait, or the notice of a wait that could not be recorded; both come with your next prompt. What you
+  type still answers, also when Claude Code appends a reminder to it. The check is in one place,
+  `bin/lib/prompt-origin.cjs`.
+- **A wait that has ended is not counted as open.** The status line at session start showed a resolved wait as `1 wait
+  on you`. Waits in the states resolved, withdrawn, expired, abandoned or done are no longer counted or listed there,
+  in what Claude reads at session start, in the `tui` ledger panel or in `awareness`.
 
 ## [3.6.0] - 2026-12-30
 

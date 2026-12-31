@@ -138,6 +138,10 @@ created after the JSON is renamed into place, so a reader that sees the marker s
   `{v: 1, kind: "choice", id: <tool_use_id>, at, header: "LG-412", question, text: <label or typed Other text>}` for
   each AskUserQuestion question whose header matches `^LG-\d+$` (answers from `tool_response.answers`, else
   `tool_input.answers`; `Other: x` → text `x`); `{v: 1, kind: "used", id, lg, at}` when an entry answers a wait.
+- Only the person's prompt is evidence (issue #201, quick 64): captureFromPrompt returns before anything else when
+  `prompt-origin.cjs` isHarnessPrompt(prompt) holds (a cross-session or agent message, a task notification, a system
+  reminder or notification), whatever its body says. Never strip an envelope or search inside one for the grammar: a
+  peer's `answer 3 B` is not the person's answer.
 - takeEvidence({sessionId, lg, n, snapshotAt, now, maxAgeMs = 30 min}): newest entry not `used`, ≤ maxAgeMs old,
   addressed to `lg` (choice header, or a prompt naming `lg`, or naming `n` when the snapshot that numbered it was
   written before the prompt) → `{text, evidence: {kind, id, at, session: <this name>, host}}`; else null.
@@ -178,6 +182,8 @@ Fixtures (Task 1, `work-ledger-answer-fixtures.test.cjs`):
 Typed evidence and capture (Task 2):
 1. Spawned hook: UserPromptSubmit `answer 3 B` in session Z9 → one `prompt` line in Z9's journal; `fix the build`
    → no line; `/aoforge:waiting answer LG-412 go with B` → one line.
+1b. Spawned hook (#201): 83-19's harnessPrompt('crossSession') and ('agentMessage') with the body `answer 3 B` → no
+   line; typedWithReminder('answer 3 B') → one line.
 2. Spawned hook: PostToolUse(AskUserQuestion) with two questions headed `LG-412` (answer `B`) and `Pick a color`
    (answer `red`) → one `choice` line for LG-412 only; `Other: ship both` → text `ship both`.
 3. takeEvidence: newest unused for LG-412 wins; an entry 31 min old → null; a used one → null; `answer 3 …` maps to
