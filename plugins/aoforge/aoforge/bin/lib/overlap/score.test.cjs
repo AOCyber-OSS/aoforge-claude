@@ -86,7 +86,7 @@ describe('score', () => {
     const plan2 = alpha({ key: 'o/alpha#plan:51-01', files: [SUB], stage: 'plan', kinds: ['plan'], root: null, plan: { key: 'o/alpha#plan:51-01', trd: '01' } });
     const streamlined = { id: 'op-0123456789', kind: 'sequence', members: [plan.key, plan2.key], owners: [], saving: 'avoids a conflict on 1 shared file(s)', proposal: 'Plan 51-01 after 50-01 (o/alpha): they share x.' };
     const r = sc.findings([pr, wt, plan, plan2], { opportunities: [streamlined] });
-    assert.deepEqual(r.conflicts.map((c) => c.units), [[pr.key, wt.key]]);
+    assert.deepEqual(r.conflicts.map((c) => c.units), [[wt.key, pr.key]], 'unit keys sorted');
     assert.deepEqual(r.opportunities[0], streamlined);
     const seq = r.opportunities.filter((o) => o.kind === 'sequence-after-active');
     assert.deepEqual(seq.map((o) => o.members).sort(), [[pr.key, plan.key], [pr.key, plan2.key], [wt.key, plan.key], [wt.key, plan2.key]].sort());
