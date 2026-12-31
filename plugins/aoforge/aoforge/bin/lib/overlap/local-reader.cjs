@@ -137,7 +137,7 @@ function expandHome(p, home) {
  * then `configPaths` (awareness.sibling_repos). Any git repo counts, AOForge project or not (org-awareness's sibling
  * scan keeps AOForge projects only, so it is not reused here). `{repos: [{root, name, slug}], warnings}`.
  */
-function discoverRepos({ cwd = process.cwd(), home, env = process.env, configPaths = [] } = {}) {
+function discoverRepos({ cwd = process.cwd(), home, env = process.env, configPaths = [], more = [] } = {}) {
   const warnings = [];
   const h = home || (env && env.HOME);
   const reg = readRegistry({ home: h, env: env || {} });
@@ -145,6 +145,8 @@ function discoverRepos({ cwd = process.cwd(), home, env = process.env, configPat
   const candidates = [{ p: cwd, self: true }];
   for (const proj of reg.ok ? reg.projects : []) candidates.push({ p: proj.path, label: `registered project ${proj.name}` });
   for (const cp of configPaths || []) candidates.push({ p: expandHome(cp, h), label: 'configured sibling path' });
+  // TRD 99-09: with no cwd (the daily sweep), the repos earlier runs saw and live sessions' cwds, each with its label.
+  for (const m of more || []) if (m && m.path) candidates.push({ p: m.path, label: m.label || 'path' });
   const repos = [];
   const seen = new Set();
   for (const { p: candidate, self, label } of candidates) {

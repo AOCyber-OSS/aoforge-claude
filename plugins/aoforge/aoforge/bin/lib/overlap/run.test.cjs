@@ -55,6 +55,9 @@ function fixtureDeps(extra = {}) {
     assemble: rec('assemble', asm.assemble),
     findings: rec('findings', sc.findings),
     clock: () => Date.parse(NOW),
+    // No state dir in the fixture world (home /home/none): nothing seen, nothing recorded.
+    readSeen: () => [],
+    recordSeen: () => {},
     ...extra,
   };
   return { deps, calls, s };

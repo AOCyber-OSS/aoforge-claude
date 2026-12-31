@@ -90,7 +90,8 @@ function scopedCheck({ verb, positional = [], forward = [], cwd = process.cwd(),
     const report = runOverlap({
       cwd, home: home || os.homedir(), env, now,
       flags: {
-        forSubject: subject, only, repos: pr ? [pr[1]] : [], budgetMs: Number.isFinite(budgetMs) ? budgetMs : SCOPED_BUDGET_MS,
+        // record: false: the check writes nothing, not even the seen-repos list (TRD 99-09).
+        forSubject: subject, only, repos: pr ? [pr[1]] : [], record: false, budgetMs: Number.isFinite(budgetMs) ? budgetMs : SCOPED_BUDGET_MS,
         limits: { corePrs: 3, github: { ...SCOPED_GITHUB } },
       },
       deps,

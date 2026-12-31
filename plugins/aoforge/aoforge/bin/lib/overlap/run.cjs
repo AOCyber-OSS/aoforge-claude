@@ -13,11 +13,14 @@
  *   then     assemble -> findings (with their bundles) -> the --for / --plan scope
  *
  * Each reader gets what is left of the budget; a source cut short is in `skipped` with reason `budget`, and a reader's
- * failure is a `skipped` entry, never a throw. Nothing here writes: the CLI saves the report.
+ * failure is a `skipped` entry, never a throw. The one write here is seen-repos.json in the overlap state dir (TRD
+ * 99-09; `flags.record: false` skips it); the CLI and the sweep save the report.
  */
 
+const fs = require('fs');
 const path = require('path');
 
+const { runtimeHome } = require('../compat.cjs');
 const local = require('./local-reader.cjs');
 const owners = require('./owners.cjs');
 const gh = require('./github-reader.cjs');
@@ -78,7 +81,62 @@ function ledgerReady({ env, home }) {
   }
 }
 
+// ─── Seen repos (TRD 99-09) ──────────────────────────────────────────────────
+// `<state>/overlap/seen-repos.json` `{version: 1, repos: [{root, slug, last_seen}]}`: the checkouts runs discovered,
+// newest first, at most SEEN_MAX, none older than SEEN_DAYS. It names absolute paths of this machine, so it lives only
+// in the state dir. The daily sweep has no cwd: this list is how it finds the repos sessions work in.
+
+const SEEN_MAX = 30;
+const SEEN_DAYS = 30;
+const DAY_MS = 86400000;
+
+/** The overlap state dir: AOFORGE_OVERLAP_DIR, else <home>/.claude/aoforge/state/overlap (overlap-cli statePaths' rule). */
+function overlapStateDir({ home, env } = {}) {
+  if (env && env.AOFORGE_OVERLAP_DIR) return env.AOFORGE_OVERLAP_DIR;
+  return home ? path.join(runtimeHome(home), 'state', 'overlap') : null;
+}
+
+/** The recorded repos still inside the window, newest first; [] when the file is missing or unreadable. */
+function readSeen(stateDir, nowMs = Date.now()) {
+  let doc;
+  try {
+    doc = JSON.parse(fs.readFileSync(path.join(stateDir, 'seen-repos.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  if (!doc || doc.version !== 1 || !Array.isArray(doc.repos)) return [];
+  const cutoff = nowMs - SEEN_DAYS * DAY_MS;
+  return doc.repos
+    .filter((r) => r && typeof r.root === 'string' && path.isAbsolute(r.root) && Number.isFinite(Date.parse(r.last_seen)) && Date.parse(r.last_seen) >= cutoff)
+    .map((r) => ({ root: r.root, slug: typeof r.slug === 'string' ? r.slug : null, last_seen: new Date(Date.parse(r.last_seen)).toISOString() }))
+    .sort((a, b) => (a.last_seen < b.last_seen ? 1 : a.last_seen > b.last_seen ? -1 : cmp(a.root, b.root)));
+}
+
+/** Writes this run's checkouts (last_seen now) ahead of the earlier ones, unique by root, in the window, capped. */
+function recordSeen({ stateDir, seen = [], repos = [], nowMs = Date.now() }) {
+  const at = new Date(nowMs).toISOString();
+  const cutoff = nowMs - SEEN_DAYS * DAY_MS;
+  const out = [];
+  const roots = new Set();
+  const push = (r) => {
+    if (!r || !r.root || roots.has(r.root)) return;
+    roots.add(r.root);
+    out.push(r);
+  };
+  for (const r of [...repos].sort((a, b) => cmp(a.root, b.root))) push({ root: r.root, slug: r.slug || null, last_seen: at });
+  for (const r of seen) if (Date.parse(r.last_seen) >= cutoff) push(r);
+  const doc = { version: 1, repos: out.slice(0, SEEN_MAX) };
+  fs.mkdirSync(stateDir, { recursive: true });
+  const file = path.join(stateDir, 'seen-repos.json');
+  const tmp = `${file}.${process.pid}.${nowMs}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`);
+  fs.renameSync(tmp, file);
+  return doc;
+}
+
 const DEFAULT_DEPS = Object.freeze({
+  readSeen,
+  recordSeen,
   discoverRepos: local.discoverRepos,
   currentCheckout,
   siblingPaths: (cwd, o) => siblingPaths(cwd, o),
@@ -199,8 +257,17 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
   const warnings = [];
   const skip = (source, repo, what, reason) => skipped.push({ source, repo: repo || null, what: what || null, reason });
 
-  // Repos: this checkout's, the registry's, the configured siblings', then --repo slugs with no checkout.
-  const found = D.discoverRepos({ cwd, home, env, configPaths: D.siblingPaths(cwd, { home, env }) }) || { repos: [] };
+  // Repos: this checkout's, the registry's, the configured siblings', then --repo slugs with no checkout. With no cwd
+  // (the daily sweep, TRD 99-09): the registry's, the repos earlier runs saw, and the cwds of live sessions.
+  const stateDir = overlapStateDir({ home, env });
+  const seenBefore = stateDir ? D.readSeen(stateDir, nowMs) : [];
+  const more = [];
+  if (cwd == null) {
+    for (const s of seenBefore) if (fs.existsSync(s.root)) more.push({ path: s.root, label: 'a repo an earlier run saw' });
+    const live = (D.readSessions({ env, home }) || {}).sessions || [];
+    for (const s of live) if (s && s.alive && s.cwd) more.push({ path: s.cwd, label: `session ${s.name || s.sessionId}'s cwd` });
+  }
+  const found = D.discoverRepos({ cwd, home, env, configPaths: cwd == null ? [] : D.siblingPaths(cwd, { home, env }), more }) || { repos: [] };
   warnings.push(...(found.warnings || []));
   const keyOf = (r) => r.slug || `local:${r.name}`;
   // flags.only (TRD 99-08, the claim/submit check): only the repos with these keys, plus --repo slugs.
@@ -210,7 +277,14 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
     if (!repos.some((r) => lc(r.slug) === lc(slug))) repos.push({ root: null, name: String(slug).split('/').pop(), slug });
   }
   const checkouts = repos.filter((r) => r.root);
-  const here = D.currentCheckout({ cwd, env }) || {};
+  if (stateDir && flags.record !== false) {
+    try {
+      D.recordSeen({ stateDir, seen: seenBefore, repos: checkouts, nowMs });
+    } catch (err) {
+      warnings.push(`seen repos not recorded: ${String((err && err.message) || err).split('\n')[0]}`);
+    }
+  }
+  const here = (cwd == null ? null : D.currentCheckout({ cwd, env })) || {};
   const currentRepo = (checkouts.find((r) => here.main && r.root === here.main) || {});
 
   // Local.
@@ -374,4 +448,8 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
   };
 }
 
-module.exports = { RUN_LIMITS, REPORT_VERSION, runOverlap, subjectUnits, currentCheckout, ledgerReady, isYou };
+module.exports = {
+  RUN_LIMITS, REPORT_VERSION, runOverlap, subjectUnits, currentCheckout, ledgerReady, isYou,
+  // TRD 99-09: the state dir rule and the seen-repos list.
+  overlapStateDir, readSeen, recordSeen, SEEN_MAX, SEEN_DAYS,
+};

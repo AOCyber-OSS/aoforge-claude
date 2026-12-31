@@ -51,7 +51,7 @@ describe('aof-tools overlap', () => {
     cw.cleanup();
   });
 
-  test('1. the report: conflicts, then opportunities; only last.json is written', () => {
+  test('1. the report: conflicts, then opportunities; only last.json (and, since 99-09, seen-repos.json) is written', () => {
     const before = w.snapshotAll();
     const r = runCli([]);
     assert.equal(r.code, 0, r.stderr);
@@ -63,7 +63,7 @@ describe('aof-tools overlap', () => {
     assert.match(r.stdout, / sequence-after-active {2}o\/alpha: /);
     assert.match(r.stdout, /^Sources: \d+ claims .*, 3 PRs, 1 branch \(as of last fetch [^)]+ ago\), 2 worktrees, 4 plans$/m);
     assert.deepEqual(w.changedSince(before), [], 'no repo or worktree file changed');
-    assert.deepEqual(fs.readdirSync(w.overlapDir), ['last.json']);
+    assert.deepEqual(fs.readdirSync(w.overlapDir).sort(), ['last.json', 'seen-repos.json'], 'both in the state dir, outside every repo');
     assert.equal(JSON.parse(fs.readFileSync(path.join(w.overlapDir, 'last.json'), 'utf8')).version, 1);
     assert.deepEqual(cli.statePaths({ home: w.home, env: w.env }), { dir: w.overlapDir, last: path.join(w.overlapDir, 'last.json') });
   });

@@ -27,6 +27,6 @@ completed: 2026-12-30
 # Objective 99 TRD 09: Daily sweep and digest Summary
 
 ## Progress
-- [x] Task 1: Sweep fixtures — (this commit)
-- [ ] Task 2: sweep.cjs and seen repos (test list 1-11)
+- [x] Task 1: Sweep fixtures — 46a02356
+- [x] Task 2: sweep.cjs and seen repos (test list 1-11) — (this commit)
 - [ ] Task 3: schedule.cjs and the sweep/schedule subcommands (test list 12-15)
