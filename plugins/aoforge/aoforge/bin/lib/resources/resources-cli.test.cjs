@@ -855,6 +855,20 @@ test('100-06 22. refusals: reap without --mine; no session file up the chain; CL
   assert.equal(run(h, ['reap', '--mine', '--bogus'], { ...reapSeams() }).code, 1);
 });
 
+// ─── Quick 63 (12-31): the slots text ends its last line ───
+
+test('quick 63 3. resources slots text ends with exactly one newline after "Light slots: 0 of N held", so the next output starts its own line; bare resources too', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const text = run(h, ['slots']);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /\nLight slots: 0 of \d+ held\n$/);
+  assert.doesNotMatch(text.stdout, /\n\n$/);
+  const bare = run(h, []);
+  assert.equal(bare.code, 0, bare.stderr);
+  assert.match(bare.stdout, /\nLight slots: 0 of \d+ held\n$/);
+});
+
 // ─── Quick 63 (12-31): a background session's own helpers ───
 
 /** A home whose only session file is the background session's Claude (20420, session A). */
