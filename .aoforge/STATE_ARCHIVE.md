@@ -31701,6 +31701,12 @@ STATE.md stays lean; this file grows over time.
 - [Objective 99]: Only info-level conflicts are hidden without --all; opportunities are always shown
 - [Objective 99]: A scoped report (--for, --plan) is saved as last.json too; its header names the scope
 - [Objective 99]: Bundles carry a summary ('one PR, owner b7') so the report renders, never recomputes, the vehicle words
+- [Objective 99]: Approval reads only the saved report (what Mark saw), refusing one older than 24 h; it never re-runs the check
+- [Objective 99]: The inbox is written first and is the source of truth; if it cannot be written, no ledger item or comment is made
+- [Objective 99]: A notice is never replaced; the only change allowed is filling bundle.ledger while it is unacknowledged
+- [Objective 99]: A checkout matches two keys — its own {repo, worktree, branch} and the branch-only {repo, null, branch}, so a PR with no local worktree still reaches whoever checks the branch out
+- [Objective 99]: Acknowledging another checkout's notice needs --for, so a session cannot clear a notice meant for a sibling by accident
+- [Objective 99]: Ledger items are written with harness term; the client refuses human because it changes core's token rule
 
 ## Performance Metrics
 
@@ -32045,3 +32051,4 @@ STATE.md stays lean; this file grows over time.
 | Objective 99 P04 | 25min | 3 tasks | 6 files |
 | Objective 99 P05 | 45min | 3 tasks | 10 files |
 | Objective 99 P06 | 50min | 3 tasks | 14 files |
+| Objective 99 P07 | 25min | 3 tasks | 14 files |

@@ -530,7 +530,7 @@ TRDs:
 - [x] 99-04-planned-work-and-streamline-TRD.md — (W4) planned TRDs across repos and the streamline pass (duplicate, merge, sequence, one owner, with savings)
 - [x] 99-05-units-scoring-and-bundles-TRD.md — (W5) units of work, claim matching with confidence, scoring, conflicts apart from opportunities, bundle proposals
 - [x] 99-06-overlap-command-and-report-TRD.md — (W6) `aof-tools overlap` (report, --for, --plan, show) and its wiring
-- [ ] 99-07-approve-and-inbox-TRD.md — (W7) `overlap approve <id> --yes`: the harness-neutral inbox (`overlap inbox`, docs/OVERLAP-INBOX.md), then the ledger item and at most 6 comments
+- [x] 99-07-approve-and-inbox-TRD.md — (W7) `overlap approve <id> --yes`: the harness-neutral inbox (`overlap inbox`, docs/OVERLAP-INBOX.md), then the ledger item and at most 6 comments
 - [ ] 99-08-inbox-hook-and-claim-submit-check-TRD.md — (W8) the Claude Code inbox hook (SessionStart, UserPromptSubmit) and the check on claim and submit
 - [ ] 99-09-daily-sweep-and-digest-TRD.md — (W9) the daily sweep into the waiting-on-Mark digest and its LaunchAgent
 - [ ] 99-10-skill-plan-check-and-docs-TRD.md — (W10) /aoforge:overlap, plan-objective step 13.4, build, docs, full suite, read-only live run
