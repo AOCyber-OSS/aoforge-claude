@@ -1181,6 +1181,17 @@ test('100-02 9. additive: runCheck with a moved label still writes every key of 
   assert.equal(written.inputs.light_budget.bytes, G(1.5));
 });
 
+test('100-03 12. a running job counts its tree plus its containers at admit: 1 GiB + 2 GiB over a 1.5 GiB admit is 3 GiB; a holder without containers counts as before', () => {
+  const withC = fx.holder({ slot: 1, rss_bytes: GIB, containers_bytes: 2 * GIB, admit_bytes: 1.5 * GIB });
+  const plain = fx.holder({ slot: 2, pid: 66803, rss_bytes: GIB, admit_bytes: 1.5 * GIB });
+  const one = derive(idleReading({ slots: { heavy: [withC], light: [], held_rss_bytes: GIB } }));
+  assert.equal(one.inputs.jobs, 3 * GIB);
+  const before = derive(idleReading({ slots: { heavy: [plain], light: [], held_rss_bytes: GIB } }));
+  assert.equal(before.inputs.jobs, 1.5 * GIB, 'no containers: max(tree, admit) as before');
+  const both = derive(idleReading({ slots: { heavy: [withC, plain], light: [], held_rss_bytes: 2 * GIB } }));
+  assert.equal(both.inputs.jobs, 4.5 * GIB);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
