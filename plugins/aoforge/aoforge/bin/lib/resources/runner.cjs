@@ -31,6 +31,11 @@
  * record (`containers_peak_bytes`). One sample at a time; a docker failure stops the sampler; the job's exit drops a
  * sample still in flight. It never blocks the event loop, so signal forwarding and the heartbeat run while docker
  * answers. The heartbeat also writes the latest tree sample (`rss_sample_bytes`).
+ *
+ * Early warning (TRD 100-04, P-57): heavy waiters observe the machine signals they read anyway (at most every 30 s), and
+ * every running job's heartbeat observes once a beat (the capacity record, else the shared pulse cache, else one pulse
+ * by the cache lock's winner); a stale reading is no observation. strain.cjs keeps the episode and writes the notice.
+ * An observer never throws into the wait or the job and prints nothing.
  */
 
 const nodeFs = require('fs');
@@ -47,6 +52,7 @@ const refresh = require('./refresh.cjs');
 const { classifyArgv, stripProgramPrefixes } = require('./classify-command.cjs');
 const stuck = require('./stuck.cjs');
 const bp = require('./backpressure.cjs');
+const strain = require('./strain.cjs');
 
 const GIB = 1073741824;
 const POLL_MS = 2000;
@@ -199,6 +205,7 @@ async function waitForSlot(o) {
   let lastHeld = null;
   let lastWhy = null;
   let machineError = false;
+  let lastObserve = null;
   let waited = false;
   // The limits in force (TRD 95-03): fixed `count`/`admitBytes`, or re-read through `readLimits` at the top of every
   // poll after the first (the caller's first read is this poll's). A failed read keeps the previous limits.
@@ -253,6 +260,15 @@ async function waitForSlot(o) {
         if (!machineError) s.stderr(`[aoforge] could not read the machine signals (${err.message}); admitting on memory and slots\n`);
         machineError = true;
         machine = { memory: s.readMemory(), signals: null };
+      }
+      // TRD 100-04: the signals this poll read (never the floor's skipped ones), at most every 30 s, never fatal.
+      if (machine.raw && typeof o.observe === 'function' && (lastObserve === null || s.now() - lastObserve >= strain.RULE.OBSERVE_EVERY_MS)) {
+        lastObserve = s.now();
+        try {
+          o.observe(machine.raw);
+        } catch {
+          // An observer that fails never stops a wait.
+        }
       }
     }
     const reading = gated ? machine.memory : s.readMemory();
@@ -465,7 +481,7 @@ function spawnJob(o, s, env, sample, beat, containers) {
  * sampling us. When the job turns stuck it prints one notice into our own stderr (the owner session's Bash output),
  * at most once per `stuck_minutes`; it never signals anything (P-20).
  */
-function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, platform, procRoot, rssSample }) {
+function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, platform, procRoot, rssSample, observe }) {
   let entry = null;
   let noticeAt = null;
   let failures = 0;
@@ -515,7 +531,53 @@ function makeHeartbeat({ s, exec, paths, dir, pid, stuckMs, kind, slot, label, p
     // TRD 100-03: the latest tree RSS sample beside the progress (null before the first sample).
     const rss = rssSample ? rssSample() : null;
     slots.updateSlotMeta({ paths, fs: s.fs, dir, pid, patch: { progress: { ...entry, sampled_at: nowMs, notice_at: noticeAt }, rss_sample_bytes: Number.isFinite(rss) ? rss : null } });
+    // TRD 100-04: one early-warning observation per beat, after the patch; it never stops the heartbeat.
+    if (observe) {
+      try {
+        observe();
+      } catch {
+        // Nothing printed: the job and the heartbeat go on.
+      }
+    }
   };
+}
+
+/**
+ * The live machine readers of one job (TRD 100-01, 100-04): `readMachine(record, readMem)` -> the waiter's
+ * `({signals}) -> {memory, signals, raw}` seam (`raw` the machineSignals result); `observeRaw(raw)` -> one early-warning
+ * observation unless the reading is stale (`source 'none'`, or `'record'` with a `why`); `observeBeat()` -> the
+ * heartbeat's observation from the capacity record (read, never inline), the shared pulse cache or one pulse.
+ */
+function liveReaders({ o, env = {}, paths, fs = nodeFs, now, isAlive, config }) {
+  const pulseCache = { file: paths.pulseFile, lockFile: paths.pulseLockFile, fs };
+  const signals = (record) => {
+    let pulsed = null;
+    const raw = bp.machineSignals({
+      record,
+      nowMs: now(),
+      env,
+      config,
+      pulse: () => (pulsed = probe.readPulse({ exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus, now, fs })),
+      pulseCache,
+    });
+    return { raw, pulsed };
+  };
+  const observeRaw = (raw) => {
+    if (!raw || raw.source === 'none' || (raw.source === 'record' && raw.why)) return false;
+    strain.observe({ paths, fs, nowMs: now(), judged: strain.judge({ ...raw, config }), isAlive });
+    return true;
+  };
+  const readMachine = (record, readMem) => ({ signals: want }) => {
+    if (!want) return { memory: readMem(), signals: null };
+    const { raw, pulsed } = signals(record());
+    const memory = o.readMemory ? o.readMemory() : pulsed || readMem();
+    return { memory, signals: bp.jobSignals({ ...raw, config }), raw };
+  };
+  const observeBeat = () => {
+    const rc = readCapacity({ home: o.home, env, fs, now });
+    return observeRaw(signals(rc && rc.capacity).raw);
+  };
+  return { readMachine, observeRaw, observeBeat };
 }
 
 /** The stats line for `id`: the exact id, else one that is a prefix of the other (a short id). */
@@ -663,6 +725,7 @@ async function runJob(o) {
   let waitedMs = 0;
   let label;
   let createsContainers = false;
+  let readers = null;
   let paths;
   try {
     paths = resourcePaths({ home: o.home, env });
@@ -689,26 +752,12 @@ async function runJob(o) {
     // TRD 100-01: the capacity record of the latest poll, for the job signals' freshness (no second read).
     let rcNow = rc;
     const readMem = () => (o.readMemory ? o.readMemory() : probe.readMemory({ home: o.home, env, exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus }));
-    let readMachine;
-    if (kind === 'heavy') {
-      const jobCfg = resourceConfig({ home: o.home, fs: ss.fs, env });
-      // The four job signals on every poll: the record's reading when at most 120 s old, else the shared pulse
-      // cache, else one pulse by the cache lock's winner; the pulse's memory also answers the memory rule.
-      readMachine = ({ signals }) => {
-        if (!signals) return { memory: readMem(), signals: null };
-        let pulsed = null;
-        const sig = bp.machineSignals({
-          record: rcNow && rcNow.capacity,
-          nowMs: ss.now(),
-          env,
-          config: jobCfg,
-          pulse: () => (pulsed = probe.readPulse({ exec: o.exec, platform: o.platform, procRoot: o.procRoot, cpus: o.cpus, now: ss.now, fs: ss.fs })),
-          pulseCache: { file: paths.pulseFile, lockFile: paths.pulseLockFile, fs: ss.fs },
-        });
-        const memory = o.readMemory ? o.readMemory() : pulsed || readMem();
-        return { memory, signals: bp.jobSignals({ ...sig, config: jobCfg }) };
-      };
-    }
+    // The four job signals on every heavy poll: the record's reading when at most 120 s old, else the shared pulse
+    // cache, else one pulse by the cache lock's winner; the pulse's memory also answers the memory rule (100-01).
+    // TRD 100-04: the same readers feed the early warning, from the waiter and from the heartbeat.
+    const jobCfg = resourceConfig({ home: o.home, fs: ss.fs, env });
+    readers = liveReaders({ o, env, paths, fs: ss.fs, now: ss.now, isAlive: ss.isAlive, config: jobCfg });
+    const readMachine = kind === 'heavy' ? readers.readMachine(() => rcNow && rcNow.capacity, readMem) : undefined;
     const w = await waitForSlot({
       ...o,
       paths,
@@ -722,6 +771,7 @@ async function runJob(o) {
         return limitsFor(rcNow, kind, label);
       },
       readMachine,
+      observe: readers.observeRaw,
       label,
       requested_kind: asked,
       promoted: promo,
@@ -801,6 +851,7 @@ async function runJob(o) {
       platform: o.platform || process.platform,
       procRoot: o.procRoot,
       rssSample: () => lastRss,
+      observe: readers ? readers.observeBeat : null,
     });
   } catch {
     // No heartbeat: the job still runs; observers sample it themselves.
@@ -858,5 +909,6 @@ module.exports = {
   stuckIdle,
   limitsFor,
   labelOf,
+  liveReaders,
   DEFAULT_ADMIT,
 };

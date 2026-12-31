@@ -29,6 +29,6 @@ completed: 2026-12-31
 # Objective 100 TRD 04: An early warning before the machine locks up Summary
 
 ## Progress
-- [x] Task 1: Fixtures, paths and strain.cjs: the rule, episodes, the notice and once-per-session delivery — (this commit)
-- [ ] Task 2: Heavy waiters and running jobs observe
+- [x] Task 1: Fixtures, paths and strain.cjs: the rule, episodes, the notice and once-per-session delivery — 28872a48
+- [x] Task 2: Heavy waiters and running jobs observe — (this commit)
 - [ ] Task 3: `resources` and `resources limits` show the warning, heavy jobs now and light to heavy

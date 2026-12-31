@@ -1661,6 +1661,8 @@ test('100-04 12. no observation: a light waiter never calls observe; a heavy wai
 
 test('100-04 13. the heartbeat observes each beat from a fresh shared pulse cache (no command); an observe that throws leaves exit 0 and the heartbeat running', async (t) => {
   const { h, fakeJob } = shimSetup(t);
+  // A 10 min old record (no inline reading is written), so the shared pulse cache is the beat's reading.
+  writeSignalsRecord(h, { ageSec: 600 });
   fx.pulseCacheFile(h, { now: T0, load1: 25 });
   const calls = patchObserve(t);
   const m = beatMachine({ stepMs: 0 });
@@ -1682,6 +1684,7 @@ test('100-04 13. the heartbeat observes each beat from a fresh shared pulse cach
   assert.deepEqual([...new Set(execCalls)].filter((x) => x === 'sysctl' || x === 'vm_stat'), [], 'the cache answers: no pulse');
 
   const { h: h2, fakeJob: job2 } = shimSetup(t);
+  writeSignalsRecord(h2, { ageSec: 600 });
   fx.pulseCacheFile(h2, { now: T0, load1: 25 });
   strain.observe = () => {
     throw new Error('observer broke');
