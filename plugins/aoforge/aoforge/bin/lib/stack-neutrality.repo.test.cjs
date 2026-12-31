@@ -36,6 +36,7 @@ const ALLOW = {
   'aoforge/bin/lib/init.cjs': 'the brownfield stack list: pubspec.yaml -> dart beside go.mod -> go',
   'aoforge/bin/lib/repo-state.cjs': 'manifest and extension tables across languages',
   'aoforge/bin/lib/resources/classify-command.cjs': 'data: the machine-wide heavy-job table (TRD 93-03), one row per build tool across stacks (dart/flutter test beside go test, npm test, swift build); it sizes load for the limiter and carries no stack procedure',
+  'aoforge/bin/lib/resources/hung.cjs': "data: the hung-helper detector's orphaned-tool process names (TRD 100-06, Mark 12-30: build_runner, flutter_tester, dartaotruntime beside git's fsmonitor daemon and shell loops), matched in a ps table so an orphan whose session is gone is stopped; no stack procedure",
   'aoforge/bin/lib/skill-requires.cjs': 'install hints keyed by tool name',
   'aoforge/bin/lib/stack-classify.cjs': 'the CI evidence classification table: one row per tool across every stack',
   'aoforge/bin/lib/stack-detect.cjs': 'area markers per manifest (pubspec.yaml beside go.mod); the Flutter-SDK pubspec test',
