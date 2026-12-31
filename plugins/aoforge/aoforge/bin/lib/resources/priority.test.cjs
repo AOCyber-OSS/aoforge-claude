@@ -40,7 +40,7 @@ test('100-07 2. priorityOf by path: under a configured path (a path boundary), ~
   assert.equal(of('/w/aodex', 'not a list').class, 'normal');
   assert.equal(priority.priorityOf({ kind: 'heavy', env: {}, cwd: '/w/aodex', config: {}, home: '/Users/test', realpath: same }).class, 'normal', 'no setting: none');
 
-  const dir = fs.mkdtempSync(path.join('/private/tmp', 'aof-prio-'));
+  const dir = fs.mkdtempSync(path.join(fx.tmpBase(), 'aof-prio-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'aodex', 'flutter'), { recursive: true });
   fs.symlinkSync(path.join(dir, 'aodex'), path.join(dir, 'link'));
