@@ -12,7 +12,7 @@
  * 2. No title, source startup, repo AOCyberAI/aoforge-claude in a dir named ledger-build, session A1 → name file
  *    aoforge-claude-ledger-build-a1, provisional; the first context line is the ask line with both suggestions and the
  *    exact `ledger name` command; no sessionTitle; sessionStartProblems is []; two git calls; with twelve items the
- *    ask line counts toward the 8 lines.
+ *    ask line counts toward the 8 lines. The systemMessage (quick 62) is the status line only: no naming request.
  * 3. Branch feat/drive-1288 in a dir named aodex → aodex-drive-1288-a1; branch main → aodex-a1; a plain dir Source →
  *    source-a1 (source dir).
  * 4. ask_session_name false in the repo's .aoforge/config.json, AOFORGE_ASK_SESSION_NAME=off, AOFORGE_SESSION_NAME set
@@ -84,11 +84,13 @@ function output(r) {
   if (!r.stdout.trim()) return null;
   const out = JSON.parse(r.stdout);
   assert.deepEqual(sessionStartProblems(out), []);
-  assert.deepEqual(Object.keys(out), ['hookSpecificOutput'], 'no decision key, ever');
+  assert.deepEqual(Object.keys(out).sort(), ['hookSpecificOutput', 'systemMessage'], 'no decision key, ever');
   return out;
 }
 
 const contextLines = (out) => out.hookSpecificOutput.additionalContext.split('\n');
+/** What the person sees (quick 62): the status line and entries, never the naming request. */
+const screenLines = (out) => out.systemMessage.split('\n');
 const stateOf = (fake) => path.join(fake.home, '.claude', 'aoforge', 'state', 'work-ledger');
 const nameFile = (fake, id = A1) => path.join(stateOf(fake), 'sessions', `${id}.json`);
 const readName = (fake, id = A1) => JSON.parse(fs.readFileSync(nameFile(fake, id), 'utf8'));
@@ -130,6 +132,12 @@ describe('work-ledger-hook: SessionStart names the session (spawned)', () => {
       '"Session name"; options "aoforge-claude-ledger-build-a1" and "aoforge-claude-ledger-client-83"; they can type ' +
       'another), then run: node ~/.claude/aoforge/bin/aof-tools.cjs ledger name "<their answer>"');
     assert.equal(lines[1], 'Work ledger (session aoforge-claude-ledger-build-a1): no claims');
+    assert.equal(lines.length, 2);
+    // Quick 62: the person sees the status only; the request to name the session is Claude's to make.
+    assert.deepEqual(screenLines(out), ['work ledger (AOCyberAI/aoforge-ledger, session aoforge-claude-ledger-build-a1): no claims']);
+    for (const ask of ['no name yet', 'AskUserQuestion', 'ledger name', 'Session name']) {
+      assert.ok(!out.systemMessage.includes(ask), `the screen never carries the naming request (${ask})`);
+    }
     assert.equal('sessionTitle' in out.hookSpecificOutput, false, 'the derived name is a suggestion, never the title');
     assert.equal(listCalls(w.fake)[0].env.AOFORGE_SESSION_NAME, 'aoforge-claude-ledger-build-a1', 'the snapshot runs as the name');
     assert.equal(w.gitCalls().length, 2, `two git calls: ${w.gitCalls().join(' | ')}`);
