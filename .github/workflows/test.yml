@@ -87,6 +87,27 @@ jobs:
           node-version: '26'
           cache: npm
 
+      # The homelab job image has neither Go nor PowerShell. Without them four tests skip instead of running.
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install PowerShell
+        env:
+          PWSH_VERSION: '7.7.1'
+          PWSH_SHA256: a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/pwsh.tar.gz" \
+            "https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz"
+          echo "$PWSH_SHA256  $RUNNER_TEMP/pwsh.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/pwsh"
+          tar -xzf "$RUNNER_TEMP/pwsh.tar.gz" -C "$RUNNER_TEMP/pwsh"
+          chmod +x "$RUNNER_TEMP/pwsh/pwsh"
+          echo "$RUNNER_TEMP/pwsh" >> "$GITHUB_PATH"
+          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$RUNNER_TEMP/pwsh/pwsh" --version
+
       - name: Install dependencies
         run: npm ci
 
