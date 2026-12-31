@@ -476,3 +476,24 @@ test('quick 63 2a. the same tool_use_id evaluated twice (two gate instances on o
   agents.reserve({ ...o, toolUseId: 'toolu_busy' });
   assert.deepEqual(fb.read(A).pending.map((p) => p.tool_use_id), ['toolu_one', 'toolu_busy']);
 });
+
+test('quick 63 2b. a refusal leaves no reservation for its tool_use_id, even one another gate instance wrote for the same call; a retry at once is admitted', (t) => {
+  const s = setup(t);
+  registryAt(s, A, { agentsAgo: [600, 600] });
+  const admitted = machineAdmit(s, A, { toolUseId: 'toolu_x', ceiling: 3 });
+  assert.deepEqual([admitted.allowed, s.read(A).pending.map((p) => p.tool_use_id)], [true, ['toolu_x']]);
+  const refused = machineAdmit(s, A, { toolUseId: 'toolu_x', ceiling: 3, backpressure: CLOSED });
+  assert.deepEqual([refused.allowed, refused.why, refused.count], [false, 'backpressure', 2]);
+  assert.deepEqual(s.read(A).pending, [], 'the refused call keeps no reservation');
+  const retry = machineAdmit(s, A, { toolUseId: 'toolu_y', ceiling: 3 });
+  assert.deepEqual([retry.allowed, retry.why, retry.count], [true, 'room', 2]);
+  assert.deepEqual(s.read(A).pending.map((p) => p.tool_use_id), ['toolu_y']);
+
+  const fb = setup(t);
+  const o = { ...fb.base, now: () => NOW96, sessionId: A };
+  agents.onStart({ ...o, agentId: 'a1', agentType: 'general-purpose' });
+  assert.equal(agents.admit({ ...o, limit: 2, toolUseId: 'toolu_f' }).allowed, true);
+  const no = agents.admit({ ...o, limit: 1, toolUseId: 'toolu_f' });
+  assert.deepEqual([no.allowed, no.count, fb.read(A).pending], [false, 1, []]);
+  assert.equal(agents.admit({ ...o, limit: 2, toolUseId: 'toolu_g' }).allowed, true, 'the retry is admitted');
+});
