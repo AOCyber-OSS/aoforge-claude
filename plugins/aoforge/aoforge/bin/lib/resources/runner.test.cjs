@@ -1885,6 +1885,38 @@ test('100-04 14. isolation: after A\'s waiter writes the notice, B\'s slot meta 
   assert.equal(fs.existsSync(p.earlyWarningSeenDir) ? fs.readdirSync(p.earlyWarningSeenDir).length : 0, 0, 'observe never writes a marker');
 });
 
+// ─── TRD 100-07: the memory holds in the runner ───
+
+test('100-07 15. B holds slot1: swap used 10.4 GiB holds A with the number, free memory 14% too; with no heavy holder A starts at once and the holds are not read; runJob reads them from the record', async (t) => {
+  const run = async (state, { holder = true } = {}) => {
+    const h = fx.makeResourceHome();
+    t.after(h.cleanup);
+    if (holder) sessionHolder(h, 1, { pid: 6101 });
+    const seq = fx.machineSequence([state]);
+    const c = fx.scriptedClock({ start: T0 });
+    const g = gatedOpts(h, c, seq, { waitS: 2 });
+    return { r: await runner.waitForSlot(g.opts), lines: g.lines, seq };
+  };
+  const swapped = await run({ load1: 3, holds: { swapUsedGib: 10.4, memFreePct: 40 } });
+  assert.equal(swapped.r.gaveUp, true);
+  assert.equal(swapped.r.reason, 'machine busy: swap used 10.4 GiB > 10 (reading taken now in 0 ms); 1 heavy running');
+  const tight = await run({ load1: 3, holds: { swapUsedGib: 2, memFreePct: 14 } });
+  assert.equal(tight.r.reason, 'machine busy: free memory 14% < 20% (reading taken now in 0 ms); 1 heavy running');
+  const floor = await run({ load1: 3, holds: { swapUsedGib: 12, memFreePct: 5 } }, { holder: false });
+  assert.deepEqual(floor.r.claimed, { slot: 1, dir: floor.r.claimed.dir });
+  assert.equal(floor.seq.signalCalls, 0, 'the floor reads no signal');
+
+  const { h, fakeJob } = shimSetup(t);
+  sessionHolder(h, 1, { pid: 6101 });
+  const rec = fx.signalsCapacityFile({ now: T0, ageSec: 40, heavySlots: 2 });
+  rec.reading.swap.used_bytes = Math.round(10.4 * GIB);
+  fs.writeFileSync(resourcePaths({ home: h.home }).capacityFile, JSON.stringify(rec));
+  const c = fx.scriptedClock({ start: T0 });
+  const { opts, lines } = jobOpts(h, { now: c.now, sleep: c.sleep, isAlive: () => true, waitS: 2 });
+  assert.equal(await runner.runJob({ ...opts, argv: [fakeJob] }), 75);
+  assert.ok(lines.some((l) => l.includes('machine busy: swap used 10.4 GiB > 10 (reading at ')), lines.join(''));
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

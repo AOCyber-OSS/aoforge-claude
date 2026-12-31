@@ -627,6 +627,52 @@ test('100-01 8. isolation: A\'s and B\'s waiters read the same cache and get the
 });
 
 // Keep this case last (TRD 98-01 case 18, the 95-02 convention).
+// ─── TRD 100-07: the two memory holds ───
+
+test('100-07 13. jobSignals holds: swap used 10.4 GiB fails, 9.9 is clear; free memory 14% fails, 20% is clear; unknown is clear; 0 turns each off; no holds: the four signals', () => {
+  const js = (holds, cfg = {}) => bp.jobSignals(jobInputs({ holds, config: config(cfg) }));
+  const both = js({ swap_used_bytes: 10.4 * GIB, mem_free_pct: 14 });
+  assert.deepEqual(both.signals.map((x) => x.id), ['memory_pressure', 'swap', 'swap_free', 'load', 'swap_used', 'mem_free']);
+  assert.deepEqual(both.failed, ['swap_used', 'mem_free']);
+  assert.equal(both.failed_text, 'swap used 10.4 GiB > 10; free memory 14% < 20%');
+  assert.deepEqual(both, { ...fx.stateSignals({ load1: 3.18, holds: { swapUsedGib: 10.4, memFreePct: 14 } }), text: both.text }, 'the fixture literals agree');
+  const ok = js({ swap_used_bytes: 9.9 * GIB, mem_free_pct: 20 });
+  assert.equal(ok.clear, true);
+  assert.deepEqual(ok.signals.slice(4).map((x) => x.text), ['swap used 9.9 GiB, at or under the 10 GiB ceiling', 'free memory 20%, at or over the 20% floor']);
+  const unknown = js({ swap_used_bytes: null, mem_free_pct: null });
+  assert.deepEqual([unknown.clear, unknown.signals[4].text, unknown.signals[5].text, unknown.signals[4].unknown], [true, 'swap used unknown', 'free memory unknown', true]);
+  const off = js({ swap_used_bytes: 30 * GIB, mem_free_pct: 1 }, { swap_used_ceiling_gib: 0, mem_free_floor_pct: 0 });
+  assert.deepEqual([off.clear, off.signals[4].text, off.signals[5].text], [true, 'swap used ceiling off', 'free memory floor off']);
+  assert.deepEqual(bp.jobSignals(jobInputs()).signals.map((x) => x.id), ['memory_pressure', 'swap', 'swap_free', 'load'], 'no holds: the 100-01 result');
+});
+
+test('100-07 14. machineSignals with the pulse cache carries holds from the same source (record, cache, pulse); without the cache there is no holds key', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = require('./paths.cjs').resourcePaths({ home: h.home });
+  const NOWX = Date.parse('2026-12-30T12:00:00.000Z');
+  const rec = fx.signalsCapacityFile({ now: NOWX, ageSec: 40 });
+  rec.reading.swap.used_bytes = Math.round(10.4 * GIB);
+  rec.reading.memory.vm_free_pct = 14;
+  const cache = { file: paths.pulseFile, lockFile: paths.pulseLockFile, fs };
+  const fromRecord = bp.machineSignals({ record: rec, nowMs: NOWX, env: {}, config: config(), pulse: () => { throw new Error('no pulse'); }, pulseCache: cache });
+  assert.deepEqual(fromRecord.holds, { swap_used_bytes: Math.round(10.4 * GIB), mem_free_pct: 14 });
+  const without = bp.machineSignals({ record: rec, nowMs: NOWX, env: {}, config: config(), pulse: () => { throw new Error('no pulse'); } });
+  assert.equal('holds' in without, false, 'the agent gate and resources limits backpressure keep their 98-01 keys');
+  const old = fx.signalsCapacityFile({ now: NOWX, ageSec: 600 });
+  const pulsed = bp.machineSignals({
+    record: old,
+    nowMs: NOWX,
+    env: {},
+    config: config(),
+    pulse: () => ({ schema: 1, at: new Date(NOWX).toISOString(), took_ms: 5, platform: 'linux', memory: { total_bytes: 32 * GIB, available_bytes: 4 * GIB, available_pct: 12.5, pressure: 'normal' }, swap: { total_bytes: 8 * GIB, used_bytes: 3 * GIB }, cpu: { count: 10, load1: 1 }, errors: [] }),
+    pulseCache: cache,
+  });
+  assert.deepEqual(pulsed.holds, { swap_used_bytes: 3 * GIB, mem_free_pct: 12.5 }, 'Linux: MemAvailable over MemTotal');
+  const cached = bp.machineSignals({ record: old, nowMs: NOWX + 1000, env: {}, config: config(), pulse: () => { throw new Error('no second pulse'); }, pulseCache: cache });
+  assert.deepEqual([cached.source, cached.holds], ['cache', { swap_used_bytes: 3 * GIB, mem_free_pct: 12.5 }]);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

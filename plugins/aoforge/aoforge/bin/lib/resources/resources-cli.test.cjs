@@ -843,6 +843,20 @@ test('100-06 22. refusals: reap without --mine; no session file up the chain; CL
   assert.equal(run(h, ['reap', '--mine', '--bogus'], { ...reapSeams() }).code, 1);
 });
 
+// ─── TRD 100-07: a failing hold in heavy jobs now ───
+
+test('100-07 16b. resources limits names a failing hold in heavy jobs now', (t) => {
+  const at40 = `reading at ${hhmm98(NOW - 40000)}, 40 s old`;
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const rec = fx.signalsCapacityFile({ now: NOW, ageSec: 40 });
+  rec.reading.swap.used_bytes = Math.round(10.4 * GIB);
+  writeCapacity(h, rec);
+  bHolder(h);
+  const held = run(h, ['limits'], { isAlive: () => true });
+  assert.equal(lineOf(held.stdout, 'heavy jobs now:'), `heavy jobs now: held back while 1 heavy job(s) run (swap used 10.4 GiB > 10; ${at40})`);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

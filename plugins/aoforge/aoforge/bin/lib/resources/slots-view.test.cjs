@@ -293,6 +293,27 @@ test('100-03 13. a holder\'s fresh containers end its row (after STUCK, before t
   assert.equal(json.heavy.holders[1].rss_sample_bytes, null);
 });
 
+// ─── TRD 100-07: the high mark and the priority order ───
+
+test('100-07 16a. heavy waiters in priority order: high (env), high (path) and high (waited 30 min) marks end their rows; a normal row has none', (t) => {
+  const { h, now, view } = setup(t);
+  pluginSlot(h, 1, { now });
+  pluginSlot(h, 2, { now, session: B, pid: B.claudePid });
+  const q = (pid, minutes, more) => fx.writeQueueEntry(h.stateDir, 'heavy', { pid, session_id: B.id, label: 'go test', since: new Date(now - minutes * 60000).toISOString(), reason: 'slots: 2/2 held', ...more });
+  q(9101, 5);
+  q(9102, 30.2);
+  q(9103, 2, { priority: 'high', priority_why: 'env' });
+  q(9104, 1, { priority: 'high', priority_why: 'path', priority_path: '/w/aodex' });
+  const v = view(A.id);
+  assert.deepEqual(v.heavy.waiters.map((w) => [w.pid, w.position]), [[9102, 3], [9103, 1], [9104, 2], [9101, 4]].sort((a, b) => a[1] - b[1]));
+  const rows = formatSlotsView(v).split('\n').filter((l) => /^ {2}\d\. /.test(l));
+  assert.equal(rows.length, 4, rows.join('\n'));
+  assert.ok(rows[0].endsWith('  high (env)'), rows[0]);
+  assert.ok(rows[1].endsWith('  high (path)'), rows[1]);
+  assert.ok(rows[2].endsWith('  high (waited 30 min)'), rows[2]);
+  assert.ok(rows[3].endsWith('slots: 2/2 held'), rows[3]);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

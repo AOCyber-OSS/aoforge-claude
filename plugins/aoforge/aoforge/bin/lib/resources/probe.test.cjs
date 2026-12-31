@@ -664,6 +664,24 @@ test('100-03 4. held memory charges each fresh container once (heavy first, slot
   assert.equal(r2.slots.heavy[1].containers_bytes, 0, 'a dead holder');
 });
 
+// ─── TRD 100-07: free memory from vm_stat (free + inactive + speculative) ───
+
+test('100-07 12. vm_stat free 10000, inactive 50000, speculative 2000 pages of 16384 on 32 GiB: vm_free_bytes and vm_free_pct 3 in the pulse and the light reading; without the inactive line neither key', (t) => {
+  const answer = (vm) => (cmd) => ({ status: 0, stdout: cmd === 'sysctl' ? fx.sysctlText() : cmd === 'vm_stat' ? vm : '', stderr: '', timedOut: false });
+  const full = answer(fx.vmStatText({ free: 10000, inactive: 50000, speculative: 2000 }));
+  const p = probe.readPulse({ exec: full, platform: 'darwin', now: () => NOW, cpus: () => 10 });
+  assert.equal(p.memory.vm_free_bytes, 62000 * 16384);
+  assert.equal(p.memory.vm_free_pct, 3);
+  assert.equal(p.swap.swapouts_bytes, 190277902 * 16384, 'the counters as before');
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = probe.readLight(baseOpts(h, (cmd, args, o) => (cmd === 'sysctl' || cmd === 'vm_stat' ? full(cmd) : { status: 1, stdout: '', stderr: 'none', timedOut: false })));
+  assert.deepEqual([r.memory.vm_free_bytes, r.memory.vm_free_pct], [62000 * 16384, 3]);
+  const partial = probe.readPulse({ exec: answer(fx.vmStatText({ free: 10000, speculative: 2000 })), platform: 'darwin', now: () => NOW, cpus: () => 10 });
+  assert.equal('vm_free_bytes' in partial.memory, false);
+  assert.equal('vm_free_pct' in partial.memory, false);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
