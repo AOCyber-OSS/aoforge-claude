@@ -588,6 +588,30 @@ test('100-06 27. autoHeal runs no ps and writes no marker when no session file n
   assert.deepEqual(execs, [['ps', 3000]]);
 });
 
+// ─── Quick 63 (12-31): a background session (launcher claude --bg-pt -> session claude) heals its own helpers ───
+
+const BG_PAIRS = [34904, 34906, 49560, 49562, 64872, 64873];
+
+/** A home whose session files are the background session's Claude (20420, A) and, when asked, B's. */
+function bgHome(t, { withB = false } = {}) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  fx.writeClaudeSession(h.home, { pid: 20420, sessionId: A.id, name: 'bg session' });
+  if (withB) fx.writeClaudeSession(h.home, { pid: 7003, sessionId: B.id, name: 'B session' });
+  fx.writeAgentRegistry(paths.stateDir, fx.agentRegistry({ sessionId: A.id }));
+  return { h, paths, projectsDir: path.join(h.home, '.claude', 'projects') };
+}
+
+test('quick 63 1b. a background session: planHeal and planReap hold its own fsmonitor wrappers and gits, none guarded; the launcher above it never counts against them', (t) => {
+  const s = bgHome(t);
+  const d = detect(s, fx.bgSessionRows());
+  assert.deepEqual(pick(groupOf(d, 20420, 'fsmonitor')), { rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', count: 3, rss_bytes: 6 * 2048 * 1024, oldest_s: 22 * 3600 });
+  for (const plan of [hung.planHeal(d, 20420), hung.planReap(d, 20420)]) {
+    assert.deepEqual([plan.pids, plan.flagged, plan.guarded], [BG_PAIRS, [34906, 49562, 64873], undefined]);
+  }
+});
+
 test('no test in this file called the real exec or the real kill', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
