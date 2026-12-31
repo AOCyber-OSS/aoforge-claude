@@ -30,5 +30,5 @@ completed: 2026-12-31
 
 ## Progress
 - [x] Task 1: Fixtures; job_mem by asked lane; the light budget and light_to_heavy in the check — 15cab8f3
-- [x] Task 2: The runner moves a listed light request to heavy and records why — (this commit)
-- [ ] Task 3: `resources slots` says a job moved from light
+- [x] Task 2: The runner moves a listed light request to heavy and records why — 84eb6cc1
+- [x] Task 3: `resources slots` says a job moved from light — (this commit)

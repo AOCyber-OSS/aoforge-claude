@@ -4,7 +4,7 @@
  * Who holds, who waits (TRD 93-08, RES-08): every slot of each kind with its holder (a session's job or the old
  * `~/.local/bin/heavy` script), every plugin waiter in queue order with its reason, and the caller's own session
  * marked `(you)` when a holder's attributed session (meta, else the process tree) is CLAUDE_CODE_SESSION_ID.
- * Each holder carries the stuck check's verdict (TRD 95-02). Read-only: nothing here claims, releases, prunes or
+ * Each holder carries the stuck check's verdict (TRD 95-02); a light request moved to heavy (TRD 100-02) says so last. Read-only: nothing here claims, releases, prunes or
  * signals.
  *
  *   slotsView({home, env, now, fs, isAlive, exec, platform, procRoot}) -> {heavy, light, capacity, you, stuck_error}
@@ -112,6 +112,15 @@ function who(h) {
   return `${String(h.session_id || '?').slice(0, 8)}${you}`;
 }
 
+const GIB = 1073741824;
+
+/** TRD 100-02: `  (light -> heavy: 2.3 GiB p90 over the 2.1 GiB light budget)` for a moved job, else ``. */
+function movedText(promoted) {
+  if (!promoted || typeof promoted !== 'object') return '';
+  const g = (b) => (Number.isFinite(b) ? (b / GIB).toFixed(1) : '?');
+  return `  (light -> heavy: ${g(promoted.p90_rss)} GiB p90 over the ${g(promoted.budget_bytes)} GiB light budget)`;
+}
+
 function holderRows(list, nowMs) {
   const rows = list.map((h) => ({
     slot: `slot${h.slot}`,
@@ -121,11 +130,12 @@ function holderRows(list, nowMs) {
     pid: `pid ${h.pid === null ? '?' : h.pid}`,
     cwd: shortCwd(h.cwd),
     stuck: !h.dead && h.stuck && h.stuck.stuck ? `  STUCK ${stuckIdle(h.stuck)}` : '',
+    moved: movedText(h.promoted),
   }));
   const w = (k) => Math.max(0, ...rows.map((r) => r[k].length));
   const [ws, ww, wl, wa] = [w('slot'), w('who'), w('label'), w('age')];
-  // The stuck text goes last, unpadded: rows without it keep the columns they always had.
-  return rows.map((r) => `  ${r.slot.padEnd(ws)}  ${r.who.padEnd(ww)}  ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.pid}  ${r.cwd}${r.stuck}`);
+  // The stuck text, then the move (TRD 100-02), go last, unpadded: rows without them keep the columns they always had.
+  return rows.map((r) => `  ${r.slot.padEnd(ws)}  ${r.who.padEnd(ww)}  ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.pid}  ${r.cwd}${r.stuck}${r.moved}`);
 }
 
 function waiterRows(list, nowMs) {
@@ -135,10 +145,11 @@ function waiterRows(list, nowMs) {
     label: cut(x.label || '?', COMMAND_MAX),
     age: ageText(nowMs - Date.parse(x.since)),
     reason: cut(x.reason || '', REASON_MAX),
+    moved: movedText(x.promoted),
   }));
   const w = (k) => Math.max(0, ...rows.map((r) => r[k].length));
   const [ww, wl, wa] = [w('who'), w('label'), w('age')];
-  return rows.map((r) => `  ${r.pos} ${r.who.padEnd(ww)} ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.reason}`.trimEnd());
+  return rows.map((r) => `  ${r.pos} ${r.who.padEnd(ww)} ${r.label.padEnd(wl)}  ${r.age.padStart(wa)}  ${r.reason}`.trimEnd() + r.moved);
 }
 
 function formatKind(kind, k, view, nowMs) {
