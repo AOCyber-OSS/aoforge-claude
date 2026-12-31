@@ -499,4 +499,6 @@ module.exports = {
   machineSignals,
   PULSE_LOCK_STALE_MS,
   readLiveSlots,
+  // TRD 100-04: `resources limits` sizes free swap from the reading it used, as the runner does.
+  swapFreeOf,
 };
