@@ -3,7 +3,11 @@
 /**
  * The planned work of every known repo (TRD 99-04): TRDs with no SUMMARY yet, on main and in session worktrees.
  *
- * Listings first, reads last: one readdir per objective directory decides what is planned (a TRD whose SUMMARY exists
+ * Finished objectives first: an objective that any copy's `.aoforge/ROADMAP.md` marks complete (`- [x] Objective 18:`
+ * or `- [x] **Objective 18: ...**`, and not also left `- [ ]` in that same file) is skipped whole, in every copy of
+ * the repo, without listing or reading it. A mark covers its own repo only.
+ *
+ * Then listings, reads last: one readdir per objective directory decides what is planned (a TRD whose SUMMARY exists
  * in ANY copy of the repo is executed; an objective whose VERIFICATION says `status: passed` is skipped whole), and
  * only the chosen copy of each planned TRD is read. The chosen copy is the newest worktree copy (its owner is that
  * worktree's owner, from the caller), else main's (owner null). A main copy never gets an owner.
@@ -16,11 +20,35 @@ const path = require('path');
 
 const { extractFrontmatter } = require('../frontmatter.cjs');
 
-const PLAN_LIMITS = Object.freeze({ maxTrds: 400, maxBytes: 60000 });
+const PLAN_LIMITS = Object.freeze({ maxTrds: 400, maxBytes: 60000, maxRoadmapBytes: 1000000 });
 
 const TRD_FILE = /^(\d+(?:\.\d+)?-\d+)-.*-TRD\.md$/;
 const SUMMARY_FILE = /^(\d+(?:\.\d+)?-\d+)-SUMMARY\.md$/;
 const VERIFICATION_FILE = /-VERIFICATION\.md$/;
+const OBJECTIVE_DIR = /^(\d+(?:\.\d+)?)-/;
+// A ROADMAP.md checklist line for a whole objective; a TRD line (`- [x] 83-01-x-TRD.md`) is not one.
+const OBJECTIVE_MARK = /^\s*[-*+]\s+\[([ xX])\]\s+(?:\*\*)?Objective\s+(\d+(?:\.\d+)?)\b/;
+
+/** An objective number as a ROADMAP writes it: `09` -> `9`, `18` -> `18`, `72.1` -> `72.1`. */
+function canonicalNumber(s) {
+  const [whole, frac] = String(s).split('.');
+  const n = String(Number.parseInt(whole, 10));
+  return frac === undefined ? n : `${n}.${frac}`;
+}
+
+/**
+ * The pure part: the objective numbers a ROADMAP.md text marks complete, as a Set. A number checked on one line and
+ * left unchecked on another (two objectives that share a number) is not complete.
+ */
+function completedObjectives(text) {
+  const done = new Set();
+  const open = new Set();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = OBJECTIVE_MARK.exec(line);
+    if (m) (m[1] === ' ' ? open : done).add(canonicalNumber(m[2]));
+  }
+  return new Set([...done].filter((n) => !open.has(n)));
+}
 
 /** A list from a frontmatter value: an array, a comma string or nothing. */
 function listOf(v) {
@@ -85,17 +113,40 @@ function readPlans({ repos = [], limits = PLAN_LIMITS, fs = fsDefault } = {}) {
       return false;
     }
   };
+  /** The objectives one copy's ROADMAP.md marks complete; none when it is missing, too big or unreadable. */
+  const completedIn = (root) => {
+    const file = path.join(root, '.aoforge', 'ROADMAP.md');
+    try {
+      const st = fs.statSync(file);
+      if (!st.isFile()) return new Set();
+      if (st.size > L.maxRoadmapBytes) {
+        out.warnings.push(`${file}: over ${L.maxRoadmapBytes} bytes, not read`);
+        return new Set();
+      }
+      return completedObjectives(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') out.warnings.push(`${file}: unreadable (${err.message})`);
+      return new Set();
+    }
+  };
 
   for (const r of repos || []) {
     if (!r || !r.root) continue;
     const copies = [{ kind: 'main', root: r.root, branch: null, owner: null },
       ...(r.worktrees || []).filter((x) => x && x.root).map((x) => ({ kind: 'worktree', root: x.root, branch: x.branch || null, owner: x.owner || null }))];
+    const complete = new Set();
+    for (const copy of copies) for (const n of completedIn(copy.root)) complete.add(n);
+    const finished = (dirName) => {
+      const m = OBJECTIVE_DIR.exec(dirName);
+      return Boolean(m) && complete.has(canonicalNumber(m[1]));
+    };
     const trds = new Map(); // key -> [{copy, file, dir, objectiveDir}]
     const executed = new Set();
     const verified = new Set();
     for (const copy of copies) {
       const objectives = path.join(copy.root, '.aoforge', 'objectives');
       for (const dirName of (readdir(objectives) || []).sort()) {
+        if (finished(dirName)) continue;
         const dir = path.join(objectives, dirName);
         const files = readdir(dir);
         if (!files) continue;
@@ -175,4 +226,4 @@ function readPlans({ repos = [], limits = PLAN_LIMITS, fs = fsDefault } = {}) {
   return out;
 }
 
-module.exports = { PLAN_LIMITS, parseTrd, readPlans };
+module.exports = { PLAN_LIMITS, parseTrd, completedObjectives, readPlans };
