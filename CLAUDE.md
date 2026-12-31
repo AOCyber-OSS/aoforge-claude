@@ -117,7 +117,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash, the rest registered directly); warns at 3 identical calls, asks at 5. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
 - `changelog-on-tag.js` — Bash via pre-bash; blocks `git tag -a vX.Y.Z` without a `## [X.Y.Z]` entry. Escape `AOFORGE_SKIP_CHANGELOG_GATE=1`.
 - `merge-preflight.js` — Bash via pre-bash; `gh pr merge`: Stage A denies a stale base or BEHIND/DIRTY/BLOCKED, else asks. Escapes `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
-- `limit-heavy.js` — Bash via pre-bash; routes heavy jobs to `bin/aof-slot.cjs`, admitted by live load. Off: `AOFORGE_LIMIT=off`, `resources.enabled` false.
+- `limit-heavy.js` — PreToolUse(Bash) via pre-bash; heavy jobs to `bin/aof-slot.cjs` by live load. Off: `AOFORGE_LIMIT=off`, `resources.enabled` false.
 - `gate-executor-stop.js` — SubagentStop; blocks an executor's natural stop once without a SUMMARY or token stamp. Escape `AOFORGE_SKIP_EXECUTOR_STOP_GATE=1`.
 - `auto-continue.js` — Stop; blocks once when a skill is live and the last sentence announced the model's own next step. Escape `AOFORGE_SKIP_AUTOCONTINUE=1`.
 - `gate-agents.js` — PreToolUse(Agent); denies a subagent while work piles up. Off: `resources.enabled` false.
