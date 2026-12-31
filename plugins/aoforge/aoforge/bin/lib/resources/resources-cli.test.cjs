@@ -69,7 +69,8 @@ test('15. resources check prints each limit with its reason; --json prints the r
   const rec = JSON.parse(j.stdout);
   assert.equal(rec.limits.heavy_slots, 1);
   // RES-23 (TRD 95-05): install-heavy joins the subcommands.
-  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule', 'install-heavy']);
+  // TRD 100-06 (named change): `reap` joins the subcommands.
+  assert.deepEqual(cli.SUBCOMMANDS, ['check', 'limits', 'slots', 'schedule', 'install-heavy', 'reap']);
 });
 
 test('95-05 CLI. resources install-heavy with no shimPath uses the plugin\'s own bin/heavy; the usage names it', (t) => {
@@ -686,6 +687,160 @@ test('100-04 17. light to heavy and early warning lines; --json adds four keys b
   const fallback = run(h4, ['limits'], { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } });
   assert.equal(lineOf(fallback.stdout, 'heavy jobs now:'), 'heavy jobs now: unknown (no capacity check and no reading (off))');
   assert.equal(JSON.parse(run(h4, ['limits', '--json'], { env: { AOFORGE_RESOURCES_NO_REFRESH: '1' } }).stdout).heavy_jobs_now, null);
+});
+
+// ─── TRD 100-06: hung helpers in the overview and the check, and `reap --mine` ───
+
+const REAP = 'node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine';
+
+function hungHome(t, { record = true, heals = 9 } = {}) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  fx.writeClaudeSession(h.home, { pid: 7001, sessionId: fx.SESSION_A.id, name: 'Biz org API' });
+  fx.writeClaudeSession(h.home, { pid: 7002, sessionId: fx.SESSION_B.id, name: 'B session' });
+  if (record) fs.writeFileSync(paths.hungFile, JSON.stringify(fx.hungRecord({ at: iso(NOW - 30 * 60000) })));
+  if (heals) {
+    fs.mkdirSync(paths.hungHealDir, { recursive: true });
+    fs.writeFileSync(path.join(paths.hungHealDir, 'check.json'), JSON.stringify({ at: iso(NOW - 60000), heals: [{ at: iso(NOW - 60000), count: heals }] }));
+  }
+  return { h, paths };
+}
+
+test('100-06 20. bare resources and resources check print the hung helpers line (this session: 3 for A); nothing when none; limits --json carries hung', (t) => {
+  const { h } = hungHome(t);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const want = `hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 3; stop them: ${REAP})`;
+  const a = run(h, [], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  assert.equal(a.code, 0, a.stderr);
+  assert.equal(lineOf(a.stdout, 'hung helpers:'), want);
+  assert.equal(lineOf(run(h, [], { env: { CLAUDE_CODE_SESSION_ID: 'dddddddd-0000-4000-8000-00000000000d' } }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
+  assert.equal(lineOf(run(h, []).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+  const j = JSON.parse(run(h, ['limits', '--json'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout);
+  assert.deepEqual([j.hung.summary, j.hung.healed, j.hung.this_session, j.hung.record.total.count], ['3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"', 9, 3, 9]);
+
+  const none = hungHome(t, { record: false, heals: 0 });
+  writeCapacity(none.h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  assert.doesNotMatch(run(none.h, []).stdout, /hung helpers/);
+  assert.equal(JSON.parse(run(none.h, ['limits', '--json']).stdout).hung, null);
+  const clean = fx.hungRecord({ at: iso(NOW - 60000) });
+  fs.writeFileSync(none.paths.hungFile, JSON.stringify({ ...clean, sessions: [], stalled: [], orphaned: { count: 0, rss_bytes: 0, oldest_s: 0, pids: [], groups: [] }, total: { count: 0, rss_bytes: 0, sessions: 0 } }));
+  assert.doesNotMatch(run(none.h, []).stdout, /hung helpers/, 'a record with nothing in it prints nothing');
+
+  const c = hungHome(t);
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const rows = [
+    { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+    { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 1000, ageMin: 90 }),
+  ];
+  const inner = fakeExec(scenario());
+  const exec = (cmd, args = [], o = {}) => (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG ? { status: 0, stdout: fx.procTable(rows), stderr: '' } : inner(cmd, args, o));
+  const kills = [];
+  const checked = run(c.h, ['check'], { exec, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id }, kill: (pid, sig) => kills.push([pid, sig]), sleepSync: () => {} });
+  assert.equal(checked.code, 0, checked.stderr);
+  assert.equal(lineOf(checked.stdout, 'hung helpers:'), `hung helpers: 1 session held 2 stuck helpers, 9 healed (this session: 2; stop them: ${REAP})`);
+  assert.deepEqual(kills, [], 'the check stops orphans only');
+});
+
+function reapRows() {
+  const loop = (pid, port) => [
+    { pid, ppid: 7001, elapsedS: 7200, cpuS: 0.8, rssKiB: 1600, command: fx.claudeShell(`while pgrep -f "vite --port ${port}"; do sleep 5; done`) },
+    { pid: pid + 1, ppid: pid, elapsedS: 3, cpuS: 0, rssKiB: 700, command: 'sleep 5' },
+  ];
+  return [
+    { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+    { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+    { pid: 6001, ppid: 1, elapsedS: 30 * 86400, cpuS: 11, rssKiB: 4000, command: '-zsh' },
+    { pid: 7002, ppid: 6001, elapsedS: 20 * 86400, cpuS: 800, rssKiB: 500000, command: 'claude' },
+    { pid: 9099, ppid: 7001, elapsedS: 2, cpuS: 0.01, rssKiB: 1600, command: fx.claudeShell('node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine') },
+    { pid: 9100, ppid: 9099, elapsedS: 1, cpuS: 0.1, rssKiB: 40000, command: 'node /Users/test/.claude/aoforge/bin/aof-tools.cjs resources reap --mine' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 10, firstPid: 1000, ageMin: 90 }),
+    ...loop(18000, 5173),
+    ...loop(18002, 5174),
+    ...loop(18004, 5175),
+    ...fx.fsmonitorRows({ claudePid: 7002, n: 3, firstPid: 1500, ageMin: 3 * 24 * 60 }),
+  ];
+}
+
+function reapSeams({ stubborn = [], denied = [] } = {}) {
+  const rows = reapRows();
+  const alive = new Set(rows.map((r) => r.pid));
+  const kills = [];
+  const psCalls = [];
+  let clock = 0;
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const inner = fakeExec(scenario());
+  return {
+    kills,
+    psCalls,
+    exec: (cmd, args = [], o = {}) => {
+      if (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG) {
+        psCalls.push(o.timeout);
+        return { status: 0, stdout: fx.procTable(rows), stderr: '' };
+      }
+      return inner(cmd, args, o);
+    },
+    kill: (pid, sig) => {
+      kills.push([pid, sig]);
+      if (denied.includes(pid)) throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+      if (!alive.has(pid)) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+      if (sig === 'SIGKILL' || !stubborn.includes(pid)) alive.delete(pid);
+    },
+    isAlive: (pid) => alive.has(pid),
+    sleepSync: (ms) => { clock += ms; },
+    clock: () => clock,
+    selfPid: 9100,
+  };
+}
+
+test('100-06 21. reap --mine stops this session\'s 23 helper processes (21 on TERM, 2 on KILL) from one fresh ps; --dry-run kills nothing; B\'s never; EPERM is not permitted', (t) => {
+  const { h } = hungHome(t);
+  const sm = reapSeams({ stubborn: [1001, 18000] });
+  const r = run(h, ['reap', '--mine'], { ...sm });
+  t.diagnostic(`case 21 output: ${r.stdout.trim()}`);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'stopped 23 of 23 helper processes of this session (21 on TERM, 2 on KILL)\n');
+  assert.deepEqual(sm.psCalls, [3000]);
+  const termed = sm.kills.filter(([, sig]) => sig === 'SIGTERM').map(([p]) => p);
+  assert.equal(termed.length, 23);
+  assert.deepEqual(sm.kills.filter(([, sig]) => sig === 'SIGKILL').map(([p]) => p), [1001, 18000]);
+  for (const p of [1500, 1501, 1502, 1503, 1504, 1505, 7001, 7002, 9099, 9100, 18001, 18003, 18005]) assert.ok(!sm.kills.some(([k]) => k === p), `pid ${p} is not stopped`);
+
+  const dry = reapSeams();
+  const d = run(h, ['reap', '--mine', '--dry-run'], { ...dry });
+  assert.equal(d.code, 0, d.stderr);
+  assert.equal(d.stdout.split('\n')[0], 'would stop 23 helper processes of this session (13 flagged); nothing stopped (--dry-run)');
+  assert.match(d.stdout, /\n {2}18000 self_wait 2 h zsh -c: waits on itself: pgrep -f matches its own command\n/);
+  assert.deepEqual(dry.kills, []);
+
+  const perm = reapSeams({ denied: [1003] });
+  const p = run(h, ['reap', '--mine'], { ...perm });
+  assert.equal(p.code, 0, p.stderr);
+  assert.equal(p.stdout, 'stopped 22 of 23 helper processes of this session (22 on TERM, 0 on KILL); not permitted: 1003\n');
+  assert.ok(!perm.kills.some(([k, sig]) => k === 1003 && sig === 'SIGKILL'), 'no KILL after EPERM');
+});
+
+test('100-06 22. refusals: reap without --mine; no session file up the chain; CLAUDE_PID naming another Claude process; no kill in any', (t) => {
+  const { h } = hungHome(t);
+  const bare = reapSeams();
+  const r = run(h, ['reap'], { ...bare });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^resources: reap needs --mine: AOForge never stops another session's processes\n/);
+  assert.deepEqual([bare.kills, bare.psCalls], [[], []]);
+
+  const orphanSelf = reapSeams();
+  const lost = run(h, ['reap', '--mine'], { ...orphanSelf, selfPid: 424242 });
+  assert.equal(lost.code, 1);
+  assert.equal(lost.stderr, 'resources reap: cannot tell which Claude session runs this command; nothing stopped\n');
+  assert.deepEqual(orphanSelf.kills, []);
+
+  const other = reapSeams();
+  const wrong = run(h, ['reap', '--mine'], { ...other, env: { CLAUDE_PID: '7002' } });
+  assert.equal(wrong.code, 1);
+  assert.equal(wrong.stderr, "resources reap: CLAUDE_PID 7002 is not this command's Claude process (7001); nothing stopped\n");
+  assert.deepEqual(other.kills, []);
+  assert.equal(run(h, ['reap', '--mine', '--bogus'], { ...reapSeams() }).code, 1);
 });
 
 test('no test in this file called the real exec', () => {

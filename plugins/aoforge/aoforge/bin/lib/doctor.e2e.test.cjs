@@ -126,6 +126,8 @@ const GLOBAL_IDS = [
   'backups',
   'resource-capacity',
   'heavy-limiter',
+  // TRD 100-06: hung helper processes (report-only).
+  'hung-helpers',
 ];
 const PROJECT_IDS = ['legacy-runtime-state', 'pending-migrations', 'validate-health', 'skill-markers', 'legacy-planning-layout'];
 
