@@ -24,7 +24,9 @@
  * planOrphans (no live session up the chain); no target is under 60 min old. No plan holds a Claude session or
  * anything under another one (verifier finding, 12-30): a flagged process's subtree stops at any session (its own
  * session file, or a `claude` binary) and keeps only its owner's processes, and the plans refuse, as `guarded`, any pid
- * with a session other than the caller's own Claude among itself and its ancestors. The only kill is `realKill`, looked up
+ * whose first session at or above it is not the caller's own Claude. Sessions above the caller's Claude never count
+ * (quick 63: a `claude --bg` session runs under the launcher `claude --bg-pt`); planOrphans refuses any session up the
+ * chain at all. The only kill is `realKill`, looked up
  * when a stop runs, so a test guard replaces it. This module reads no environment, home directory or clock: every
  * path, time and seam is passed in.
  *
@@ -331,7 +333,9 @@ function detect(opts = {}) {
   // A Claude session: a process with its own session file, or a `claude` binary (a spare, or one whose file is gone).
   const isSessionProc = (q) => Boolean(sessionAt(q.pid)) || argv0(q.command) === 'claude';
   // A flagged process's own subtree (verifier finding, 12-30): the walk stops at any Claude session, never taking it
-  // or anything under it, and keeps only processes of the flagged one's owner (no owner at all, for an orphan).
+  // or anything under it, and keeps only processes of the flagged one's owner (no owner at all, for an orphan). The
+  // same rule as the plan guard (quick 63): only a session between a process and its owner counts against it, and the
+  // walk meets only those, below the flagged one; the owner's own ancestors (a `claude --bg-pt` launcher) never count.
   const ownDescendants = (pid, own) => {
     const want = own ? own.claude_pid : null;
     const out = [];
@@ -350,8 +354,9 @@ function detect(opts = {}) {
     }
     return out;
   };
-  // The plan guard's view: every Claude session among `pid` and its ancestors; null when the table cannot tell (the
-  // pid or a parent is missing, or the chain is longer than MAX_HOPS).
+  // The plan guard's view: every Claude session among `pid` and its ancestors, nearest first; null when the table
+  // cannot tell (the pid or a parent is missing, or the chain is longer than MAX_HOPS). planFor reads only the nearest
+  // (it must be the caller's Claude), planOrphans all of them (there must be none).
   const chainOf = (pid) => {
     let cur = map.get(pid);
     if (!cur) return null;
@@ -761,8 +766,11 @@ function guardOf(detected, allowed) {
 function planFor(detected, claudePid, rules) {
   if (!Number.isInteger(claudePid)) return { refused: 'no session' };
   const s = (detected.sessions || []).find((x) => x.claude_pid === claudePid);
-  // Never the caller's own Claude, never another Claude session, never a process with one up its chain.
-  const { ok, finish } = guardOf(detected, (pid, chain) => pid !== claudePid && chain.every((x) => x === claudePid));
+  // Never the caller's own Claude, never another Claude session, never a process with one between it and the
+  // caller's Claude: the first session at or above the pid must be the caller's own. Sessions above the caller's
+  // Claude never count (quick 63: a `claude --bg` session runs under the launcher `claude --bg-pt`), and a pid with
+  // no caller's Claude up its chain is not the caller's.
+  const { ok, finish } = guardOf(detected, (pid, chain) => pid !== claudePid && chain[0] === claudePid);
   const pids = new Set();
   const flagged = new Set();
   const items = [];

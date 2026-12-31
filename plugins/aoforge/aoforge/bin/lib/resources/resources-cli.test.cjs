@@ -884,6 +884,16 @@ test('quick 63 1a. reap --mine in a background session (launcher claude --bg-pt 
   for (const p of [20385, 20420, 9099, 9100]) assert.ok(!sm.kills.some(([k]) => k === p), `pid ${p} is not stopped`);
 });
 
+test('quick 63 1g. reap --mine in a background session never stops another session: B\'s Claude under this session\'s loop shell, its helper, a claude binary and its child are spared; the shell, its cat and the 3 pairs stop', (t) => {
+  const { h } = bgHome(t);
+  fx.writeClaudeSession(h.home, { pid: 7003, sessionId: fx.SESSION_B.id, name: 'B session' });
+  const sm = reapSeams({ rows: fx.bgSessionRows({ selfPid: 9100 }), extra: fx.crossSessionRows({ parentPid: 20420 }) });
+  const r = run(h, ['reap', '--mine'], { ...sm });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'stopped 8 of 8 helper processes of this session (8 on TERM, 0 on KILL)\n');
+  assert.deepEqual(sm.kills.map(([p]) => p).sort((a, b) => a - b), [600, 630, ...BG_PAIRS]);
+});
+
 // ─── TRD 100-07: a failing hold in heavy jobs now ───
 
 test('100-07 16b. resources limits names a failing hold in heavy jobs now', (t) => {
