@@ -47,6 +47,25 @@ const RESOURCE_DEFAULTS = deepFreeze({
   // out at this many GiB per hour over the window.
   pressure_free_pct: 25,
   swap_growth_gib_per_hour: 1,
+  // TRD 100-01 (Mark 12-30): with swap written out at swap_growth_gib_per_hour, heavy jobs wait while free swap is
+  // under this many GiB; 0 turns it off. Heavy jobs only, never agents.
+  swap_free_floor_gib: 3,
+  // TRD 100-06 (P-62): hung helper processes. A helper counts from this age; a group of one shape counts when it has
+  // more than hung_same_shape_min idle processes; a left-over shell from hung_shell_age_hours.
+  hung_age_minutes: 60,
+  hung_same_shape_min: 10,
+  hung_shell_age_hours: 24,
+  // TRD 100-06 (Mark 12-30): own: each session's hook stops its own hung helpers and the hourly check stops orphans;
+  // off: nothing is stopped automatically. Any other value is off.
+  autoheal: 'own',
+  // TRD 100-07 (Mark 12-30): heavy waiters whose own cwd is under one of these paths are high priority (none by default;
+  // AOFORGE_HEAVY_PRIORITY=high in the job's env does the same); a normal waiter is high after this many minutes.
+  priority_paths: [],
+  priority_starve_minutes: 30,
+  // TRD 100-07 (Mark 12-30): heavy admission also holds while swap used is over this many GiB or free memory (vm_stat
+  // free + inactive + speculative over the total) is under this percent, while a heavy job runs; 0 turns a hold off.
+  swap_used_ceiling_gib: 10,
+  mem_free_floor_pct: 20,
 });
 
 function checkKind(kind) {
@@ -72,7 +91,21 @@ function resourcePaths({ home, env = {} } = {}) {
     checkLock: path.join(stateDir, 'check.lock'),
     progressFile: path.join(stateDir, 'progress.json'),
     progressLock: path.join(stateDir, 'progress.lock'),
+    // TRD 100-01: the pulse shared by every heavy waiter and heartbeat on the machine, and its O_EXCL lock.
+    pulseFile: path.join(stateDir, 'pulse.json'),
+    pulseLockFile: path.join(stateDir, 'pulse.lock'),
+    // TRD 100-04: the early warning's shared observations, its notice and the per-session delivery markers.
+    strainFile: path.join(stateDir, 'strain.json'),
+    earlyWarningFile: path.join(stateDir, 'early-warning.json'),
+    earlyWarningSeenDir: path.join(stateDir, 'early-warning-seen'),
+    // TRD 100-06: the hung helper summary and CPU baseline, and the per-session notice markers.
+    hungFile: path.join(stateDir, 'hung.json'),
+    // TRD 100-06 (Mark 12-30): each session's inbox (check-written) and its seen file (hook-written), and the heal marker.
+    noticesDir: path.join(stateDir, 'notices'),
+    hungHealDir: path.join(stateDir, 'hung-heal'),
     claudeSessionsDir: path.join(home, '.claude', 'sessions'),
+    // TRD 100-06: Claude Code's transcripts (<projects>/<cwd slug>/<session id>.jsonl), read for the stalled rule.
+    claudeProjectsDir: path.join(home, '.claude', 'projects'),
     heavySlotsDir,
     lightSlotsDir,
     slotsDir: (kind) => (checkKind(kind) === 'heavy' ? heavySlotsDir : lightSlotsDir),

@@ -22,8 +22,8 @@
  *
  * This hook is the catch-all: it takes every fresh, unclaimed, unconsumed
  * record whatever session or agent it was queued by (mode 'all'), so the
- * user's next prompt delivers anything no other hook delivered. It does not
- * read the hook payload.
+ * user's next prompt delivers anything no other hook delivered. It reads the
+ * hook payload only for the early warning's session id (TRD 100-05).
  *
  * Behaviour:
  *   - Walk up from cwd looking for .aoforge-handoff/done/ (mirrors
@@ -49,6 +49,13 @@
  *   - No .aoforge-handoff/done/ directory in cwd or any parent (or all records
  *     consumed, claimed or stale), AND no unconsumed notices
  *   - Both escape hatches are set
+ *
+ * Machine early warning (TRD 100-05, P-58): the hook reads the payload's
+ * session_id from stdin (only when stdin is not a TTY) and hands that session
+ * the resource limiter's early warning once (strain.takeNotice: an O_EXCL
+ * marker per session and episode under ~/.claude/aoforge/state/resources/),
+ * as one more part of the same additionalContext. AOFORGE_SKIP_NOTICES=1
+ * suppresses it too (it stays unconsumed). No session id, nothing.
  *
  * Defensive: never throws, never blocks the user prompt. Malformed JSON
  * in done/ is silently skipped.
@@ -112,6 +119,65 @@ function collectNotices() {
   }
 }
 
+/** The payload's session id from stdin (never a TTY), or null. TRD 100-05. */
+function readSessionId() {
+  try {
+    if (process.stdin.isTTY) return null;
+    const raw = require('fs').readFileSync(0, 'utf8');
+    const payload = raw && raw.trim() ? JSON.parse(raw) : null;
+    const id = payload && typeof payload === 'object' ? payload.session_id : null;
+    return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+// TRD 100-05: the resource limiter's machine early warning, once for this session ('' when none or anything fails).
+function collectEarlyWarning(sessionId) {
+  if (!sessionId || process.env.AOFORGE_SKIP_NOTICES === '1') return '';
+  try {
+    const lib = path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'resources');
+    const paths = require(path.join(lib, 'paths.cjs')).resourcePaths({ home: require('os').homedir(), env: process.env });
+    return require(path.join(lib, 'strain.cjs')).takeNotice({ paths, fs: require('fs'), nowMs: Date.now(), sessionId }) || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * TRD 100-06 (Mark 12-30): this session's own hung helpers. With autoheal own (and no NO_REFRESH), heal them first
+ * (at most once per 10 min, one fresh ps, only this session's own tree); then its own notice from its own inbox only.
+ * '' when nothing is due or anything fails.
+ */
+function collectHung(sessionId) {
+  if (!sessionId) return '';
+  try {
+    const fs = require('fs');
+    const os = require('os');
+    const lib = path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'resources');
+    const { resourcePaths, resourceConfig } = require(path.join(lib, 'paths.cjs'));
+    const hung = require(path.join(lib, 'hung.cjs'));
+    const env = process.env;
+    const home = os.homedir();
+    const paths = resourcePaths({ home, env });
+    let heal = { active: false, healed: [] };
+    try {
+      const probe = require(path.join(lib, 'probe.cjs'));
+      heal = hung.autoHeal({
+        paths, fs, nowMs: Date.now(), sessionId, env, config: resourceConfig({ home, fs, env }),
+        exec: (cmd, args, o) => probe.realExec(cmd, args, o), selfPid: process.pid,
+        sessionsDir: paths.claudeSessionsDir, projectsDir: paths.claudeProjectsDir,
+      });
+    } catch {
+      heal = { active: false, healed: [] };
+    }
+    if (process.env.AOFORGE_SKIP_NOTICES === '1') return '';
+    return hung.takeOwnNotice({ paths, fs, nowMs: Date.now(), sessionId, healed: heal.healed, healActive: Boolean(heal.active) }) || '';
+  } catch {
+    return '';
+  }
+}
+
 // The catch-all delivery: every fresh, unclaimed, unconsumed record, whatever its address. takeResults has
 // already claimed, rendered and marked them by the time it returns.
 function collectHandoff() {
@@ -121,12 +187,17 @@ function collectHandoff() {
 }
 
 function main() {
+  const sessionId = readSessionId();
   const handoffText = collectHandoff();
   const noticeText = collectNotices();
+  const warningText = collectEarlyWarning(sessionId);
+  const hungText = collectHung(sessionId);
 
   const parts = [];
   if (handoffText) parts.push(handoffText);
   if (noticeText) parts.push(noticeText);
+  if (warningText) parts.push(warningText);
+  if (hungText) parts.push(hungText);
   if (parts.length === 0) return;
 
   emit(parts.join('\n\n'));

@@ -103,8 +103,14 @@ function percentile(sorted, p) {
   return sorted[Math.max(1, Math.ceil((p / 100) * sorted.length)) - 1];
 }
 
+/** TRD 100-03: a job's measured size, its tree peak plus its containers' peak (either may be absent). */
+function jobSize(r) {
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  return n(r.peak_rss_bytes) + n(r.containers_peak_bytes);
+}
+
 function summarise(records, minSamples) {
-  const rss = records.map((r) => r.peak_rss_bytes).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  const rss = records.map(jobSize).filter((v) => v > 0).sort((a, b) => a - b);
   const ms = records.map((r) => r.duration_ms).filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
   const enough = records.length >= minSamples;
   return {
@@ -116,10 +122,19 @@ function summarise(records, minSamples) {
   };
 }
 
+/** TRD 100-02 (P-55): the lane a job asked for (a job moved light -> heavy keeps `requested_kind: 'light'`). */
+function askedKind(r) {
+  return r.requested_kind || r.kind;
+}
+
 /**
  * Per-label and per-kind job statistics over the last `days`: `{byLabel: {<label>: {kind, n, p50_rss, p90_rss,
- * p50_ms, p90_ms}}, byKind: {heavy, light}}`. Fewer than `minSamples` records give `n` and null percentiles.
- * Machine-wide: every session's jobs count alike.
+ * p50_ms, p90_ms}}, byKind: {heavy, light}, byLightLabel: {<label>: {n, p90_rss}}}`. Fewer than `minSamples` records
+ * give `n` and null percentiles. Machine-wide: every session's jobs count alike.
+ *
+ * TRD 100-02: `byKind` counts a job by the lane it asked for, so moving a label to heavy neither shrinks the light
+ * budget nor pulls the next label over; `byLightLabel` is each label's light-asked runs only (a `go test` label mixes
+ * `./...` runs with narrow ones).
  */
 function jobStats(records, { days = 14, minSamples = 5, now = Date.now() } = {}) {
   const nowMs = typeof now === 'function' ? now() : now;
@@ -135,8 +150,19 @@ function jobStats(records, { days = 14, minSamples = 5, now = Date.now() } = {})
     byLabel[label] = { kind: list[list.length - 1].kind || null, ...summarise(list, minSamples) };
   }
   const byKind = {};
-  for (const kind of ['heavy', 'light']) byKind[kind] = summarise(recent.filter((r) => r.kind === kind), minSamples);
-  return { byLabel, byKind };
+  for (const kind of ['heavy', 'light']) byKind[kind] = summarise(recent.filter((r) => askedKind(r) === kind), minSamples);
+  const lightByLabel = new Map();
+  for (const r of recent) {
+    if (askedKind(r) !== 'light') continue;
+    if (!lightByLabel.has(r.label)) lightByLabel.set(r.label, []);
+    lightByLabel.get(r.label).push(r);
+  }
+  const byLightLabel = {};
+  for (const [label, list] of lightByLabel) {
+    const s = summarise(list, minSamples);
+    byLightLabel[label] = { n: s.n, p90_rss: s.p90_rss };
+  }
+  return { byLabel, byKind, byLightLabel };
 }
 
-module.exports = { STREAMS, appendHistory, readHistory, pruneHistory, jobStats, percentile };
+module.exports = { STREAMS, appendHistory, readHistory, pruneHistory, jobStats, percentile, askedKind };

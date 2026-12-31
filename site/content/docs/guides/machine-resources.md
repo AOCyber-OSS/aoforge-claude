@@ -35,8 +35,8 @@ in the background.
 
 | Limit | What counts |
 |---|---|
-| heavy slots | full test suites and builds, across every session |
-| light slots | narrow test runs, such as `go test` of one package or `node --test` of one to five named files |
+| heavy slots | full test suites and builds, across every session; while one runs, the next starts only while the machine keeps up (memory pressure not critical, swap not being written out, load under the cores) |
+| light slots | narrow test runs, such as `go test` of one package or `node --test` of one to five named files; a label that measures over the light budget runs in the heavy lane |
 | agents | subagents are admitted while the machine keeps up: no heavy backlog, memory pressure not critical, swap not being written out, load under the cores; each session keeps at least 1 |
 
 A heavy command is rewritten to go through a small runner, which waits for a slot
@@ -47,12 +47,27 @@ go test ./...
 node ~/.claude/aoforge/bin/aof-slot.cjs --kind heavy --wait 100 -- go test ./...
 ```
 
-Dev servers and other long-running commands are never routed.
+Dev servers and other long-running commands are never routed. Containers a test run
+starts count toward its size.
+
+## When the machine is busy
+
+With a heavy job running, the next one waits while the machine falls behind, and
+says which signal holds it back:
+
+```text
+[aoforge] waiting for a heavy slot: machine busy: load1 32.10 at or above 10 cpus (reading taken now in 0 ms); 1 heavy running; 0 ahead; waited 0m00s
+```
+
+With no heavy job running, the next one always starts. When the machine stays
+overloaded for three minutes, every session gets one early warning, at its next
+prompt or in the limiter's note, naming the largest jobs and their sessions.
 
 ## When a command exits 75
 
 The wait ran out and **the job did not run**. See who holds the slots, then run it
-again in the background or with a longer timeout:
+again in the background or with a longer timeout (`resources limits` says whether a
+heavy job would start now):
 
 ```bash
 aof-tools resources slots
@@ -83,6 +98,24 @@ marked `STUCK` in `aof-tools resources slots` and in the lines of the jobs waiti
 for it. The mark names the job's session, worktree and process id. AOForge never
 stops another session's job: ask its owner to stop it. Change the time with
 `stuck_minutes` under `"resources"` in `~/.claude/aoforge/global-config.json`.
+
+## Put a heavy job first
+
+Start it with `AOFORGE_HEAVY_PRIORITY=high`, or list your repositories under
+`"priority_paths"` in `"resources"`: such a job takes the next heavy slot ahead of
+the others. Nothing running is stopped, and a job that has waited 30 minutes goes
+ahead too. `aof-tools resources slots` marks it `high`.
+
+## Hung helpers
+
+Git file-watchers over an hour old, loops waiting on themselves or on a job that already
+ended, and shell loops whose agent finished are flagged by the hourly check. Each session's
+own hook stops its own (at most once every 10 minutes; never another session's, never a
+process under an hour old) and tells it once at its next prompt. A stop never reaches a
+Claude session, or anything it started, even one launched from inside a flagged loop. A session that looks hung is
+reported, never stopped. `aof-tools resources` and `aof-tools doctor` show the summary for
+the whole machine; `aof-tools resources reap --mine` stops your session's own by hand. Turn
+the automatic stop off with `"autoheal": "off"` under `"resources"`.
 
 ## If you use the old `heavy` script
 

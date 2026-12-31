@@ -811,6 +811,9 @@ test('98-01 F1. writeWaiters writes literal queue entries; writeHolders writes s
     started_at: '2026-12-30T12:00:00.000Z',
     admit_bytes: null,
     cwd: null,
+    // TRD 100-02 (named expected change): claimSlot's meta, and so pluginMeta, gains these two, null unless asked.
+    requested_kind: null,
+    promoted: null,
   });
   fx.writeHolders(h, 'light', [{ pid: 7201, session_id: fx.SESSION_B.id }]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(h.lightDir, 'slot1', 'meta.json'), 'utf-8')).kind, 'light');
@@ -943,4 +946,327 @@ test('98-03 F5. backpressureCapacityFile is the 98 shape: every key of the 96 re
   // The 96 shape is untouched.
   assert.equal(m.limits.agents_total, 8);
   assert.equal('backpressure' in m.inputs, false);
+});
+
+// ─── TRD 100-01: a machine that changes per poll, a pulse sequence and a pulse cache file ───
+
+test('100-01 F1. machineSequence: a readMachine seam whose signals follow the states (the last repeats), null when not asked; it counts calls and throws on demand', () => {
+  const seq = fx.machineSequence([{ load1: 32.1 }, { load1: 4 }]);
+  const first = seq({ signals: true });
+  assert.deepEqual(first.memory, { memory: { total_bytes: 32 * fx.GIB, available_bytes: 16 * fx.GIB, available_pct: null, pressure: 'normal' }, swap: null, cpu: {}, errors: [] });
+  assert.equal(first.signals.clear, false);
+  assert.deepEqual(first.signals.failed, ['load']);
+  assert.equal(first.signals.failed_text, 'load1 32.10 at or above 10 cpus');
+  assert.equal(first.signals.source_text, 'reading taken now in 0 ms');
+  assert.deepEqual(
+    first.signals.signals.map((s) => [s.id, s.ok, s.unknown]),
+    [
+      ['memory_pressure', true, false],
+      ['swap', true, false],
+      ['swap_free', true, false],
+      ['load', false, false],
+    ],
+  );
+  const second = seq({ signals: true });
+  assert.equal(second.signals.clear, true);
+  assert.equal(second.signals.failed_text, '');
+  assert.equal(
+    second.signals.text,
+    'memory pressure normal; swap written out at 0.0 GiB/h over 62m, under 1 GiB/h; free swap 6.0 GiB, at or over the 3 GiB floor; load1 4.00 under 10 cpus',
+  );
+  assert.equal(seq({ signals: true }).signals.clear, true, 'the last state repeats');
+  assert.equal(seq({ signals: false }).signals, null, 'not asked: no signals');
+  assert.equal(seq.calls, 4);
+  assert.equal(seq.signalCalls, 3);
+
+  const busy = fx.machineSequence([{ load1: 3, pressure: 'critical', swapRateGibH: 2.1, minutes: 60, swapFreeGib: 1.6, swapTotalGib: 14, sourceText: 'reading at 12:00, 40 s old' }], { availGiB: 1 })({ signals: true });
+  assert.equal(busy.memory.memory.available_bytes, 1 * fx.GIB);
+  assert.equal(busy.memory.memory.pressure, 'critical');
+  assert.deepEqual(busy.signals.failed, ['memory_pressure', 'swap', 'swap_free']);
+  assert.equal(
+    busy.signals.failed_text,
+    'memory pressure critical; swap written out at 2.1 GiB/h over 60m (limit 1 GiB/h); free swap 1.6 GiB under the 3 GiB floor and swap is being written out',
+  );
+  assert.equal(busy.signals.source_text, 'reading at 12:00, 40 s old');
+  const unknown = fx.machineSequence([{ load1: null, pressure: null, swapRateGibH: null, swapFreeGib: null }])({ signals: true });
+  assert.equal(unknown.signals.clear, true);
+  assert.equal(unknown.signals.text, 'memory pressure unknown; swap rate unknown (no reading 10 min to 3 h old); free swap unknown; load1 unknown');
+
+  const boom = fx.machineSequence(['throw']);
+  assert.throws(() => boom({ signals: true }), /^Error: machine read failed$/);
+  assert.throws(() => boom({ signals: false }), /^Error: machine read failed$/);
+  assert.equal(boom.calls, 2);
+});
+
+test('100-01 F2. pulseSequence: the i-th sysctl answer carries loads[i] as load1 (the last repeats); calls recorded with timeout 1000 through probe.readPulse', () => {
+  const probe = require('./resources/probe.cjs');
+  const p = fx.pulseSequence([30, 3]);
+  assert.equal(p.platform, 'darwin');
+  assert.equal(p.cpus(), 10);
+  const a = probe.readPulse(p);
+  const b = probe.readPulse(p);
+  const c = probe.readPulse(p);
+  assert.deepEqual([a.cpu.load1, b.cpu.load1, c.cpu.load1], [30, 3, 3]);
+  assert.deepEqual([a.cpu.load5, a.cpu.load15], [1.2, 1.5], 'load5 and load15 as pulseSeams');
+  assert.deepEqual(a.errors, []);
+  assert.equal(a.memory.pressure, 'normal');
+  assert.deepEqual(
+    p.calls,
+    [
+      { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+      { cmd: 'vm_stat', args: [], timeout: 1000 },
+      { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+      { cmd: 'vm_stat', args: [], timeout: 1000 },
+      { cmd: 'sysctl', args: [...fx.SYSCTL_ARGV], timeout: 1000 },
+      { cmd: 'vm_stat', args: [], timeout: 1000 },
+    ],
+  );
+  assert.equal(
+    fx.pulseSequence([12]).exec('sysctl', fx.SYSCTL_ARGV, {}).stdout,
+    fx.sysctlText({ levelPct: 70, pressure: 1, load: [12, 1.2, 1.5], cpus: 10, swapUsedMiB: 2048 }),
+  );
+  assert.equal(fx.pulseSequence([12], { levelPct: 10 }).exec('sysctl', fx.SYSCTL_ARGV, {}).stdout, fx.sysctlText({ levelPct: 10, pressure: 1, load: [12, 1.2, 1.5], cpus: 10, swapUsedMiB: 2048 }));
+  assert.throws(() => p.exec('docker', ['ps'], {}), /^Error: unexpected command in a pulse: docker$/);
+});
+
+test('100-01 F3. pulseCacheFile writes a calm <stateDir>/pulse.json ageSec before now, naming no session, job or pid', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const now = Date.parse('2026-12-30T12:00:00.000Z');
+  const file = fx.pulseCacheFile(h, { now, ageSec: 40 });
+  assert.equal(file, path.join(h.stateDir, 'pulse.json'));
+  const c = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  assert.deepEqual(Object.keys(c), ['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors']);
+  assert.equal(c.schema, 1);
+  assert.equal(c.at, '2026-12-30T11:59:20.000Z');
+  assert.equal(c.took_ms, 30);
+  assert.deepEqual(c.memory, { total_bytes: 34359738368, available_bytes: 24051816858, available_pct: 70, pressure: 'normal' });
+  assert.deepEqual(c.swap, { total_bytes: 13958643712, used_bytes: 2147483648, swapouts_bytes: 190277902 * 16384, swapins_bytes: 181003761 * 16384 });
+  assert.deepEqual(c.cpu, { count: 10, load1: 1.2, load5: 1.2, load15: 1.5 });
+  assert.deepEqual(c.errors, []);
+  const text = fs.readFileSync(file, 'utf-8');
+  for (const s of [fx.SESSION_A.id, fx.SESSION_B.id, 'session', 'label', 'pid']) assert.ok(!text.includes(s), `the cache names ${s}`);
+  const busy = JSON.parse(fs.readFileSync(fx.pulseCacheFile(h, { now, load1: 30, pressure: 4, swapUsedMiB: 12288 }), 'utf-8'));
+  assert.equal(busy.at, '2026-12-30T12:00:00.000Z');
+  assert.equal(busy.cpu.load1, 30);
+  assert.equal(busy.memory.pressure, 'critical');
+  assert.equal(busy.swap.used_bytes, 12288 * fx.MIB);
+});
+
+// ─── TRD 100-02: light runs per label and a record that moves a label to heavy ───
+
+test('100-02 F1. lightRuns gives one literal job record per GiB value, kind light, no requested_kind key unless given', () => {
+  const runs = fx.lightRuns('go test', [1, 2, 6]);
+  assert.equal(runs.length, 3);
+  assert.deepEqual(runs.map((r) => [r.label, r.kind, r.peak_rss_bytes]), [
+    ['go test', 'light', 1 * fx.GIB],
+    ['go test', 'light', 2 * fx.GIB],
+    ['go test', 'light', 6 * fx.GIB],
+  ]);
+  for (const r of runs) {
+    assert.equal('requested_kind' in r, false);
+    assert.equal(r.schema, 1);
+    assert.equal(r.at, '2026-12-29T12:00:00.000Z');
+    assert.equal(r.session_id, fx.SESSION_A.id);
+  }
+  const moved = fx.lightRuns('go test', [2.5], { requested_kind: 'light', kind: 'heavy', session_id: fx.SESSION_B.id, at: '2026-12-30T09:00:00.000Z' });
+  assert.deepEqual([moved[0].kind, moved[0].requested_kind, moved[0].session_id, moved[0].at], ['heavy', 'light', fx.SESSION_B.id, '2026-12-30T09:00:00.000Z']);
+  assert.equal(moved[0].peak_rss_bytes, Math.round(2.5 * fx.GIB));
+});
+
+test('100-02 F2. promotedCapacityFile is the signals record plus limits.light_to_heavy and inputs.light_budget, in literal bytes', () => {
+  const now = Date.parse('2026-12-30T12:00:00.000Z');
+  const r = fx.promotedCapacityFile({ now });
+  assert.equal(r.schema, 1);
+  assert.equal(r.checked_at, '2026-12-30T11:59:20.000Z');
+  assert.deepEqual(r.limits.light_to_heavy, { 'go test': { p90_rss: Math.round(2.3 * fx.GIB), n: 178, budget_bytes: Math.round(2.1 * fx.GIB) } });
+  assert.deepEqual(r.inputs.light_budget, { bytes: Math.round(2.1 * fx.GIB), job_mem_light: Math.round(2.1 * fx.GIB), default_bytes: Math.round(1.5 * fx.GIB) });
+  assert.equal(r.limits.heavy_slots, 2);
+  const two = fx.promotedCapacityFile({ now, labels: { 'go test': { p90Gib: 2.26, n: 178 }, 'flutter test': { p90Gib: 2.14, n: 102 } }, budgetGib: 2.08 });
+  assert.deepEqual(Object.keys(two.limits.light_to_heavy), ['go test', 'flutter test']);
+  assert.equal(two.limits.light_to_heavy['flutter test'].budget_bytes, Math.round(2.08 * fx.GIB));
+});
+
+test('100-03 F1. dockerJobPsText, dockerStatsText and containersMeta give the literal docker lines and the slot meta value', () => {
+  assert.equal(fx.dockerJobPsText([{ id: 'c1', createdAt: '2026-12-28 12:30:05 +0000 UTC', session: '' }]), 'c1\t2026-12-28 12:30:05 +0000 UTC\t\n');
+  assert.equal(
+    fx.dockerJobPsText([
+      { id: 'c1', createdAt: '2026-12-28 12:30:05 +0000 UTC' },
+      { id: 'c2', createdAt: '2026-12-30 17:08:12 -0500 EST', session: fx.SESSION_B.id },
+    ]),
+    `c1\t2026-12-28 12:30:05 +0000 UTC\t\nc2\t2026-12-30 17:08:12 -0500 EST\t${fx.SESSION_B.id}\n`,
+  );
+  assert.equal(fx.dockerStatsText([{ id: 'c1', mem: '1.5GiB / 7.6GiB' }]), 'c1\t1.5GiB / 7.6GiB\n');
+  const sampledAt = Date.parse('2026-12-28T12:31:00.000Z');
+  assert.deepEqual(fx.containersMeta({ items: [{ id: 'c1', gib: 1.5 }], sampledAt }), {
+    count: 1,
+    bytes: 1.5 * fx.GIB,
+    items: [{ id: 'c1', bytes: 1.5 * fx.GIB }],
+    sampled_at: sampledAt,
+  });
+  assert.deepEqual(fx.DOCKER_JOB_PS_ARGV, ['ps', '--no-trunc', '--format', '{{.ID}}\t{{.CreatedAt}}\t{{.Label "aoforge.session"}}']);
+});
+
+test('100-03 F2. containerScenario answers the job ps and any stats argv; fakeExecAsync resolves after the delay, rejects past the timeout and on ENOENT, and records each call', async () => {
+  const ps = fx.dockerJobPsText([{ id: 'c1', createdAt: '2026-12-28 12:30:05 +0000 UTC' }]);
+  const sc = fx.containerScenario({ ps, stats: [fx.dockerStatsText([{ id: 'c1', mem: '1.5GiB / 7.6GiB' }]), fx.dockerStatsText([{ id: 'c1', mem: '2GiB / 7.6GiB' }])] });
+  const ex = fx.fakeExecAsync(sc);
+  assert.deepEqual(await ex('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 }), { status: 0, stdout: ps, stderr: '', timedOut: false });
+  const stats = ['stats', '--no-stream', '--no-trunc', '--format', '{{.ID}}\t{{.MemUsage}}', 'c1'];
+  assert.equal((await ex('docker', stats, { timeout: 3000 })).stdout, 'c1\t1.5GiB / 7.6GiB\n');
+  assert.equal((await ex('docker', stats, { timeout: 3000 })).stdout, 'c1\t2GiB / 7.6GiB\n', 'the second stats answer');
+  assert.equal((await ex('docker', stats, { timeout: 3000 })).stdout, 'c1\t2GiB / 7.6GiB\n', 'the last one repeats');
+  assert.deepEqual(
+    ex.calls.map((c) => [c.cmd, c.argv[0], c.timeout]),
+    [
+      ['docker', 'ps', 3000],
+      ['docker', 'stats', 3000],
+      ['docker', 'stats', 3000],
+      ['docker', 'stats', 3000],
+    ],
+  );
+
+  const slow = fx.fakeExecAsync(fx.containerScenario({ ps, psDelayMs: 60 }));
+  const t0 = Date.now();
+  await assert.rejects(slow('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 20 }), (err) => err.code === 'ETIMEDOUT');
+  assert.ok(Date.now() - t0 >= 15, 'rejects at the timeout, not at once');
+  assert.equal((await slow('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 })).stdout, ps);
+  assert.ok(Date.now() - t0 >= 60);
+
+  const failing = fx.fakeExecAsync(fx.containerScenario({ ps, psCode: 1, statsCode: 1 }));
+  assert.equal((await failing('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 })).status, 1);
+  assert.equal((await failing('docker', stats, { timeout: 3000 })).status, 1);
+
+  const missing = fx.fakeExecAsync(fx.containerScenario({ ps }), { enoent: ['docker'] });
+  await assert.rejects(missing('docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 }), (err) => err.code === 'ENOENT');
+  assert.equal((await missing('/x/bin/docker', fx.DOCKER_JOB_PS_ARGV.slice(), { timeout: 3000 })).stdout, ps, 'only the names listed are missing');
+});
+
+test('100-04 F1. sampledHolder writes a slot dir whose meta carries rss_sample_bytes and containers; earlyWarningNotice is a schema-1 notice', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const sampledAt = Date.parse('2026-12-28T12:32:30.000Z');
+  const dir = fx.sampledHolder(h, 'heavy', 1, {
+    pid: 7101,
+    session_id: fx.SESSION_A.id,
+    claude_pid: 9101,
+    label: 'go test',
+    rssGib: 5.7,
+    containers: { items: [{ id: 'c1', gib: 1.7 }, { id: 'c2', gib: 1.7 }], sampledAt },
+  });
+  assert.equal(dir, path.join(h.heavyDir, 'slot1'));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf-8'));
+  assert.deepEqual([meta.pid, meta.session_id, meta.claude_pid, meta.label, meta.kind], [7101, fx.SESSION_A.id, 9101, 'go test', 'heavy']);
+  assert.equal(meta.rss_sample_bytes, Math.round(5.7 * fx.GIB));
+  assert.deepEqual(meta.containers, fx.containersMeta({ items: [{ id: 'c1', gib: 1.7 }, { id: 'c2', gib: 1.7 }], sampledAt }));
+  assert.match(fs.readFileSync(path.join(dir, 'owner'), 'utf-8'), /^pid 7101 /);
+  const light = fx.sampledHolder(h, 'light', 1, { pid: 7104, session_id: fx.SESSION_B.id, label: 'dart analyze', rssGib: 0.1 });
+  assert.equal(light, path.join(h.lightDir, 'slot1'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(light, 'meta.json'), 'utf-8')).containers, undefined, 'no containers unless given');
+
+  const n = fx.earlyWarningNotice();
+  assert.equal(n.schema, 1);
+  assert.equal(n.kind, 'early_warning');
+  assert.equal(typeof n.episode, 'number');
+  assert.equal(new Date(n.at).toISOString(), n.at);
+  assert.deepEqual(Object.keys(n), ['schema', 'kind', 'episode', 'since', 'at', 'parts', 'text', 'top_jobs', 'running', 'waiting']);
+  assert.equal(fx.earlyWarningNotice({ at: '2026-12-28T13:00:00.000Z' }).at, '2026-12-28T13:00:00.000Z');
+});
+
+// ─── TRD 100-06: hung helper process tables ───
+
+test('100-06 F1. procTable pads the HUNG ps columns as ps does: etime d-hh:mm:ss, time m:ss.cc, rss in KiB', () => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  assert.equal(
+    fx.procTable([{ pid: 501, ppid: 7001, elapsedS: 93600, cpuS: 1.25, rssKiB: 2048, command: 'git fsmonitor--daemon run' }]),
+    ' 501  7001 1-02:00:00   0:01.25   2048 git fsmonitor--daemon run\n',
+  );
+  assert.equal(fx.procTable([]), '');
+  assert.deepEqual(fx.HUNG_PS_ARGV, ['-axww', '-o', 'pid=,ppid=,etime=,time=,rss=,command=']);
+  const two = fx.procTable([
+    { pid: 12, ppid: 1, elapsedS: 3540, cpuS: 3725.5, rssKiB: 100, command: 'node /w/worker.js' },
+    { pid: 13, ppid: 12, elapsedS: 7200, cpuS: 0, rssKiB: 1, command: 'sleep 30' },
+  ]);
+  assert.equal(two, '  12     1      59:00  62:05.50    100 node /w/worker.js\n  13    12   02:00:00   0:00.00      1 sleep 30\n');
+});
+
+test('100-06 F2. fsmonitorRows gives n wrapper + git pairs under the Claude pid, 2048 KiB each, ageMin old', () => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  const rows = fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 500, ageMin: 90 });
+  assert.deepEqual(rows.map((r) => [r.pid, r.ppid]), [[500, 7001], [501, 500], [502, 7001], [503, 502]]);
+  assert.ok(rows.every((r) => r.rssKiB === 2048 && r.elapsedS === 5400));
+  assert.equal(rows[0].command, '/bin/sh -c exec 3<&0; "$@" & watcher=$!; wait $watcher git -c protocol.ext.allow=never -c core.alternateRefsCommand=git for-each-ref --format=%(objectname) fsmonitor--daemon run');
+  assert.equal(rows[1].command, 'git -c protocol.ext.allow=never -c core.alternateRefsCommand=git for-each-ref --format=%(objectname) fsmonitor--daemon run');
+});
+
+test('100-06 F3. loopShellRows gives the loop shell and its sleep (or cat) child; the three hung settings and the two paths', (t) => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  const paths = require('./resources/paths.cjs');
+  const rows = fx.loopShellRows({ claudePid: 7001, pid: 600, ageDays: 12, child: 'sleep' });
+  assert.deepEqual(rows.map((r) => [r.pid, r.ppid, r.command]), [
+    [600, 7001, 'zsh -c while true; do ...; sleep 30; done'],
+    [601, 600, 'sleep 30'],
+  ]);
+  assert.equal(rows[0].elapsedS, 12 * 86400);
+  const cat = fx.loopShellRows({ claudePid: 7001, pid: 610, ageDays: 11, child: 'cat' });
+  assert.deepEqual(cat.map((r) => [r.pid, r.ppid, r.command, r.elapsedS]), [
+    [610, 7001, 'bash -c cat /tmp/fifo', 11 * 86400],
+    [611, 610, 'cat /tmp/fifo', 11 * 86400],
+  ]);
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const cfg = paths.resourceConfig({ home: h.home });
+  assert.deepEqual([cfg.hung_age_minutes, cfg.hung_same_shape_min, cfg.hung_shell_age_hours, cfg.autoheal], [60, 10, 24, 'own']);
+  const p = paths.resourcePaths({ home: h.home });
+  assert.equal(p.hungFile, path.join(p.stateDir, 'hung.json'));
+  assert.equal(p.noticesDir, path.join(p.stateDir, 'notices'));
+  assert.equal(p.hungHealDir, path.join(p.stateDir, 'hung-heal'));
+  assert.match(fx.claudeShell('sleep 5'), /^\/bin\/zsh -c source \S+\/\.claude\/shell-snapshots\/snapshot-zsh-\w+\.sh .* eval 'sleep 5' /);
+  const rec = fx.hungRecord({ at: '2026-12-30T12:00:00.000Z' });
+  assert.deepEqual([rec.schema, rec.total.count, rec.total.sessions, rec.sessions.reduce((n, x) => n + x.count, 0), rec.stalled.length], [1, 9, 3, 9, 1]);
+});
+
+test('100-06 F4. crossSessionRows: a 12 d shell with its sleep and cat, another Claude and its helper, and a claude binary with no session file and its child, all under the shell', () => {
+  const fx = require('./__fixtures__/resource-fixtures.cjs');
+  const rows = fx.crossSessionRows({ parentPid: 7001 });
+  assert.deepEqual(rows.map((r) => [r.pid, r.ppid, r.command.split(' ')[0]]), [
+    [600, 7001, 'zsh'],
+    [601, 600, 'sleep'],
+    [630, 600, 'cat'],
+    [7003, 600, 'claude'],
+    [7010, 7003, 'node'],
+    [7020, 600, 'claude'],
+    [7021, 7020, 'node'],
+  ]);
+  assert.deepEqual(rows.filter((r) => r.elapsedS >= 3600).map((r) => r.pid), [600, 630, 7003, 7010, 7020, 7021], 'every process but the sleep is over 60 min');
+  const orphan = fx.crossSessionRows({ parentPid: 1, pid: 910, otherClaudePid: 7004, shell: fx.claudeShell('while true; do gh pr checks 9; sleep 30; done') });
+  assert.deepEqual(orphan.map((r) => [r.pid, r.ppid]), [[910, 1], [911, 910], [940, 910], [7004, 910], [7011, 7004], [7021, 910], [7022, 7021]]);
+  assert.match(orphan[0].command, /shell-snapshots/);
+});
+
+// ─── TRD 100-07: the priority and memory-hold fixtures ───
+
+test('100-07 F1-F4. writeQueueEntry takes priority (absent: no key); vmStatText takes inactive and speculative (absent: no line); stateSignals takes holds (absent: four signals); the four new defaults', (t) => {
+  const paths = require('./resources/paths.cjs');
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const plain = JSON.parse(fs.readFileSync(fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 11, session_id: 'a' }), 'utf-8'));
+  assert.deepEqual(Object.keys(plain), ['pid', 'session_id', 'label', 'since', 'reason']);
+  const high = JSON.parse(fs.readFileSync(fx.writeQueueEntry(h.stateDir, 'heavy', { pid: 12, session_id: 'a', priority: 'high', priority_why: 'path', priority_path: '/w/aodex' }), 'utf-8'));
+  assert.deepEqual([high.priority, high.priority_why, high.priority_path], ['high', 'path', '/w/aodex']);
+
+  assert.equal(fx.vmStatText(), fx.vmStatText({}), 'no inactive or speculative line by default');
+  assert.doesNotMatch(fx.vmStatText(), /inactive|speculative/);
+  const vm = fx.vmStatText({ free: 10000, inactive: 50000, speculative: 2000 });
+  assert.match(vm, /^Pages inactive: +50000\.$/m);
+  assert.match(vm, /^Pages speculative: +2000\.$/m);
+
+  const four = fx.stateSignals({ load1: 3 });
+  assert.deepEqual(four.signals.map((x) => x.id), ['memory_pressure', 'swap', 'swap_free', 'load']);
+  const six = fx.stateSignals({ load1: 3, holds: { swapUsedGib: 10.4, memFreePct: 14 } });
+  assert.deepEqual(six.signals.map((x) => [x.id, x.ok]), [['memory_pressure', true], ['swap', true], ['swap_free', true], ['swap_used', false], ['mem_free', false], ['load', true]]);
+  assert.equal(six.failed_text, 'swap used 10.4 GiB > 10; free memory 14% < 20%');
+
+  const cfg = paths.resourceConfig({ home: h.home });
+  assert.deepEqual([cfg.priority_paths, cfg.priority_starve_minutes, cfg.swap_used_ceiling_gib, cfg.mem_free_floor_pct], [[], 30, 10, 20]);
 });

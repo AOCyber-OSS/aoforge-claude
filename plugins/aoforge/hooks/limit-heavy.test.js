@@ -254,3 +254,106 @@ test('95-07 4. isolation: the same payload under session A and B gives the same 
   assert.match(agent.hookSpecificOutput.updatedInput.command, / --agent ag7 -- go test/);
   assert.doesNotMatch(agent.hookSpecificOutput.updatedInput.command, /zz/);
 });
+
+// ─── TRD 100-05: the moved lane and the early warning in the note (cases 1, 2, 4, 6) ───
+
+const strain = require('../aoforge/bin/lib/resources/strain.cjs');
+const { HOOK_ENV } = require('./__fixtures__/resource-hook-fixtures.js');
+
+const ROUTE_RESULTS = path.join(__dirname, 'route-results.js');
+const iso100 = (ms) => new Date(ms).toISOString();
+
+/** An active early-warning notice in the temp home, written `ageMin` minutes ago (real clock: the hooks read it). */
+function writeNotice(h, ageMin = 5) {
+  const now = Date.now();
+  const n = fx.earlyWarningNotice({ episode: now - (ageMin + 3) * 60000, since: iso100(now - (ageMin + 3) * 60000), at: iso100(now - ageMin * 60000) });
+  const p = resourcePaths({ home: h.home });
+  fs.mkdirSync(p.stateDir, { recursive: true });
+  fs.writeFileSync(p.earlyWarningFile, JSON.stringify(n) + '\n');
+  return n;
+}
+
+function writePromoted(h, more = {}) {
+  fs.writeFileSync(resourcePaths({ home: h.home }).capacityFile, JSON.stringify(fx.promotedCapacityFile({ now: Date.now(), ...more })));
+}
+
+/** route-results.js spawned for `sessionId` on the temp home: an empty cwd, HOOK_ENV, nothing from this process's env. */
+function prompt(h, sessionId) {
+  const cwd = path.join(h.home, 'cwd');
+  fs.mkdirSync(cwd, { recursive: true });
+  const env = { PATH: process.env.PATH, HOME: h.home, ...HOOK_ENV };
+  const r = spawnSync(process.execPath, [ROUTE_RESULTS], { cwd, env, input: JSON.stringify({ session_id: sessionId, hook_event_name: 'UserPromptSubmit', prompt: 'next' }), encoding: 'utf-8', timeout: 20000 });
+  assert.equal(r.status, 0, r.stderr);
+  const ctx = r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : null;
+  return { ctx, env };
+}
+
+test('100-05 1. moved lane: a light go test with go test listed is noted heavy lane (moved from light ...) and keeps --kind light; unlisted stays light; no record is today\'s note', (t) => {
+  const h = home(t);
+  writePromoted(h);
+  const out = build(h, bashPayload({ command: 'go test -run TestX ./pkg' }));
+  assert.match(out.hookSpecificOutput.updatedInput.command, / --kind light --wait 100 -- go test -run TestX \.\/pkg$/, 'the runner moves it and records the asked lane');
+  assert.equal(
+    out.hookSpecificOutput.additionalContext,
+    `[aoforge] limiter: go test -> heavy lane (moved from light: measures 2.3 GiB, over the 2.1 GiB light budget). ${HINT}`,
+  );
+  assert.equal(build(h, bashPayload({ command: 'go test ./...' })).hookSpecificOutput.additionalContext, CONTEXT, 'a heavy job is not "moved"');
+
+  const h2 = home(t);
+  writePromoted(h2, { labels: { 'flutter test': { p90Gib: 2.3, n: 50 } } });
+  assert.equal(build(h2, bashPayload({ command: 'go test -run TestX ./pkg' })).hookSpecificOutput.additionalContext, `[aoforge] limiter: go test -> light lane. ${HINT}`);
+
+  const h3 = home(t);
+  assert.equal(build(h3, bashPayload({ command: 'go test -run TestX ./pkg' })).hookSpecificOutput.additionalContext, `[aoforge] limiter: go test -> light lane. ${HINT}`);
+  assert.equal(build(h3, bashPayload({ command: 'go test ./...' })).hookSpecificOutput.additionalContext, CONTEXT, 'no record: byte-identical');
+});
+
+test('100-05 2. the warning in the note, once per session: A\'s first routed command ends with a blank line and the warning; the second has none; no heavy job returns nothing and takes nothing', (t) => {
+  const h = home(t);
+  const text = strain.renderNotice(writeNotice(h));
+  assert.equal(build(h, bashPayload({ command: 'ls -la', sessionId: fx.SESSION_C.id })), null);
+  assert.equal(build(h, bashPayload({ command: 'go test ./...' })).hookSpecificOutput.additionalContext, `${CONTEXT}\n\n${text}`);
+  assert.equal(build(h, bashPayload({ command: 'go test ./...' })).hookSpecificOutput.additionalContext, CONTEXT, 'once for A');
+  assert.equal(
+    build(h, bashPayload({ command: 'go test ./...', sessionId: fx.SESSION_C.id })).hookSpecificOutput.additionalContext,
+    `${CONTEXT}\n\n${text}`,
+    'C\'s call with no heavy job took nothing',
+  );
+  assert.equal(
+    build(h, bashPayload({ command: 'sudo go build ./...', sessionId: fx.SESSION_B.id })).hookSpecificOutput.additionalContext,
+    `[aoforge] limiter: go build under sudo; not routed\n\n${text}`,
+    'a noted job carries it too',
+  );
+});
+
+test('100-05 4. one delivery across both hooks: A takes it at its prompt, then A\'s routed note has none; B takes it in the note, then B\'s prompt has none', (t) => {
+  const h = home(t);
+  const text = strain.renderNotice(writeNotice(h));
+  assert.equal(prompt(h, fx.SESSION_A.id).ctx, text);
+  assert.equal(build(h, bashPayload({ command: 'go test ./...' })).hookSpecificOutput.additionalContext, CONTEXT);
+  assert.equal(build(h, bashPayload({ command: 'go test ./...', sessionId: fx.SESSION_B.id })).hookSpecificOutput.additionalContext, `${CONTEXT}\n\n${text}`);
+  assert.equal(prompt(h, fx.SESSION_B.id).ctx, null);
+});
+
+test('100-05 6. isolation: A\'s runs leave B\'s marker, slot meta and queue entry byte-identical, and B still gets the warning; spawned hooks run on a temp HOME with NO_REFRESH', (t) => {
+  const h = home(t);
+  const n = writeNotice(h);
+  const text = strain.renderNotice(n);
+  const p = resourcePaths({ home: h.home });
+  fs.mkdirSync(p.earlyWarningSeenDir, { recursive: true });
+  const bMarker = path.join(p.earlyWarningSeenDir, `${n.episode - 3600000}--${fx.SESSION_B.id}`);
+  fs.writeFileSync(bMarker, '');
+  const bDir = fx.sampledHolder(h, 'heavy', 1, { pid: 6101, session_id: fx.SESSION_B.id, rssGib: 4 });
+  const bQueue = fx.writeQueueEntry(p.stateDir, 'heavy', { pid: 6102, session_id: fx.SESSION_B.id });
+  const files = [bMarker, path.join(bDir, 'meta.json'), path.join(bDir, 'owner'), bQueue];
+  const before = files.map((f) => fs.readFileSync(f));
+  const a = prompt(h, fx.SESSION_A.id);
+  assert.equal(a.ctx, text);
+  build(h, bashPayload({ command: 'go test ./...' }));
+  assert.deepEqual(files.map((f) => fs.readFileSync(f)), before);
+  assert.deepEqual(fs.readdirSync(p.earlyWarningSeenDir).sort(), [`${n.episode}--${fx.SESSION_A.id}`, path.basename(bMarker)].sort());
+  assert.equal(build(h, bashPayload({ command: 'go test ./...', sessionId: fx.SESSION_B.id })).hookSpecificOutput.additionalContext, `${CONTEXT}\n\n${text}`);
+  assert.equal(a.env.AOFORGE_RESOURCES_NO_REFRESH, '1');
+  assert.ok(a.env.HOME.startsWith(fx.tmpBase()), a.env.HOME);
+  assert.notEqual(a.env.HOME, os.homedir());
+});

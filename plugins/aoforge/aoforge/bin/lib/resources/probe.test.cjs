@@ -342,7 +342,8 @@ test('15. Docker not installed: available false, no containers, the reading stil
     }
     return base(cmd, args, o);
   };
-  const r = probe.readLight(baseOpts(h, exec));
+  // TRD 100-03 (named change): no known docker path, so the retry after ENOENT never stats the real machine.
+  const r = probe.readLight(baseOpts(h, exec, { dockerPaths: [] }));
   assert.equal(r.docker.available, false);
   assert.deepEqual(r.docker.containers, []);
   assert.equal(r.errors.filter((e) => e.source === 'docker-ps').length, 1);
@@ -551,6 +552,180 @@ test('98-01 15. failure: sysctl times out and vm_stat exits 1: memory and load n
 });
 
 // Keep this case last (TRD 98-01 case 18).
+// ─── TRD 100-03: docker found after ENOENT; containers charged once ───
+
+const ENOENT_RES = () => ({ status: null, stdout: '', stderr: '', timedOut: false, error: Object.assign(new Error('spawnSync docker ENOENT'), { code: 'ENOENT' }) });
+
+function twoContainerScenario() {
+  return lightScenario({
+    docker: [
+      {
+        argv: fx.DOCKER_PS_ARGV,
+        stdout: fx.dockerPsText([
+          { id: 'c0ffee01', name: 'pg-a', image: 'pgvector/pgvector:pg17', status: 'Up 2 hours', session: fx.SESSION_A.id },
+          { id: 'c0ffee02', name: 'redis-b', image: 'redis:7', status: 'Up 5 minutes' },
+        ]),
+      },
+    ],
+  });
+}
+
+test('100-03 1. launchd: the bare docker gives ENOENT, so the reading runs the known path once and counts its containers', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const cli = path.join(h.home, 'bin', 'docker');
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, '');
+  const base = fakeExec(twoContainerScenario());
+  const dockerCalls = [];
+  const exec = (cmd, args, o) => {
+    if (path.basename(String(cmd)) === 'docker') dockerCalls.push(String(cmd));
+    if (cmd === 'docker') return ENOENT_RES();
+    return base(cmd, args, o);
+  };
+  const r = probe.readLight(baseOpts(h, exec, { dockerPaths: [cli] }));
+  assert.deepEqual(dockerCalls, ['docker', cli], 'the bare name, then the known path once');
+  assert.equal(r.docker.available, true);
+  assert.equal(r.docker.cli, cli);
+  assert.equal(r.docker.containers.length, 2);
+  assert.deepEqual(r.errors.filter((e) => e.source === 'docker-ps'), []);
+});
+
+test('100-03 2. not installed: ENOENT and no known path: available false, the same error text, cli null', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const base = fakeExec(lightScenario());
+  const exec = (cmd, args, o) => (path.basename(String(cmd)) === 'docker' ? ENOENT_RES() : base(cmd, args, o));
+  const r = probe.readLight(baseOpts(h, exec, { dockerPaths: [] }));
+  assert.equal(r.docker.available, false);
+  assert.equal(r.docker.cli, null);
+  assert.deepEqual(r.errors.filter((e) => e.source === 'docker-ps').map((e) => e.message), ['docker is not installed (ENOENT)']);
+  // A known path that is not there is never run.
+  const calls = [];
+  const exec2 = (cmd, args, o) => {
+    if (path.basename(String(cmd)) === 'docker') calls.push(String(cmd));
+    return path.basename(String(cmd)) === 'docker' ? ENOENT_RES() : base(cmd, args, o);
+  };
+  const r2 = probe.readLight(baseOpts(h, exec2, { dockerPaths: [path.join(h.home, 'nowhere', 'docker')] }));
+  assert.deepEqual(calls, ['docker']);
+  assert.equal(r2.docker.available, false);
+});
+
+test('100-03 3. on PATH: the bare docker answers, so no known path is looked at and docker runs once', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const base = diskFs({ imagePath: imagePathFor(h.home) });
+  const looked = [];
+  const spyFs = {
+    ...base,
+    existsSync: (p) => {
+      looked.push(String(p));
+      return fs.existsSync(p);
+    },
+  };
+  const exec = fakeExec(twoContainerScenario());
+  // The default dockerPaths (no seam): none of them may be looked at.
+  const r = probe.readLight({ ...baseOpts(h, exec), fs: spyFs });
+  assert.deepEqual(looked.filter((p) => path.basename(p) === 'docker'), []);
+  assert.equal(exec.calls.filter((c) => c.tool === 'docker').length, 1);
+  assert.equal(r.docker.cli, 'docker');
+  assert.equal(r.docker.containers.length, 2);
+});
+
+test('100-03 4. held memory charges each fresh container once (heavy first, slot order); a stale sample or a dead holder adds 0', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const a = fx.SESSION_A.claudePid;
+  const b = fx.SESSION_B.claudePid;
+  const fresh = NOW - 30000;
+  fx.writeSlotDir(h.heavyDir, 1, { pid: a, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_A.id, containers: fx.containersMeta({ items: [{ id: 'c1', gib: 1 }], sampledAt: fresh }) } });
+  fx.writeSlotDir(h.heavyDir, 2, {
+    pid: b,
+    meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_B.id, containers: fx.containersMeta({ items: [{ id: 'c1', gib: 1 }, { id: 'c2', gib: 0.5 }], sampledAt: fresh }) },
+  });
+  const ps = fx.psText([
+    { pid: a, ppid: 1, rssKiB: 1048576 },
+    { pid: b, ppid: 1, rssKiB: 1048576 },
+  ]);
+  const r = probe.readLight(baseOpts(h, fakeExec(lightScenario({ ps: [{ argv: fx.PS_TREE_ARGV, stdout: ps }] }))));
+  assert.equal(r.slots.held_rss_bytes, 3.5 * fx.GIB, 'two trees, c1 once, c2');
+  assert.equal(r.slots.heavy[0].containers_bytes, 1 * fx.GIB);
+  assert.equal(r.slots.heavy[1].containers_bytes, 0.5 * fx.GIB);
+  assert.equal(r.slots.heavy[0].rss_bytes, 1 * fx.GIB, 'the tree stays the tree');
+
+  const h2 = fx.makeResourceHome();
+  t.after(h2.cleanup);
+  fx.writeSlotDir(h2.heavyDir, 1, { pid: a, meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_A.id, containers: fx.containersMeta({ items: [{ id: 'c1', gib: 1 }], sampledAt: NOW - 5 * 60000 }) } });
+  fx.writeSlotDir(h2.heavyDir, 2, { pid: fx.deadPid(), meta: { label: 'go test', kind: 'heavy', session_id: fx.SESSION_B.id, containers: fx.containersMeta({ items: [{ id: 'c2', gib: 2 }], sampledAt: fresh }) } });
+  const ps2 = fx.psText([{ pid: a, ppid: 1, rssKiB: 1048576 }]);
+  const r2 = probe.readLight(baseOpts(h2, fakeExec(lightScenario({ ps: [{ argv: fx.PS_TREE_ARGV, stdout: ps2 }] }))));
+  assert.equal(r2.slots.held_rss_bytes, 1 * fx.GIB, 'the tree only');
+  assert.equal(r2.slots.heavy[0].containers_bytes, 0, 'a 5-minute-old sample');
+  assert.equal(r2.slots.heavy[1].containers_bytes, 0, 'a dead holder');
+});
+
+// ─── TRD 100-07: free memory from vm_stat (free + inactive + speculative) ───
+
+test('100-07 12. vm_stat free 10000, inactive 50000, speculative 2000 pages of 16384 on 32 GiB: vm_free_bytes and vm_free_pct 3 in the pulse and the light reading; without the inactive line neither key', (t) => {
+  const answer = (vm) => (cmd) => ({ status: 0, stdout: cmd === 'sysctl' ? fx.sysctlText() : cmd === 'vm_stat' ? vm : '', stderr: '', timedOut: false });
+  const full = answer(fx.vmStatText({ free: 10000, inactive: 50000, speculative: 2000 }));
+  const p = probe.readPulse({ exec: full, platform: 'darwin', now: () => NOW, cpus: () => 10 });
+  assert.equal(p.memory.vm_free_bytes, 62000 * 16384);
+  assert.equal(p.memory.vm_free_pct, 3);
+  assert.equal(p.swap.swapouts_bytes, 190277902 * 16384, 'the counters as before');
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const r = probe.readLight(baseOpts(h, (cmd, args, o) => (cmd === 'sysctl' || cmd === 'vm_stat' ? full(cmd) : { status: 1, stdout: '', stderr: 'none', timedOut: false })));
+  assert.deepEqual([r.memory.vm_free_bytes, r.memory.vm_free_pct], [62000 * 16384, 3]);
+  const partial = probe.readPulse({ exec: answer(fx.vmStatText({ free: 10000, speculative: 2000 })), platform: 'darwin', now: () => NOW, cpus: () => 10 });
+  assert.equal('vm_free_bytes' in partial.memory, false);
+  assert.equal('vm_free_pct' in partial.memory, false);
+  const root = fx.writeProcRoot(path.join(h.home, 'proc'), fx.procFiles({ memTotalKiB: 32768000, memAvailableKiB: 4096000 }));
+  const lin = probe.readPulse({ exec: () => { throw new Error('no exec on linux'); }, platform: 'linux', procRoot: root, cpus: () => 8, now: () => NOW });
+  assert.equal(lin.memory.vm_free_pct, 12.5, 'Linux: MemAvailable over MemTotal');
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
+});
+
+// ─── TRD 100-06: the hung step ───
+
+test('100-06 15. readLight({hung: true}) takes one HUNG ps (timeout 3000), keeps the record (no baseline) and hands the full result to onHung; without hung: no call, no key; ps exiting 1: one ps-hung error, hung null, the rest as before', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  fx.writeClaudeSession(h.home, { pid: 7001, sessionId: fx.SESSION_A.id, name: 'Biz org API' });
+  const rows = [
+    { pid: 6000, ppid: 1, elapsedS: 30 * 86400, cpuS: 12, rssKiB: 4000, command: '-zsh' },
+    { pid: 7001, ppid: 6000, elapsedS: 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' },
+    ...fx.fsmonitorRows({ claudePid: 7001, n: 2, firstPid: 1000, ageMin: 90 }),
+  ];
+  const seams = fx.machineSeams();
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const timeouts = [];
+  const answer = (status) => (cmd, args = [], o = {}) => {
+    if (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG) {
+      timeouts.push(o.timeout);
+      return status === 0 ? { status: 0, stdout: fx.procTable(rows), stderr: '' } : { status: 1, stdout: '', stderr: 'ps: boom\n' };
+    }
+    return seams.exec(cmd, args, o);
+  };
+  const opts = (exec, more = {}) => ({ exec, fs, platform: 'darwin', home: h.home, env: {}, now: () => NOW, cpus: () => 10, procRoot: '/nonexistent-proc', ...more });
+  let full = null;
+  const r = probe.readLight(opts(answer(0), { hung: true, hungBaseline: {}, onHung: (d) => { full = d; } }));
+  assert.deepEqual(timeouts, [3000]);
+  assert.equal(r.hung.schema, 1);
+  assert.deepEqual([r.hung.sessions[0].session_id, r.hung.sessions[0].count], [fx.SESSION_A.id, 2]);
+  assert.equal(r.hung.baseline, undefined);
+  assert.ok(full && full.baseline && full.baseline[1001], 'the full result carries the baseline');
+
+  timeouts.length = 0;
+  const plain = probe.readLight(opts(answer(0)));
+  assert.deepEqual(timeouts, []);
+  assert.equal('hung' in plain, false);
+
+  const bad = probe.readLight(opts(answer(1), { hung: true }));
+  assert.equal(bad.hung, null);
+  assert.deepEqual(bad.errors.filter((e) => e.source === 'ps-hung').length, 1);
+  assert.deepEqual(bad.errors.filter((e) => e.source !== 'ps-hung'), r.errors);
 });

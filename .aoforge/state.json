@@ -1,7 +1,7 @@
 {
-  "current_objective": "98",
-  "current_job": 4,
-  "total_jobs": 4,
+  "current_objective": "100",
+  "current_job": 7,
+  "total_jobs": 7,
   "progress_pct": 97,
   "status": "ready_for_verification",
   "last_activity": "2026-12-30",
@@ -3385,6 +3385,136 @@
       "objective": "98",
       "summary": "The swap signal's line keeps evaluate()'s own text, `swap rate unknown (no reading 10 min to 3 h old)",
       "rationale": "clear (unknown)`, rather than a shorter label"
+    },
+    {
+      "objective": "100",
+      "summary": "machineSignals adds swap_free_bytes/swap_total_bytes only when a pulseCache is passed (the runner), so the agent gate's and resources limits' result stays the 98-01 shape key for key and every 98-01 deepEqual case passes unchanged",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A floor or clear-signal claim that comes back null is reported as 'machine busy",
+      "rationale": "another heavy job is starting; <n> heavy running' (n re-counted after the claim); the next poll reads the signals"
+    },
+    {
+      "objective": "100",
+      "summary": "The pulse lock holds a token (pid, time, random) and is removed only while it still holds ours, so a reader whose lock was taken over never deletes another's",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "swap_free is unknown (and clear) when the swap rate is unknown",
+      "rationale": "it cannot be judged without the rate"
+    },
+    {
+      "objective": "100",
+      "summary": "The light_to_heavy reason sits right after the light_slots reason (both paths); the list and its reason are written only when a label moves, inputs.light_budget always",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "claimSlot's meta and the queue entry always carry requested_kind and promoted (null when absent), so fx.pluginMeta gains the same two null keys",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "The runner decides the lane once from its first readCapacity; readLimits keeps the heavy lane even when a later record drops the label",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A known docker path counts as found when it runs",
+      "rationale": "a spawn error (ENOENT, EACCES) tries the next; a timeout or an exit code returns it"
+    },
+    {
+      "objective": "100",
+      "summary": "The sampler also drops a sample when the job exits between its docker ps and its docker stats (no stats after the exit), not only before the meta write",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "forbidRealExec also replaces probe.realExecAsync, so a test that forgets the async seam is caught by the same guard",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "The light reading's docker gains `cli` (null when none ran); the canonical fx.reading() gains cli",
+      "rationale": "'docker'"
+    },
+    {
+      "objective": "100",
+      "summary": "The three new `resources limits` lines go right after the `override:` line, not straight after the agents block",
+      "rationale": "98-04 3 pins `admit:` as the line after the fallback's agents verdict, and the TRD says to fix fixtures, never assertions"
+    },
+    {
+      "objective": "100",
+      "summary": "heavy jobs now counts the live heavy holders (a stuck one is not discounted; the CLI runs no stuck check) and sizes free swap from the reading machineSignals used (backpressure.swapFreeOf, now exported), as the runner does",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "Cooldown and once-per-episode are read from the notice file itself (its episode and at), so a lost strain.json write can never cause a second notice; the O_EXCL claim settles a race",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "topJobs leaves out holders with no size (no tree sample and no fresh containers), e.g. an old-script holder",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "Pruning goes by the episode key in the file name (claim-<key>, <key>--<session>), never by mtime, so a fake clock and a real one agree",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "limit-heavy reads the capacity record only (readCapacity, never inline) for the moved-lane text; the command keeps --kind light and the runner moves the job",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "route-results reads stdin only when it is not a TTY, and validates the session id before any marker is written",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "Auto-heal is own-tree only",
+      "rationale": "the session file found by a fresh ppid walk must be the prompting session's, CLAUDE_PID (when set) the same process, and no target is under 60 min old; the check stops only orphans whose chain root is Claude Code's or a Dart/Flutter tool under pid 1"
+    },
+    {
+      "objective": "100",
+      "summary": "Sessions are told only from their own inbox (notices/<session_id>.json), each finding once and at most one notice per 30 min; the check sends nothing; Mark sees one machine-wide summary in resources, doctor 45 and the early warning",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A shell that runs a slot job belongs to Stuck holders and is never healed, so 'AOForge will not stop a stuck holder' stays true",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A loop polling a Claude task output file that is gone counts as waiting on a job that ended; a missing scratchpad file still cannot tell",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A heavy waiter's class comes only from its own process (its env, its cwd), decided once at job start, so one session can never raise another's waiter",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "A starved normal is keyed by the moment it turned high (since + 30 min)",
+      "rationale": "it passes highs that queued later, never ones already waiting"
+    },
+    {
+      "objective": "100",
+      "summary": "The two holds sit before load in the signal list (load stays last, so every pinned reason and line still ends with it) and appear only in the runner's path and resources limits' heavy jobs now; the agent gate's result keeps its 98-01 keys",
+      "rationale": null
+    },
+    {
+      "objective": "100",
+      "summary": "priority_paths is a config setting only; resources limits --set keeps its four slot keys",
+      "rationale": null
     }
   ],
   "blockers": [
