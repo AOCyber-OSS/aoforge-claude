@@ -109,7 +109,8 @@ Everything 3.0.0 kept working "until the next release" is gone:
   ```
 
   Read-only commands, and commands that touch only the runtime home, git config or transcripts, still run, and so does
-  `aof-tools adopt`, the command that moves the layout. At session start, the `upgrade-project` hook queues the same
+  `aof-tools adopt`, the command that moves the layout. Skills still load: the two commands they run as they load,
+  `state digest --raw` and `roadmap digest --raw`, print the message instead of failing. At session start, the `upgrade-project` hook queues the same
   message once as a global notice; it runs no migration and commits nothing.
 - **Both `.planning/` and `.aoforge/` in one project.** W066 as a warning: the old directory is ignored.
   `/aoforge:adopt` refuses such a project (it will not guess which tree to keep): move what you still need into

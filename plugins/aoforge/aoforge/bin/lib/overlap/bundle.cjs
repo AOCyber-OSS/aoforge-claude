@@ -94,6 +94,18 @@ function vehicleOf(owner, others, shares, ledger) {
   return { vehicle: 'sequence', reason: `${rest} is too large to fold in: ${labelOf(owner)} lands first` };
 }
 
+/**
+ * The vehicle of a stacked pair with uncommitted changes to the same files: the work is already in order, so it is
+ * neither folded nor batched. `first` commits, then `second` takes that commit before committing its own.
+ */
+function stackVehicle(first, second, shares, sameCommit) {
+  const where = sameCommit ? ' on the same commit' : ` and ${labelOf(second)} is built on ${labelOf(first)}`;
+  return {
+    vehicle: 'sequence',
+    reason: `both have uncommitted changes to ${sharedWords(shares)}${where}: ${labelOf(first)} commits first, then ${labelOf(second)} brings that commit in before its own`,
+  };
+}
+
 const VEHICLE_WORDS = {
   'one-pr': (o) => `one PR, owner ${o.label}`,
   'ledger-batch': (o) => `one ledger batch, owner ${o.label}`,
@@ -125,8 +137,10 @@ function githubItems(members) {
  * 2026-12-30): an `inbox` step per member unit; with a ledger one `ledger-new-batch` (ledger-batch) or one
  * `ledger-wait-owner` (else) step; a `comment` step per GitHub issue or PR of the members, at most 6. The texts say
  * "Proposed"; approve (TRD 99-07) adds "Approved by Mark". The caller (`self`) is never consulted.
+ * `stack` (`{units: [lower, upper], sameCommit}`, score.cjs) marks a pair that is stacked and shares uncommitted files:
+ * a sequence the lower unit owns (on the same commit, the unit the ranking picks).
  */
-function propose(finding, { units = [], ledger = { configured: false } } = {}) {
+function propose(finding, { units = [], ledger = { configured: false }, stack = null } = {}) {
   const byKey = new Map((Array.isArray(units) ? units : [...units.values()]).map((u) => [u.key, u]));
   const keys = [...(finding.units || [])];
   const members = keys.map((k) => byKey.get(k)).filter(Boolean);
@@ -134,14 +148,16 @@ function propose(finding, { units = [], ledger = { configured: false } } = {}) {
   if (members.length === 0) {
     return { id, members: keys, owner: { key: null, session: null, name: null, person: null, label: 'unknown' }, vehicle: 'sequence', steps: [], reason: 'its units are not in this run', note: 'no units' };
   }
-  const ownerU = ownerUnit(members);
+  const lower = stack && !stack.sameCommit ? byKey.get(stack.units[0]) : null;
+  const ownerU = lower || ownerUnit(members);
   const owner = ownerOf(ownerU);
   const others = members.filter((u) => u !== ownerU);
-  const v = vehicleOf(ownerU, others, finding.shares, ledger);
+  const v = stack ? stackVehicle(ownerU, others[0], finding.shares, stack.sameCommit) : vehicleOf(ownerU, others, finding.shares, ledger);
   const notes = v.note ? [v.note] : [];
   const repo = ownerU.repo;
   const summary = VEHICLE_WORDS[v.vehicle](owner);
-  const text = `Overlap ${id}: ${shortRepo(repo)} ${members.map(labelOf).join(' and ')} share ${sharedWords(finding.shares)}. Proposed: ${summary}.`;
+  const what = stack ? 'both have uncommitted changes to' : 'share';
+  const text = `Overlap ${id}: ${shortRepo(repo)} ${members.map(labelOf).join(' and ')} ${what} ${sharedWords(finding.shares)}. Proposed: ${summary}.`;
 
   const steps = members.map((u) => ({ do: 'inbox', target: { repo: u.repo, worktree: u.root || null, branch: u.branch || null, unit: u.key }, text }));
   if (ledger && ledger.configured) {

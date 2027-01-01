@@ -10,6 +10,9 @@
 //      `all` (the flag or the report's scope.all) shows every one; toJson keeps every one; exactly 10 has no line.
 //      wrong-owner: the cap moves "you" onto no other session's line; with all, only a5's own line says you.
 //  Also: wrong-owner: only the running session's own units carry "you".
+//  17 (quick 66). Stacks get one section after the conflicts, one line per chain, lowest first; no section when there
+//      are none; toJson always holds `stacks`.
+//  18 (quick 66). Warnings are in the text, one line each, ten at most before `+N more warnings (--all)`.
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -37,6 +40,9 @@ function fixtureReport({ flags = {}, reverse = false, skipped = [] } = {}) {
     ledgerReady: () => false,
     selfSession: () => s.self,
     clock: () => Date.parse(ux.NOW),
+    // No state dir in the fixture world (home /home/none): without these, "seen repos not recorded" is a warning line.
+    readSeen: () => [],
+    recordSeen: () => {},
   };
   return run.runOverlap({ cwd: '/wt/a5-x', home: '/home/none', env: {}, now: ux.NOW, flags, deps });
 }
@@ -109,6 +115,46 @@ describe('report', () => {
     const named = rp.unitLabel(r.units.find((u) => u.key === 'o/alpha#branch:feat/x'));
     assert.equal(named, 'branch feat/x (a5, you)');
     assert.equal(rp.unitLabel(r.units.find((u) => u.key === 'o/alpha#branch:fix/12-billing')), 'PR #7 fix/12-billing (b7)');
+  });
+
+  test('17. stacks: one section after the conflicts, a line per chain; none, no section', () => {
+    const unit = (branch, number, name) => ({
+      key: `o/alpha#branch:${branch}`, repo: 'o/alpha', stage: 'pr', branch, pr: { number }, owner: { name }, you: false,
+    });
+    const units = [unit('feat/c', 9, 'a5'), unit('feat/b', 8, 'c1'), unit('feat/a', 7, 'b7'), unit('feat/d', 10, null)];
+    const e = (lower, upper, via = 'pr-base') => ({ units: [`o/alpha#branch:feat/${lower}`, `o/alpha#branch:feat/${upper}`], via });
+    const r = {
+      version: 1, generated_at: '2026-12-30T12:00:00.000Z', repos: ['o/alpha'], units,
+      stacks: [e('a', 'b'), e('a', 'c'), e('a', 'd', 'ancestor'), e('b', 'c')],
+    };
+    const text = rp.renderText(r);
+    assert.ok(text.includes([
+      'Conflicts in active work (0)',
+      '  none',
+      'Stacks (4 pairs)',
+      '  o/alpha: PR #7 feat/a (b7) <- PR #8 feat/b (c1) <- PR #9 feat/c (a5)',
+      '  o/alpha: PR #7 feat/a (b7) <- PR #10 feat/d (no owner)',
+      'Streamline opportunities in planned work (0)',
+    ].join('\n')), text);
+    assert.match(rp.renderText({ ...r, stacks: [e('a', 'b')] }), /^Stacks \(1 pair\)$/m);
+    assert.doesNotMatch(rp.renderText({ ...r, stacks: [] }), /^Stacks/m);
+    assert.doesNotMatch(rp.renderText(fixtureReport({ flags: { all: true } })), /^Stacks/m);
+    assert.deepEqual(JSON.parse(rp.toJson({ version: 1 })).stacks, []);
+    assert.deepEqual(JSON.parse(rp.toJson(r)).stacks, r.stacks);
+  });
+
+  test('18. warnings are lines of the text, capped at ten unless --all', () => {
+    const base = { version: 1, generated_at: '2026-12-30T12:00:00.000Z', repos: ['o/alpha'], ledger: { configured: true } };
+    const text = rp.renderText({ ...base, warnings: ['one thing', 'another thing'] });
+    assert.match(text, /^Warning: one thing\nWarning: another thing$/m);
+    assert.doesNotMatch(rp.renderText(base), /Warning/);
+    const many = Array.from({ length: 13 }, (_, i) => `warning number ${i}`);
+    const capped = rp.renderText({ ...base, warnings: many });
+    assert.deepEqual(capped.split('\n').filter((l) => l.startsWith('Warning: ')), many.slice(0, 10).map((w) => `Warning: ${w}`));
+    assert.match(capped, /^\+3 more warnings \(--all\)$/m);
+    const all = rp.renderText({ ...base, warnings: many }, { all: true });
+    assert.equal(all.split('\n').filter((l) => l.startsWith('Warning: ')).length, 13);
+    assert.doesNotMatch(all, /more warnings/);
   });
 
   test('15. toJson: every list an array, generated_at from now, ids stable across input order', () => {

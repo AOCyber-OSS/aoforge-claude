@@ -17,6 +17,16 @@
  *   origin feat/pushed-only     adds migrations/0002_add.sql, committed a day before FIXED_NOW
  *   origin feat/stale           committed 60 days before FIXED_NOW
  *   state/sessions/<uuid>.json  name files for a5 (inside wt-a), b7 (wt-b) and c1 (the main checkout)
+ *
+ *   stackWorld() -> { base, home, env, origin, main, wt: {parked, lower, upper, sibling}, heads }
+ *
+ *   A second world for stacked work (quick 66), with no session files:
+ *   alpha/                main checkout on main, clean, one commit past the one wt-parked sits on
+ *   wt-parked/            parked/old at that OLDER main commit, web/app.js edited and not committed
+ *   wt-lower/             feat/lower from main: internal/billing/sub.go committed
+ *   wt-upper/             feat/upper from feat/lower: web/app.js committed
+ *   wt-sibling/           feat/sibling from feat/lower: internal/billing/sub.go changed again
+ *   origin feat/twin      feat/upper's commit pushed under a second name, no worktree
  */
 
 const fs = require('fs');
@@ -171,4 +181,54 @@ function recordingRunner(real) {
   return runner;
 }
 
-module.exports = { world, FIXED_NOW, SESSIONS, recordingRunner, indexFile, cleanup: mr.cleanup };
+function stackWorld() {
+  const base = mr.tempBase();
+  const home = mr.home();
+  const now = Date.parse(FIXED_NOW);
+
+  const origin = path.join(base, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: ufx.gitEnv(home), stdio: ['ignore', 'pipe', 'pipe'] });
+
+  const main = mr.repoAt(path.join(base, 'alpha'), {
+    'internal/billing/sub.go': 'package billing\n\nfunc Cancel(s *Sub) { s.State = "x" }\n',
+    'web/app.js': "export const app = 'alpha';\n",
+  });
+  mr.git(main, 'remote', 'add', 'origin', origin);
+  mr.git(main, 'push', '-q', 'origin', 'main');
+  mr.git(main, 'remote', 'set-head', 'origin', 'main');
+
+  const add = (dir, branch, from) => {
+    const at = path.join(base, dir);
+    mr.git(main, 'worktree', 'add', '-q', '-b', branch, at, from);
+    return fs.realpathSync(at);
+  };
+  const commit = (dir, rel, content, message) => {
+    mr.write(dir, rel, content);
+    mr.git(dir, 'add', '-A');
+    gitAt(dir, now - DAY, 'commit', '-q', '-m', message);
+  };
+
+  // parked/old is branched before main moves on, and its only change is never committed.
+  const parked = add('wt-parked', 'parked/old', 'main');
+  commit(main, 'README.md', '# alpha\n', 'add a readme');
+  mr.git(main, 'push', '-q', 'origin', 'main');
+  mr.write(parked, 'web/app.js', "export const app = 'alpha, parked';\n");
+
+  const lower = add('wt-lower', 'feat/lower', 'main');
+  commit(lower, 'internal/billing/sub.go', 'package billing\n\nfunc Cancel(s *Sub) { s.Status = StatusCanceled }\n', 'billing: set the status');
+  const upper = add('wt-upper', 'feat/upper', 'feat/lower');
+  commit(upper, 'web/app.js', "export const app = 'alpha, upper';\n", 'web: show the status');
+  const sibling = add('wt-sibling', 'feat/sibling', 'feat/lower');
+  commit(sibling, 'internal/billing/sub.go', 'package billing\n\nfunc Cancel(s *Sub) { s.Status = StatusEnded }\n', 'billing: end instead');
+
+  mr.git(main, 'push', '-q', 'origin', 'feat/upper:feat/twin');
+  mr.git(main, 'fetch', '-q', 'origin');
+
+  const state = path.join(base, 'state');
+  const env = { ...ufx.gitEnv(home), HOME: home, AOFORGE_WORK_LEDGER_DIR: state };
+  const wt = { parked, lower, upper, sibling };
+  const heads = Object.fromEntries(Object.entries(wt).map(([name, dir]) => [name, mr.head(dir)]));
+  return { base, home, env, origin, main, wt, heads };
+}
+
+module.exports = { world, stackWorld, FIXED_NOW, SESSIONS, recordingRunner, indexFile, cleanup: mr.cleanup };
