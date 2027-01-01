@@ -836,6 +836,24 @@ test('#211 A11. the early warning in bare resources never repeats a stored helpe
   assert.equal(lineOf(out, 'hung helpers:'), 'hung helpers: 2 sessions held 4 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
 });
 
+// #211 part C: the early warning in bare resources names a top job's session only while its slot still holds it.
+test('#211 C3. bare resources: A\'s go test ended and B\'s job took heavy slot 1: the early warning never names A for it; the slots view shows B', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const top = fx.earlyWarningNotice().top_jobs.map((j, i) => ({ ...j, slot: i + 1, pid: 7101 + i }));
+  const notice = fx.earlyWarningNotice({ at: iso(NOW - 5 * 60000), since: iso(NOW - 8 * 60000), episode: NOW - 8 * 60000, top_jobs: top });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice));
+  fx.writeSlotDir(h.heavyDir, 1, { pid: 7201, command: 'go test ./...', meta: { kind: 'heavy', label: 'go test', session_id: fx.SESSION_B.id, started_at: iso(NOW - 60000) } });
+  fx.writeSlotDir(h.heavyDir, 2, { pid: 7102, command: 'flutter test', meta: { kind: 'heavy', label: 'flutter test', session_id: fx.SESSION_B.id, started_at: iso(NOW - 2 * 60000) } });
+  const out = run(h, [], { isAlive: () => true, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_C.id } }).stdout;
+  const warning = lineOf(out, 'early warning:');
+  assert.doesNotMatch(warning, /aaaaaaaa|Biz org API/);
+  assert.match(warning, /Top jobs: "flutter test" 2\.3 GiB, session bbbbbbbb, 2 min \(1 ended since the warning\)\. /);
+});
+
 function reapRows() {
   const loop = (pid, port) => [
     { pid, ppid: 7001, elapsedS: 7200, cpuS: 0.8, rssKiB: 1600, command: fx.claudeShell(`while pgrep -f "vite --port ${port}"; do sleep 5; done`) },

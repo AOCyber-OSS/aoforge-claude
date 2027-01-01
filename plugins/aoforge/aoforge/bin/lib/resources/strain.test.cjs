@@ -145,9 +145,12 @@ test('6. content: the top three live jobs by tree plus fresh containers, their s
     ],
     'E is dead, D is cut',
   );
+  // #211 part C (named change): each job also records its slot and its holder's pid, so it can be re-checked.
   assert.deepEqual(written.top_jobs[0], {
     label: 'go test',
     kind: 'heavy',
+    slot: 1,
+    pid: 7101,
     session_id: A.id,
     session_name: 'Biz org API',
     bytes: Math.round(5.7 * GIB),
@@ -253,6 +256,62 @@ test('#211 A12. takeNotice re-checks the helpers through the ps seam when it del
   const off = strain.takeNotice({ paths, fs, nowMs, sessionId: C.id, exec, noRefresh: true });
   assert.equal(psRuns, 1);
   assert.ok(off.includes('Stuck helpers: 3 sessions held 9 stuck helpers, 0 healed, 1 session looks hung: "Biz org API" (from a reading 30 min old, not re-checked). '), off);
+});
+
+// #211 part C: the live notice named session ccb99104 for a `go test` whose job had ended six seconds after the notice;
+// slot 1 was by then session 2c0694bb's. A top job is the slot's job only while that slot still holds it.
+test('#211 C1. topJobs records each job\'s slot and holder pid; takeNotice names a top job only while its slot still holds it (wrong-session isolation)', (t) => {
+  const { h, paths } = home(t);
+  const now = at(180);
+  const started = (min) => new Date(now - min * 60000).toISOString();
+  fx.writeClaudeSession(h.home, { pid: 9101, sessionId: A.id, name: 'Aoforge session (2)' });
+  fx.sampledHolder(h, 'heavy', 1, { pid: 7101, session_id: A.id, claude_pid: 9101, label: 'go test', rssGib: 5.7, startedAt: started(14) });
+  fx.sampledHolder(h, 'heavy', 2, { pid: 7102, session_id: B.id, claude_pid: 9102, label: 'flutter test', rssGib: 2.3, startedAt: started(2) });
+  const o = observer(paths);
+  for (const sec of [0, 60, 120]) o(sec);
+  const { written } = o(180);
+  assert.deepEqual(
+    written.top_jobs.map((j) => [j.label, j.kind, j.slot, j.pid, j.session_id]),
+    [
+      ['go test', 'heavy', 1, 7101, A.id],
+      ['flutter test', 'heavy', 2, 7102, B.id],
+    ],
+  );
+
+  // Both still running: the notice names both, as written.
+  const both = strain.takeNotice({ paths, fs, nowMs: now + 60000, sessionId: C.id, isAlive: () => true, exec: () => ({ status: 1 }) });
+  assert.match(both, /Top jobs: "go test" 5\.7 GiB, session aaaaaaaa "Aoforge session \(2\)", 14 min; "flutter test" 2\.3 GiB, session bbbbbbbb, 2 min\. /);
+
+  // A's go test ended; B's new `go test` (runner 7201) took slot 1. A is never named for it, and B's job, which the
+  // warning never measured, is not put in A's place.
+  fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true });
+  fx.sampledHolder(h, 'heavy', 1, { pid: 7201, session_id: B.id, claude_pid: 9102, label: 'go test', rssGib: 4, startedAt: started(0) });
+  const text = strain.takeNotice({ paths, fs, nowMs: now + 120000, sessionId: B.id, isAlive: () => true, exec: () => ({ status: 1 }) });
+  assert.doesNotMatch(text, /aaaaaaaa|Aoforge session/);
+  assert.match(text, /Top jobs: "flutter test" 2\.3 GiB, session bbbbbbbb, 2 min \(1 ended since the warning\)\. /);
+
+  // The same slot, the same runner pid but now another session's meta: not A's either.
+  const sameSlot = fx.earlyWarningNotice({ episode: at(0) + 1, top_jobs: [{ ...written.top_jobs[0], pid: 7201 }] });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify({ ...sameSlot, at: new Date(now).toISOString() }));
+  const swapped = strain.takeNotice({ paths, fs, nowMs: now + 120000, sessionId: A.id, isAlive: () => true, exec: () => ({ status: 1 }) });
+  assert.doesNotMatch(swapped, /aaaaaaaa/);
+  assert.match(swapped, /Top jobs: none still running \(1 ended since the warning\)\. /);
+
+  // A dead runner in its own slot has ended too.
+  const dead = strain.takeNotice({ paths, fs, nowMs: now + 120000, sessionId: C.id, isAlive: (pid) => pid !== 7201, exec: () => ({ status: 1 }) });
+  assert.match(dead, /Top jobs: none still running \(1 ended since the warning\)\. /);
+});
+
+test('#211 C2. a notice written before 3.7.1 (top jobs with no slot or pid) is shown as written; renderNotice with no live jobs is unchanged', (t) => {
+  const { paths } = home(t);
+  const notice = fx.earlyWarningNotice();
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice) + '\n');
+  const nowMs = Date.parse(notice.at) + 5 * 60000;
+  const text = strain.takeNotice({ paths, fs, nowMs, sessionId: A.id, isAlive: () => false, exec: () => ({ status: 1 }) });
+  assert.equal(text, strain.renderNotice(notice, { helpers: null }));
+  const live = strain.liveTopJobs(notice, { paths, fs, isAlive: () => false });
+  assert.deepEqual(live, { jobs: notice.top_jobs, ended: 0 });
 });
 
 test('no test in this file called the real exec', () => {
