@@ -491,6 +491,26 @@ describe('upgrade-project: notices, lock, exclude', () => {
     assert.ok(!status.includes('.aoforge-notices.json'), status);
   });
 
+  // #206: an older hook copy in a long-running session must never lower a newer project's stamp.
+  test('#206: a project stamped newer than the bundled engine is left as is, with one notice saying so', () => {
+    const newer = `${Number(BUNDLED.split('.')[0]) + 1}.0.0`;
+    const home = F.makeFakeHome();
+    const root = F.makeStampedProject(newer);
+    cleanup.push(home, root);
+    F.initGitFixture(root, home);
+    const snap = F.snapshot(root);
+    const before = commitCount(root, home);
+    runHook(root, home);
+    runHook(root, home);
+    assert.deepEqual(F.diffSnapshots(snap, F.snapshot(root)).filter((p) => p !== NOTICES_REL), []);
+    assert.equal(readConfig(root).aoforge.version, newer, 'the stamp is never lowered');
+    assert.equal(commitCount(root, home), before);
+    assert.ok(!fs.existsSync(path.join(home, '.claude', 'aoforge', 'backups')));
+    const notices = readNotices(root).filter((n) => n.source === 'upgrade-project');
+    assert.equal(notices.length, 1, JSON.stringify(notices));
+    assert.equal(notices[0].message, `AOForge did not upgrade this project: project is newer than this engine (${newer} > ${BUNDLED}); left as is. This session runs an older AOForge; restart it to load the current one.`);
+  });
+
   test('failed migration → warn notice (malformed config.json halts the run)', () => {
     const { home, root } = setup({ gitRepo: false });
     fs.writeFileSync(path.join(root, '.aoforge', 'config.json'), '{ not json');
