@@ -242,13 +242,21 @@ function cmdStateLoad(cwd, raw) {
 /**
  * `state digest [--decisions N]`: the compact STATE.md a session needs on entry (lib/state-digest.cjs). Skills read
  * this instead of inlining the whole file; `state get` keeps returning the full text.
+ *
+ * Skills run the `--raw` form as a load-time `!` command, and Claude Code refuses the whole skill when one of those
+ * exits non-zero. So with `raw` and no STATE.md it prints one line saying there is no project here and exits 0. The
+ * plain form, and any other read error, still exit 1.
  */
 function cmdStateDigest(cwd, options, raw) {
   const statePath = path.join(planningRoot(cwd), 'STATE.md');
   let content;
   try {
     content = fs.readFileSync(statePath, 'utf-8');
-  } catch {
+  } catch (err) {
+    if (raw && err.code === 'ENOENT') {
+      output({ digest: null }, raw, 'No AOForge project here (no .aoforge/STATE.md)');
+      return;
+    }
     error('STATE.md not found');
   }
   const n = options && options.decisions != null ? parseInt(options.decisions, 10) : undefined;

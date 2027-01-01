@@ -15,6 +15,8 @@
 //     the entries into STATE_ARCHIVE.md and `state load` carries state_digest, never state_raw
 // 10. migration 0015: detect/apply on an oversized STATE.md, not applicable afterwards, dry run writes nothing
 // 11. `state advance-job` rotates an oversized log on the way through (local mode)
+// 12. CLI, in a folder with no project: `state digest --raw` exits 0 with one line saying so (skills run it at load
+//     time); the plain form still exits 1
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -250,5 +252,20 @@ describe('state-digest: CLI', () => {
     assert.equal(sd.decisionEntries(fs.readFileSync(sp, 'utf8')).length, 10);
     assert.ok(fs.readFileSync(path.join(dir, '.aoforge', 'STATE_ARCHIVE.md'), 'utf8').includes(entry(1)));
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('12. no project: state digest --raw says so and exits 0, the plain form exits 1', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-state-digest-none-'));
+    try {
+      const raw = run(dir, ['state', 'digest', '--raw']);
+      assert.equal(raw.code, 0, raw.err);
+      assert.equal(raw.out.trim(), 'No AOForge project here (no .aoforge/STATE.md)');
+
+      const plain = run(dir, ['state', 'digest']);
+      assert.equal(plain.code, 1);
+      assert.match(plain.err, /STATE\.md not found/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

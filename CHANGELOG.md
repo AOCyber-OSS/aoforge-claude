@@ -8,6 +8,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Skills load in a folder with no AOForge project** (quick 65, #207). Claude Code refuses a whole skill when one of
+  its load-time `!` commands exits non-zero, and 14 skills run `aof-tools state digest --raw`, which exited 1 with no
+  `.aoforge/STATE.md`. So none of them loaded outside a project, `/aoforge:status`, `/aoforge:quick` and
+  `/aoforge:build` among them. With `--raw` it now prints `No AOForge project here (no .aoforge/STATE.md)` and exits
+  0. Without `--raw`, and on any other read error, it still exits 1.
 - **Heavy jobs are held on swap only while swap is still being written out** (quick 67). The swap hold used a rate
   averaged over the hourly check's window, about an hour, so one earlier burst kept heavy jobs waiting long after
   swapping stopped: on 12-31 jobs waited up to 7 minutes on "swap written out at 1.1 GiB/h over 59m" with no swap-outs
