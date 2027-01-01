@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Skills load in a folder with no AOForge project** (quick 65, #207). Claude Code refuses a whole skill when one of
+  its load-time `!` commands exits non-zero, and 14 skills run `aof-tools state digest --raw`, which exited 1 with no
+  `.aoforge/STATE.md`. So none of them loaded outside a project, `/aoforge:status`, `/aoforge:quick` and
+  `/aoforge:build` among them. With `--raw` it now prints `No AOForge project here (no .aoforge/STATE.md)` and exits
+  0. Without `--raw`, and on any other read error, it still exits 1.
+
 ## [3.7.0] - 2026-12-31
 
 ### Added
