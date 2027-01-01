@@ -22,6 +22,10 @@
  *     not-owner (7e) → exit 3 naming 7e; `new --type test-run ... --for lane:eden-biz` forwards `--for`.
  *  7. `ledger list --mine` with no identity → exit 1 `no session identity`, nothing spawned; `list --repo R` with no
  *     identity → exit 0; `list --mine` with only CLAUDE_CODE_SESSION_ID=A5 → identity a5.
+ *  7b. #209: `--session-id LG-285-waiter` (CLAUDE_CODE_SESSION_ID=A5 set) → exit 2 naming --session-id, nothing
+ *     spawned, so nothing recorded under a5; AOFORGE_SESSION_ID=b7-session → exit 2 naming it; `name` the same; a
+ *     valid UUID unchanged.
+ *  7c. #209: CLAUDE_CODE_SESSION_ID=junk → the warning on stderr, the list on stdout, exit 0.
  *  8. `ledger list --mine` answered `okList([])` → `no items match.`; `list --link <PR URL>` forwarded.
  *  9. `ledger show LG-212` → owner, state, lease, links, events; a stale item shows `stale`.
  * 10. `ledger board` → core's markdown verbatim; `board --publish` → `published` and the issue; refused not-owner →

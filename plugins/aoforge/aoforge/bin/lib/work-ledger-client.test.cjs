@@ -33,8 +33,10 @@
  *     the value, never a fallback; aoforge-orchestrate reads AOFORGE_ORCHESTRATE_BIN.
  * 12. No binary → code 1, the install hint (`aof-tools ledger install`; `--orchestrator` for the orchestrator);
  *     nothing spawned.
- * 13. Identity: flag > AOFORGE_SESSION_ID > CLAUDE_CODE_SESSION_ID; name rule; a non-UUID ignored with a warning;
+ * 13. Identity: flag > AOFORGE_SESSION_ID > CLAUDE_CODE_SESSION_ID; name rule; a flag or AOFORGE_SESSION_ID that is
+ *     not a UUID refused (#209: code 2, nothing spawned, no fall back); a harness id that is not one warned;
  *     needsIdentity with no id → code 1 and nothing spawned.
+ * 13b. #209 wrong-session isolation: a bad --session-id beside a real CLAUDE_CODE_SESSION_ID spawns nothing.
  * 14. Sign-in: `no ledger token … aoforge-ledger login` → isSignInError; other errors are not; signInHint wording.
  * 15. isConfigured: off switch, nothing found, state dir, AOFORGE_LEDGER_BIN set.
  * 16. readSnapshot: items and claims; offline; timed out after 8 s; not signed in; no session identity; not
@@ -447,7 +449,7 @@ describe('work-ledger-client: env, discovery, identity', () => {
     assert.deepEqual(cap.calls, [], 'nothing spawned, not even version');
   });
 
-  it('13. identity: --session-id, then AOFORGE_SESSION_ID, then CLAUDE_CODE_SESSION_ID; non-UUIDs ignored with a warning', () => {
+  it('13. identity: --session-id, then AOFORGE_SESSION_ID, then CLAUDE_CODE_SESSION_ID; a chosen non-UUID refused, a harness one warned', () => {
     const B7 = session('b7').session_id;
     const C1 = session('c1').session_id;
     const pick = (o) => {
