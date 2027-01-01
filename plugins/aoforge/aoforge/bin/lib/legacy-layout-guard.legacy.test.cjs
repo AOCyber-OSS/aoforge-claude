@@ -23,6 +23,9 @@
 //      EXEMPT_COMMANDS (pinned below, each with a non-empty reason); every other `mutates` command and `init` is
 //      refused in a legacy-only root; every remaining command passes; nothing is refused outside a legacy root;
 //      `upgrade --global|--prune|--register` and any help flag pass; an unknown command passes.
+//   9. (quick 66, #207) The two commands skills run as they load, `state digest --raw` and `roadmap digest --raw`,
+//      report instead of refusing: exit 0, the message on stdout, at the root and from a subdirectory. Their plain
+//      forms, and every other command with --raw, still exit 1; no `.aoforge/` and the legacy directory unchanged.
 //
 // Fixtures: legacy-layout-fixtures.planningProject / nestedProject (hand-built trees, fake HOME, hermetic env).
 
@@ -290,5 +293,68 @@ describe('8. legacyLayoutGuard over every command in help.cjs COMMANDS', () => {
     fs.mkdirSync(sub, { recursive: true });
     assert.deepEqual(guard(sub, ['state'], legacy.home), { root: legacy.root, message: legacyLayoutMessage(legacy.root) });
     assert.equal(guard(sub, ['state'], legacy.root), null, 'the walk never returns $HOME');
+  });
+});
+
+// ─── 9. the load-time digests report instead of refusing (quick 66, #207) ─────
+
+const DIGESTS = [['state', 'digest'], ['roadmap', 'digest']];
+
+describe('9. a legacy-only project: the load-time digests report the layout and exit 0', () => {
+  let p;
+  let deep;
+  let message;
+  let legacyBefore;
+  before(() => {
+    p = planningProject({ layout: 'legacy', git: true });
+    deep = path.join(p.root, 'src', 'deep');
+    fs.mkdirSync(deep, { recursive: true });
+    message = legacyLayoutMessage(p.root);
+    legacyBefore = snapshotTree(path.join(p.root, OLD));
+  });
+  after(() => p.cleanup());
+
+  for (const args of DIGESTS) {
+    test(`9. ${args.join(' ')} --raw: exit 0, the message on stdout, at the root and from a subdirectory`, () => {
+      for (const dir of [p.root, deep]) {
+        const r = runAt(p, dir, [...args, '--raw']);
+        assert.equal(r.status, 0, `${dir}\n${r.out}`);
+        assert.equal(r.stdout, message);
+        assert.equal(r.stderr, '');
+      }
+    });
+
+    test(`9. ${args.join(' ')} without --raw still exits 1, the message on stderr`, () => {
+      const r = runAt(p, p.root, args);
+      assert.equal(r.status, 1, r.out);
+      assert.equal(r.stdout, '');
+      assert.ok(r.stderr.includes(message), r.out);
+    });
+  }
+
+  test('9. another subcommand with --raw still exits 1', () => {
+    for (const args of [['state', 'load'], ['state', 'get', 'x'], ['roadmap', 'analyze'], ['init', 'plan-objective', '1']]) {
+      const r = runAt(p, p.root, [...args, '--raw']);
+      assert.equal(r.status, 1, `${args.join(' ')}\n${r.out}`);
+      assert.equal(r.stdout, '', args.join(' '));
+      assert.ok(r.stderr.includes(message), r.out);
+    }
+  });
+
+  test('9. legacyLayoutGuard asks for a report for exactly those two, and only with raw', () => {
+    const { legacyLayoutGuard } = guardModule();
+    const ask = (args, raw) => legacyLayoutGuard({ command: args[0], args, cwd: p.root, commands: COMMANDS, home: p.home, raw });
+    assert.deepEqual(ask(['state', 'digest'], true), { root: p.root, message, report: true });
+    assert.deepEqual(ask(['state', 'digest'], false), { root: p.root, message });
+    const reported = [];
+    for (const command of Object.keys(COMMANDS)) {
+      for (const args of [[command], [command, 'digest']]) if ((ask(args, true) || {}).report) reported.push(args.join(' '));
+    }
+    assert.deepEqual(reported.sort(), ['roadmap digest', 'state digest']);
+  });
+
+  test(`9. no ${NEW}/ appears and the legacy directory is byte-identical`, () => {
+    assert.deepEqual(newDirsUnder(p.root), []);
+    assert.deepEqual(snapshotTree(path.join(p.root, OLD)), legacyBefore);
   });
 });
