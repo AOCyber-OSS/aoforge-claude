@@ -30,6 +30,7 @@
  *    keeps the older too, and only the permission:notified placeholder is replaced (11); the person's prompt closes
  *    every one, Interrupt and SessionEnd as before (12); a state and a journal saved by 3.7.0 still fold (13);
  *    folding a journal twice changes nothing (14).
+ * 15. quick 68 (#204): the person's typed prompt is an op that folds to `last_person_prompt_at`, the latest one.
  * 7b. appendOps and readState on a temp state dir: one line per op with its time, file 0600 in a 0700 dir; a bad line
  *    counted, never fatal; (I) B7's journal is its own; a line that would pass the cap drops its questions.
  * 8. findArtifacts: three URLs with trailing punctuation, one duplicate; a png that exists, a `.command` file and a
@@ -191,12 +192,12 @@ describe('work-ledger-attention: classify (pure)', () => {
   });
 
   it('6. the person answering resolves; the session ending withdraws; anything else is nothing', () => {
-    assert.deepEqual(attn.classify(sfx.promptWithTitle({ prompt: 'b' })), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }]);
+    const typed = [{ op: 'person-prompt' }, { op: 'resolve', match: 'auto', reason: 'answered in the session' }];
+    assert.deepEqual(attn.classify(sfx.promptWithTitle({ prompt: 'b' })), typed);
     for (const kind of Object.keys(sfx.HARNESS_PROMPTS)) {
       assert.deepEqual(attn.classify(sfx.harnessPrompt(kind)), [], `${kind} is not the person answering (#201)`);
     }
-    assert.deepEqual(attn.classify(sfx.typedWithReminder('b')), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }],
-      'the person\'s text with a reminder appended is the person\'s');
+    assert.deepEqual(attn.classify(sfx.typedWithReminder('b')), typed, 'the person\'s text with a reminder appended is the person\'s');
     assert.deepEqual(attn.classify(sfx.interruptPayload()), [{ op: 'resolve', match: 'auto', reason: 'dismissed in the session' }]);
     assert.deepEqual(attn.classify(sfx.permissionDeniedPayload()), [{ op: 'resolve', match: 'permission', reason: 'dismissed in the session' }]);
     assert.deepEqual(attn.classify(sfx.postToolPayload('Read', { toolInput: { file_path: '/a' } })),
@@ -401,6 +402,32 @@ describe('work-ledger-attention: a new question never closes an older one (#204)
       const once = attn.fold(empty(), ops);
       assert.deepEqual(attn.fold(once, ops), once);
     }
+  });
+});
+
+describe('work-ledger-attention: when the person last typed (#204)', () => {
+  it('15. person-prompt folds to the latest one; nothing else sets it; it is read back from the journal', () => {
+    const empty = afx.stateWith([]);
+    assert.equal(attn.fold(empty, [afx.openOp(), afx.resolveOp(), afx.explicitOp()]).last_person_prompt_at, undefined);
+    const stopped = [sfx.stopWithMessage('Which one?'), sfx.interruptPayload(), sfx.sessionEndPayload('logout'), sfx.harnessPrompt('agentMessage')];
+    for (const payload of stopped) {
+      assert.deepEqual(attn.classify(payload).filter((o) => o.op === 'person-prompt'), [], payload.hook_event_name);
+    }
+    const two = attn.fold(empty, [afx.personPromptOp({ at: afx.at(50) }), afx.personPromptOp({ at: afx.at(20) })]);
+    assert.equal(two.last_person_prompt_at, afx.at(50), 'the latest, whatever the order');
+    assert.equal(two.bad_lines, 0);
+    assert.equal(attn.fold(empty, [{ op: 'person-prompt' }]).bad_lines, 1, 'without a time it says nothing');
+    assert.equal(attn.fold(two, [afx.resolveOp()]).last_person_prompt_at, afx.at(50), 'kept by a later fold');
+
+    const party = attn.fold(empty, [afx.explicitOp({ on: 'session' })]);
+    assert.equal(party.records[0].on, 'session', 'whom an explicit wait is on');
+
+    const dir = tempDir('attn-typed-');
+    const env = { AOFORGE_WORK_LEDGER_DIR: dir };
+    const clock = afx.fakeClock();
+    attn.appendOps(A1, attn.classify(sfx.promptWithTitle({ prompt: 'go' })), { env, now: clock.now });
+    assert.equal(attn.readState(A1, { env }).last_person_prompt_at, '2026-12-10T17:00:00.000Z');
+    assert.equal(attn.readState(B7, { env }).last_person_prompt_at, undefined, '(I) each session its own');
   });
 });
 

@@ -23,6 +23,8 @@
  * 16. Lock: a live lock → runWorker returns at once with no call; a dead pid's or a 15-minute-old lock is taken
  *     over; startWorker spawns nothing under a live lock and one detached child otherwise; the --worker entry exits 0.
  * 17. Offline on wait → retried on the next loop, 3 attempts, then `failed: offline`; exit 3 → failed at once.
+ * 18. quick 68 (#204): when the person last typed survives the worker's state save; the worker still closes the wait
+ *     their answer ends (through the client, which asks for no typed prompt).
  */
 
 const { describe, it, afterEach } = require('node:test');
@@ -333,5 +335,25 @@ describe('work-ledger-attention: one worker per session', () => {
     const [failed] = recordsOf(refused);
     assert.equal(failed.status, 'failed');
     assert.match(failed.error, /invalid-reference/);
+  });
+});
+
+describe('work-ledger-attention: when the person last typed, across the worker (#204)', () => {
+  it('18. the time is kept in the saved state, and the worker closes the answered wait as before', () => {
+    const w = world({ update: wfx.okResolve(wfx.waitView({ scope: undefined })) });
+    askAt(w);
+    w.clock.set(afx.T0 + 301000);
+    w.work(A1, { once: true });
+    assert.equal(w.argvs('wait').length, 1);
+
+    w.clock.set(afx.T0 + 400000);
+    w.append(A1, sfx.promptWithTitle({ prompt: 'a' }));
+    w.work(A1, { once: true });
+    assert.deepEqual(w.argvs('update').map((a) => a.slice(0, 4)), [['update', 'LG-31', '--state', 'resolved']]);
+
+    const saved = JSON.parse(fs.readFileSync(path.join(w.dir, 'attention', `${A1}.state.json`), 'utf8'));
+    assert.equal(saved.last_person_prompt_at, new Date(afx.T0 + 400000).toISOString());
+    assert.equal(attn.readState(A1, { env: w.env(), home: w.fake.home }).last_person_prompt_at, saved.last_person_prompt_at);
+    assert.deepEqual(recordsOf(w), [], 'closed and dropped');
   });
 });

@@ -133,6 +133,9 @@ function journal(w, id = A1) {
   });
 }
 
+/** The two ops of a prompt the person typed: when they typed (#204), and the automatic waits answered. */
+const TYPED = Object.freeze([{ op: 'person-prompt' }, { op: 'resolve', match: 'auto', reason: 'answered in the session' }]);
+
 /** Writes `records` as A1's (or `id`'s) saved state, offset 0. */
 function seedState(w, records, id = A1) {
   fs.mkdirSync(attentionDir(w), { recursive: true, mode: 0o700 });
@@ -214,7 +217,7 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
     const w = world();
     const plain = hook(prompt(), w.env());
     assert.equal(plain.stdout, '', 'nothing open, nothing said');
-    assert.deepEqual(journal(w), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }]);
+    assert.deepEqual(journal(w), TYPED);
 
     const v = world();
     afx.journalWith(A1, [afx.explicitOp()], { dir: v.stateDir });
@@ -223,7 +226,7 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
       'work ledger: open waits on mark from this session: LG-31 "vote on the Save to… copy". If this message answers ' +
       'one, close it: aof-tools ledger resolve LG-31 --reason "mark answered in the session" --answer <one of: a, b>');
     assert.equal('sessionTitle' in out, false);
-    assert.deepEqual(journal(v).at(-1), { op: 'resolve', match: 'auto', reason: 'answered in the session' });
+    assert.deepEqual(journal(v).slice(-2), TYPED);
     assert.equal(journal(v).filter((o) => o.op === 'explicit-done').length, 0, 'the hook never closes an explicit wait');
 
     fs.appendFileSync(journalFile(v), afx.opLine(afx.explicitDoneOp()));
@@ -356,7 +359,7 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
     hook(sfx.sessionEndPayload('prompt_input_exit', { session_id: B7 }), w.env());
 
     assert.deepEqual(journal(w, B7), [
-      { op: 'resolve', match: 'auto', reason: 'answered in the session' },
+      ...TYPED,
       { op: 'withdraw', match: 'auto', reason: 'the session ended' },
     ]);
     assert.deepEqual(fs.readFileSync(journalFile(w, A1)), a1Journal, 'A1\'s journal unchanged byte for byte');
@@ -458,7 +461,7 @@ describe('work-ledger-attention hook: only the person answers a wait (issue #201
     const w = world();
     seedState(w, [written281()]);
     hook(prompt({ prompt: 'b, ship it' }), w.env());
-    assert.deepEqual(journal(w), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }]);
+    assert.deepEqual(journal(w), TYPED);
     assert.deepEqual([lg281(w).close.state, lg281(w).close.reason], ['resolved', 'answered in the session']);
   });
 
@@ -466,7 +469,7 @@ describe('work-ledger-attention hook: only the person answers a wait (issue #201
     const w = world();
     seedState(w, [written281()]);
     hook(sfx.typedWithReminder('b, ship it'), w.env());
-    assert.deepEqual(journal(w), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }], 'the person typed it');
+    assert.deepEqual(journal(w), TYPED, 'the person typed it');
     assert.equal(lg281(w).close.state, 'resolved');
   });
 
@@ -497,7 +500,7 @@ describe('work-ledger-attention hook: only the person answers a wait (issue #201
     hook(prompt({ session_id: B7, prompt: 'b, ship it' }), w.env());
     assert.deepEqual(journal(w, A1), [], 'A1\'s journal is untouched');
     assert.equal(lg281(w, A1).close, undefined, 'A1\'s LG-281 is still open');
-    assert.deepEqual(journal(w, B7), [{ op: 'resolve', match: 'auto', reason: 'answered in the session' }], 'only B7\'s own typed prompt');
+    assert.deepEqual(journal(w, B7), TYPED, 'only B7\'s own typed prompt');
     const b7 = attn.readState(B7, { env: w.env(), home: w.fake.home }).records.find((r) => r.lg === 'LG-282');
     assert.equal(b7.close.state, 'resolved', 'B7\'s person answered B7\'s wait');
   });

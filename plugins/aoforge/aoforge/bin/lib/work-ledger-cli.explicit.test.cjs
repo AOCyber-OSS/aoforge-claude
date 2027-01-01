@@ -82,6 +82,10 @@ const journal = (fake, id = A1) => {
   const p = journalPath(fake, id);
   return fs.existsSync(p) ? fs.readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 };
+/** The person types a prompt in session `id` now, as the attention hook records it (#204). */
+const typed = (fake, id = A1) => attn.appendOps(id, [{ op: 'person-prompt' }], { env: { HOME: fake.home } });
+/** `show` of a wait the journal does not know. */
+const shown = (o = {}) => fx.okShow(wx.waitView(o), [fx.showEvent({ event: { item: o.id || 'LG-31', to: 'open' } })]);
 /** An op without its time, for comparison. */
 const bare = ({ at, ...rest }) => rest;
 const vote = (o = {}) => wx.okWait(wx.waitView({ title: TITLE, scope: undefined, options: ['a', 'b'], ...o }));
@@ -104,7 +108,7 @@ describe('aof-tools ledger wait: explicit waits with artifacts (spawned, fake le
     assert.deepEqual(lines.slice(1), [`linked ${LINK}`, `noted 1 local file on ${HOST}`]);
     const ops = journal(fake);
     assert.equal(ops.length, 1);
-    assert.deepEqual(bare(ops[0]), { op: 'explicit', lg: 'LG-31', title: TITLE, options: ['a', 'b'], kind: 'question' });
+    assert.deepEqual(bare(ops[0]), { op: 'explicit', lg: 'LG-31', title: TITLE, options: ['a', 'b'], kind: 'question', on: 'person' });
     assert.match(ops[0].at, /^\d{4}-\d\d-\d\dT/);
     const state = attn.readState(A1, { env: { HOME: fake.home } });
     assert.deepEqual(state.records.map((x) => [x.kind, x.lg]), [['explicit', 'LG-31']], 'the session knows it waits');
@@ -189,6 +193,7 @@ describe('aof-tools ledger wait: explicit waits with artifacts (spawned, fake le
   it('6. resolving, withdrawing or expiring the session\'s wait drops it here; a refusal or another item changes nothing', () => {
     const fake = install({
       wait: [vote(), vote()],
+      show: [shown({ id: 'LG-32' }), shown(), fx.okShow(fx.item({ id: 'LG-12' }))],
       update: [
         wx.okResolve(wx.waitView({ options: ['a', 'b'] }), 'b'),
         fx.okUpdate(wx.waitView({ id: 'LG-32', state: 'withdrawn' })),
@@ -197,32 +202,37 @@ describe('aof-tools ledger wait: explicit waits with artifacts (spawned, fake le
       ],
     });
     assert.equal(ledger(fake, ['wait', '--on', 'mark', '--title', TITLE]).status, 0);
+    typed(fake);
     assert.equal(ledger(fake, ['resolve', 'LG-31', '--reason', 'mark picked b', '--answer', 'b']).status, 0);
     assert.deepEqual(bare(journal(fake).at(-1)), { op: 'explicit-done', lg: 'LG-31' });
     assert.deepEqual(attn.readState(A1, { env: { HOME: fake.home } }).records, [], 'nothing left to remind');
 
     fs.rmSync(journalPath(fake, A1));
+    typed(fake);
     const r2 = ledger(fake, ['update', 'LG-32', '--state', 'withdrawn', '--reason', 'not needed']);
     assert.equal(r2.status, 0, r2.stderr);
-    assert.deepEqual(journal(fake).map(bare), [{ op: 'explicit-done', lg: 'LG-32' }]);
+    const ops = () => journal(fake).filter((o) => o.op !== 'person-prompt').map(bare);
+    assert.deepEqual(ops(), [{ op: 'explicit-done', lg: 'LG-32' }]);
 
     assert.equal(ledger(fake, ['resolve', 'LG-31', '--reason', 'again']).status, 3);
     assert.equal(ledger(fake, ['update', 'LG-12', '--state', 'withdrawn', '--reason', 'r']).status, 0);
-    assert.equal(journal(fake).length, 1, 'no op for a refusal, none for an item that is not a wait');
+    assert.equal(ops().length, 1, 'no op for a refusal, none for an item that is not a wait');
   });
 
   it('7. (I) another session resolving A1\'s wait is refused; neither session\'s journal changes', () => {
     const fake = install({
       wait: vote(),
+      show: shown(),
       update: fx.refusal('not-owner', { key: 'LG-31', owner: wx.waitSession('a1'), caller: fx.session('b7', { session_id: B7 }) }),
     });
     assert.equal(ledger(fake, ['wait', '--on', 'mark', '--title', TITLE]).status, 0);
     const a1Before = fs.readFileSync(journalPath(fake, A1));
+    typed(fake, B7);
     const r = ledger(fake, ['resolve', 'LG-31', '--reason', 'done'], { id: B7 });
     assert.equal(r.status, 3);
     assert.match(r.stdout, /^refused \(not-owner\): LG-31 is held by a1/);
     assert.equal(verbCalls(fake).at(-1).env.AOFORGE_SESSION_ID, B7);
-    assert.equal(fs.existsSync(journalPath(fake, B7)), false, 'B7 tracks nothing');
+    assert.deepEqual(attn.readState(B7, { env: { HOME: fake.home } }).records, [], 'B7 tracks nothing');
     assert.deepEqual(fs.readFileSync(journalPath(fake, A1)), a1Before, 'A1\'s journal unchanged byte for byte');
   });
 });
