@@ -223,6 +223,34 @@ test('10. readNotice: a 10 min old notice is returned; a 31 min old one is null;
   assert.equal(strain.takeNotice({ paths, fs, nowMs: atMs, sessionId: A.id }), null);
 });
 
+// #211 part A: the notice a session gets never carries a stored helper count; the count is re-checked when delivered.
+test('#211 A12. takeNotice re-checks the helpers through the ps seam when it delivers: the stored "13 sessions held 115" never shows; gone pids are dropped; no reading, no part', (t) => {
+  const { paths } = home(t);
+  const notice = fx.earlyWarningNotice({ helpers: '13 sessions held 115 stuck helpers, 0 healed' });
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice) + '\n');
+  const nowMs = Date.parse(notice.at) + 5 * 60000;
+  const rec = fx.hungRecord({ at: new Date(nowMs - 30 * 60000).toISOString() });
+  let psRuns = 0;
+  const exec = (cmd, args) => {
+    psRuns += 1;
+    assert.deepEqual([cmd, args], ['ps', [...fx.HUNG_PS_ARGV]]);
+    const gone = [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151];
+    return { status: 0, stdout: fx.procTable(fx.hungLiveRows(rec, { ageMs: 30 * 60000, gone })), stderr: '' };
+  };
+  const noReading = strain.takeNotice({ paths, fs, nowMs, sessionId: A.id, exec });
+  assert.doesNotMatch(noReading, /Stuck helpers|115/);
+  assert.equal(psRuns, 0, 'no hung.json: no ps');
+
+  fs.writeFileSync(paths.hungFile, JSON.stringify(rec));
+  const text = strain.takeNotice({ paths, fs, nowMs, sessionId: B.id, exec });
+  assert.equal(psRuns, 1);
+  assert.doesNotMatch(text, /115/);
+  assert.ok(text.endsWith(' Stuck helpers: 2 sessions held 4 stuck helpers, 0 healed, 1 session looks hung: "Biz org API". See: node ~/.claude/aoforge/bin/aof-tools.cjs resources'), text);
+  assert.equal(strain.takeNotice({ paths, fs, nowMs, sessionId: B.id, exec }), null, 'once per session; no second ps');
+  assert.equal(psRuns, 1);
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

@@ -707,16 +707,36 @@ function hungHome(t, { record = true, heals = 9 } = {}) {
   return { h, paths };
 }
 
+/**
+ * #211: an exec whose HUNG_PS_ARGV answer is the live table for `record` `ageMs` after its reading (gone and reused
+ * pids as hungLiveRows takes them); every other call goes to the quiet scenario. `calls` counts the hung ps runs.
+ */
+function liveHungExec(record, { ageMs, gone = [], reused = [], fail = false } = {}) {
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const inner = fakeExec(scenario());
+  const exec = (cmd, args = [], o = {}) => {
+    if (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG) {
+      exec.calls += 1;
+      return fail ? { status: 1, stdout: '', stderr: 'ps: failed' } : { status: 0, stdout: fx.procTable(fx.hungLiveRows(record, { ageMs, gone, reused })), stderr: '' };
+    }
+    return inner(cmd, args, o);
+  };
+  exec.calls = 0;
+  return exec;
+}
+
 test('100-06 20. bare resources and resources check print the hung helpers line (this session: 3 for A); nothing when none; limits --json carries hung', (t) => {
   const { h } = hungHome(t);
   writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  // #211 (named change): the 30 min old reading is re-checked through the ps seam; every pid is alive here.
+  const live = liveHungExec(fx.hungRecord({ at: iso(NOW - 30 * 60000) }), { ageMs: 30 * 60000 });
   const want = `hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 3; stop them: ${REAP})`;
-  const a = run(h, [], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  const a = run(h, [], { exec: live, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
   assert.equal(a.code, 0, a.stderr);
   assert.equal(lineOf(a.stdout, 'hung helpers:'), want);
-  assert.equal(lineOf(run(h, [], { env: { CLAUDE_CODE_SESSION_ID: 'dddddddd-0000-4000-8000-00000000000d' } }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
-  assert.equal(lineOf(run(h, []).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
-  const j = JSON.parse(run(h, ['limits', '--json'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout);
+  assert.equal(lineOf(run(h, [], { exec: live, env: { CLAUDE_CODE_SESSION_ID: 'dddddddd-0000-4000-8000-00000000000d' } }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
+  assert.equal(lineOf(run(h, [], { exec: live }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+  const j = JSON.parse(run(h, ['limits', '--json'], { exec: live, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout);
   assert.deepEqual([j.hung.summary, j.hung.healed, j.hung.this_session, j.hung.record.total.count], ['3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"', 9, 3, 9]);
 
   const none = hungHome(t, { record: false, heals: 0 });
@@ -741,6 +761,48 @@ test('100-06 20. bare resources and resources check print the hung helpers line 
   assert.equal(checked.code, 0, checked.stderr);
   assert.equal(lineOf(checked.stdout, 'hung helpers:'), `hung helpers: 1 session held 2 stuck helpers, 9 healed (this session: 2; stop them: ${REAP})`);
   assert.deepEqual(kills, [], 'the check stops orphans only');
+});
+
+test('#211 A9. bare resources and limits show only the helpers still running: B\'s gone, 2 sessions held 4; B sees none of its own; one ps each', (t) => {
+  const { h } = hungHome(t);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const rec = fx.hungRecord({ at: iso(NOW - 30 * 60000) });
+  const gone = [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151];
+  const exec = liveHungExec(rec, { ageMs: 30 * 60000, gone });
+  const bare = run(h, [], { exec, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  assert.equal(lineOf(bare.stdout, 'hung helpers:'), `hung helpers: 2 sessions held 4 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 2; stop them: ${REAP})`);
+  assert.equal(exec.calls, 1);
+  // Wrong-session isolation: B's own count is its live count (none), never A's or the old reading's 4.
+  const asB = run(h, ['limits'], { exec, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } });
+  assert.equal(lineOf(asB.stdout, 'hung helpers:'), 'hung helpers: 2 sessions held 4 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
+  const j = JSON.parse(run(h, ['limits', '--json'], { exec }).stdout);
+  assert.deepEqual([j.hung.record.total.count, j.hung.record.total.sessions], [4, 2]);
+});
+
+test('#211 A10. an old reading is labelled with its age; a failed ps says not re-checked; all gone prints no line', (t) => {
+  const { h, paths } = hungHome(t, { record: false });
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const old = fx.hungRecord({ at: iso(NOW - 75 * 60000) });
+  fs.writeFileSync(paths.hungFile, JSON.stringify(old));
+  assert.equal(lineOf(run(h, [], { exec: liveHungExec(old, { ageMs: 75 * 60000 }) }).stdout, 'hung helpers:'),
+    'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (from a reading 75 min old)');
+  assert.equal(lineOf(run(h, [], { exec: liveHungExec(old, { ageMs: 75 * 60000, fail: true }) }).stdout, 'hung helpers:'),
+    'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (from a reading 75 min old, not re-checked)');
+  const everyPid = [1000, 1001, 1002, 1003, 1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151, 3600, 3602, 7001];
+  assert.doesNotMatch(run(h, [], { exec: liveHungExec(old, { ageMs: 75 * 60000, gone: everyPid }) }).stdout, /hung helpers/);
+});
+
+test('#211 A11. the early warning in bare resources never repeats a stored helper count (13 sessions held 115); the hung helpers line is the live one', (t) => {
+  const { h, paths } = hungHome(t);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const notice = fx.earlyWarningNotice({ at: iso(NOW - 5 * 60000), since: iso(NOW - 8 * 60000), episode: NOW - 8 * 60000, helpers: '13 sessions held 115 stuck helpers, 0 healed' });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice));
+  const exec = liveHungExec(fx.hungRecord({ at: iso(NOW - 30 * 60000) }), { ageMs: 30 * 60000, gone: [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151] });
+  const out = run(h, [], { exec }).stdout;
+  assert.match(out, /^early warning: machine early warning/m);
+  assert.doesNotMatch(out, /115 stuck helpers/);
+  assert.doesNotMatch(out, /Stuck helpers:/, 'the helpers are said once, on their own line');
+  assert.equal(lineOf(out, 'hung helpers:'), 'hung helpers: 2 sessions held 4 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
 });
 
 function reapRows() {

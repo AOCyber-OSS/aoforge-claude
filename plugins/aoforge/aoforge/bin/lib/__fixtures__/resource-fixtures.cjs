@@ -1591,6 +1591,46 @@ function hungRecord({ at, sessions, orphaned, stalled, orphans_stopped } = {}) {
   };
 }
 
+/**
+ * #211: the live `HUNG_PS_ARGV` rows for a hung record (hungRecord's shape) `ageMs` after its reading: every listed
+ * pid alive with its group's shape (an fsmonitor group's even pids the wrapper, odd ones git; any other group a
+ * `zsh -c` loop), started `oldest_s` before the reading, and each session's Claude and each stalled pid alive. `gone`
+ * pids are left out; `reused` pids are alive with a `node` command started after the reading (a pid the system gave
+ * to a new process).
+ */
+function hungLiveRows(record, { ageMs, gone = [], reused = [] } = {}) {
+  const sinceS = Math.round(ageMs / 1000);
+  const skip = new Set(gone);
+  const fresh = new Set(reused);
+  const rows = [];
+  const seen = new Set();
+  const push = (row) => {
+    if (seen.has(row.pid) || skip.has(row.pid)) return;
+    seen.add(row.pid);
+    rows.push(fresh.has(row.pid) ? { ...row, elapsedS: 30, command: 'node /w/new-process.js' } : row);
+  };
+  const groupRows = (g, claudePid) => {
+    g.pids.forEach((pid, i) => {
+      const elapsedS = sinceS + (g.oldest_s || 3600);
+      if (g.rule === 'fsmonitor') {
+        const wrapper = i % 2 === 0;
+        push({ pid, ppid: wrapper ? claudePid : pid - 1, elapsedS, cpuS: 0.4, rssKiB: 2048, command: wrapper ? FSMONITOR_WRAPPER : FSMONITOR_GIT });
+      } else {
+        push({ pid, ppid: claudePid, elapsedS, cpuS: 0.5, rssKiB: 1600, command: 'zsh -c while true; do ...; sleep 30; done' });
+      }
+    });
+  };
+  for (const s of record.sessions || []) {
+    push({ pid: s.claude_pid, ppid: 1, elapsedS: sinceS + 20 * 86400, cpuS: 900, rssKiB: 500000, command: 'claude' });
+    for (const g of s.groups || []) groupRows(g, s.claude_pid);
+  }
+  for (const g of (record.orphaned && record.orphaned.groups) || []) groupRows(g, 1);
+  for (const x of record.stalled || []) {
+    push({ pid: x.pid, ppid: 1, elapsedS: sinceS + 20 * 86400, cpuS: 900, rssKiB: 500000, command: x.kind === 'terminal' ? `/Applications/${x.app}.app/Contents/MacOS/${x.app}` : 'claude' });
+  }
+  return rows;
+}
+
 module.exports = {
   GIB,
   MIB,
@@ -1695,4 +1735,5 @@ module.exports = {
   bgSessionRows,
   claudeShell,
   hungRecord,
+  hungLiveRows,
 };
