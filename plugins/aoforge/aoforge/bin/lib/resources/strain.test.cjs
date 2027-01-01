@@ -145,9 +145,12 @@ test('6. content: the top three live jobs by tree plus fresh containers, their s
     ],
     'E is dead, D is cut',
   );
+  // #211 part C (named change): each job also records its slot and its holder's pid, so it can be re-checked.
   assert.deepEqual(written.top_jobs[0], {
     label: 'go test',
     kind: 'heavy',
+    slot: 1,
+    pid: 7101,
     session_id: A.id,
     session_name: 'Biz org API',
     bytes: Math.round(5.7 * GIB),
@@ -221,6 +224,104 @@ test('10. readNotice: a 10 min old notice is returned; a 31 min old one is null;
   fs.writeFileSync(paths.earlyWarningFile, '{"schema": 1, "kind": "early_war');
   assert.equal(strain.readNotice({ paths, fs, nowMs: atMs }), null);
   assert.equal(strain.takeNotice({ paths, fs, nowMs: atMs, sessionId: A.id }), null);
+});
+
+// #211 part A: the notice a session gets never carries a stored helper count; the count is re-checked when delivered.
+test('#211 A12. takeNotice re-checks the helpers through the ps seam when it delivers: the stored "13 sessions held 115" never shows; gone pids are dropped; no reading, no part', (t) => {
+  const { paths } = home(t);
+  const notice = fx.earlyWarningNotice({ helpers: '13 sessions held 115 stuck helpers, 0 healed' });
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice) + '\n');
+  const nowMs = Date.parse(notice.at) + 5 * 60000;
+  const rec = fx.hungRecord({ at: new Date(nowMs - 30 * 60000).toISOString() });
+  let psRuns = 0;
+  const exec = (cmd, args) => {
+    psRuns += 1;
+    assert.deepEqual([cmd, args], ['ps', [...fx.HUNG_PS_ARGV]]);
+    const gone = [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151];
+    return { status: 0, stdout: fx.procTable(fx.hungLiveRows(rec, { ageMs: 30 * 60000, gone })), stderr: '' };
+  };
+  const noReading = strain.takeNotice({ paths, fs, nowMs, sessionId: A.id, exec });
+  assert.doesNotMatch(noReading, /Stuck helpers|115/);
+  assert.equal(psRuns, 0, 'no hung.json: no ps');
+
+  fs.writeFileSync(paths.hungFile, JSON.stringify(rec));
+  const text = strain.takeNotice({ paths, fs, nowMs, sessionId: B.id, exec });
+  assert.equal(psRuns, 1);
+  assert.doesNotMatch(text, /115/);
+  assert.ok(text.endsWith(' Stuck helpers: 2 sessions held 4 stuck helpers, 0 healed, 1 session looks hung: "Biz org API". See: node ~/.claude/aoforge/bin/aof-tools.cjs resources'), text);
+  assert.equal(strain.takeNotice({ paths, fs, nowMs, sessionId: B.id, exec }), null, 'once per session; no second ps');
+  assert.equal(psRuns, 1);
+  // AOFORGE_RESOURCES_NO_REFRESH=1 in the hook: no ps, and the reading says it was not re-checked.
+  const off = strain.takeNotice({ paths, fs, nowMs, sessionId: C.id, exec, noRefresh: true });
+  assert.equal(psRuns, 1);
+  assert.ok(off.includes('Stuck helpers: 3 sessions held 9 stuck helpers, 0 healed, 1 session looks hung: "Biz org API" (from a reading 30 min old, not re-checked). '), off);
+});
+
+// #211 part C: the live notice named session ccb99104 for a `go test` whose job had ended six seconds after the notice;
+// slot 1 was by then session 2c0694bb's. A top job is the slot's job only while that slot still holds it.
+test('#211 C1. topJobs records each job\'s slot and holder pid; takeNotice names a top job only while its slot still holds it (wrong-session isolation)', (t) => {
+  const { h, paths } = home(t);
+  const now = at(180);
+  const started = (min) => new Date(now - min * 60000).toISOString();
+  fx.writeClaudeSession(h.home, { pid: 9101, sessionId: A.id, name: 'Aoforge session (2)' });
+  fx.sampledHolder(h, 'heavy', 1, { pid: 7101, session_id: A.id, claude_pid: 9101, label: 'go test', rssGib: 5.7, startedAt: started(14) });
+  fx.sampledHolder(h, 'heavy', 2, { pid: 7102, session_id: B.id, claude_pid: 9102, label: 'flutter test', rssGib: 2.3, startedAt: started(2) });
+  const o = observer(paths);
+  for (const sec of [0, 60, 120]) o(sec);
+  const { written } = o(180);
+  assert.deepEqual(
+    written.top_jobs.map((j) => [j.label, j.kind, j.slot, j.pid, j.session_id]),
+    [
+      ['go test', 'heavy', 1, 7101, A.id],
+      ['flutter test', 'heavy', 2, 7102, B.id],
+    ],
+  );
+
+  // Both still running: the notice names both, as written.
+  const both = strain.takeNotice({ paths, fs, nowMs: now + 60000, sessionId: C.id, isAlive: () => true, exec: () => ({ status: 1 }) });
+  assert.match(both, /Top jobs: "go test" 5\.7 GiB, session aaaaaaaa "Aoforge session \(2\)", 14 min; "flutter test" 2\.3 GiB, session bbbbbbbb, 2 min\. /);
+
+  // A's go test ended; B's new `go test` (runner 7201) took slot 1. A is never named for it, and B's job, which the
+  // warning never measured, is not put in A's place.
+  fs.rmSync(path.join(h.heavyDir, 'slot1'), { recursive: true, force: true });
+  fx.sampledHolder(h, 'heavy', 1, { pid: 7201, session_id: B.id, claude_pid: 9102, label: 'go test', rssGib: 4, startedAt: started(0) });
+  const text = strain.takeNotice({ paths, fs, nowMs: now + 120000, sessionId: B.id, isAlive: () => true, exec: () => ({ status: 1 }) });
+  assert.doesNotMatch(text, /aaaaaaaa|Aoforge session/);
+  assert.match(text, /Top jobs: "flutter test" 2\.3 GiB, session bbbbbbbb, 2 min \(1 ended since the warning\)\. /);
+
+  // The same slot, the same runner pid but now another session's meta: not A's either.
+  const sameSlot = fx.earlyWarningNotice({ episode: at(0) + 1, top_jobs: [{ ...written.top_jobs[0], pid: 7201 }] });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify({ ...sameSlot, at: new Date(now).toISOString() }));
+  const swapped = strain.takeNotice({ paths, fs, nowMs: now + 120000, sessionId: A.id, isAlive: () => true, exec: () => ({ status: 1 }) });
+  assert.doesNotMatch(swapped, /aaaaaaaa/);
+  assert.match(swapped, /Top jobs: none still running \(1 ended since the warning\)\. /);
+
+  // A dead runner in its own slot has ended too.
+  const dead = strain.takeNotice({ paths, fs, nowMs: now + 120000, sessionId: C.id, isAlive: (pid) => pid !== 7201, exec: () => ({ status: 1 }) });
+  assert.match(dead, /Top jobs: none still running \(1 ended since the warning\)\. /);
+});
+
+test('#211 C2. a notice written before 3.7.1 (top jobs with no slot or pid) is shown as written; renderNotice with no live jobs is unchanged', (t) => {
+  const { paths } = home(t);
+  const notice = fx.earlyWarningNotice();
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice) + '\n');
+  const nowMs = Date.parse(notice.at) + 5 * 60000;
+  const text = strain.takeNotice({ paths, fs, nowMs, sessionId: A.id, isAlive: () => false, exec: () => ({ status: 1 }) });
+  assert.equal(text, strain.renderNotice(notice, { helpers: null }));
+  const live = strain.liveTopJobs(notice, { paths, fs, isAlive: () => false });
+  assert.deepEqual(live, { jobs: notice.top_jobs, ended: 0 });
+});
+
+// 3.7.1: the early warning says swap is written out only with recent evidence, as the heavy-job hold does.
+test('3.7.1 swap 6. judge: a long-window swap rate over the limit with no growth in the last 6 min is not a swap strain; growing, or no short reading, still is', () => {
+  const swap = (recent) => ({ rate: Math.round(3.1 * GIB), minutes: 60, ...(recent === undefined ? {} : { recent }) });
+  const quiet = strain.judge({ ...CALM, swap: swap({ minutes: 6, grew: false, bytes: 0 }) });
+  assert.deepEqual([quiet.bad, quiet.parts], [false, []]);
+  const growing = strain.judge({ ...CALM, swap: swap({ minutes: 6, grew: true, bytes: 4096 }) });
+  assert.deepEqual(growing.parts, [{ id: 'swap', text: 'swap written out at 3.1 GiB/h (limit 1 GiB/h)' }]);
+  assert.deepEqual(strain.judge({ ...CALM, swap: swap() }).parts, growing.parts, 'no short reading: as before');
 });
 
 test('no test in this file called the real exec', () => {

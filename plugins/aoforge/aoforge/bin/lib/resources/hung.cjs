@@ -34,6 +34,11 @@
  * `<stateDir>/notices/<session_id>.json`; a session's hook reads only its own inbox (takeOwnNotice): each finding's
  * fingerprint (session, shape, pid) once, at most one notice per 30 min with every new finding (the throttle in
  * lib/notice-throttle.cjs, shared with the overlap inbox hook), healed items once.
+ *
+ * Showing a reading (#211): `aof-tools resources` and the early warning never show hung.json as current. liveSummary
+ * re-checks it through one `ps` (recheck: a pid that is gone, reused or no longer of its group's shape is dropped, and
+ * sessions are counted by id), and machineSummary labels a reading older than the hourly check interval, or one that
+ * could not be re-checked, "from a reading N min old".
  */
 
 const path = require('path');
@@ -59,6 +64,9 @@ const STALLED_AGAIN_MS = 6 * 3600000;
 const HEAL_EVERY_MS = 10 * 60000;
 const HEALED_WINDOW_MS = 24 * 3600000;
 const ANNOUNCED_KEEP_MS = 7 * 86400000;
+// #211: the hourly capacity check writes hung.json (schedule.cjs, StartInterval 3600); a reading older than this is
+// labelled with its age wherever it is shown.
+const CHECK_INTERVAL_MS = 3600000;
 const STOP_WAIT_MS = 5000;
 const STOP_POLL_MS = 250;
 const MAX_LINES_PER_NOTICE = 6;
@@ -1048,8 +1056,94 @@ function takeOwnNotice({ paths, fs, nowMs, sessionId, healed = [], healActive = 
   return text;
 }
 
-/** `3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"` (Mark's machine-wide summary). */
-function machineSummary(record, { healed = 0 } = {}) {
+// ─── #211: a reading re-checked against the live process table before it is shown ───
+
+/**
+ * A pid from a reading taken at `atMs` is the same process now when it is in the live table and started at or before
+ * the reading (its elapsed time covers the gap, 120 s slack for rounding); `shape`, when given, must also match (a
+ * group's flagged process, not its wrapper or child). A pid the system gave to a newer process is gone.
+ */
+function sameProcess(procs, pid, atMs, nowMs, shape) {
+  const p = procs.get(pid);
+  if (!p) return false;
+  if (p.elapsed_s * 1000 + SAME_START_MS < nowMs - atMs) return false;
+  return shape === undefined || shapeOf(p.command) === shape;
+}
+
+/** A group with only its live pids; its count is the live processes of its shape, at most the recorded count. */
+function recheckGroup(g, procs, atMs, nowMs) {
+  const pids = (g.pids || []).filter((pid) => sameProcess(procs, pid, atMs, nowMs));
+  const flagged = pids.filter((pid) => sameProcess(procs, pid, atMs, nowMs, g.shape)).length;
+  const count = Math.min(Number(g.count) || 0, flagged);
+  if (!count) return null;
+  const rss = Number(g.count) > 0 ? Math.round(((Number(g.rss_bytes) || 0) * count) / Number(g.count)) : 0;
+  return { ...g, count, rss_bytes: rss, pids };
+}
+
+/**
+ * #211: the record as the live process table has it now. Every group keeps only the pids that are still the same
+ * process (sameProcess: present, started before the reading, the group's shape for its count); an empty group, session
+ * or orphan set is dropped, and a stalled entry goes when its pid does. The total counts sessions by session id (one
+ * id under two Claude pids is one session). `procs` null (no table: ps failed) leaves the findings and marks the record
+ * `rechecked: false`; otherwise `rechecked: true`. The input is not changed.
+ */
+function recheck(record, { procs, nowMs } = {}) {
+  if (!record) return record;
+  if (!(procs instanceof Map)) return { ...record, rechecked: false };
+  const atMs = Date.parse(record.at);
+  const at = Number.isFinite(atMs) ? atMs : nowMs;
+  const sessions = [];
+  for (const s of record.sessions || []) {
+    const groups = (s.groups || []).map((g) => recheckGroup(g, procs, at, nowMs)).filter(Boolean);
+    if (!groups.length) continue;
+    sessions.push({ ...s, groups, count: groups.reduce((n, g) => n + g.count, 0), rss_bytes: groups.reduce((n, g) => n + g.rss_bytes, 0) });
+  }
+  const o = record.orphaned || { groups: [] };
+  const og = (o.groups || []).map((g) => recheckGroup(g, procs, at, nowMs)).filter(Boolean);
+  const orphaned = {
+    ...o,
+    count: og.reduce((n, g) => n + g.count, 0),
+    rss_bytes: og.reduce((n, g) => n + g.rss_bytes, 0),
+    oldest_s: og.reduce((n, g) => Math.max(n, g.oldest_s || 0), 0),
+    pids: sortNum(og.flatMap((g) => g.pids)),
+    groups: og,
+  };
+  const stalled = (record.stalled || []).filter((x) => x && sameProcess(procs, x.pid, at, nowMs));
+  const total = {
+    count: sessions.reduce((n, s) => n + s.count, 0),
+    rss_bytes: sessions.reduce((n, s) => n + s.rss_bytes, 0),
+    sessions: new Set(sessions.map((s) => s.session_id)).size,
+  };
+  return { ...record, sessions, orphaned, stalled, total, rechecked: true };
+}
+
+/**
+ * #211: the hung.json reading (at most 2 h old) re-checked through one `ps` (HUNG_PS_ARGV, through `exec`), with its
+ * machine summary: `{record, summary, healed}`, or null when the reading or what is left of it flags nothing. No
+ * reading, no ps. A ps that fails leaves the reading as it was, labelled not re-checked.
+ */
+function liveSummary({ paths, fs, nowMs, exec }) {
+  const rec = readRecord({ paths, fs, nowMs });
+  if (!hasFindings(rec)) return null;
+  let procs = null;
+  try {
+    const res = exec('ps', HUNG_PS_ARGV.slice(), { timeout: HUNG_PS_TIMEOUT_MS, maxBuffer: HUNG_PS_MAX_BUFFER });
+    if (res && !res.error && res.status === 0) procs = parseProcs(res.stdout).procs;
+  } catch {
+    procs = null;
+  }
+  const live = recheck(rec, { procs, nowMs });
+  if (!hasFindings(live)) return null;
+  const healed = healedCount({ paths, fs, nowMs });
+  return { record: live, summary: machineSummary(live, { healed, nowMs }), healed };
+}
+
+/**
+ * `3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"` (Mark's machine-wide summary).
+ * #211: with `nowMs`, a reading older than the hourly check interval ends `(from a reading N min old)`, and one that
+ * was not re-checked against live processes (`rechecked: false`) always says so with its age.
+ */
+function machineSummary(record, { healed = 0, nowMs } = {}) {
   if (!record) return 'no recent hung-helper reading';
   const t = record.total || {};
   const nS = Number(t.sessions) || 0;
@@ -1065,7 +1159,17 @@ function machineSummary(record, { healed = 0 } = {}) {
     parts.push(`${ss.length} ${ss.length === 1 ? 'session looks' : 'sessions look'} hung: ${names.join(', ')}`);
   }
   if (ts.length) parts.push(`${ts.length} terminal ${ts.length === 1 ? 'app looks' : 'apps look'} hung: ${ts.map((x) => clean(x.app)).join(', ')}`);
-  return parts.join(', ');
+  return parts.join(', ') + ageLabel(record, nowMs);
+}
+
+/** #211: ` (from a reading N min old[, not re-checked])`, or '' for a re-checked reading within the check interval. */
+function ageLabel(record, nowMs) {
+  const atMs = Date.parse(record && record.at);
+  if (!Number.isFinite(nowMs) || !Number.isFinite(atMs)) return '';
+  const ageMs = Math.max(0, nowMs - atMs);
+  const notRechecked = record.rechecked === false;
+  if (!notRechecked && ageMs <= CHECK_INTERVAL_MS) return '';
+  return ` (from a reading ${Math.floor(ageMs / 60000)} min old${notRechecked ? ', not re-checked' : ''})`;
 }
 
 /** True when the record holds anything worth a line: a flagged process, an orphan or a stalled entry. */
@@ -1079,6 +1183,7 @@ module.exports = {
   HUNG_PS_MAX_BUFFER,
   HEAL_RULES,
   REAP_CMD,
+  CHECK_INTERVAL_MS,
   parseProcs,
   shapeOf,
   ownerOf,
@@ -1101,6 +1206,8 @@ module.exports = {
   recordCheckHeal,
   healLine,
   takeOwnNotice,
+  recheck,
+  liveSummary,
   machineSummary,
   hasFindings,
 };

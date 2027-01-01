@@ -10,7 +10,9 @@
  * and never decides ownership, transitions or staleness.
  *
  * Client flags, accepted by every verb and never forwarded: `--session <name>` and `--session-id <id>` (the identity
- * goes in the child env, 83-02) and `--json`. Which flags each verb forwards is in VERBS and in FLAG_SPEC.ledger
+ * goes in the child env, 83-02) and `--json`. #209: a `--session-id` or AOFORGE_SESSION_ID that is not a UUID exits 2
+ * naming its source before anything runs (never CLAUDE_CODE_SESSION_ID instead), and resolveIdentity's warnings go
+ * to stderr. Which flags each verb forwards is in VERBS and in FLAG_SPEC.ledger
  * (flag-spec.cjs), both from core's `cmd_<verb>.go` Usage lines; the dispatcher's flag guard refuses any other flag
  * before this module runs.
  *
@@ -380,6 +382,7 @@ async function cmdLedgerRoute(cwd, args, raw) {
   if (spec.passthroughWhen && hasValue(parsed.forward, spec.passthroughWhen)) {
     const p = client.run(parsed.verb, parsed.forward, { ...opts, passthrough: true });
     process.exitCode = p.code;
+    writeIdentityWarnings(p.identity);
     if (p.message) process.stderr.write(`error: ${p.message}\n`);
     return;
   }
@@ -387,6 +390,13 @@ async function cmdLedgerRoute(cwd, args, raw) {
   const result = client.run(spec.core || parsed.verb, coreArgv(spec, parsed.forward), opts);
 
   process.exitCode = result.code;
+  // #209: resolveIdentity's warnings were collected and dropped; they go to stderr now. A refused id is exit 2 with
+  // its reason, and nothing else is printed (nothing ran).
+  writeIdentityWarnings(result.identity);
+  if (result.refused) {
+    process.stderr.write(`error: ${result.message}\n`);
+    return;
+  }
   // TRD 83-21: after core said yes, the artifacts are linked and the session's own record of its explicit waits kept.
   const after = afterExplicit(parsed, explicit, result);
   // `--raw` / `--json`: core's JSON exactly as it printed it, whatever the exit code.
@@ -410,6 +420,12 @@ async function cmdLedgerRoute(cwd, args, raw) {
   const hint = noWaitsHint(result);
   if (hint) process.stderr.write(`${hint}\n`);
   overlapAfter(parsed, spec, cwd, result);
+}
+
+/** #209: resolveIdentity's warnings (a harness id that is not a UUID, an unusable name file), one stderr line each. */
+function writeIdentityWarnings(identity) {
+  const warnings = identity && Array.isArray(identity.warnings) ? identity.warnings : [];
+  for (const w of warnings) process.stderr.write(`warning: ${w}\n`);
 }
 
 /**
@@ -592,7 +608,13 @@ function cmdName(parsed, raw) {
   const stray = parsed.forward.filter((t) => t.startsWith('-'));
   if (stray.length || args0.length > 1) return fail('usage: name [<new name>]   (quote a name that has spaces)');
   const identity = client.resolveIdentity({ flags: parsed.flags, env, home });
-  for (const w of identity.warnings) process.stderr.write(`warning: ${w}\n`);
+  writeIdentityWarnings(identity);
+  // #209: a chosen id that is not a UUID is exit 2 naming its source, never a fall back.
+  if (identity.refused) {
+    process.stderr.write(`error: ${identity.refused.message}\n`);
+    process.exitCode = 2;
+    return undefined;
+  }
   if (!identity.sessionId) return fail(`error: ${client.NO_IDENTITY}`);
   const read = sessionNames.readNameFile({ sessionId: identity.sessionId, env, home });
   const json = raw || parsed.json;

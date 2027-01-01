@@ -705,6 +705,110 @@ test('quick 63 1f. autoHeal in a background session stops its own 3 fsmonitor pa
   assert.equal(hung.healLine(r.healed), 'stopped 3 hung helpers: 3 git file-watchers over 60 min');
 });
 
+// ─── #211 part A: a reading is re-checked against the live process table before it is shown ───
+//
+// Test list:
+//   A1. every listed pid alive, reading 30 min old: the record and its summary are unchanged, no label.
+//   A2. B's 4 fsmonitor pairs and A's dead-wait loop gone: 2 sessions held 4 stuck helpers; B is not listed.
+//   A3. a pid the system reused (a new process started after the reading, another command) is dropped like a gone one.
+//   A4. a reading 75 min old (over the hourly check interval) keeps its findings, labelled "from a reading 75 min old".
+//   A5. no process table (ps failed): nothing dropped, labelled "from a reading 30 min old, not re-checked".
+//   A6. all gone: hasFindings is false (nothing to show); the stalled entry goes with its Claude.
+//   A7. wrong-session isolation: B's helpers gone leave A's count as it was; one session id under two Claude pids is
+//       one session, never two.
+//   A8. liveSummary runs one ps through the exec seam, only when the record has findings.
+
+const recheckAt = (record, rows) => hung.recheck(record, { procs: rows === null ? null : hung.parseProcs(fx.procTable(rows)).procs, nowMs: NOW });
+const hungAt = (ageMs) => fx.hungRecord({ at: iso(NOW - ageMs) });
+
+test('#211 A1. a 30 min old reading with every pid alive is shown as it was, with no label', () => {
+  const rec = hungAt(30 * MIN);
+  const live = recheckAt(rec, fx.hungLiveRows(rec, { ageMs: 30 * MIN }));
+  assert.deepEqual(live.total, { count: 9, rss_bytes: 30 * MIB, sessions: 3 });
+  assert.equal(hung.machineSummary(live, { healed: 9, nowMs: NOW }), '3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+});
+
+test('#211 A2. gone pids are dropped: B\'s 4 fsmonitor pairs and A\'s dead-wait loop leave 2 sessions with 4 helpers', () => {
+  const rec = hungAt(30 * MIN);
+  const gone = [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151];
+  const live = recheckAt(rec, fx.hungLiveRows(rec, { ageMs: 30 * MIN, gone }));
+  assert.deepEqual(live.sessions.map((s) => [s.session_id, s.count, s.groups.map((g) => `${g.rule}/${g.count}`)]), [
+    [A.id, 2, ['fsmonitor/2']],
+    [fx.SESSION_C.id, 2, ['shell/2']],
+  ]);
+  assert.deepEqual([live.total.count, live.total.sessions], [4, 2]);
+  assert.equal(hung.machineSummary(live, { healed: 0, nowMs: NOW }), '2 sessions held 4 stuck helpers, 0 healed, 1 session looks hung: "Biz org API"');
+});
+
+test('#211 A3. a reused pid (started after the reading, another command) counts as gone', () => {
+  const rec = hungAt(30 * MIN);
+  const live = recheckAt(rec, fx.hungLiveRows(rec, { ageMs: 30 * MIN, reused: [3600, 3602] }));
+  assert.equal(live.sessions.find((s) => s.session_id === fx.SESSION_C.id), undefined, 'C\'s two shells are other processes now');
+  assert.equal(live.total.count, 7);
+});
+
+test('#211 A4. a reading older than the hourly check interval is labelled with its age', () => {
+  const rec = hungAt(75 * MIN);
+  const live = recheckAt(rec, fx.hungLiveRows(rec, { ageMs: 75 * MIN }));
+  assert.equal(hung.CHECK_INTERVAL_MS, 60 * MIN);
+  assert.equal(hung.machineSummary(live, { healed: 9, nowMs: NOW }), '3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (from a reading 75 min old)');
+});
+
+test('#211 A5. with no process table nothing is dropped and the summary says it was not re-checked', () => {
+  const rec = hungAt(30 * MIN);
+  const live = recheckAt(rec, null);
+  assert.equal(live.total.count, 9);
+  assert.equal(hung.machineSummary(live, { healed: 9, nowMs: NOW }), '3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (from a reading 30 min old, not re-checked)');
+});
+
+test('#211 A6. every pid gone: nothing to show; the stalled session goes with its Claude', () => {
+  const rec = hungAt(30 * MIN);
+  const live = recheckAt(rec, [{ pid: 1, ppid: 0, elapsedS: 30 * 86400, cpuS: 1, rssKiB: 1000, command: '/sbin/launchd' }]);
+  assert.deepEqual([live.total.count, live.sessions.length, live.stalled.length], [0, 0, 0]);
+  assert.equal(hung.hasFindings(live), false);
+});
+
+test('#211 A7. wrong-session isolation: B\'s gone helpers never change A\'s count; one session id under two Claude pids is one session', () => {
+  const rec = hungAt(30 * MIN);
+  const live = recheckAt(rec, fx.hungLiveRows(rec, { ageMs: 30 * MIN, gone: [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507] }));
+  assert.equal(live.sessions.find((s) => s.session_id === A.id).count, 3, 'A keeps its 2 fsmonitor helpers and its loop');
+  assert.equal(live.sessions.find((s) => s.session_id === B.id), undefined);
+
+  const twice = fx.hungRecord({
+    at: iso(NOW - 30 * MIN),
+    sessions: [
+      { claude_pid: 20385, session_id: A.id, session_name: 'bg', count: 1, rss_bytes: 4 * MIB, groups: [{ rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', count: 1, rss_bytes: 4 * MIB, oldest_s: 7200, pids: [900, 901] }] },
+      { claude_pid: 20420, session_id: A.id, session_name: 'bg', count: 1, rss_bytes: 4 * MIB, groups: [{ rule: 'fsmonitor', shape: 'git fsmonitor--daemon run', count: 1, rss_bytes: 4 * MIB, oldest_s: 7200, pids: [910, 911] }] },
+    ],
+    stalled: [],
+  });
+  const both = recheckAt(twice, fx.hungLiveRows(twice, { ageMs: 30 * MIN }));
+  assert.equal(hung.machineSummary(both, { healed: 0, nowMs: NOW }), '1 session held 2 stuck helpers, 0 healed');
+});
+
+test('#211 A8. liveSummary: one ps through the exec seam when the record has findings, none without; the summary is the re-checked one', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  const calls = [];
+  const rec = hungAt(30 * MIN);
+  const rows = fx.hungLiveRows(rec, { ageMs: 30 * MIN, gone: [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151] });
+  const exec = (cmd, args, o) => {
+    calls.push([cmd, args.join(' '), o.timeout]);
+    return { status: 0, stdout: fx.procTable(rows), stderr: '' };
+  };
+  assert.equal(hung.liveSummary({ paths, fs, nowMs: NOW, exec }), null, 'no hung.json: no ps');
+  assert.deepEqual(calls, []);
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  fs.writeFileSync(paths.hungFile, JSON.stringify(rec));
+  const s = hung.liveSummary({ paths, fs, nowMs: NOW, exec });
+  assert.deepEqual(calls, [['ps', fx.HUNG_PS_ARGV.join(' '), 3000]]);
+  assert.equal(s.summary, '2 sessions held 4 stuck helpers, 0 healed, 1 session looks hung: "Biz org API"');
+  assert.equal(s.record.total.count, 4);
+  const failed = hung.liveSummary({ paths, fs, nowMs: NOW, exec: () => ({ status: 1, stdout: '', stderr: 'no' }) });
+  assert.match(failed.summary, / \(from a reading 30 min old, not re-checked\)$/);
+});
+
 test('no test in this file called the real exec or the real kill', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

@@ -22,6 +22,10 @@
 // with AOForge SHIM_RELEASE. Their ids stay reserved in RETIRED_MIGRATIONS, so `--only 0012` names the 3.0.x path
 // and the manual step instead of "unknown migration id"; an id the registry still carries resolves normally.
 //
+// #206: a stamp newer than `pluginVersion` is never lowered. apply and check return the usual report with nothing
+// considered and `newer_project` {stamp, engine, message: "project is newer than this engine (X > Y); left as is"},
+// and write nothing, no backup either (newerProject).
+//
 // A legacy-only project (planning-layout.isLegacyPlanning: only the pre-rename planning directory) is never
 // migrated: apply and check return the usual report with nothing considered, `legacy_layout` holding
 // legacyLayoutMessage(root) and one `failed` entry with the same text, and write nothing. The CLI refuses earlier
@@ -378,6 +382,33 @@ function errorText(e) {
   return e && e.message ? e.message : String(e);
 }
 
+/** `X.Y.Z` (an optional leading `v` and any pre-release or build suffix ignored) as three numbers, else null. */
+function versionParts(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(v === undefined || v === null ? '' : v).trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/**
+ * #206: `{stamp, engine, message}` when the project's stamp names a newer release than this engine, else null. An
+ * older engine (a long-running session's hook copy after a plugin update) never lowers a stamp or runs a migration
+ * on a project a newer one has already upgraded. A stamp or engine that is not X.Y.Z compares as not newer.
+ */
+function newerProject(stampVersion, engineVersion) {
+  const a = versionParts(stampVersion);
+  const b = versionParts(engineVersion);
+  if (!a || !b) return null;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] === b[i]) continue;
+    if (a[i] < b[i]) return null;
+    return {
+      stamp: stampVersion,
+      engine: engineVersion,
+      message: `project is newer than this engine (${stampVersion} > ${engineVersion}); left as is`,
+    };
+  }
+  return null;
+}
+
 function makeCtx({ projectRoot, userHome, pluginVersion, dryRun, options, changedSoFar }) {
   return {
     projectRoot, userHome, pluginVersion, dryRun, options: { ...(options || {}) }, changedSoFar: [...(changedSoFar || [])],
@@ -439,6 +470,12 @@ function check({ projectRoot, userHome, pluginVersion, registryDir, only, option
   const stamp = readStamp(root);
   const report = emptyReport(stamp ? stamp.version : null, pluginVersion);
   if (conf.error) report.failed.push({ id: 'stamp', phase: 'stamp', error: conf.error });
+  // #206: a project a newer engine stamped is not this engine's to judge; nothing is considered.
+  const newer = newerProject(report.from, pluginVersion);
+  if (newer) {
+    report.newer_project = newer;
+    return report;
+  }
 
   for (const m of registry) {
     let det;
@@ -486,6 +523,12 @@ function apply({
   if (initialConf.error) {
     report.failed.push({ id: 'stamp', phase: 'stamp', error: initialConf.error });
     halted = true;
+  }
+  // #206: never lower a stamp. A newer project is left exactly as it is: no migration, no backup, no stamp.
+  const newer = newerProject(from, pluginVersion);
+  if (newer) {
+    report.newer_project = newer;
+    return report;
   }
 
   const ctxFor = () => makeCtx({
@@ -608,6 +651,7 @@ module.exports = {
   backup,
   check,
   apply,
+  newerProject,
   RegistryError,
   RETIRED_MIGRATIONS,
   DEFAULT_REGISTRY_DIR,
