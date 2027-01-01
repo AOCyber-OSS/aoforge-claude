@@ -17,7 +17,8 @@
  * own flagged helpers from one fresh `ps`, never another session's: without `--mine` it refuses.
  *
  * #211: the hung helpers line is hung.json re-checked through one `ps` (hung.liveSummary), labelled when the reading is
- * old or could not be re-checked; bare `resources` prints the early warning without its stored helper count. The
+ * old or could not be re-checked; bare `resources` prints the early warning without its stored helper count, and with
+ * only the top jobs their slot still holds (strain.liveTopJobs: never the session of a job that has ended). The
  * agents_total line says its running count is the check's ("0 running at the check 47m ago"), and bare `resources`,
  * like `limits`, prints `agents now:`, the gate's live count.
  */
@@ -516,8 +517,11 @@ function runOverview(ctx) {
   const slots = runSlotsCommand(ctx, { json: false }).stdout;
   // TRD 100-04: an active early warning first; none prints nothing. #211: without its stored helper count (written
   // from an older reading); the live `hung helpers:` line below says it once.
-  const notice = strain.readNotice({ paths: resourcePaths({ home: ctx.home, env: ctx.env }), fs: ctx.fs, nowMs: ctx.now() });
-  const warning = notice ? `early warning: ${strain.renderNotice(notice, { helpers: null }).replace(/^\[aoforge\] /, '')}\n` : '';
+  // Its top jobs are the ones their slot still holds (part C: never a session whose job has ended).
+  const noticePaths = resourcePaths({ home: ctx.home, env: ctx.env });
+  const notice = strain.readNotice({ paths: noticePaths, fs: ctx.fs, nowMs: ctx.now() });
+  const live = notice ? strain.liveTopJobs(notice, { paths: noticePaths, fs: ctx.fs, isAlive: ctx.isAlive }) : null;
+  const warning = notice ? `early warning: ${strain.renderNotice(notice, { helpers: null, live }).replace(/^\[aoforge\] /, '')}\n` : '';
   return { code: 0, stdout: `${warning}${summary}\n\n${slots}`, stderr: '' };
 }
 
