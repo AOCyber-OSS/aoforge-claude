@@ -159,16 +159,28 @@ function stopSeams(ctx) {
 /**
  * TRD 100-06: `hung helpers: <machine summary> (this session: <n>; stop them: ...)`, or null when the record (the
  * check's own, else hung.json under 2 h old) flags nothing. `this session` only when CLAUDE_CODE_SESSION_ID is set.
+ * #211: hung.json is re-checked through one `ps` (the exec seam) before it is shown (hung.liveSummary: gone pids
+ * dropped, an old or unchecked reading labelled); the check's own reading was just taken and is shown as it is.
  */
 function hungInfo(ctx, record) {
   const paths = resourcePaths({ home: ctx.home, env: ctx.env });
   const nowMs = ctx.now();
-  const rec = record === undefined ? hung.readRecord({ paths, fs: ctx.fs, nowMs }) : record;
-  if (!hung.hasFindings(rec)) return null;
-  const healed = hung.healedCount({ paths, fs: ctx.fs, nowMs });
+  let rec = record;
+  let summary = null;
+  let healed = 0;
+  if (record === undefined) {
+    const exec = ctx.exec || ((cmd, args, o) => require('./probe.cjs').realExec(cmd, args, o));
+    const live = hung.liveSummary({ paths, fs: ctx.fs, nowMs, exec });
+    if (!live) return null;
+    ({ record: rec, summary, healed } = live);
+  } else {
+    if (!hung.hasFindings(rec)) return null;
+    healed = hung.healedCount({ paths, fs: ctx.fs, nowMs });
+    summary = hung.machineSummary(rec, { healed });
+  }
   const sid = ctx.env.CLAUDE_CODE_SESSION_ID;
-  const own = sid ? (rec.sessions || []).find((x) => x.session_id === sid) : null;
-  return { summary: hung.machineSummary(rec, { healed }), healed, this_session: sid ? (own ? own.count : 0) : null, record: rec };
+  const own = sid ? (rec.sessions || []).filter((x) => x.session_id === sid) : [];
+  return { summary, healed, this_session: sid ? own.reduce((n, x) => n + x.count, 0) : null, record: rec };
 }
 
 function hungLine(info) {
@@ -483,9 +495,10 @@ function runOverview(ctx) {
   if (hl) lines.push(hl);
   const summary = lines.join('\n');
   const slots = runSlotsCommand(ctx, { json: false }).stdout;
-  // TRD 100-04: an active early warning first; none prints nothing.
+  // TRD 100-04: an active early warning first; none prints nothing. #211: without its stored helper count (written
+  // from an older reading); the live `hung helpers:` line below says it once.
   const notice = strain.readNotice({ paths: resourcePaths({ home: ctx.home, env: ctx.env }), fs: ctx.fs, nowMs: ctx.now() });
-  const warning = notice ? `early warning: ${strain.renderNotice(notice).replace(/^\[aoforge\] /, '')}\n` : '';
+  const warning = notice ? `early warning: ${strain.renderNotice(notice, { helpers: null }).replace(/^\[aoforge\] /, '')}\n` : '';
   return { code: 0, stdout: `${warning}${summary}\n\n${slots}`, stderr: '' };
 }
 

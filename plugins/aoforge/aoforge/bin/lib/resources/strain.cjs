@@ -19,8 +19,9 @@
  *   judge({pressure, swap, load1, cpus, config}) -> {bad, parts: [{id, text}], text}
  *   observe({paths, fs, nowMs, judged, isAlive}) -> {episode, written: notice | null}
  *   topJobs({paths, fs, isAlive, nowMs}) -> up to TOP live holders, both kinds, by tree sample + fresh containers
- *   renderNotice(notice) -> text;  readNotice({paths, fs, nowMs}) -> the notice at most 30 min old, else null
- *   takeNotice({paths, fs, nowMs, sessionId}) -> the text once per session and episode, else null
+ *   renderNotice(notice, {helpers}) -> text;  readNotice({paths, fs, nowMs}) -> the notice at most 30 min old, else null
+ *   takeNotice({paths, fs, nowMs, sessionId, exec}) -> the text once per session and episode (its stuck helpers
+ *     re-checked against live processes at delivery, #211), else null
  *
  * Everything is passed in (paths, fs, the clock, liveness): no environment, home or clock is read here.
  */
@@ -263,17 +264,38 @@ function plain(s, max) {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
-function renderNotice(n) {
+/**
+ * The notice as one line of text. #211: `opts.helpers` (a string, or null for none) replaces the helper summary the
+ * notice was written with: takeNotice passes the one re-checked at delivery, and `resources` passes null because its
+ * own `hung helpers:` line follows. Without the option the stored summary is used (the notice as written).
+ */
+function renderNotice(n, opts = {}) {
   const sinceMs = Date.parse(n.since);
   const atMs = Date.parse(n.at);
   const mins = Number.isFinite(sinceMs) && Number.isFinite(atMs) ? Math.max(0, Math.floor((atMs - sinceMs) / 60000)) : 0;
   const jobs = Array.isArray(n.top_jobs) && n.top_jobs.length ? n.top_jobs.map(jobText).join('; ') : 'none measured';
   const running = n.running || {};
+  const helpers = Object.prototype.hasOwnProperty.call(opts, 'helpers') ? opts.helpers : n.helpers;
   return (
     `${HEAD}: since ${Number.isFinite(sinceMs) ? hhmm(sinceMs) : '?'} (${mins} min): ${clean(n.text, 400)}. ` +
     `Top jobs: ${jobs}. ${Number(running.heavy) || 0} heavy and ${Number(running.light) || 0} light running, ${waitingText(n.waiting)}. ` +
-    `${typeof n.helpers === 'string' && n.helpers ? `Stuck helpers: ${plain(n.helpers, 300)}. ` : ''}${SEE}`
+    `${typeof helpers === 'string' && helpers ? `Stuck helpers: ${plain(helpers, 300)}. ` : ''}${SEE}`
   );
+}
+
+/**
+ * #211: the helper summary as it stands now: hung.json re-checked through one `ps` (hung.liveSummary), or null when
+ * nothing is left. Never the summary the notice was written with. Never throws.
+ */
+function liveHelpers(paths, fs, nowMs, exec) {
+  try {
+    const hung = require('./hung.cjs');
+    const run = exec || ((cmd, args, o) => require('./probe.cjs').realExec(cmd, args, o));
+    const live = hung.liveSummary({ paths, fs, nowMs, exec: run });
+    return live ? live.summary : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The notice while at most DELIVER_MS old, else null (missing, corrupt or old). Never throws. */
@@ -288,8 +310,12 @@ function readNotice({ paths, fs = nodeFs, nowMs } = {}) {
   }
 }
 
-/** The rendered notice for `sessionId` the first time it asks in this episode, else null. Never throws. */
-function takeNotice({ paths, fs = nodeFs, nowMs, sessionId } = {}) {
+/**
+ * The rendered notice for `sessionId` the first time it asks in this episode, else null. Never throws. #211: its
+ * stuck-helper part is re-checked at delivery through `exec` (default the real one; one `ps`, only with a hung.json
+ * that flags something), never the count the notice was written with.
+ */
+function takeNotice({ paths, fs = nodeFs, nowMs, sessionId, exec, noRefresh = false } = {}) {
   if (typeof sessionId !== 'string' || !SESSION_RE.test(sessionId)) return null;
   const n = readNotice({ paths, fs, nowMs });
   if (!n) return null;
@@ -299,7 +325,9 @@ function takeNotice({ paths, fs = nodeFs, nowMs, sessionId } = {}) {
   } catch {
     return null;
   }
-  return renderNotice(n);
+  // `noRefresh` (AOFORGE_RESOURCES_NO_REFRESH=1 in the hook): no ps; the helpers are labelled not re-checked.
+  const run = noRefresh ? () => ({ status: 1, stdout: '', stderr: 'no new reading: off' }) : exec;
+  return renderNotice(n, { helpers: liveHelpers(paths, fs, nowMs, run) });
 }
 
 module.exports = { RULE, judge, observe, topJobs, renderNotice, readNotice, takeNotice };

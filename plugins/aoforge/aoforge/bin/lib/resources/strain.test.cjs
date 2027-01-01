@@ -249,6 +249,10 @@ test('#211 A12. takeNotice re-checks the helpers through the ps seam when it del
   assert.ok(text.endsWith(' Stuck helpers: 2 sessions held 4 stuck helpers, 0 healed, 1 session looks hung: "Biz org API". See: node ~/.claude/aoforge/bin/aof-tools.cjs resources'), text);
   assert.equal(strain.takeNotice({ paths, fs, nowMs, sessionId: B.id, exec }), null, 'once per session; no second ps');
   assert.equal(psRuns, 1);
+  // AOFORGE_RESOURCES_NO_REFRESH=1 in the hook: no ps, and the reading says it was not re-checked.
+  const off = strain.takeNotice({ paths, fs, nowMs, sessionId: C.id, exec, noRefresh: true });
+  assert.equal(psRuns, 1);
+  assert.ok(off.includes('Stuck helpers: 3 sessions held 9 stuck helpers, 0 healed, 1 session looks hung: "Biz org API" (from a reading 30 min old, not re-checked). '), off);
 });
 
 test('no test in this file called the real exec', () => {

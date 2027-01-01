@@ -95,7 +95,9 @@ function earlyWarning(payload, { home, env, now }) {
     const sessionId = payload && payload.session_id;
     if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) return '';
     const paths = require(path.join(LIB, 'paths.cjs')).resourcePaths({ home, env });
-    const text = require(path.join(LIB, 'strain.cjs')).takeNotice({ paths, fs, nowMs: now(), sessionId });
+    // #211: the notice's stuck helpers are re-checked with one ps at delivery (none under NO_REFRESH).
+    const noRefresh = Boolean(env && env.AOFORGE_RESOURCES_NO_REFRESH === '1');
+    const text = require(path.join(LIB, 'strain.cjs')).takeNotice({ paths, fs, nowMs: now(), sessionId, noRefresh });
     return text ? `\n\n${text}` : '';
   } catch {
     return '';
