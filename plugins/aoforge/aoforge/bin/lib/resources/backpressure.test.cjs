@@ -533,7 +533,8 @@ test('100-01 5. the cache: a 40 s old pulse.json answers with no pulse; at 130 s
   assert.equal(fresh.source, 'pulse');
   assert.equal(fresh.load1, 11);
   const written = JSON.parse(fs.readFileSync(file, 'utf-8'));
-  assert.deepEqual(Object.keys(written), ['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors']);
+  // 3.7.1 (named change): the cache also keeps `recent`, the swap counters of the pulses before it (no session in it).
+  assert.deepEqual(Object.keys(written), ['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors', 'recent']);
   assert.equal(written.at, new Date(NOW).toISOString());
   assert.equal(written.cpu.load1, 11);
   assert.deepEqual(fs.readdirSync(h.stateDir).filter((f) => f.startsWith('pulse')), ['pulse.json'], 'no .tmp and no lock left');
@@ -671,6 +672,117 @@ test('100-07 14. machineSignals with the pulse cache carries holds from the same
   assert.deepEqual(pulsed.holds, { swap_used_bytes: 3 * GIB, mem_free_pct: 12.5 }, 'from the pulse');
   const cached = bp.machineSignals({ record: old, nowMs: NOWX + 1000, env: {}, config: config(), pulse: () => { throw new Error('no second pulse'); }, pulseCache: cache });
   assert.deepEqual([cached.source, cached.holds], ['cache', { swap_used_bytes: 3 * GIB, mem_free_pct: 12.5 }]);
+});
+
+// ─── 3.7.1: "swap is being written out" needs recent evidence ───
+// Live 12-31 15:01-15:07: vm_stat swapouts flat, pressure normal, load1 falling 6.3 to 3.9 on 10 cpus, yet heavy waiters
+// were held on "swap written out at 1.0-1.2 GiB/h over 51-60m" (the hourly check's window) with 1 of 3-4 slots used.
+
+const S0 = 190277902 * 16384;
+const BURST = Math.round(1.1 * GIB);
+/** The hourly check's reading, 60 min old, before a 1.1 GiB burst; the runner's cache 40 s old (after it). */
+function swapScene(t, { recent, swapoutsBytes = S0 + BURST, cfg = { swap_used_ceiling_gib: 3 } } = {}) {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 3600, swapoutsBytes: S0 });
+  fx.swapHistoryCache(h, { now: NOW, ageSec: 40, swapoutsBytes, usedGib: 4, totalGib: 5, recent });
+  const c = config(cfg);
+  const sig = bp.machineSignals({ record, nowMs: NOW, env: {}, config: c, pulse: pulseOver(), pulseCache: pulseCacheOf(h) });
+  return { h, record, c, sig, js: bp.jobSignals({ ...sig, config: c }) };
+}
+
+test('3.7.1 swap 1. a burst 40 min ago and a flat last 5 min: the swap signal, the free-swap floor and the swap-used ceiling are clear and say why', (t) => {
+  const flat = [600, 360, 240, 120].map((agoSec) => ({ agoSec }));
+  const { sig, js } = swapScene(t, { recent: flat });
+  assert.equal(sig.source, 'cache');
+  assert.equal(sig.swap.minutes, 59);
+  assert.deepEqual(sig.swap.recent, { minutes: 6, grew: false, bytes: 0 }, 'the newest reading at least 5 min older: 6 min');
+  assert.equal(js.clear, true, js.failed_text);
+  const text = (id) => js.signals.find((s) => s.id === id).text;
+  assert.equal(text('swap'), 'swap written out earlier (1.1 GiB/h over 59m) but not in the last 6m');
+  assert.equal(text('swap_free'), 'free swap 1.0 GiB under the 3 GiB floor, swap not written out in the last 6m');
+  assert.equal(text('swap_used'), 'swap used 4.0 GiB > 3, not growing in the last 6m');
+});
+
+test('3.7.1 swap 2. still being written out in the last 5 min: held on all three, as today', (t) => {
+  const growing = [{ agoSec: 600, swapoutsBytes: S0 + Math.round(0.9 * GIB) }, { agoSec: 360, swapoutsBytes: S0 + GIB }, { agoSec: 120 }];
+  const { sig, js } = swapScene(t, { recent: growing });
+  assert.deepEqual(sig.swap.recent, { minutes: 6, grew: true, bytes: BURST - GIB });
+  assert.deepEqual(js.failed, ['swap', 'swap_free', 'swap_used']);
+  assert.equal(
+    js.failed_text,
+    'swap written out at 1.1 GiB/h over 59m (limit 1 GiB/h); free swap 1.0 GiB under the 3 GiB floor and swap is being written out; swap used 4.0 GiB > 3',
+  );
+});
+
+test('3.7.1 swap 3. no short-window reading (none 5 to 15 min older, or a pulse.json from before 3.7.1): today\'s behaviour, held', (t) => {
+  const today = ['swap', 'swap_free', 'swap_used'];
+  for (const [why, recent] of [
+    ['only 2 and 4 min older', [{ agoSec: 240 }, { agoSec: 120 }]],
+    ['only 20 min older', [{ agoSec: 1200 }]],
+    ['no recent key', null],
+  ]) {
+    const { sig, js } = swapScene(t, { recent });
+    assert.equal('recent' in sig.swap, false, why);
+    assert.deepEqual(js.failed, today, why);
+    assert.equal(js.signals[1].text, 'swap written out at 1.1 GiB/h over 59m (limit 1 GiB/h)', why);
+  }
+  // A rate under the limit is clear either way, with the 98-01 text.
+  const under = swapScene(t, { recent: [{ agoSec: 360 }], swapoutsBytes: S0 + Math.round(0.5 * GIB) });
+  assert.equal(under.js.signals[1].text, 'swap written out at 0.5 GiB/h over 59m, under 1 GiB/h');
+});
+
+test('3.7.1 swap 4. the pulse path keeps the history in pulse.json (no session in it): A\'s pulse and B\'s cache read give the same verdict (wrong-session isolation)', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const pulse = pulseOver();
+  const pulseSwapouts = probe.readPulse(fx.pulseSeams()).swap.swapouts_bytes;
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 3600, swapoutsBytes: pulseSwapouts - BURST });
+  // The cache is 130 s old (stale): A takes the pulse. Its history: 4 and 8 min before the cache, flat.
+  fx.swapHistoryCache(h, { now: NOW, ageSec: 130, swapoutsBytes: pulseSwapouts, recent: [{ agoSec: 480 }, { agoSec: 240 }] });
+  const envA = { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id, CLAUDE_PID: String(fx.SESSION_A.claudePid) };
+  const envB = { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id, CLAUDE_PID: String(fx.SESSION_B.claudePid) };
+  const a = bp.machineSignals({ record, nowMs: NOW, env: envA, config: config(), pulse, pulseCache: pulseCacheOf(h) });
+  assert.equal(a.source, 'pulse');
+  assert.deepEqual(a.swap.recent, { minutes: 6, grew: false, bytes: 0 }, 'the entry 4 min before the 130 s old cache');
+  const written = JSON.parse(fs.readFileSync(pulseCacheOf(h).file, 'utf-8'));
+  assert.deepEqual(Object.keys(written), ['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors', 'recent']);
+  assert.deepEqual(
+    written.recent.map((e) => [(NOW - Date.parse(e.at)) / 1000, e.swapouts_bytes]),
+    [
+      [610, pulseSwapouts],
+      [370, pulseSwapouts],
+      [130, pulseSwapouts],
+    ],
+    'the old history and the old pulse, at most 20 min old',
+  );
+  const b = bp.machineSignals({ record, nowMs: NOW + 2000, env: envB, config: config(), pulse: pulseOver(), pulseCache: pulseCacheOf(h) });
+  assert.equal(b.source, 'cache');
+  assert.deepEqual(b.swap.recent, a.swap.recent);
+  const ja = bp.jobSignals({ ...a, config: config() });
+  const jb = bp.jobSignals({ ...b, config: config() });
+  assert.deepEqual([jb.clear, jb.signals[1].text], [ja.clear, ja.signals[1].text]);
+  assert.equal(ja.signals[1].text, 'swap written out earlier (1.1 GiB/h over 60m) but not in the last 6m');
+  const text = fs.readFileSync(pulseCacheOf(h).file, 'utf-8');
+  for (const s of [fx.SESSION_A.id, fx.SESSION_B.id, fx.SESSION_A.id.slice(0, 8), fx.SESSION_B.id.slice(0, 8), 'session', 'pid']) {
+    assert.ok(!text.includes(s), `pulse.json names ${s}`);
+  }
+});
+
+test('3.7.1 swap 5. a caller without the cache passes the history read only: `history` gives the same short window; none leaves the 98-01 result', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const record = fx.signalsCapacityFile({ now: NOW, ageSec: 40, swapRateGibH: 1.1, windowMinutes: 59 });
+  const file = fx.swapHistoryCache(h, { now: NOW, ageSec: 100, recent: [{ agoSec: 300 }] });
+  const history = bp.cacheHistory(bp.readPulseCache({ file, fs }));
+  assert.equal(history.length, 2, 'the cache\'s history and the cache itself');
+  const sig = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse: pulseOver(), history });
+  assert.equal(sig.source, 'record');
+  assert.deepEqual(sig.swap.recent, { minutes: 6, grew: false, bytes: 0 }, 'the record reading against the entry 6 min older');
+  assert.equal(bp.jobSignals({ ...sig, config: config() }).signals[1].text, 'swap written out earlier (1.1 GiB/h over 59m) but not in the last 6m');
+  const without = bp.machineSignals({ record, nowMs: NOW, env: {}, config: config(), pulse: pulseOver() });
+  assert.deepEqual(without.swap, { rate: 1.1 * GIB, minutes: 59, ignoredWhy: null });
+  assert.equal(bp.cacheHistory(null), null);
 });
 
 test('no test in this file called the real exec', () => {

@@ -46,9 +46,9 @@ heavy job admitted, on every poll:
             a normal one waiting priority_starve_minutes (30) is high from then on)
   job signals, read only while another heavy job runs (none running: the next one starts, the floor):
     memory pressure  not critical
-    swap             written out < swap_growth_gib_per_hour (1)
+    swap             written out < swap_growth_gib_per_hour (1), or no growth in the last 5 min (3.7.1)
     swap_free        fails only when free swap < swap_free_floor_gib (3) AND swap is written out at the swap rule
-    swap_used        swap used <= swap_used_ceiling_gib (10)
+    swap_used        swap used <= swap_used_ceiling_gib (10), or no growth in the last 5 min (3.7.1)
     mem_free         free memory (vm_stat free + inactive + speculative over the total) >= mem_free_floor_pct (20)
     load             load1 < cpus
   freshness: the check's reading at most 120 s old, else the shared pulse at most 120 s old, else one pulse
@@ -226,13 +226,20 @@ The machine-wide summary is for you: `resources`, `resources check` and `resourc
 `hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 3; stop
 them: node ~/.claude/aoforge/bin/aof-tools.cjs resources reap --mine)`, doctor check 45 reports it, and an early warning carries it as `Stuck helpers: ...`.
 
+The summary is never shown from a stale reading as if current (3.7.1, #211). `resources`, `resources limits` and the
+early warning, when it is delivered, check each finding's processes against the running ones with one `ps`: a process
+that ended, whose id now belongs to a newer process, or that no longer has its finding's shape is dropped, and sessions
+are counted once each by session id. A reading older than the hourly check ends `(from a reading 75 min old)`, and one
+whose `ps` failed ends `(from a reading 30 min old, not re-checked)`. Bare `resources` prints the early warning
+without its stored count, since the `hung helpers:` line follows.
+
 ## Commands
 
 All of them are `node ~/.claude/aoforge/bin/aof-tools.cjs resources ...`:
 
 | Command | What it does |
 |---|---|
-| `resources` | an active early warning first (see Early warning), then the limits and the `hung helpers:` line when the last check flagged any, then who holds and who waits for each slot (takes the light reading first when there is no check, or it is over 24 hours old) |
+| `resources` | an active early warning first (see Early warning), then the limits, the `agents now:` line (the agents running now, from the agent gate's files) and the `hung helpers:` line when the last check flagged any helper still running, then who holds and who waits for each slot (takes the light reading first when there is no check, or it is over 24 hours old). The `agents (machine)` line says its running count is the check's: `0 running at the check 47m ago` |
 | `resources check [--full] [--json]` | measure now and write the limits (`--full` adds Docker disk use and worktree sizes) |
 | `resources limits [--json]` | one line per limit (heavy, light, agents for the machine, agents per session) and the state, each with its arithmetic; the agents running now, the recent admissions against the burst cap, whether a new agent is admitted now with each signal (`new agents now: ...`; `backpressure_now` in `--json`), the agent memory (information only), the override, then `heavy jobs now: ...` (whether a heavy job would start now, by the job signals), `light to heavy: ...` and `early warning: ...` (`heavy_jobs_now`, `light_to_heavy`, `light_budget` and `early_warning` in `--json`), the last 24 hours, per-label job statistics and the 14-day agent samples. Takes the light reading first when there is no check, or it is over 24 hours old, and says so on the first line |
 | `resources limits --set heavy_slots=1 --reason <text> [--hours N]` | a machine-wide override that expires (default 4 hours); the keys are `heavy_slots`, `light_slots`, `agents_total` and `agents_per_session`; jobs already waiting apply it on their next poll |
@@ -396,7 +403,8 @@ or memory pressure is critical; an unknown part is never bad, and a stale readin
 observe at most every 30 s and every running job's heartbeat observes once a minute. When bad observations last
 180 s (no clear one between, no gap over 150 s), the first observer writes one notice, at most one per 30 minutes, to
 `~/.claude/aoforge/state/resources/early-warning.json`: `{schema: 1, kind: 'early_warning', episode, since, at,
-parts, text, top_jobs: [{label, kind, session_id, session_name, bytes, containers, minutes}], running, waiting}`. It
+parts, text, top_jobs: [{label, kind, slot, pid, session_id, session_name, bytes, containers, minutes}], running,
+waiting}`. It
 is information from the limiter, never an instruction; other sessions' labels and names are quoted and cut to 40
 characters:
 
@@ -408,6 +416,13 @@ Each session gets it once while it is at most 30 minutes old: at its next prompt
 limiter's note on its next routed job, whichever comes first (a marker per session and episode in
 `early-warning-seen/`). `AOFORGE_SKIP_NOTICES=1` keeps it out of the prompt. `resources` prints it first, and
 `resources limits` says `early warning: since 07:30 (written 07:33): <the readings>` or `early warning: none`.
+
+When it is shown (3.7.1, #211), its top jobs are checked against the slots: a job is named only while its slot (`kind`,
+`slot`) still has a live holder with the same runner `pid` and session. A job that ended, or whose slot another runner
+or session now holds, is left out and counted: `Top jobs: "flutter test" 2.3 GiB, session bbbbbbbb, 2 min (1 ended
+since the warning)`, or `none still running (...)`. A notice written before 3.7.1 has no slot or pid and is shown as
+written. Its stuck-helper part is re-checked too (see Hung helper processes), and a short-window reading with no
+swap growth is not a swap strain (see Troubleshooting).
 
 ## Stuck holders
 
@@ -609,6 +624,16 @@ swap under 3 GiB on its own is not a signal (Mark's call, P-60): it reads `free 
 swap not being written out` and admits. Swap used over 10 GiB is a hold of its own (Mark 12-30): a machine that keeps
 more than 10 GiB swapped runs one heavy job at a time until it drops; raise `swap_used_ceiling_gib`, or set it to 0,
 if that is too strict for your machine.
+
+"Swap is being written out" needs recent evidence (3.7.1). The swap rate is measured against the hourly check's
+reading, so it is an average over about an hour, and one burst kept heavy jobs held long after swapping stopped. The
+shared pulse (`pulse.json`) now keeps the swap counters of the pulses of the last 20 minutes, with no session in them.
+The swap signal, the free-swap floor and the swap-used ceiling hold only when the swap-out counter (vm_stat swapouts,
+or swap used where there is no counter) also grew against the newest pulse 5 to 15 minutes older. With no growth the
+signal is clear and says `swap written out earlier (1.1 GiB/h over 59m) but not in the last 6m`, and the floor and
+ceiling say `... swap not written out in the last 6m` and `swap used 11.0 GiB > 10, not growing in the last 6m`.
+With no pulse that old yet, the hourly window alone decides, as before. The early warning and `resources limits`
+(which reads `pulse.json` and never writes it) judge swap the same way; the agent gate keeps the hourly window.
 
 Under launchd the hourly check found no `docker` on its PATH and recorded `docker is not installed (ENOENT)`. The
 reading now tries the known install paths (`/usr/local/bin/docker`, `/opt/homebrew/bin/docker`,

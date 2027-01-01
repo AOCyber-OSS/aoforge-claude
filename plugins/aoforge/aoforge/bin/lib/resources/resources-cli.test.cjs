@@ -193,12 +193,13 @@ test('6 (93-08). resources slots --json parses; bare resources prints the limits
   // TRD 96-06 (named change, was the defaults sentence and three bare lines): bare `resources` takes the light reading;
   // lines 1-5 are the five limit lines and the slots view shows the reading's heavy count.
   assert.match(lines[0], /^no capacity check \(or one over 24 h old\); took a light reading now \(\d+ ms\)$/);
-  [/^heavy slots /, /^light slots /, /^agents \(machine\) /, /^agents per session /, /^state /].forEach((re, i) => assert.match(lines[i + 1], re));
-  assert.equal(lines[6], '');
+  // #211 part B (named change): the live `agents now:` line follows the five limit lines.
+  [/^heavy slots /, /^light slots /, /^agents \(machine\) /, /^agents per session /, /^state /, /^agents now: /].forEach((re, i) => assert.match(lines[i + 1], re));
+  assert.equal(lines[7], '');
   const heavy = JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8')).limits.heavy_slots;
   const after = run(h, ['slots'], { env });
   assert.match(after.stdout, new RegExp(`^Heavy slots: 1 of ${heavy} held`, 'm'));
-  assert.equal(lines.slice(7).join('\n'), after.stdout, 'the slots view follows the summary');
+  assert.equal(lines.slice(8).join('\n'), after.stdout, 'the slots view follows the summary');
   assert.doesNotMatch(bare.stdout, /Jobs, 14 days/, 'the summary only, not the history');
 });
 
@@ -287,7 +288,8 @@ test('96-06 1. limits with no check takes the light reading, says so on line 0 a
   assert.match(lines[1], /^heavy slots 1 {2}heavy_slots 1: budget 8\.0 GiB .*at most 10 cpus/);
   assert.match(lines[2], /^light slots 2 {2}light_slots 2: /);
   // TRD 98-03 (named change, was agents_total 8 and the share of 8): 0 running + 1 more with every signal clear.
-  assert.match(lines[3], /^agents \(machine\) 1 {2}agents_total 1: 0 running \+ 1 more \(every signal clear: /);
+  // #211 part B (named change): the count says it is the reading's ("at this reading").
+  assert.match(lines[3], /^agents \(machine\) 1 {2}agents_total 1: 0 running at this reading \+ 1 more \(every signal clear: /);
   assert.equal(lines[4], 'agents per session 1  agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
   assert.match(lines[5], /^state normal {2}state normal: .* \(a label; no limit depends on it\)$/);
   assert.equal(fs.existsSync(resourcePaths({ home: h.home }).capacityFile), true, 'the reading is the check');
@@ -326,6 +328,33 @@ test('96-06 3. isolation: agents now sums every live session and marks the calle
   assert.equal(agentsNow({ CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id }), 'agents now: 6 running across 2 session(s), 4 in this session');
   assert.equal(agentsNow({}), 'agents now: 6 running across 2 session(s)');
   assert.equal(fs.readFileSync(files[fx.SESSION_C.id], 'utf-8'), cBytes, 'the dead session\'s file is never written');
+});
+
+// #211 part B: the hourly check counted 0 agents running while 6 were live; the line read as if it were now.
+test('#211 B1. limits and bare resources: the agents_total count says it is from the check and how old; the live count is beside it; each session sees its own', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.backpressureCapacityFile({ checked_at: iso(NOW - 47 * 60000) }));
+  fx.sessionsWithAgents(
+    h.stateDir,
+    [
+      { sessionId: fx.SESSION_A.id, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3, pending: 1 },
+    ],
+    { now: NOW },
+  );
+  const isAlive = () => true;
+  const limits = run(h, ['limits'], { isAlive, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout;
+  assert.match(lineOf(limits, 'agents (machine)'), /^agents \(machine\) 1 {2}agents_total 1: 0 running at the check 47m ago \+ 1 more \(every signal clear: /);
+  assert.equal(lineOf(limits, 'agents now:'), 'agents now: 6 running across 2 session(s), 2 in this session');
+
+  const bare = run(h, [], { isAlive, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } }).stdout;
+  assert.match(lineOf(bare, 'agents (machine)'), /agents_total 1: 0 running at the check 47m ago \+ 1 more/);
+  assert.equal(lineOf(bare, 'agents now:'), 'agents now: 6 running across 2 session(s), 4 in this session');
+
+  // A check just taken says so, and its own count needs no age.
+  const checked = run(h, ['check'], { isAlive });
+  assert.match(checked.stdout, /^agents \(machine\) \d+ {2}agents_total \d+: \d+ running at this check \+ /m);
 });
 
 // TRD 98-04 (named change, case 5): the `agent cost:` lines are `agent memory:` lines, information only.
@@ -399,8 +428,10 @@ test('96-06 8. bare resources with no check: the took-a-reading line, the five l
   const lines = r.stdout.split('\n');
   assert.match(lines[0], TOOK);
   FIVE.forEach((re, i) => assert.match(lines[i + 1], re));
-  assert.equal(lines[6], '');
-  assert.match(lines.slice(7).join('\n'), /^Heavy slots: 0 of 1 held/m);
+  // #211 part B (named change): then the live agents line, then the blank line.
+  assert.equal(lines[6], 'agents now: 0 running across 0 session(s)');
+  assert.equal(lines[7], '');
+  assert.match(lines.slice(8).join('\n'), /^Heavy slots: 0 of 1 held/m);
 });
 
 // TRD 98-04 (named change, was "no sysctl call"): the record is still never re-read as a check (no new capacity.json),
@@ -644,6 +675,30 @@ test('100-04 16. resources limits says whether a heavy job starts now: held back
   assert.ok(lines[o - 1].startsWith('admit: '));
 });
 
+// 3.7.1: `resources limits` reads the runner's swap history in pulse.json (never writes it), so "heavy jobs now" says
+// what the runner does when the long-window swap rate is over the limit but nothing was written out in the last 6 min.
+test('3.7.1 swap 7. resources limits: a flat last 6 min in pulse.json admits with "written out earlier"; no pulse.json holds as before; pulse.json is never written', (t) => {
+  const at40 = `reading at ${hhmm98(NOW - 40000)}, 40 s old`;
+  const setup = (withCache) => {
+    const h = fx.makeResourceHome();
+    t.after(h.cleanup);
+    writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 40, load1: 3, swapRateGibH: 1.1, windowMinutes: 59 }));
+    bHolder(h);
+    if (withCache) fx.swapHistoryCache(h, { now: NOW, ageSec: 100, usedGib: 2, totalGib: 8, recent: [{ agoSec: 300, usedGib: 2 }] });
+    return h;
+  };
+  const h = setup(true);
+  const file = resourcePaths({ home: h.home }).pulseFile;
+  const before = fs.readFileSync(file);
+  const admitted = lineOf(run(h, ['limits'], { isAlive: () => true }).stdout, 'heavy jobs now:');
+  assert.ok(admitted.startsWith('heavy jobs now: admitted ('), admitted);
+  assert.ok(admitted.includes('swap written out earlier (1.1 GiB/h over 59m) but not in the last 6m'), admitted);
+  assert.ok(fs.readFileSync(file).equals(before), 'pulse.json is read, never written');
+
+  const held = lineOf(run(setup(false), ['limits'], { isAlive: () => true }).stdout, 'heavy jobs now:');
+  assert.equal(held, `heavy jobs now: held back while 1 heavy job(s) run (swap written out at 1.1 GiB/h over 59m (limit 1 GiB/h); ${at40})`);
+});
+
 test('100-04 17. light to heavy and early warning lines; --json adds four keys beside every 98 key; a 3 min old record takes exactly one pulse for all of it', (t) => {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
@@ -707,16 +762,36 @@ function hungHome(t, { record = true, heals = 9 } = {}) {
   return { h, paths };
 }
 
+/**
+ * #211: an exec whose HUNG_PS_ARGV answer is the live table for `record` `ageMs` after its reading (gone and reused
+ * pids as hungLiveRows takes them); every other call goes to the quiet scenario. `calls` counts the hung ps runs.
+ */
+function liveHungExec(record, { ageMs, gone = [], reused = [], fail = false } = {}) {
+  const HUNG = fx.HUNG_PS_ARGV.join(' ');
+  const inner = fakeExec(scenario());
+  const exec = (cmd, args = [], o = {}) => {
+    if (path.basename(String(cmd)) === 'ps' && args.join(' ') === HUNG) {
+      exec.calls += 1;
+      return fail ? { status: 1, stdout: '', stderr: 'ps: failed' } : { status: 0, stdout: fx.procTable(fx.hungLiveRows(record, { ageMs, gone, reused })), stderr: '' };
+    }
+    return inner(cmd, args, o);
+  };
+  exec.calls = 0;
+  return exec;
+}
+
 test('100-06 20. bare resources and resources check print the hung helpers line (this session: 3 for A); nothing when none; limits --json carries hung', (t) => {
   const { h } = hungHome(t);
   writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  // #211 (named change): the 30 min old reading is re-checked through the ps seam; every pid is alive here.
+  const live = liveHungExec(fx.hungRecord({ at: iso(NOW - 30 * 60000) }), { ageMs: 30 * 60000 });
   const want = `hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 3; stop them: ${REAP})`;
-  const a = run(h, [], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  const a = run(h, [], { exec: live, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
   assert.equal(a.code, 0, a.stderr);
   assert.equal(lineOf(a.stdout, 'hung helpers:'), want);
-  assert.equal(lineOf(run(h, [], { env: { CLAUDE_CODE_SESSION_ID: 'dddddddd-0000-4000-8000-00000000000d' } }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
-  assert.equal(lineOf(run(h, []).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
-  const j = JSON.parse(run(h, ['limits', '--json'], { env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout);
+  assert.equal(lineOf(run(h, [], { exec: live, env: { CLAUDE_CODE_SESSION_ID: 'dddddddd-0000-4000-8000-00000000000d' } }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
+  assert.equal(lineOf(run(h, [], { exec: live }).stdout, 'hung helpers:'), 'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+  const j = JSON.parse(run(h, ['limits', '--json'], { exec: live, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout);
   assert.deepEqual([j.hung.summary, j.hung.healed, j.hung.this_session, j.hung.record.total.count], ['3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"', 9, 3, 9]);
 
   const none = hungHome(t, { record: false, heals: 0 });
@@ -741,6 +816,66 @@ test('100-06 20. bare resources and resources check print the hung helpers line 
   assert.equal(checked.code, 0, checked.stderr);
   assert.equal(lineOf(checked.stdout, 'hung helpers:'), `hung helpers: 1 session held 2 stuck helpers, 9 healed (this session: 2; stop them: ${REAP})`);
   assert.deepEqual(kills, [], 'the check stops orphans only');
+});
+
+test('#211 A9. bare resources and limits show only the helpers still running: B\'s gone, 2 sessions held 4; B sees none of its own; one ps each', (t) => {
+  const { h } = hungHome(t);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const rec = fx.hungRecord({ at: iso(NOW - 30 * 60000) });
+  const gone = [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151];
+  const exec = liveHungExec(rec, { ageMs: 30 * 60000, gone });
+  const bare = run(h, [], { exec, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } });
+  assert.equal(lineOf(bare.stdout, 'hung helpers:'), `hung helpers: 2 sessions held 4 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: 2; stop them: ${REAP})`);
+  assert.equal(exec.calls, 1);
+  // Wrong-session isolation: B's own count is its live count (none), never A's or the old reading's 4.
+  const asB = run(h, ['limits'], { exec, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } });
+  assert.equal(lineOf(asB.stdout, 'hung helpers:'), 'hung helpers: 2 sessions held 4 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (this session: none)');
+  const j = JSON.parse(run(h, ['limits', '--json'], { exec }).stdout);
+  assert.deepEqual([j.hung.record.total.count, j.hung.record.total.sessions], [4, 2]);
+});
+
+test('#211 A10. an old reading is labelled with its age; a failed ps says not re-checked; all gone prints no line', (t) => {
+  const { h, paths } = hungHome(t, { record: false });
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const old = fx.hungRecord({ at: iso(NOW - 75 * 60000) });
+  fs.writeFileSync(paths.hungFile, JSON.stringify(old));
+  assert.equal(lineOf(run(h, [], { exec: liveHungExec(old, { ageMs: 75 * 60000 }) }).stdout, 'hung helpers:'),
+    'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (from a reading 75 min old)');
+  assert.equal(lineOf(run(h, [], { exec: liveHungExec(old, { ageMs: 75 * 60000, fail: true }) }).stdout, 'hung helpers:'),
+    'hung helpers: 3 sessions held 9 stuck helpers, 9 healed, 1 session looks hung: "Biz org API" (from a reading 75 min old, not re-checked)');
+  const everyPid = [1000, 1001, 1002, 1003, 1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151, 3600, 3602, 7001];
+  assert.doesNotMatch(run(h, [], { exec: liveHungExec(old, { ageMs: 75 * 60000, gone: everyPid }) }).stdout, /hung helpers/);
+});
+
+test('#211 A11. the early warning in bare resources never repeats a stored helper count (13 sessions held 115); the hung helpers line is the live one', (t) => {
+  const { h, paths } = hungHome(t);
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const notice = fx.earlyWarningNotice({ at: iso(NOW - 5 * 60000), since: iso(NOW - 8 * 60000), episode: NOW - 8 * 60000, helpers: '13 sessions held 115 stuck helpers, 0 healed' });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice));
+  const exec = liveHungExec(fx.hungRecord({ at: iso(NOW - 30 * 60000) }), { ageMs: 30 * 60000, gone: [1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 18151] });
+  const out = run(h, [], { exec }).stdout;
+  assert.match(out, /^early warning: machine early warning/m);
+  assert.doesNotMatch(out, /115 stuck helpers/);
+  assert.doesNotMatch(out, /Stuck helpers:/, 'the helpers are said once, on their own line');
+  assert.equal(lineOf(out, 'hung helpers:'), 'hung helpers: 2 sessions held 4 stuck helpers, 9 healed, 1 session looks hung: "Biz org API"');
+});
+
+// #211 part C: the early warning in bare resources names a top job's session only while its slot still holds it.
+test('#211 C3. bare resources: A\'s go test ended and B\'s job took heavy slot 1: the early warning never names A for it; the slots view shows B', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  const paths = resourcePaths({ home: h.home });
+  fs.mkdirSync(paths.stateDir, { recursive: true });
+  writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 10 }));
+  const top = fx.earlyWarningNotice().top_jobs.map((j, i) => ({ ...j, slot: i + 1, pid: 7101 + i }));
+  const notice = fx.earlyWarningNotice({ at: iso(NOW - 5 * 60000), since: iso(NOW - 8 * 60000), episode: NOW - 8 * 60000, top_jobs: top });
+  fs.writeFileSync(paths.earlyWarningFile, JSON.stringify(notice));
+  fx.writeSlotDir(h.heavyDir, 1, { pid: 7201, command: 'go test ./...', meta: { kind: 'heavy', label: 'go test', session_id: fx.SESSION_B.id, started_at: iso(NOW - 60000) } });
+  fx.writeSlotDir(h.heavyDir, 2, { pid: 7102, command: 'flutter test', meta: { kind: 'heavy', label: 'flutter test', session_id: fx.SESSION_B.id, started_at: iso(NOW - 2 * 60000) } });
+  const out = run(h, [], { isAlive: () => true, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_C.id } }).stdout;
+  const warning = lineOf(out, 'early warning:');
+  assert.doesNotMatch(warning, /aaaaaaaa|Biz org API/);
+  assert.match(warning, /Top jobs: "flutter test" 2\.3 GiB, session bbbbbbbb, 2 min \(1 ended since the warning\)\. /);
 });
 
 function reapRows() {

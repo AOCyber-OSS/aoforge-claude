@@ -201,14 +201,24 @@ function signInHint(bin, source) {
 
 /**
  * This session's identity, in core's own order (core 01-14): `flags.sessionId` (the CLI's --session-id),
- * then AOFORGE_SESSION_ID, then CLAUDE_CODE_SESSION_ID. A value that is not a UUID (a literal
- * `${CLAUDE_SESSION_ID}` included) is skipped with a warning. The name (TRD 83-19, R3-1) is `flags.session`,
+ * then AOFORGE_SESSION_ID, then CLAUDE_CODE_SESSION_ID. #209: the first of --session-id and AOFORGE_SESSION_ID that
+ * is set decides. One that is not a UUID (a literal `${CLAUDE_SESSION_ID}` included) is refused: `refused`
+ * {source, value, message} and no session id, never CLAUDE_CODE_SESSION_ID in its place (a write would be recorded
+ * under the real session). A CLAUDE_CODE_SESSION_ID that is not a UUID is skipped with a warning, as before. `refused`
+ * is present only when set. The name (TRD 83-19, R3-1) is `flags.session`,
  * else AOFORGE_SESSION_NAME, else, when `home` is given, the name in this session's name file
  * (`<stateDir>/sessions/<session id>.json`, written by SessionStart or `aof-tools ledger name`), else the
  * id's first two hex characters, lowercased. A name file that cannot be used is one warning. No git and no
  * network here: SessionStart derives a name and stores it in the file. Without `home` the name file is not
  * read. Returns `{sessionId, name, warnings}`; either may be null.
  */
+// #209: an id the caller chose (the flag, or AOFORGE_SESSION_ID) is refused when it is not a UUID, never skipped.
+const EXPLICIT_SOURCES = Object.freeze(['--session-id', 'AOFORGE_SESSION_ID']);
+
+function refusedMessage(source, value) {
+  return `${source}="${value}" refused: not a session UUID. Nothing was run; the work ledger never uses CLAUDE_CODE_SESSION_ID in its place.`;
+}
+
 function resolveIdentity({ flags, env, home } = {}) {
   const f = flags || {};
   const e = env || {};
@@ -219,14 +229,20 @@ function resolveIdentity({ flags, env, home } = {}) {
     ['AOFORGE_SESSION_ID', e.AOFORGE_SESSION_ID],
     ['CLAUDE_CODE_SESSION_ID', e.CLAUDE_CODE_SESSION_ID],
   ];
+  let refused = null;
   for (const [label, value] of candidates) {
     if (value === undefined || value === null || value === '') continue;
     if (UUID.test(String(value))) {
       sessionId = String(value);
       break;
     }
+    if (EXPLICIT_SOURCES.includes(label)) {
+      refused = { source: label, value: String(value), message: refusedMessage(label, value) };
+      break;
+    }
     warnings.push(`${label}="${value}" ignored: not a session UUID`);
   }
+  if (refused) return { sessionId: null, name: null, warnings, refused };
   let name = f.session || e.AOFORGE_SESSION_NAME || null;
   if (!name && sessionId && home) {
     const read = sessionNames.readNameFile({ sessionId, env: e, home });
@@ -460,7 +476,9 @@ function resolveTimeout(opts, env) {
  * Runs `<binary> <verb> ...args --json` and returns core's answer:
  * `{code, json, stdout, stderr, message, identity, bin, source, signin, status}`, `code` being core's
  * exit code (0-4) or 1 with `message` naming why (disabled, no identity, `missing` binary, handshake,
- * `timed_out`, unexpected exit, unreadable JSON). `message` is core's `message` or `error` otherwise.
+ * `timed_out`, unexpected exit, unreadable JSON). `message` is core's `message` or `error` otherwise. #209: 2 with
+ * `refused: true` and resolveIdentity's refusal as `message` when --session-id or AOFORGE_SESSION_ID is not a UUID,
+ * before any spawn.
  *
  * opts: `env`, `home` (default process.env, its HOME or os.homedir()); `flags` `{sessionId, session}`;
  * `needsIdentity` (refuse before any spawn without a session id); `binary` (default aoforge-ledger);
@@ -487,6 +505,8 @@ function runUnguarded(verb, args, opts) {
   if (isOff(env)) return { code: 1, message: 'work ledger disabled (AOFORGE_WORK_LEDGER=off)', disabled: true };
   const timeoutMs = resolveTimeout(opts, env);
   const identity = resolveIdentity({ flags: opts.flags, env, home });
+  // #209: a chosen id that is not a UUID is exit 2 (usage) before any spawn, for every verb, reads included.
+  if (identity.refused) return { code: 2, message: identity.refused.message, identity, refused: true };
   if (opts.needsIdentity && !identity.sessionId) return { code: 1, message: NO_IDENTITY, identity, no_identity: true };
 
   const found = discoverBinary({ env, home, name });

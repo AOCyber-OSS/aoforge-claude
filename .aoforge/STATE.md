@@ -78,7 +78,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 100 — Heavy jobs follow live load (7/7 TRDs, verified; on main via PR #196, 2026-12-31)
 **Objective complete:** 99 — Overlap check and work bundles (10/10 TRDs, verified 5/5; on main via PR #200, 2026-12-31)
 **Status:** Objectives 99 and 100 complete; quick 63 (#197) landed; quick 64 (#201 waits answered only by the person) ready to land
-Last activity: 2027-01-01 - Completed quick task 65 (skills load outside a project, #207) on fix/207-digest-no-project
+Last activity: 2027-01-01 - Completed quick task 67 (3.7.1 fixes: version stamp #206, session id #209, resource reports #211, swap hold) on fix/371-stamp-session-stuck
 **Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
@@ -181,6 +181,7 @@ None
 | 63 | A background session (`claude --bg` under the launcher) heals its own hung helpers; the agent gate keeps one reservation per `tool_use_id` and drops it on refusal, and an agent with no transcript leaves the count by its task output file or last event (#197); `resources slots` ends with a newline | 2026-12-31 | b0312aab | Done | [63-heal-bg-and-agent-gate](./quick/63-heal-bg-and-agent-gate/) |
 | 64 | Only the person answers a ledger wait (#201): a cross-session or agent message, a task notification or a system reminder or notification resolves no wait and gets no close-it reminder (`lib/prompt-origin.cjs`); waits that ended are not counted or listed at session start | 2026-12-31 | ff118fdc, 1246db01 | Done | [64-waits-answered-only-by-the-person](./quick/64-waits-answered-only-by-the-person/) |
 | 65 | Skills load in a folder with no AOForge project (#207): `state digest --raw` prints one line and exits 0 with no STATE.md; a guard test runs every skill load-time command in an empty folder | 2027-01-01 | 230bb4f4, a4881b9a | Done | [65-skills-load-outside-a-project-state-dige](./quick/65-skills-load-outside-a-project-state-dige/) |
+| 67 | 3.7.1 fixes: an older engine never lowers a newer project's stamp (#206); a non-UUID `--session-id`/`AOFORGE_SESSION_ID` exits 2, never replaced (#209); `resources` and the early warning re-check stuck helpers, label the agents count's age and name a top job's session only while its slot holds it (#211); the heavy-job swap hold needs swap written out in the last 5 min | 2027-01-01 | 3b821000, b1ba8b55, afb16808, 215d2ff1, 5b2bfa8e, bddd5601, 937e7a3f | Done | [67-version-stamp-session-id-resource-report](./quick/67-version-stamp-session-id-resource-report/) |
 
 ## Accumulated Context
 
