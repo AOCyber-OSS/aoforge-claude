@@ -393,7 +393,12 @@ async function main() {
   }
 
   // ── A legacy-only project gets the one message, never a second planning tree (TRD 78-07) ──
-  const legacy = legacyLayoutGuard({ command, args, cwd, commands: HELP_TABLE });
+  const legacy = legacyLayoutGuard({ command, args, cwd, commands: HELP_TABLE, raw });
+  if (legacy && legacy.report) {
+    // No process.exit: returning lets stdout drain, and nothing else has been started.
+    process.stdout.write(legacy.message);
+    return;
+  }
   if (legacy) error(legacy.message);
 
   switch (command) {

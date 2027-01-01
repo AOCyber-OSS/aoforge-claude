@@ -5,9 +5,12 @@
  * branch, staged, unstaged, untracked) and the recent pushed branches (from the local remote-tracking refs, never a
  * fetch). Units carry no owner here: owners.cjs says which session a worktree belongs to, and TRD 99-05 joins them.
  *
+ * Each repo also gets one `rev-list` over its units' heads, to see which commit contains which (stacked work,
+ * stacks.cjs).
+ *
  * Read only, because another session owns every worktree. All git goes through one runner (`runGit`) that:
  *   - refuses, before spawning, any subcommand outside rev-parse, remote get-url, worktree list, symbolic-ref (read
- *     form), status, diff (no --output), for-each-ref and merge-base;
+ *     form), status, diff (no --output), for-each-ref, merge-base and rev-list;
  *   - passes `--no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false` and GIT_OPTIONAL_LOCKS=0, so a
  *     status never refreshes and rewrites another session's index, starts no fsmonitor daemon and writes no untracked
  *     cache;
@@ -21,6 +24,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const { readRegistry } = require('../project-registry.cjs');
+const { containment } = require('./stacks.cjs');
 
 const LIMITS = Object.freeze({
   maxRepos: 12,
@@ -39,6 +43,7 @@ const MAX_BUFFER = 16 * 1024 * 1024;
 
 const READ_ONLY = Object.freeze([
   'rev-parse', 'remote get-url', 'worktree list', 'symbolic-ref', 'status', 'diff', 'diff-index', 'for-each-ref', 'merge-base',
+  'rev-list', 'ls-files',
 ]);
 
 /** Global options on every call: no index refresh, no fsmonitor, no untracked cache, plain paths. */
@@ -305,12 +310,13 @@ function resolveBase(root, call) {
 }
 
 /**
- * The units of work in `repos`: `{units, roots, skipped, warnings, refs_as_of}` (see the TRD). `now` dates the ages;
+ * The units of work in `repos`: `{units, roots, skipped, warnings, refs_as_of, bases, ancestry}` (see the TRD; `bases`
+ * is each repo's base ref, `ancestry` its stacks.containment() of the unit heads). `now` dates the ages;
  * `clock` (default Date.now) measures the budget; `wantLines(unit)` asks for a unit's diff lines.
  */
 function readLocal({ repos = [], env = process.env, home, now = Date.now(), limits = {}, wantLines = () => false, clock = Date.now } = {}) {
   const L = { ...LIMITS, ...(limits || {}) };
-  const out = { units: [], roots: [], skipped: [], warnings: [], refs_as_of: {} };
+  const out = { units: [], roots: [], skipped: [], warnings: [], refs_as_of: {}, bases: {}, ancestry: {} };
   const deadline = clock() + L.budgetMs;
   const left = () => deadline - clock();
   // One bounded call: the per-call timeout, never past the budget (an exhausted budget spawns nothing).
@@ -345,6 +351,7 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
     out.refs_as_of[key] = fetchHead === null ? null : new Date(fetchHead).toISOString();
 
     const base = resolveBase(repo.root, call);
+    if (base) out.bases[key] = base;
     if (!base) out.warnings.push(`${key}: no base branch (origin/HEAD, origin/main, origin/master, main); uncommitted changes only`);
 
     const listed = call(repo.root, ['worktree', 'list', '--porcelain']);
@@ -365,6 +372,7 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
     });
     live.sort((a, b) => b.mtime - a.mtime);
 
+    const first = out.units.length;
     let read = 0;
     for (const wt of live) {
       if (wt.mtime && now - wt.mtime > maxAgeMs) {
@@ -383,7 +391,23 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
       readWorktree(repo, key, base, wt);
     }
     readBranches(repo, key, base, new Set(all.map((wt) => wt.branch).filter(Boolean)));
+    readAncestry(repo, key, base, out.units.slice(first));
     return undefined;
+  }
+
+  /** Which of this repo's unit heads contain which: one rev-list of the commits that are not on the base yet. */
+  function readAncestry(repo, key, base, units) {
+    // An unborn branch has the all-zero head, which rev-list would reject for the whole repo.
+    const heads = units.map((u) => u.head).filter((h) => h && !/^0+$/.test(h));
+    if (!base || heads.length < 2) return;
+    const unique = [...new Set(heads)];
+    const r = call(repo.root, ['rev-list', '--parents', ...unique, '--not', base]);
+    if (!ok(r)) {
+      const said = String(r.stderr || (r.error && r.error.message) || `exit ${r.status}`).trim().split('\n')[0];
+      out.warnings.push(`${key}: commit ancestry not read (${stopped(r) || said}); stacks come from PR base branches only`);
+      return;
+    }
+    out.ancestry[key] = { ...out.ancestry[key], ...containment(r.stdout, unique) };
   }
 
   function readWorktree(repo, key, base, wt) {
@@ -405,7 +429,8 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
     if (committed.length === 0 && dirty.length === 0) return undefined;
     const unit = {
       kind: 'worktree', repo: key, repo_root: repo.root, root: wt.root, branch: wt.branch, base: unitBase, head: wt.head,
-      files: mergeFiles(committed, dirty), dirty: dirty.length > 0, updated_at: wt.mtime ? new Date(wt.mtime).toISOString() : null,
+      files: mergeFiles(committed, dirty), dirty: dirty.length > 0, dirty_files: dirtyPaths(key, wt.root, dirty),
+      updated_at: wt.mtime ? new Date(wt.mtime).toISOString() : null,
     };
     if (wantLines(unit)) {
       // The working tree against the merge base (committed, staged and unstaged lines), with plumbing diff-index,
@@ -419,6 +444,27 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
     }
     out.units.push(unit);
     return undefined;
+  }
+
+  /**
+   * The uncommitted paths of a worktree, sorted, both ends of a rename. Status names a wholly untracked directory only,
+   * so its files are listed too: two worktrees writing different files into one new directory share no file.
+   */
+  function dirtyPaths(key, root, dirty) {
+    const dirs = new Set(dirty.filter((f) => f.state === 'untracked' && f.path.endsWith('/')).map((f) => f.path));
+    let inside = null;
+    if (dirs.size) {
+      const r = call(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', ...[...dirs].map((d) => `:(literal)${d}`)]);
+      if (ok(r)) inside = String(r.stdout).split('\0').filter(Boolean);
+      else out.warnings.push(`${key} ${root}: untracked directories not listed (${stopped(r) || `exit ${r.status}`}); each counts as one path`);
+    }
+    const paths = new Set(inside);
+    for (const f of dirty) {
+      if (inside && dirs.has(f.path)) continue;
+      paths.add(f.path);
+      if (f.old_path) paths.add(f.old_path);
+    }
+    return [...paths].sort(cmp);
   }
 
   function addLines(unit, dir, args, key) {
@@ -475,7 +521,7 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
       if (files.length === 0) continue;
       const unit = {
         kind: 'branch', repo: key, repo_root: repo.root, root: null, branch, base, head: head || null,
-        files: mergeFiles(files), dirty: false, updated_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
+        files: mergeFiles(files), dirty: false, dirty_files: [], updated_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
       };
       if (wantLines(unit)) addLines(unit, repo.root, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=0', '-M', `${base}...${short}`], key);
       out.units.push(unit);

@@ -13,6 +13,11 @@
 //      unchanged.
 //  14. Two units owned by the same session are at most watch, same_owner: true.
 //  Also: the weights and levels are pinned; at most 5 shared files count; conflicts sort by score, then id.
+//  15. (quick 66) A stacked pair leaves conflicts for stacks, with no bundle; siblings stay a conflict; a plan beside
+//      either unit of a stack is still sequenced after it.
+//  16. (quick 66) A stacked pair whose two units have uncommitted changes to a same path stays a stack and is also a
+//      conflict on exactly those paths (one: watch, two: conflict; same owner: watch), with a sequence bundle the lower
+//      unit owns. Different files, or one side uncommitted: no conflict.
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -20,6 +25,7 @@ const assert = require('node:assert/strict');
 const fp = require('./footprint.cjs');
 const ux = require('../__fixtures__/overlap-unit-fixtures.cjs');
 const sc = require('./score.cjs');
+const { findingId } = require('./bundle.cjs');
 
 const ALPHA = fp.parseMap(ux.ALPHA_MAP, '.aoforge/footprint.yml').map;
 const alpha = (o) => ux.unit({ map: ALPHA, ...o });
@@ -73,7 +79,7 @@ describe('score', () => {
   test('12. units in different repos never pair, and a unit never pairs with itself', () => {
     const a = ux.unit({ repo: 'o/alpha', branch: 'feat/x', files: ['web/x.js'] });
     const b = ux.unit({ repo: 'o/beta', branch: 'feat/x', files: ['web/x.js'] });
-    assert.deepEqual(sc.findings([a, b]), { conflicts: [], opportunities: [] });
+    assert.deepEqual(sc.findings([a, b]), { conflicts: [], opportunities: [], stacks: [] });
     assert.deepEqual(sc.findings([a, a]).conflicts, []);
     const none = alpha({ branch: 'feat/none', files: ['README.md'] });
     assert.deepEqual(sc.findings([alpha({ branch: 'feat/a', files: [SUB] }), none]).conflicts, [], 'nothing shared, no finding');
@@ -114,6 +120,81 @@ describe('score', () => {
     const [diff] = sc.findings([a, other]).conflicts;
     assert.equal(diff.level, 'conflict');
     assert.equal(diff.same_owner, false);
+  });
+
+  test('15. stacked pairs are stacks, not conflicts; siblings stay; plans are sequenced as before', () => {
+    const H = { lower: '1'.repeat(40), upper: '2'.repeat(40), side: '3'.repeat(40) };
+    const ancestry = { 'o/alpha': { [H.lower]: [H.lower], [H.upper]: [H.lower, H.upper], [H.side]: [H.lower, H.side] } };
+    const lower = alpha({ branch: 'feat/lower', files: [SUB], head: H.lower });
+    const upper = alpha({ branch: 'feat/upper', files: [SUB], head: H.upper });
+    const side = alpha({ branch: 'feat/side', files: [SUB], head: H.side });
+    const plan = alpha({ key: 'o/alpha#plan:50-01', files: [SUB], stage: 'plan', kinds: ['plan'], root: null, plan: { key: 'o/alpha#plan:50-01', trd: '01' } });
+    const r = sc.findings([upper, side, lower, plan], { ancestry });
+    assert.deepEqual(r.stacks, [
+      { units: [lower.key, side.key], via: 'ancestor' },
+      { units: [lower.key, upper.key], via: 'ancestor' },
+    ]);
+    assert.deepEqual(r.conflicts.map((c) => c.units), [[side.key, upper.key]], 'siblings');
+    assert.equal(r.opportunities.filter((o) => o.kind === 'sequence-after-active').length, 3);
+    assert.equal(sc.findings([upper, side, lower]).conflicts.length, 3, 'with no ancestry every pair is a conflict, as before');
+
+    const pr = alpha({ branch: 'feat/upper', files: [SUB], stage: 'pr', kinds: ['pr'], pr: { number: 2, url: 'https://github.com/o/alpha/pull/2', base: 'feat/lower' } });
+    const byBase = sc.findings([lower, pr]);
+    assert.deepEqual(byBase.stacks, [{ units: [lower.key, pr.key], via: 'pr-base' }]);
+    assert.deepEqual(byBase.conflicts, []);
+  });
+
+  test('16. a stacked pair with uncommitted changes to the same file is a conflict too', () => {
+    const H = { lower: '1'.repeat(40), upper: '2'.repeat(40) };
+    const ancestry = { 'o/alpha': { [H.lower]: [H.lower], [H.upper]: [H.lower, H.upper] } };
+    const wt = (branch, head, dirty, extra = {}) => alpha({
+      branch, head, dirty_files: dirty, files: [EXPORT, SUB], owner: { name: branch.slice(5), session: `s-${branch.slice(5)}` }, ...extra,
+    });
+    const pr = (number, base) => ({ stage: 'pr', kinds: ['pr', 'worktree'], pr: { number, url: `https://github.com/o/alpha/pull/${number}`, base } });
+
+    // Two branches on one commit.
+    const a = wt('feat/lower', H.lower, [SUB]);
+    const b = wt('feat/upper', H.lower, [SUB]);
+    const equal = sc.findings([b, a], { ancestry });
+    assert.deepEqual(equal.stacks, [{ units: [a.key, b.key], via: 'ancestor' }], 'it stays a stack');
+    assert.equal(equal.conflicts.length, 1);
+    const [c] = equal.conflicts;
+    assert.deepEqual(c.units, [a.key, b.key]);
+    assert.deepEqual(c.shares, { barriers: [], values: [], files: [SUB], subsystems: [] });
+    assert.deepEqual([c.raw, c.score, c.level, c.same_owner], [2, 2, 'watch', false]);
+    assert.equal(c.id, findingId([a.key, b.key]));
+    assert.equal(c.bundle.vehicle, 'sequence');
+    assert.match(c.bundle.reason, /^both have uncommitted changes to internal\/billing\/sub\.go on the same commit: /);
+
+    // Lower and upper by ancestry, two files: the lower one owns the bundle although the upper is further along.
+    const lower = wt('feat/lower', H.lower, [EXPORT, SUB]);
+    const upper = wt('feat/upper', H.upper, [EXPORT, SUB], pr(2, 'main'));
+    const two = sc.findings([upper, lower], { ancestry });
+    assert.deepEqual(two.conflicts.map((x) => [x.level, x.score, x.shares.files]), [['conflict', 4, [EXPORT, SUB]]]);
+    const [t] = two.conflicts;
+    assert.equal(t.bundle.owner.key, lower.key, 'the lower one commits first');
+    assert.equal(t.bundle.summary, 'sequence, lower lands first');
+    assert.match(t.bundle.reason, /and PR #2 is built on feat\/lower: feat\/lower commits first, then PR #2 brings that commit in before its own$/);
+    assert.match(t.bundle.steps[0].text, /feat\/lower and PR #2 both have uncommitted changes to [^.]+\.go, [^ ]+\.go\. Proposed: sequence, lower lands first\.$/);
+
+    // By PR base, two PRs and a ledger: still a sequence, no batch.
+    const low = wt('feat/lower', H.lower, [SUB], pr(9, 'main'));
+    const up = wt('feat/upper', H.upper, [SUB], pr(8, 'feat/lower'));
+    const byBase = sc.findings([low, up], { ledger: { configured: true } });
+    assert.deepEqual(byBase.stacks.map((x) => x.via), ['pr-base']);
+    assert.equal(byBase.conflicts[0].bundle.vehicle, 'sequence', 'a stack is already in order');
+    assert.equal(byBase.conflicts[0].bundle.owner.key, low.key, 'not the lower PR number');
+    assert.deepEqual(byBase.conflicts[0].bundle.steps.map((x) => x.do), ['inbox', 'inbox', 'ledger-wait-owner', 'comment', 'comment']);
+
+    // Normal stack work: the committed files overlap in every case here.
+    const none = (x, y) => sc.findings([x, y], { ancestry }).conflicts;
+    assert.deepEqual(none(wt('feat/lower', H.lower, [SUB]), wt('feat/upper', H.upper, [EXPORT])), [], 'different files');
+    assert.deepEqual(none(wt('feat/lower', H.lower, [SUB]), wt('feat/upper', H.upper, [])), [], 'upper side only none');
+    assert.deepEqual(none(wt('feat/lower', H.lower, undefined), wt('feat/upper', H.upper, [SUB])), [], 'upper side only');
+
+    const mine = { owner: { name: 'b7', session: 's-b7' } };
+    const [capped] = none(wt('feat/lower', H.lower, [EXPORT, SUB], mine), wt('feat/upper', H.upper, [EXPORT, SUB], mine));
+    assert.deepEqual([capped.level, capped.score, capped.same_owner], ['watch', 4, true]);
   });
 
   test('at most five shared files count, and conflicts sort by score then id', () => {

@@ -79,6 +79,7 @@ const NOT_UNDER_PLANNING = {
   '.aoforge': 'the directory itself: the marker every hook walks up looking for',
   '.git': 'repository metadata, read to find the repo or worktree root',
   '.claude': "the user's ~/.claude config dir",
+  '.local': 'limit-heavy.js reads ~/.local/bin/heavy to tell whether it is the AOForge heavy shim (#214); never written',
   '.claude-plugin': 'the plugin manifest directory',
   '.aoforge-handoff': 'the handoff queue at the PROJECT ROOT, not inside .aoforge/',
   '.plugin-version': 'runtime-mirror marker under ~/.claude/aoforge',

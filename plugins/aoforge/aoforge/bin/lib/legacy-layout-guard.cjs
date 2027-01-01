@@ -12,6 +12,10 @@
 //   refused  every command help.cjs marks `mutates: true`, and `init` (read-only, but every skill calls it first),
 //            unless it is in EXEMPT_COMMANDS; `upgrade` too, unless it carries --global, --prune or --register
 //            (those touch only the user's runtime state)
+//   report   a refused command that a skill runs as it loads, `state digest --raw` or `roadmap digest --raw`: the
+//            same message, for stdout with exit 0, and the command still does not run. Claude Code refuses a whole
+//            skill when a load-time command exits non-zero (issue #207), so failing there hid the message and the
+//            skill. Their plain forms are refused like any other
 //   run      every other command (read-only commands never create a planning tree), any help flag (help is a
 //            question, never an instruction: issue #87), and every EXEMPT_COMMANDS entry
 //
@@ -35,6 +39,7 @@ const EXEMPT_COMMANDS = Object.freeze({
   estimate: 'writes run state under ~/.claude/aoforge/state/estimates only; the roadmap is read, never written',
   handoff: 'the handoff queue in <cwd>/.aoforge-handoff/, never the planning tree',
   'merge-driver': 'git config and the repository\'s info/attributes only; `resolve` merges the path git hands it',
+  overlap: 'reads git, GitHub and the planned TRDs, and writes only its state dir (~/.claude/aoforge/state/overlap, or AOFORGE_OVERLAP_DIR) and, for `schedule install`, a LaunchAgent: no overlap module resolves the planning root. Its report carries the layout message as a warning (quick 66, #208)',
   'global-config': 'the user config under ~/.claude/aoforge only',
   changelog: 'CHANGELOG.md at the cwd only',
   'exec-context': 'claims under the git common dir and worktrees under .claude/worktrees; exec-context.cjs never resolves the planning root',
@@ -42,11 +47,15 @@ const EXEMPT_COMMANDS = Object.freeze({
   'project-accept': '~/.claude/aoforge/declined-projects.json only (decline-tracker.cjs never resolves the planning root)',
 });
 
+/** command -> the one subcommand a skill runs at load time, with `--raw`: reported, not refused. */
+const LOAD_TIME_DIGESTS = Object.freeze({ state: 'digest', roadmap: 'digest' });
+
 /** `upgrade` flags whose runs touch only ~/.claude/aoforge (the global upgrade, the backup pruner, its registry). */
 const RUNTIME_ONLY_UPGRADE_FLAGS = Object.freeze(['--global', '--prune', '--register']);
 
 /**
- * The refusal for `command` in `cwd`, or null when it may run.
+ * The refusal for `command` in `cwd`, or null when it may run. With `report: true` the caller prints the message on
+ * stdout and exits 0 instead of failing; it runs the command in neither case.
  *
  * @param {object} opts
  * @param {string} opts.command   the aof-tools command name (args[0])
@@ -54,9 +63,10 @@ const RUNTIME_ONLY_UPGRADE_FLAGS = Object.freeze(['--global', '--prune', '--regi
  * @param {string} opts.cwd       the directory the command runs in (after `--cwd`)
  * @param {object} opts.commands  help.cjs COMMANDS (name -> { mutates? })
  * @param {string} [opts.home]    $HOME for the walk's stop (default: findLegacyLayoutRoot's own)
- * @returns {{root: string, message: string}|null}
+ * @param {boolean} [opts.raw]    whether `--raw` was given
+ * @returns {{root: string, message: string, report?: true}|null}
  */
-function legacyLayoutGuard({ command, args = [], cwd, commands, home } = {}) {
+function legacyLayoutGuard({ command, args = [], cwd, commands, home, raw = false } = {}) {
   if (typeof command !== 'string' || !command || !commands || !Object.prototype.hasOwnProperty.call(commands, command)) {
     return null;
   }
@@ -67,7 +77,11 @@ function legacyLayoutGuard({ command, args = [], cwd, commands, home } = {}) {
 
   const root = findLegacyLayoutRoot(path.resolve(cwd || '.'), home === undefined ? undefined : { home });
   if (!root) return null;
-  return { root, message: legacyLayoutMessage(root) };
+  const refusal = { root, message: legacyLayoutMessage(root) };
+  if (raw && Object.prototype.hasOwnProperty.call(LOAD_TIME_DIGESTS, command) && args[1] === LOAD_TIME_DIGESTS[command]) {
+    refusal.report = true;
+  }
+  return refusal;
 }
 
 module.exports = { legacyLayoutGuard, EXEMPT_COMMANDS };

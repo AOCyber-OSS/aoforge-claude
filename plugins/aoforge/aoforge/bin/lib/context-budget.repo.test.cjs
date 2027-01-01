@@ -19,7 +19,8 @@
 //  5. the executor spawn blocks of execute-objective.md carry no unconditional `@` reference line (an
 //     agent reads what it needs when it needs it; checkpoints.md alone is 49K)
 //  6. the budget numbers themselves are the documented ones (so a change to a cap is a reviewed diff)
-//  7. every load-time command exits 0 in a folder with no project (Claude Code refuses the whole skill otherwise)
+//  7. every load-time command exits 0 in a folder with no project, and in one that has only the old planning
+//     directory (Claude Code refuses the whole skill otherwise)
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -27,6 +28,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+
+const { LEGACY } = require('./legacy-names.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..', '..');
 const PLUGIN = path.join(REPO_ROOT, 'plugins', 'aoforge');
@@ -121,7 +124,7 @@ describe('context-budget.repo.test.cjs', { skip: IS_AOFORGE_CHECKOUT ? false : '
     assert.deepEqual(BUDGET, { CLAUDE_MD_LINES: 200, CLAUDE_MD_CHARS: 20000, SKILL_CHARS: 90000, AGENT_CHARS: 65000 });
   });
 
-  test('7. every load-time command exits 0 in a folder with no project', () => {
+  test('7. every load-time command exits 0 in a folder with no project, or only the old planning directory', () => {
     const users = new Map(); // command -> the skills that run it at load time
     for (const s of skillFiles()) {
       for (const m of read(s.file).matchAll(LOAD_COMMAND_RE)) {
@@ -131,19 +134,30 @@ describe('context-budget.repo.test.cjs', { skip: IS_AOFORGE_CHECKOUT ? false : '
     }
     assert.ok(users.size > 0, 'expected load-time `!` commands in the skills');
 
-    // Run this checkout's runtime, never an installed copy; HOME is the empty folder too.
+    // Run this checkout's runtime, never an installed copy.
     const runtimeDir = `'${RUNTIME.replace(/'/g, "'\\''")}'/`;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-no-project-'));
+    const runIn = (dir, home, command) => spawnSync('sh', ['-c', command.split('~/.claude/aoforge/').join(runtimeDir)],
+      { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: home } });
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-load-time-'));
     try {
+      const empty = path.join(base, 'empty'); // no project; HOME is the empty folder too
+      const old = path.join(base, 'old'); // only the old planning directory; HOME is elsewhere, or the walk stops here
+      const home = path.join(base, 'home');
+      for (const d of [empty, home, path.join(old, LEGACY.planningDir)]) fs.mkdirSync(d, { recursive: true });
+      for (const f of ['STATE.md', 'ROADMAP.md']) fs.writeFileSync(path.join(old, LEGACY.planningDir, f), '# fixture\n');
+      const control = runIn(old, home, 'node ~/.claude/aoforge/bin/aof-tools.cjs state load');
+      assert.equal(control.status, 1, `the old-layout folder is not detected as one:\n${control.stdout}${control.stderr}`);
+
       const failed = [];
-      for (const [command, skills] of users) {
-        const local = command.split('~/.claude/aoforge/').join(runtimeDir);
-        const r = spawnSync('sh', ['-c', local], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir } });
-        if (r.status !== 0) failed.push(`${command} (exit ${r.status}; skills: ${[...skills].join(', ')})`);
+      for (const [label, dir, h] of [['no project', empty, empty], ['old layout', old, home]]) {
+        for (const [command, skills] of users) {
+          const r = runIn(dir, h, command);
+          if (r.status !== 0) failed.push(`${label}: ${command} (exit ${r.status}; skills: ${[...skills].join(', ')})`);
+        }
       }
       assert.deepEqual(failed, [], 'Claude Code refuses a whole skill when one of its load-time commands exits non-zero');
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(base, { recursive: true, force: true });
     }
   });
 });

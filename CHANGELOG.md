@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`aof-tools overlap` lists stacked work as a stack, not a conflict** (quick 66, #208). Every pair of a stack of PRs
+  used to be its own conflict. Two units of one repo are now a stack when one PR's base branch is the other's branch
+  (followed down the chain), or when one head commit contains the other's, read with one `git rev-list` per repo. A
+  head already on the base branch stacks with nothing by ancestry, and two branches from the same parent are still
+  compared. The text report gains a `Stacks` section, one line per chain, and the JSON report a `stacks` list; `--for`
+  filters it like the conflicts. A stack does not hide a live collision: when both sides have uncommitted changes to
+  the same file, the pair is also a conflict on those files, with the lower one committing first. The text report now
+  also shows the run's warnings.
+
 ### Fixed
 
 - **Only you change a wait on you** (quick 68, #204). A wait on you in the work ledger could end without you.
@@ -20,6 +31,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Messages nobody typed no longer route or open the edit gate** (quick 68, #204). Another session's or a subagent's
   message that quoted "just edit" or "skip aoforge" let the next edit through. The routing hook now reads only what
   you typed. Claude Code's "Another Claude session sent a message:" line before such a message is recognised too.
+- **`aof-tools overlap` runs in a checkout that has only the old planning directory** (quick 66, #208). It exited 1
+  there although it writes no planning tree. It now runs and adds one warning naming the root and `/aoforge:adopt`.
+- **Skills load in a checkout that has only the old planning directory** (quick 66, #207). `state digest --raw` and
+  `roadmap digest --raw`, which skills run as they load, exited 1 there, so Claude Code refused those skills. With
+  `--raw` both now print the message that names the root and `/aoforge:adopt`, and exit 0 without reading the project.
+  Without `--raw`, and for every other command, they still exit 1.
+- **Test commands in auto mode no longer bounce** (#214). In auto mode, AOForge rewrote a build or test command to go through the heavy-job limiter after auto mode had already reviewed it, so Claude Code refused it and the command had to be sent again. Auto mode now gets one clear refusal that names the exact command to run, and a command that already starts with `~/.local/bin/heavy` runs as written in every mode.
 - **Skills load in a folder with no AOForge project** (quick 65, #207). Claude Code refuses a whole skill when one of
   its load-time `!` commands exits non-zero, and 14 skills run `aof-tools state digest --raw`, which exited 1 with no
   `.aoforge/STATE.md`. So none of them loaded outside a project, `/aoforge:status`, `/aoforge:quick` and

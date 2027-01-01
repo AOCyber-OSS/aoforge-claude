@@ -10,11 +10,12 @@
  *   github   readGitHub, unless --no-github
  *   plans    readPlans on every checkout and its worktrees; streamline over them
  *   core     coreFootprint for up to corePrs PRs with a local checkout, when aoforge-ledger is installed
- *   then     assemble -> findings (with their bundles) -> the --for / --plan scope
+ *   then     assemble -> findings (stacks apart, conflicts with their bundles) -> the --for / --plan scope
  *
  * Each reader gets what is left of the budget; a source cut short is in `skipped` with reason `budget`, and a reader's
  * failure is a `skipped` entry, never a throw. The one write here is seen-repos.json in the overlap state dir (TRD
- * 99-09; `flags.record: false` skips it); the CLI and the sweep save the report.
+ * 99-09; `flags.record: false` skips it); the CLI and the sweep save the report. A cwd that has only the pre-rename
+ * planning directory is read like any other checkout, with the layout message as the first warning.
  */
 
 const fs = require('fs');
@@ -31,6 +32,7 @@ const opps = require('./opportunities.cjs');
 const asm = require('./assemble.cjs');
 const sc = require('./score.cjs');
 const ledgerClient = require('../work-ledger-client.cjs');
+const { findLegacyLayoutRoot, legacyLayoutMessage } = require('../planning-layout.cjs');
 const { REPORT_VERSION } = require('./report.cjs');
 
 const RUN_LIMITS = Object.freeze({
@@ -241,10 +243,11 @@ function touchesUnit(subject, { repoKey, maps, self }) {
 }
 
 /**
- * The report: `{version, generated_at, cwd, scope, self, ledger, repos, conflicts, opportunities, unmatched_claims, units,
- * sources, sources_missing, skipped, warnings}`. flags: `repos` (extra GitHub slugs), `forSubject`, `plan`, `all`,
- * `github` (default true), `local` (default true), `budgetMs`, `limits` ({corePrs, coreMs, local, github, plans}), `only`
- * (repo keys: discovery keeps just these, TRD 99-08). `forSubject` may be `touches:<a,b>` (touchesUnit).
+ * The report: `{version, generated_at, cwd, scope, self, ledger, repos, conflicts, stacks, opportunities,
+ * unmatched_claims, units, sources, sources_missing, skipped, warnings}`. flags: `repos` (extra GitHub slugs),
+ * `forSubject`, `plan`, `all`, `github` (default true), `local` (default true), `budgetMs`, `limits` ({corePrs, coreMs,
+ * local, github, plans}), `only` (repo keys: discovery keeps just these, TRD 99-08). `forSubject` may be
+ * `touches:<a,b>` (touchesUnit).
  * `deps` replaces readers for tests.
  */
 function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags = {}, deps = {} } = {}) {
@@ -256,6 +259,10 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
   const skipped = [];
   const warnings = [];
   const skip = (source, repo, what, reason) => skipped.push({ source, repo: repo || null, what: what || null, reason });
+
+  // First, so the text report's cap on warnings never hides it.
+  const oldLayout = cwd == null ? null : findLegacyLayoutRoot(path.resolve(cwd), home ? { home } : undefined);
+  if (oldLayout) warnings.push(legacyLayoutMessage(oldLayout));
 
   // Repos: this checkout's, the registry's, the configured siblings', then --repo slugs with no checkout. With no cwd
   // (the daily sweep, TRD 99-09): the registry's, the repos earlier runs saw, and the cwds of live sessions.
@@ -394,17 +401,22 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
     if (touches.unit) assembled.units = [...assembled.units, touches.unit].sort((a, b) => cmp(a.key, b.key));
   }
   const ledger = { configured: Boolean(D.ledgerReady({ env, home })) };
-  const result = D.findings(assembled.units, { opportunities: streamlined, ledger, self });
+  const result = D.findings(assembled.units, {
+    opportunities: streamlined, ledger, self,
+    ancestry: (localOut && localOut.ancestry) || {}, bases: (localOut && localOut.bases) || {},
+  });
 
   // Scope.
   const scope = { for: flags.forSubject || null, plan: flags.plan != null ? String(flags.plan) : null, all: Boolean(flags.all), units: null, error: null };
   let conflicts = result.conflicts;
   let opportunities = result.opportunities;
+  let stacks = result.stacks || [];
   if (scope.for) {
     const keys = touches ? (touches.unit ? [touches.unit.key] : []) : subjectUnits(scope.for, assembled.units, currentRepo.slug || null);
     scope.units = keys;
     if (keys.length === 0) scope.error = `no unit of work matches ${scope.for}`;
     conflicts = conflicts.filter((c) => c.units.some((k) => keys.includes(k)));
+    stacks = stacks.filter((s) => s.units.some((k) => keys.includes(k)));
     opportunities = opportunities.filter((o) => (o.members || []).some((k) => keys.includes(k)));
   }
   if (scope.plan) {
@@ -412,6 +424,7 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
     scope.units = keys;
     if (keys.length === 0) scope.error = `no planned TRD of objective ${scope.plan} found`;
     conflicts = [];
+    stacks = [];
     opportunities = opportunities.filter((o) => (o.members || []).some((k) => keys.includes(k)));
   }
 
@@ -428,6 +441,7 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
     ledger,
     repos: repos.map((r) => ({ slug: r.slug || null, name: r.name, root: r.root || null })),
     conflicts,
+    stacks,
     opportunities,
     unmatched_claims: assembled.unmatched_claims || [],
     units: assembled.units.map((u) => compactUnit(u, self)),

@@ -6,18 +6,22 @@
  *
  *   Overlap check, <date> UTC: <n> repos, ledger set up|not set up[, for <subject>|, plan <objective>]
  *   Conflicts in active work (<n>)              each with what it shares, its bundle and the approve command
+ *   Stacks (<n> pairs)                          only when there are stacks: one line per chain, lowest first
  *   Streamline opportunities in planned work (<n>)   each with its saving and proposal
- *   Claims with no footprint, Sources, Skipped, and the no-ledger line
+ *   Claims with no footprint, Sources, Skipped, one `Warning:` line each, and the no-ledger line
  *
  * Info-level conflicts are hidden unless `all` (the count of hidden ones is printed). Opportunities past the first 10
- * are one `+N more (--all)` line unless `all`; the header keeps the total and toJson keeps every one.
+ * are one `+N more (--all)` line unless `all`, and so are warnings past the first 10; the header keeps the total and
+ * toJson keeps every one.
  */
 
 const path = require('path');
 
+const { chainsOf } = require('./stacks.cjs');
+
 const REPORT_VERSION = 1;
 
-const LISTS = ['repos', 'conflicts', 'opportunities', 'unmatched_claims', 'units', 'sources_missing', 'skipped', 'warnings'];
+const LISTS = ['repos', 'conflicts', 'stacks', 'opportunities', 'unmatched_claims', 'units', 'sources_missing', 'skipped', 'warnings'];
 
 /** The report with every list an array and every object present. */
 function normalize(report) {
@@ -76,6 +80,12 @@ function describeMembers(keys, units, entry) {
   return text;
 }
 
+/** A chain of stacked units, lowest first: `o/alpha: branch feat/a (b7) <- PR #8 feat/b (kim)`. One repo each. */
+function describeChain(keys, units) {
+  const us = keys.map((k) => units.get(k) || { key: k, repo: String(k).split('#')[0], stage: 'unknown' });
+  return `${us[0].repo}: ${us.map(unitLabel).join(' <- ')}`;
+}
+
 const VIA = [['linked-pr', 'by linked PR, high'], ['branch-name', 'by branch name, medium'], ['label', 'by label, medium'], ['title', 'by title, low']];
 
 function sourcesLine(r) {
@@ -95,6 +105,7 @@ function sourcesLine(r) {
 const MAX_SKIPPED_GROUPS = 10;
 // Opportunities the text lists before `+N more (--all)`; `all` and the JSON keep every one, in report order.
 const MAX_OPPORTUNITIES = 10;
+const MAX_WARNINGS = 10;
 
 function skippedLine(r) {
   const groups = new Map();
@@ -117,7 +128,7 @@ function skippedLine(r) {
   return `Skipped: ${shown.join('; ')}${words.length > shown.length ? `; and ${words.length - shown.length} more` : ''}`;
 }
 
-/** The report as text. `all` (default: the report's scope.all) shows info-level conflicts and every opportunity. */
+/** The report as text. `all` (default: the report's scope.all) shows info-level conflicts, every opportunity and warning. */
 function renderText(report, { all } = {}) {
   const r = normalize(report);
   const showAll = all != null ? Boolean(all) : Boolean(r.scope.all);
@@ -142,6 +153,13 @@ function renderText(report, { all } = {}) {
   }
   if (hidden > 0) lines.push(`  (${hidden} info-level hidden; --all shows them)`);
 
+  if (r.stacks.length) {
+    lines.push(`Stacks (${plural(r.stacks.length, 'pair')})`);
+    const { chains, more } = chainsOf(r.stacks);
+    for (const chain of chains) lines.push(`  ${describeChain(chain, units)}`);
+    if (more) lines.push('  more chains not shown (--json lists every pair)');
+  }
+
   lines.push(`Streamline opportunities in planned work (${r.opportunities.length})`);
   if (r.opportunities.length === 0) lines.push('  none');
   const listed = showAll ? r.opportunities : r.opportunities.slice(0, MAX_OPPORTUNITIES);
@@ -156,6 +174,9 @@ function renderText(report, { all } = {}) {
   lines.push(sourcesLine(r));
   const skipped = skippedLine(r);
   if (skipped) lines.push(skipped);
+  const warned = showAll ? r.warnings : r.warnings.slice(0, MAX_WARNINGS);
+  for (const w of warned) lines.push(`Warning: ${w}`);
+  if (warned.length < r.warnings.length) lines.push(`+${r.warnings.length - warned.length} more warnings (--all)`);
   if (!r.ledger.configured) lines.push('No ledger: a bundle can be one PR or a sequence, not a ledger batch.');
   return lines.join('\n') + '\n';
 }
