@@ -164,9 +164,10 @@ function run(input, { cwd: processCwd = process.cwd(), env = process.env, deps =
   });
   if (result.gated.length === 0) return null;
 
-  // Bypass mode: Claude Code honours a hook's ask there, so warn tells Claude and decides nothing.
+  // Bypass and auto mode: warn tells Claude and decides nothing (quick 57; #220).
   // Before the override marker, because a write that is not stopped must not spend it.
-  if (mode === 'warn' && input.permission_mode === 'bypassPermissions') {
+  // #220 (Mark 01-01): auto mode too, so a Bash source write never prompts the person there.
+  if (mode === 'warn' && (input.permission_mode === 'bypassPermissions' || input.permission_mode === 'auto')) {
     return {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
