@@ -18,8 +18,8 @@
  * session than the worktree's is recorded as `owner_conflict`, never as the owner. The session running the check is
  * never consulted for ownership. Pure: every input comes from the caller (owners.ownerOf only resolves symlinks).
  *
- * A unit also keeps what the stacks need (stacks.cjs): `head` (the worktree's commit, else the pushed branch's) and
- * its PR's `base` branch.
+ * A unit also keeps what the stacks need (stacks.cjs, score.cjs): `head` (the worktree's commit, else the pushed
+ * branch's), its PR's `base` branch and `dirty_files`, the worktree's uncommitted paths (absent when there are none).
  */
 
 const fp = require('./footprint.cjs');
@@ -87,7 +87,7 @@ function assemble({ maps = {}, local, github, plans, coreFootprints = {}, self =
 
   const builder = (repo, branch, root) => {
     const key = branch ? `${repo}#branch:${branch}` : `${repo}#worktree:${root}`;
-    if (!work.has(lc(key))) work.set(lc(key), { key, repo, branch: branch || null, root: null, head: null, kinds: new Set(), files: new Set(), lines: [], pr: null, claim: null, claim_match: null });
+    if (!work.has(lc(key))) work.set(lc(key), { key, repo, branch: branch || null, root: null, head: null, kinds: new Set(), files: new Set(), dirtyFiles: new Set(), lines: [], pr: null, claim: null, claim_match: null });
     return work.get(lc(key));
   };
 
@@ -98,6 +98,7 @@ function assemble({ maps = {}, local, github, plans, coreFootprints = {}, self =
     b.kinds.add(u.kind === 'worktree' ? 'worktree' : 'branch');
     if (u.kind === 'worktree' && u.root && !b.root) b.root = u.root;
     if (u.head && !b.head) b.head = u.head;
+    for (const p of u.dirty_files || []) b.dirtyFiles.add(p);
     for (const f of u.files || []) {
       if (f && f.path) b.files.add(f.path);
       if (f && f.old_path) b.files.add(f.old_path);
@@ -177,6 +178,7 @@ function assemble({ maps = {}, local, github, plans, coreFootprints = {}, self =
       unit.owner_conflict = { claim: fromClaim.name || fromClaim.person, worktree: owner.name };
     }
     if (b.head) unit.head = b.head;
+    if (b.dirtyFiles.size) unit.dirty_files = uniqSorted([...b.dirtyFiles]);
     if (b.pr) unit.pr = b.pr;
     if (b.claim) {
       unit.claim = b.claim;

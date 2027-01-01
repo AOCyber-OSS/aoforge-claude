@@ -11,7 +11,10 @@
  *
  * Two active units (anything but a plan) are a conflict entry, whatever its level (the report hides info unless
  * --all), unless one is built on the other: that pair is a stack (stacks.cjs) and is listed in `stacks` instead,
- * whether or not the two share anything. A plan beside active work that shares files or a barrier is a
+ * whether or not the two share anything. A stack must not hide two people editing the same file, so a stacked pair
+ * whose units both have uncommitted changes to a same path is ALSO a conflict, on exactly those paths (nothing else is
+ * compared: what the upper one committed or shares with the lower is the stack). A plan beside active work that shares
+ * files or a barrier is a
  * `sequence-after-active` opportunity; two plans are the streamline pass's (opportunities.cjs), passed through
  * unchanged. Pure: no fs, git, gh or clock.
  */
@@ -66,15 +69,27 @@ function sameOwner(a, b) {
   return Boolean(sa.name && sb.name && sa.name === sb.name);
 }
 
+/** The lower source confidence of the two units. */
+const confidenceOf = (a, b) => Math.min(CONFIDENCE[a.confidence] || CONFIDENCE.low, CONFIDENCE[b.confidence] || CONFIDENCE.low);
+
 /** What a and b share and what it weighs: `{shares, raw, score}`, or null when they share nothing. */
 function pairScore(a, b) {
   const c = fp.compare(a.footprint, b.footprint);
   if (!c.overlap) return null;
   const shares = { barriers: c.barriers, values: c.values, files: c.files, subsystems: c.subsystems };
   const raw = rawScore(shares, defaultMapped(a) || defaultMapped(b));
-  const conf = Math.min(CONFIDENCE[a.confidence] || CONFIDENCE.low, CONFIDENCE[b.confidence] || CONFIDENCE.low);
-  const score = round(raw * conf * (isPlan(a) || isPlan(b) ? PLAN_FACTOR : 1));
+  const score = round(raw * confidenceOf(a, b) * (isPlan(a) || isPlan(b) ? PLAN_FACTOR : 1));
   return { shares, raw, score };
+}
+
+/** The same for a stacked pair: only the paths BOTH have uncommitted, or null when there is none. */
+function dirtyScore(a, b) {
+  const theirs = new Set(b.dirty_files || []);
+  const files = [...new Set(a.dirty_files || [])].filter((p) => theirs.has(p)).sort(cmp);
+  if (!files.length) return null;
+  const shares = { barriers: [], values: [], files, subsystems: [] };
+  const raw = rawScore(shares, false);
+  return { shares, raw, score: round(raw * confidenceOf(a, b)) };
 }
 
 function sequenceAfterActive(plan, active, s) {
@@ -100,8 +115,8 @@ function sequenceAfterActive(plan, active, s) {
 /**
  * `{conflicts: [{id, level, score, raw, units: [keyA, keyB], shares, same_owner, bundle}], opportunities:
  * [...streamline entries, ...sequence-after-active entries], stacks: [{units: [lower, upper], via}]}`. Conflicts sort
- * by score (highest first), then id; each carries `propose(conflict, {units, ledger, self})`. `ancestry` and `bases`
- * are the local reader's (stacks.stackedPairs).
+ * by score (highest first), then id; each carries `propose(conflict, {units, ledger, self, stack})`. `ancestry` and
+ * `bases` are the local reader's (stacks.stackedPairs).
  */
 function findings(units, { opportunities = [], ledger = { configured: false }, self = null, ancestry = {}, bases = {} } = {}) {
   const byKey = new Map();
@@ -110,15 +125,16 @@ function findings(units, { opportunities = [], ledger = { configured: false }, s
   const conflicts = [];
   const sequenced = [];
   const stacks = stackedPairs(us, { ancestry, bases });
-  const stacked = new Set(stacks.map((s) => pairKey(...s.units)));
+  const stacked = new Map(stacks.map((s) => [pairKey(...s.units), s]));
+  const stackOf = new Map(); // conflict id -> how its two units are stacked, for the bundle
   for (let i = 0; i < us.length; i++) {
     for (let j = i + 1; j < us.length; j++) {
       const a = us[i];
       const b = us[j];
       if (lc(a.repo) !== lc(b.repo)) continue;
       if (isPlan(a) && isPlan(b)) continue;
-      if (stacked.has(pairKey(a.key, b.key))) continue;
-      const s = pairScore(a, b);
+      const stack = stacked.get(pairKey(a.key, b.key));
+      const s = stack ? dirtyScore(a, b) : pairScore(a, b);
       if (!s) continue;
       if (isPlan(a) || isPlan(b)) {
         if (!s.shares.files.length && !s.shares.barriers.length) continue;
@@ -130,10 +146,13 @@ function findings(units, { opportunities = [], ledger = { configured: false }, s
       let level = levelOf(s.score);
       if (same && level === 'conflict') level = 'watch';
       const keys = [a.key, b.key];
-      conflicts.push({ id: findingId(keys), level, score: s.score, raw: s.raw, units: keys, shares: s.shares, same_owner: same });
+      const id = findingId(keys);
+      // Two branches on one commit are stacked with neither below: only a PR base or a longer history gives an order.
+      if (stack) stackOf.set(id, { units: stack.units, sameCommit: stack.via === 'ancestor' && a.head === b.head });
+      conflicts.push({ id, level, score: s.score, raw: s.raw, units: keys, shares: s.shares, same_owner: same });
     }
   }
-  for (const c of conflicts) c.bundle = propose(c, { units: us, ledger, self });
+  for (const c of conflicts) c.bundle = propose(c, { units: us, ledger, self, stack: stackOf.get(c.id) });
   conflicts.sort((x, y) => y.score - x.score || cmp(x.id, y.id));
   sequenced.sort((x, y) => y.score - x.score || cmp(x.members.join('\n'), y.members.join('\n')));
   return { conflicts, opportunities: [...(opportunities || []), ...sequenced], stacks };

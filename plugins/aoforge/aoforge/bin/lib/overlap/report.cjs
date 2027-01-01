@@ -6,7 +6,7 @@
  *
  *   Overlap check, <date> UTC: <n> repos, ledger set up|not set up[, for <subject>|, plan <objective>]
  *   Conflicts in active work (<n>)              each with what it shares, its bundle and the approve command
- *   Stacks, not conflicts (<n> pairs)           only when there are stacks: one line per chain, lowest first
+ *   Stacks (<n> pairs)                          only when there are stacks: one line per chain, lowest first
  *   Streamline opportunities in planned work (<n>)   each with its saving and proposal
  *   Claims with no footprint, Sources, Skipped, one `Warning:` line each, and the no-ledger line
  *
@@ -154,7 +154,7 @@ function renderText(report, { all } = {}) {
   if (hidden > 0) lines.push(`  (${hidden} info-level hidden; --all shows them)`);
 
   if (r.stacks.length) {
-    lines.push(`Stacks, not conflicts (${plural(r.stacks.length, 'pair')})`);
+    lines.push(`Stacks (${plural(r.stacks.length, 'pair')})`);
     const { chains, more } = chainsOf(r.stacks);
     for (const chain of chains) lines.push(`  ${describeChain(chain, units)}`);
     if (more) lines.push('  more chains not shown (--json lists every pair)');

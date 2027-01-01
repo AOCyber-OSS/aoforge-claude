@@ -12,8 +12,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   used to be its own conflict. Two units of one repo are now a stack when one PR's base branch is the other's branch
   (followed down the chain), or when one head commit contains the other's, read with one `git rev-list` per repo. A
   head already on the base branch stacks with nothing by ancestry, and two branches from the same parent are still
-  compared. The text report gains a `Stacks, not conflicts` section, one line per chain, and the JSON report a
-  `stacks` list; `--for` filters it like the conflicts. The text report now also shows the run's warnings.
+  compared. The text report gains a `Stacks` section, one line per chain, and the JSON report a `stacks` list; `--for`
+  filters it like the conflicts. A stack does not hide a live collision: when both sides have uncommitted changes to
+  the same file, the pair is also a conflict on those files, with the lower one committing first. The text report now
+  also shows the run's warnings.
 
 ### Fixed
 

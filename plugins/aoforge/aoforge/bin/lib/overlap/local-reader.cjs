@@ -43,7 +43,7 @@ const MAX_BUFFER = 16 * 1024 * 1024;
 
 const READ_ONLY = Object.freeze([
   'rev-parse', 'remote get-url', 'worktree list', 'symbolic-ref', 'status', 'diff', 'diff-index', 'for-each-ref', 'merge-base',
-  'rev-list',
+  'rev-list', 'ls-files',
 ]);
 
 /** Global options on every call: no index refresh, no fsmonitor, no untracked cache, plain paths. */
@@ -429,7 +429,8 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
     if (committed.length === 0 && dirty.length === 0) return undefined;
     const unit = {
       kind: 'worktree', repo: key, repo_root: repo.root, root: wt.root, branch: wt.branch, base: unitBase, head: wt.head,
-      files: mergeFiles(committed, dirty), dirty: dirty.length > 0, updated_at: wt.mtime ? new Date(wt.mtime).toISOString() : null,
+      files: mergeFiles(committed, dirty), dirty: dirty.length > 0, dirty_files: dirtyPaths(key, wt.root, dirty),
+      updated_at: wt.mtime ? new Date(wt.mtime).toISOString() : null,
     };
     if (wantLines(unit)) {
       // The working tree against the merge base (committed, staged and unstaged lines), with plumbing diff-index,
@@ -443,6 +444,27 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
     }
     out.units.push(unit);
     return undefined;
+  }
+
+  /**
+   * The uncommitted paths of a worktree, sorted, both ends of a rename. Status names a wholly untracked directory only,
+   * so its files are listed too: two worktrees writing different files into one new directory share no file.
+   */
+  function dirtyPaths(key, root, dirty) {
+    const dirs = new Set(dirty.filter((f) => f.state === 'untracked' && f.path.endsWith('/')).map((f) => f.path));
+    let inside = null;
+    if (dirs.size) {
+      const r = call(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', ...[...dirs].map((d) => `:(literal)${d}`)]);
+      if (ok(r)) inside = String(r.stdout).split('\0').filter(Boolean);
+      else out.warnings.push(`${key} ${root}: untracked directories not listed (${stopped(r) || `exit ${r.status}`}); each counts as one path`);
+    }
+    const paths = new Set(inside);
+    for (const f of dirty) {
+      if (inside && dirs.has(f.path)) continue;
+      paths.add(f.path);
+      if (f.old_path) paths.add(f.old_path);
+    }
+    return [...paths].sort(cmp);
   }
 
   function addLines(unit, dir, args, key) {
@@ -499,7 +521,7 @@ function readLocal({ repos = [], env = process.env, home, now = Date.now(), limi
       if (files.length === 0) continue;
       const unit = {
         kind: 'branch', repo: key, repo_root: repo.root, root: null, branch, base, head: head || null,
-        files: mergeFiles(files), dirty: false, updated_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
+        files: mergeFiles(files), dirty: false, dirty_files: [], updated_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
       };
       if (wantLines(unit)) addLines(unit, repo.root, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=0', '-M', `${base}...${short}`], key);
       out.units.push(unit);
