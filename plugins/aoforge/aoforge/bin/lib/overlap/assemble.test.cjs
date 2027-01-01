@@ -147,6 +147,14 @@ describe('assemble', () => {
     assert.equal(unitOf(r, 'o/beta#branch:feat/x').head, 'b'.repeat(40));
   });
 
+  test('11. uncommitted paths are kept on the unit, for the stacks (quick 66)', () => {
+    const s = ux.sources();
+    s.local.units.find((u) => u.kind === 'worktree' && u.branch === 'fix/12-billing').dirty_files = ['internal/billing/z.go', 'internal/billing/sub.go'];
+    const r = run({ local: s.local, github: s.github });
+    assert.deepEqual(unitOf(r, BILLING).dirty_files, ['internal/billing/sub.go', 'internal/billing/z.go']);
+    assert.equal(unitOf(r, 'o/alpha#branch:feat/x').dirty_files, undefined, 'a clean one has no list');
+  });
+
   test('plans are plan units; a missing source is recorded', () => {
     const r = run({ github: undefined });
     const p = unitOf(r, 'o/alpha#plan:50-01');

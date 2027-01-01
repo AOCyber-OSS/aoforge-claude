@@ -21,6 +21,9 @@
 //  10. (quick 66) ancestry: one `rev-list --parents <heads> --not <base>` per repo gives which head contains which;
 //      a head on the base has no entry; bases names each repo's base; one unit needs no call; a failure or a timeout
 //      is a warning and no ancestry, with every unit still read.
+//  11. (quick 66) dirty_files: a worktree unit's uncommitted paths, sorted, both ends of a rename, [] when clean; a
+//      wholly untracked directory is listed file by file (one `ls-files`), or as the directory, with a warning, when
+//      that fails. Branch units carry [].
 
 const { describe, test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -274,6 +277,37 @@ describe('10. ancestry', () => {
   });
 });
 
+describe('11. uncommitted files', () => {
+  const stackRead = (s) => lr.readLocal({ repos: [{ root: s.main, name: 'alpha', slug: null }], env: s.env, home: s.home, now: NOW });
+
+  test('unstaged, staged (both ends of a rename) and untracked paths; branch units have none', () => {
+    const r = read();
+    assert.deepEqual(unitOf(r, 'feat/a-billing').dirty_files, ['web/app.js'], 'the committed file is not uncommitted');
+    assert.deepEqual(unitOf(r, 'fix/193-dashboard').dirty_files,
+      ['internal/dashboard/new.go', 'internal/dashboard/tile.go', 'internal/dashboard/tiles.go']);
+    const branches = r.units.filter((u) => u.kind === 'branch');
+    assert.ok(branches.length > 0);
+    for (const u of branches) assert.deepEqual(u.dirty_files, [], u.branch);
+  });
+
+  test('a clean worktree has [], and a new directory is listed file by file, or as itself when that fails', () => {
+    const s = gx.stackWorld();
+    assert.deepEqual(unitOf(stackRead(s), 'feat/lower').dirty_files, []);
+    assert.deepEqual(unitOf(stackRead(s), 'parked/old').dirty_files, ['web/app.js']);
+
+    mr.write(s.wt.lower, 'notes/a.md', 'a\n');
+    mr.write(s.wt.lower, 'notes/deep/[id].md', 'b\n');
+    const listed = unitOf(stackRead(s), 'feat/lower');
+    assert.deepEqual(listed.dirty_files, ['notes/a.md', 'notes/deep/[id].md']);
+    assert.ok(listed.files.some((f) => f.path === 'notes/'), 'files is as before');
+
+    lr._setGitRunner((argv, options) => (argv.includes('ls-files') ? { status: 128, stdout: '', stderr: 'fatal: no', error: null } : realRunner(argv, options)));
+    const failed = stackRead(s);
+    assert.deepEqual(unitOf(failed, 'feat/lower').dirty_files, ['notes/']);
+    assert.ok(failed.warnings.some((w) => /^local:alpha .*wt-lower: untracked directories not listed \(exit 128\)/.test(w)), failed.warnings.join('\n'));
+  });
+});
+
 describe('9. wrong-owner no-write', () => {
   /** Every file's mtime and size under `dir`, and every index file's bytes. No git. */
   function snapshot(dirs) {
@@ -301,7 +335,7 @@ describe('9. wrong-owner no-write', () => {
     read({ wantLines: () => true });
     assert.deepEqual(snapshot(dirs), before);
     // diff-index (plumbing) reads the working tree for lines: porcelain `git diff` against it rewrites the index.
-    const allowed = ['rev-parse', 'remote get-url', 'worktree list', 'symbolic-ref', 'status', 'diff', 'diff-index', 'for-each-ref', 'merge-base', 'rev-list'];
+    const allowed = ['rev-parse', 'remote get-url', 'worktree list', 'symbolic-ref', 'status', 'diff', 'diff-index', 'for-each-ref', 'merge-base', 'rev-list', 'ls-files'];
     for (const argv of runner.log) {
       const [a, b] = subcommandOf(argv);
       assert.ok(allowed.includes(a) || allowed.includes(`${a} ${b}`), argv.join(' '));

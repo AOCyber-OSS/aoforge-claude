@@ -131,14 +131,14 @@ describe('report', () => {
     assert.ok(text.includes([
       'Conflicts in active work (0)',
       '  none',
-      'Stacks, not conflicts (4 pairs)',
+      'Stacks (4 pairs)',
       '  o/alpha: PR #7 feat/a (b7) <- PR #8 feat/b (c1) <- PR #9 feat/c (a5)',
       '  o/alpha: PR #7 feat/a (b7) <- PR #10 feat/d (no owner)',
       'Streamline opportunities in planned work (0)',
     ].join('\n')), text);
-    assert.match(rp.renderText({ ...r, stacks: [e('a', 'b')] }), /^Stacks, not conflicts \(1 pair\)$/m);
-    assert.doesNotMatch(rp.renderText({ ...r, stacks: [] }), /Stacks, not conflicts/);
-    assert.doesNotMatch(rp.renderText(fixtureReport({ flags: { all: true } })), /Stacks, not conflicts/);
+    assert.match(rp.renderText({ ...r, stacks: [e('a', 'b')] }), /^Stacks \(1 pair\)$/m);
+    assert.doesNotMatch(rp.renderText({ ...r, stacks: [] }), /^Stacks/m);
+    assert.doesNotMatch(rp.renderText(fixtureReport({ flags: { all: true } })), /^Stacks/m);
     assert.deepEqual(JSON.parse(rp.toJson({ version: 1 })).stacks, []);
     assert.deepEqual(JSON.parse(rp.toJson(r)).stacks, r.stacks);
   });

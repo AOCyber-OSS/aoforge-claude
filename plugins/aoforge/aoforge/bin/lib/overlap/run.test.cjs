@@ -22,6 +22,8 @@
 //      parked on an old main commit stay conflicts, and a failed rev-list warns and leaves every pair a conflict.
 //  19 (quick 66). In a checkout that has only the old planning directory, one warning naming the root and
 //      /aoforge:adopt, and the run goes on; none in a current checkout or with no cwd.
+//  20 (quick 66). On a real stack world: uncommitted edits to one file on both sides of a stack are a conflict too,
+//      untracked files included; edits on one side, or to different files, are not.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -202,6 +204,40 @@ describe('runOverlap', () => {
         gx.cleanup();
       }
     });
+  });
+
+  test('20. uncommitted edits to one file on both sides of a stack are a conflict too', () => {
+    const s = gx.stackWorld();
+    const env = { ...s.env, AOFORGE_OVERLAP_DIR: path.join(s.base, 'overlap'), AOFORGE_PROJECTS_FILE: path.join(s.base, 'projects.json') };
+    const go = () => run.runOverlap({ cwd: s.main, home: s.home, env, now: gx.FIXED_NOW, flags: { github: false, record: false } });
+    const L = (branch) => `local:alpha#branch:${branch}`;
+    const pairOf = (list, a, b) => list.find((x) => x.units.join(' ') === `${L(a)} ${L(b)}`);
+    const write = (dir, rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), text);
+    };
+    try {
+      write(s.wt.lower, 'web/app.js', "export const app = 'lower, live';\n");
+      write(s.wt.sibling, 'internal/billing/sub.go', 'package billing\n// live\n');
+      const oneSide = go();
+      assert.equal(pairOf(oneSide.conflicts, 'feat/lower', 'feat/upper'), undefined, 'one side only');
+      assert.equal(pairOf(oneSide.conflicts, 'feat/lower', 'feat/sibling'), undefined, 'different files');
+
+      write(s.wt.upper, 'web/app.js', "export const app = 'upper, live';\n");
+      write(s.wt.lower, 'notes/plan.md', 'lower\n');
+      write(s.wt.upper, 'notes/plan.md', 'upper\n');
+      write(s.wt.upper, 'notes/other.md', 'upper only\n');
+      const r = go();
+      const live = pairOf(r.conflicts, 'feat/lower', 'feat/upper');
+      assert.ok(live, JSON.stringify(r.conflicts.map((c) => c.units)));
+      assert.deepEqual(live.shares, { barriers: [], values: [], files: ['notes/plan.md', 'web/app.js'], subsystems: [] });
+      assert.equal(live.level, 'conflict');
+      assert.equal(live.bundle.owner.key, L('feat/lower'));
+      assert.ok(pairOf(r.stacks, 'feat/lower', 'feat/upper'), 'and it stays a stack');
+      assert.match(rp.renderText(r), /both have uncommitted changes to notes\/plan\.md, web\/app\.js and feat\/upper is built on feat\/lower/);
+    } finally {
+      gx.cleanup();
+    }
   });
 
   test('19. an old-layout checkout is one warning, and the report is still built', () => {
