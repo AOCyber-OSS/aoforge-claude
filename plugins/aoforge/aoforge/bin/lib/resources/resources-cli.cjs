@@ -15,6 +15,11 @@
  * TRD 100-06: bare `resources`, `check` and `limits` add `hung helpers: <machine summary>` (with this session's count)
  * when the last check flagged anything; `limits --json` adds `hung`. `reap --mine [--dry-run]` stops this session's
  * own flagged helpers from one fresh `ps`, never another session's: without `--mine` it refuses.
+ *
+ * #211: the hung helpers line is hung.json re-checked through one `ps` (hung.liveSummary), labelled when the reading is
+ * old or could not be re-checked; bare `resources` prints the early warning without its stored helper count. The
+ * agents_total line says its running count is the check's ("0 running at the check 47m ago"), and bare `resources`,
+ * like `limits`, prints `agents now:`, the gate's live count.
  */
 
 const nodeFs = require('fs');
@@ -117,16 +122,24 @@ function hasMachineAgents(limits) {
 }
 
 /**
- * One line per limit with its reason: heavy, light, (96 on) the machine's agents, agents per session and the state as
- * a label. A record without `agents_total` keeps the three 3.4.0 lines.
+ * #211 part B: the agents_total reason's running count is the reading's, not now's. `when` ("at the check 47m ago",
+ * "at this reading", "at this check") goes after it, so it is never read as the live count (`agents now:` is that).
  */
-function limitLines(limits, reasons, override, state) {
+function agentsReason(reason, when) {
+  return when ? reason.replace(/^(agents_total \d+: \d+ running)( \+ )/, `$1 ${when}$2`) : reason;
+}
+
+/**
+ * One line per limit with its reason: heavy, light, (96 on) the machine's agents, agents per session and the state as
+ * a label. A record without `agents_total` keeps the three 3.4.0 lines. `when` labels the agents count (agentsReason).
+ */
+function limitLines(limits, reasons, override, state, when = null) {
   const mark = (key) => (override && Number.isInteger(override[key]) ? ' (override)' : '');
   const lines = [
     `heavy slots ${limits.heavy_slots}${mark('heavy_slots')}  ${reasonFor(reasons, 'heavy_slots')}`,
     `light slots ${limits.light_slots}${mark('light_slots')}  ${reasonFor(reasons, 'light_slots')}`,
   ];
-  if (hasMachineAgents(limits)) lines.push(`agents (machine) ${limits.agents_total}${mark('agents_total')}  ${reasonFor(reasons, 'agents_total')}`);
+  if (hasMachineAgents(limits)) lines.push(`agents (machine) ${limits.agents_total}${mark('agents_total')}  ${agentsReason(reasonFor(reasons, 'agents_total'), when)}`);
   lines.push(`agents per session ${limits.agents_per_session}${mark('agents_per_session')}  ${reasonFor(reasons, 'agents_per_session')}`);
   if (hasMachineAgents(limits)) lines.push(`state ${state}  ${reasonFor(reasons, 'state')}`);
   return lines;
@@ -194,7 +207,7 @@ function hungLine(info) {
 function checkOutput(ctx, flags) {
   const rec = capacity.runCheck({ ...ctx, kind: flags.full ? 'full' : 'light', stop: stopSeams(ctx) });
   if (flags.json) return { code: 0, stdout: JSON.stringify(rec, null, 2) + '\n', stderr: '' };
-  const lines = limitLines(rec.limits, rec.reasons, rec.override, rec.state);
+  const lines = limitLines(rec.limits, rec.reasons, rec.override, rec.state, 'at this check');
   // The state is a limit line from 96 on; a reading with no agents_total (no memory reading) still says it.
   if (!hasMachineAgents(rec.limits)) lines.push(`state ${rec.state}`);
   for (const r of rec.reasons.filter((x) => x.startsWith('override'))) lines.push(r);
@@ -234,11 +247,12 @@ function summaryLines(rc) {
       `agents per session ${rc.limits.agents_per_session}`,
     ];
   }
-  const first =
-    rc.inline && rc.inline.taken
-      ? `no capacity check (or one over 24 h old); took a light reading now (${rc.inline.took_ms} ms)`
-      : `checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`;
-  return [first, ...limitLines(rc.limits, rc.capacity.reasons, rc.override, rc.capacity.state)];
+  const taken = Boolean(rc.inline && rc.inline.taken);
+  const first = taken
+    ? `no capacity check (or one over 24 h old); took a light reading now (${rc.inline.took_ms} ms)`
+    : `checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`;
+  const when = taken ? 'at this reading' : `at the check ${ago(rc.ageMs)} ago`;
+  return [first, ...limitLines(rc.limits, rc.capacity.reasons, rc.override, rc.capacity.state, when)];
 }
 
 /**
@@ -490,7 +504,12 @@ function runInstallHeavyCommand(ctx, flags) {
 }
 
 function runOverview(ctx) {
-  const lines = summaryLines(capacity.readCapacity({ ...ctx, inline: true }));
+  const rc = capacity.readCapacity({ ...ctx, inline: true });
+  const lines = summaryLines(rc);
+  // #211 part B: the agents running now (the gate's own count, read only) beside the check's count.
+  if (!rc.missing && hasMachineAgents(rc.limits)) {
+    lines.push(agentsNowLine(agentsNow(ctx, resourcePaths({ home: ctx.home, env: ctx.env })), ctx.env.CLAUDE_CODE_SESSION_ID));
+  }
   const hl = hungLine(hungInfo(ctx));
   if (hl) lines.push(hl);
   const summary = lines.join('\n');

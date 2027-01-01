@@ -193,12 +193,13 @@ test('6 (93-08). resources slots --json parses; bare resources prints the limits
   // TRD 96-06 (named change, was the defaults sentence and three bare lines): bare `resources` takes the light reading;
   // lines 1-5 are the five limit lines and the slots view shows the reading's heavy count.
   assert.match(lines[0], /^no capacity check \(or one over 24 h old\); took a light reading now \(\d+ ms\)$/);
-  [/^heavy slots /, /^light slots /, /^agents \(machine\) /, /^agents per session /, /^state /].forEach((re, i) => assert.match(lines[i + 1], re));
-  assert.equal(lines[6], '');
+  // #211 part B (named change): the live `agents now:` line follows the five limit lines.
+  [/^heavy slots /, /^light slots /, /^agents \(machine\) /, /^agents per session /, /^state /, /^agents now: /].forEach((re, i) => assert.match(lines[i + 1], re));
+  assert.equal(lines[7], '');
   const heavy = JSON.parse(fs.readFileSync(resourcePaths({ home: h.home }).capacityFile, 'utf-8')).limits.heavy_slots;
   const after = run(h, ['slots'], { env });
   assert.match(after.stdout, new RegExp(`^Heavy slots: 1 of ${heavy} held`, 'm'));
-  assert.equal(lines.slice(7).join('\n'), after.stdout, 'the slots view follows the summary');
+  assert.equal(lines.slice(8).join('\n'), after.stdout, 'the slots view follows the summary');
   assert.doesNotMatch(bare.stdout, /Jobs, 14 days/, 'the summary only, not the history');
 });
 
@@ -287,7 +288,8 @@ test('96-06 1. limits with no check takes the light reading, says so on line 0 a
   assert.match(lines[1], /^heavy slots 1 {2}heavy_slots 1: budget 8\.0 GiB .*at most 10 cpus/);
   assert.match(lines[2], /^light slots 2 {2}light_slots 2: /);
   // TRD 98-03 (named change, was agents_total 8 and the share of 8): 0 running + 1 more with every signal clear.
-  assert.match(lines[3], /^agents \(machine\) 1 {2}agents_total 1: 0 running \+ 1 more \(every signal clear: /);
+  // #211 part B (named change): the count says it is the reading's ("at this reading").
+  assert.match(lines[3], /^agents \(machine\) 1 {2}agents_total 1: 0 running at this reading \+ 1 more \(every signal clear: /);
   assert.equal(lines[4], 'agents per session 1  agents_per_session 1: share of 1 across 1 session(s) (at least 1)');
   assert.match(lines[5], /^state normal {2}state normal: .* \(a label; no limit depends on it\)$/);
   assert.equal(fs.existsSync(resourcePaths({ home: h.home }).capacityFile), true, 'the reading is the check');
@@ -426,8 +428,10 @@ test('96-06 8. bare resources with no check: the took-a-reading line, the five l
   const lines = r.stdout.split('\n');
   assert.match(lines[0], TOOK);
   FIVE.forEach((re, i) => assert.match(lines[i + 1], re));
-  assert.equal(lines[6], '');
-  assert.match(lines.slice(7).join('\n'), /^Heavy slots: 0 of 1 held/m);
+  // #211 part B (named change): then the live agents line, then the blank line.
+  assert.equal(lines[6], 'agents now: 0 running across 0 session(s)');
+  assert.equal(lines[7], '');
+  assert.match(lines.slice(8).join('\n'), /^Heavy slots: 0 of 1 held/m);
 });
 
 // TRD 98-04 (named change, was "no sysctl call"): the record is still never re-read as a check (no new capacity.json),
