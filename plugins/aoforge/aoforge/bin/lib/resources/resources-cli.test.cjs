@@ -675,6 +675,30 @@ test('100-04 16. resources limits says whether a heavy job starts now: held back
   assert.ok(lines[o - 1].startsWith('admit: '));
 });
 
+// 3.7.1: `resources limits` reads the runner's swap history in pulse.json (never writes it), so "heavy jobs now" says
+// what the runner does when the long-window swap rate is over the limit but nothing was written out in the last 6 min.
+test('3.7.1 swap 7. resources limits: a flat last 6 min in pulse.json admits with "written out earlier"; no pulse.json holds as before; pulse.json is never written', (t) => {
+  const at40 = `reading at ${hhmm98(NOW - 40000)}, 40 s old`;
+  const setup = (withCache) => {
+    const h = fx.makeResourceHome();
+    t.after(h.cleanup);
+    writeCapacity(h, fx.signalsCapacityFile({ now: NOW, ageSec: 40, load1: 3, swapRateGibH: 1.1, windowMinutes: 59 }));
+    bHolder(h);
+    if (withCache) fx.swapHistoryCache(h, { now: NOW, ageSec: 100, usedGib: 2, totalGib: 8, recent: [{ agoSec: 300, usedGib: 2 }] });
+    return h;
+  };
+  const h = setup(true);
+  const file = resourcePaths({ home: h.home }).pulseFile;
+  const before = fs.readFileSync(file);
+  const admitted = lineOf(run(h, ['limits'], { isAlive: () => true }).stdout, 'heavy jobs now:');
+  assert.ok(admitted.startsWith('heavy jobs now: admitted ('), admitted);
+  assert.ok(admitted.includes('swap written out earlier (1.1 GiB/h over 59m) but not in the last 6m'), admitted);
+  assert.ok(fs.readFileSync(file).equals(before), 'pulse.json is read, never written');
+
+  const held = lineOf(run(setup(false), ['limits'], { isAlive: () => true }).stdout, 'heavy jobs now:');
+  assert.equal(held, `heavy jobs now: held back while 1 heavy job(s) run (swap written out at 1.1 GiB/h over 59m (limit 1 GiB/h); ${at40})`);
+});
+
 test('100-04 17. light to heavy and early warning lines; --json adds four keys beside every 98 key; a 3 min old record takes exactly one pulse for all of it', (t) => {
   const h = fx.makeResourceHome();
   t.after(h.cleanup);
