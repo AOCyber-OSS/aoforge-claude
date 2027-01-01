@@ -14,7 +14,8 @@
  *
  * Each reader gets what is left of the budget; a source cut short is in `skipped` with reason `budget`, and a reader's
  * failure is a `skipped` entry, never a throw. The one write here is seen-repos.json in the overlap state dir (TRD
- * 99-09; `flags.record: false` skips it); the CLI and the sweep save the report.
+ * 99-09; `flags.record: false` skips it); the CLI and the sweep save the report. A cwd that has only the pre-rename
+ * planning directory is read like any other checkout, with the layout message as the first warning.
  */
 
 const fs = require('fs');
@@ -31,6 +32,7 @@ const opps = require('./opportunities.cjs');
 const asm = require('./assemble.cjs');
 const sc = require('./score.cjs');
 const ledgerClient = require('../work-ledger-client.cjs');
+const { findLegacyLayoutRoot, legacyLayoutMessage } = require('../planning-layout.cjs');
 const { REPORT_VERSION } = require('./report.cjs');
 
 const RUN_LIMITS = Object.freeze({
@@ -257,6 +259,10 @@ function runOverlap({ cwd = process.cwd(), home, env = process.env, now, flags =
   const skipped = [];
   const warnings = [];
   const skip = (source, repo, what, reason) => skipped.push({ source, repo: repo || null, what: what || null, reason });
+
+  // First, so the text report's cap on warnings never hides it.
+  const oldLayout = cwd == null ? null : findLegacyLayoutRoot(path.resolve(cwd), home ? { home } : undefined);
+  if (oldLayout) warnings.push(legacyLayoutMessage(oldLayout));
 
   // Repos: this checkout's, the registry's, the configured siblings', then --repo slugs with no checkout. With no cwd
   // (the daily sweep, TRD 99-09): the registry's, the repos earlier runs saw, and the cwds of live sessions.

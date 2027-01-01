@@ -35,6 +35,7 @@ const EXEMPT_COMMANDS = Object.freeze({
   estimate: 'writes run state under ~/.claude/aoforge/state/estimates only; the roadmap is read, never written',
   handoff: 'the handoff queue in <cwd>/.aoforge-handoff/, never the planning tree',
   'merge-driver': 'git config and the repository\'s info/attributes only; `resolve` merges the path git hands it',
+  overlap: 'reads git, GitHub and the planned TRDs, and writes only its state dir (~/.claude/aoforge/state/overlap, or AOFORGE_OVERLAP_DIR) and, for `schedule install`, a LaunchAgent: no overlap module resolves the planning root. Its report carries the layout message as a warning (quick 66, #208)',
   'global-config': 'the user config under ~/.claude/aoforge only',
   changelog: 'CHANGELOG.md at the cwd only',
   'exec-context': 'claims under the git common dir and worktrees under .claude/worktrees; exec-context.cjs never resolves the planning root',

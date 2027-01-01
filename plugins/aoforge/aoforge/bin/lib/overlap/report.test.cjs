@@ -40,6 +40,9 @@ function fixtureReport({ flags = {}, reverse = false, skipped = [] } = {}) {
     ledgerReady: () => false,
     selfSession: () => s.self,
     clock: () => Date.parse(ux.NOW),
+    // No state dir in the fixture world (home /home/none): without these, "seen repos not recorded" is a warning line.
+    readSeen: () => [],
+    recordSeen: () => {},
   };
   return run.runOverlap({ cwd: '/wt/a5-x', home: '/home/none', env: {}, now: ux.NOW, flags, deps });
 }
