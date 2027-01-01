@@ -10,14 +10,17 @@
  *   level = conflict >= 4, watch >= 2, else info                      (the same session on both: at most watch)
  *
  * Two active units (anything but a plan) are a conflict entry, whatever its level (the report hides info unless
- * --all). A plan beside active work that shares files or a barrier is a `sequence-after-active` opportunity; two
- * plans are the streamline pass's (opportunities.cjs), passed through unchanged. Pure: no fs, git, gh or clock.
+ * --all), unless one is built on the other: that pair is a stack (stacks.cjs) and is listed in `stacks` instead,
+ * whether or not the two share anything. A plan beside active work that shares files or a barrier is a
+ * `sequence-after-active` opportunity; two plans are the streamline pass's (opportunities.cjs), passed through
+ * unchanged. Pure: no fs, git, gh or clock.
  */
 
 const fp = require('./footprint.cjs');
 const { CONFIDENCE } = require('./assemble.cjs');
 const { findingId, labelOf, planKeyOf, propose } = require('./bundle.cjs');
 const { opportunityId } = require('./opportunities.cjs');
+const { stackedPairs, pairKey } = require('./stacks.cjs');
 
 const WEIGHTS = Object.freeze({ barrier: 4, value: 3, file: 2, subsystem: 1, subsystemDefaultMap: 0.25 });
 const FILE_CAP = 5;
@@ -96,21 +99,25 @@ function sequenceAfterActive(plan, active, s) {
 
 /**
  * `{conflicts: [{id, level, score, raw, units: [keyA, keyB], shares, same_owner, bundle}], opportunities:
- * [...streamline entries, ...sequence-after-active entries]}`. Conflicts sort by score (highest first), then id; each
- * carries `propose(conflict, {units, ledger, self})`.
+ * [...streamline entries, ...sequence-after-active entries], stacks: [{units: [lower, upper], via}]}`. Conflicts sort
+ * by score (highest first), then id; each carries `propose(conflict, {units, ledger, self})`. `ancestry` and `bases`
+ * are the local reader's (stacks.stackedPairs).
  */
-function findings(units, { opportunities = [], ledger = { configured: false }, self = null } = {}) {
+function findings(units, { opportunities = [], ledger = { configured: false }, self = null, ancestry = {}, bases = {} } = {}) {
   const byKey = new Map();
   for (const u of units || []) if (u && u.key && !byKey.has(u.key)) byKey.set(u.key, u);
   const us = [...byKey.values()].sort((x, y) => cmp(x.key, y.key));
   const conflicts = [];
   const sequenced = [];
+  const stacks = stackedPairs(us, { ancestry, bases });
+  const stacked = new Set(stacks.map((s) => pairKey(...s.units)));
   for (let i = 0; i < us.length; i++) {
     for (let j = i + 1; j < us.length; j++) {
       const a = us[i];
       const b = us[j];
       if (lc(a.repo) !== lc(b.repo)) continue;
       if (isPlan(a) && isPlan(b)) continue;
+      if (stacked.has(pairKey(a.key, b.key))) continue;
       const s = pairScore(a, b);
       if (!s) continue;
       if (isPlan(a) || isPlan(b)) {
@@ -129,7 +136,7 @@ function findings(units, { opportunities = [], ledger = { configured: false }, s
   for (const c of conflicts) c.bundle = propose(c, { units: us, ledger, self });
   conflicts.sort((x, y) => y.score - x.score || cmp(x.id, y.id));
   sequenced.sort((x, y) => y.score - x.score || cmp(x.members.join('\n'), y.members.join('\n')));
-  return { conflicts, opportunities: [...(opportunities || []), ...sequenced] };
+  return { conflicts, opportunities: [...(opportunities || []), ...sequenced], stacks };
 }
 
 module.exports = { WEIGHTS, FILE_CAP, PLAN_FACTOR, LEVELS, levelOf, rawScore, pairScore, findings };

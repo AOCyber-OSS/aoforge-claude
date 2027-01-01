@@ -17,6 +17,9 @@
  * names a local session, else the hint as text, medium); else the PR author as a person (low). A claim by another
  * session than the worktree's is recorded as `owner_conflict`, never as the owner. The session running the check is
  * never consulted for ownership. Pure: every input comes from the caller (owners.ownerOf only resolves symlinks).
+ *
+ * A unit also keeps what the stacks need (stacks.cjs): `head` (the worktree's commit, else the pushed branch's) and
+ * its PR's `base` branch.
  */
 
 const fp = require('./footprint.cjs');
@@ -84,7 +87,7 @@ function assemble({ maps = {}, local, github, plans, coreFootprints = {}, self =
 
   const builder = (repo, branch, root) => {
     const key = branch ? `${repo}#branch:${branch}` : `${repo}#worktree:${root}`;
-    if (!work.has(lc(key))) work.set(lc(key), { key, repo, branch: branch || null, root: null, kinds: new Set(), files: new Set(), lines: [], pr: null, claim: null, claim_match: null });
+    if (!work.has(lc(key))) work.set(lc(key), { key, repo, branch: branch || null, root: null, head: null, kinds: new Set(), files: new Set(), lines: [], pr: null, claim: null, claim_match: null });
     return work.get(lc(key));
   };
 
@@ -94,6 +97,7 @@ function assemble({ maps = {}, local, github, plans, coreFootprints = {}, self =
     const b = builder(u.repo, u.branch, u.root);
     b.kinds.add(u.kind === 'worktree' ? 'worktree' : 'branch');
     if (u.kind === 'worktree' && u.root && !b.root) b.root = u.root;
+    if (u.head && !b.head) b.head = u.head;
     for (const f of u.files || []) {
       if (f && f.path) b.files.add(f.path);
       if (f && f.old_path) b.files.add(f.old_path);
@@ -104,7 +108,7 @@ function assemble({ maps = {}, local, github, plans, coreFootprints = {}, self =
     if (!pr || !pr.repo || !pr.head) continue;
     const b = builder(pr.repo, pr.head, null);
     b.kinds.add('pr');
-    b.pr = { number: pr.number, url: pr.url, title: pr.title || '', draft: Boolean(pr.draft), author: pr.author || null, linked_issues: pr.linked_issues || [], files_truncated: Boolean(pr.files_truncated) };
+    b.pr = { number: pr.number, url: pr.url, title: pr.title || '', base: pr.base || null, draft: Boolean(pr.draft), author: pr.author || null, linked_issues: pr.linked_issues || [], files_truncated: Boolean(pr.files_truncated) };
     for (const f of pr.files || []) if (f && f.path) b.files.add(f.path);
   }
 
@@ -172,6 +176,7 @@ function assemble({ maps = {}, local, github, plans, coreFootprints = {}, self =
     if (owner.source === 'session-file' && fromClaim && (fromClaim.session ? fromClaim.session !== owner.session : fromClaim.name !== owner.name)) {
       unit.owner_conflict = { claim: fromClaim.name || fromClaim.person, worktree: owner.name };
     }
+    if (b.head) unit.head = b.head;
     if (b.pr) unit.pr = b.pr;
     if (b.claim) {
       unit.claim = b.claim;

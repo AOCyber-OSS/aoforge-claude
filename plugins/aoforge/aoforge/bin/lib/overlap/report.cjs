@@ -6,6 +6,7 @@
  *
  *   Overlap check, <date> UTC: <n> repos, ledger set up|not set up[, for <subject>|, plan <objective>]
  *   Conflicts in active work (<n>)              each with what it shares, its bundle and the approve command
+ *   Stacks, not conflicts (<n> pairs)           only when there are stacks: one line per chain, lowest first
  *   Streamline opportunities in planned work (<n>)   each with its saving and proposal
  *   Claims with no footprint, Sources, Skipped, and the no-ledger line
  *
@@ -15,9 +16,11 @@
 
 const path = require('path');
 
+const { chainsOf } = require('./stacks.cjs');
+
 const REPORT_VERSION = 1;
 
-const LISTS = ['repos', 'conflicts', 'opportunities', 'unmatched_claims', 'units', 'sources_missing', 'skipped', 'warnings'];
+const LISTS = ['repos', 'conflicts', 'stacks', 'opportunities', 'unmatched_claims', 'units', 'sources_missing', 'skipped', 'warnings'];
 
 /** The report with every list an array and every object present. */
 function normalize(report) {
@@ -74,6 +77,12 @@ function describeMembers(keys, units, entry) {
     text += `: "${String(tasks[0].a).replace(/^\s*task\s+\d+\s*:\s*/i, '')}"`;
   }
   return text;
+}
+
+/** A chain of stacked units, lowest first: `o/alpha: branch feat/a (b7) <- PR #8 feat/b (kim)`. One repo each. */
+function describeChain(keys, units) {
+  const us = keys.map((k) => units.get(k) || { key: k, repo: String(k).split('#')[0], stage: 'unknown' });
+  return `${us[0].repo}: ${us.map(unitLabel).join(' <- ')}`;
 }
 
 const VIA = [['linked-pr', 'by linked PR, high'], ['branch-name', 'by branch name, medium'], ['label', 'by label, medium'], ['title', 'by title, low']];
@@ -141,6 +150,13 @@ function renderText(report, { all } = {}) {
     lines.push(`    approve aof-tools overlap approve ${c.id} --yes   (only after Mark says yes)`);
   }
   if (hidden > 0) lines.push(`  (${hidden} info-level hidden; --all shows them)`);
+
+  if (r.stacks.length) {
+    lines.push(`Stacks, not conflicts (${plural(r.stacks.length, 'pair')})`);
+    const { chains, more } = chainsOf(r.stacks);
+    for (const chain of chains) lines.push(`  ${describeChain(chain, units)}`);
+    if (more) lines.push('  more chains not shown (--json lists every pair)');
+  }
 
   lines.push(`Streamline opportunities in planned work (${r.opportunities.length})`);
   if (r.opportunities.length === 0) lines.push('  none');
