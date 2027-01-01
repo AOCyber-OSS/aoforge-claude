@@ -14,7 +14,9 @@ const { spawnSync } = require('child_process');
 
 const fx = require('../aoforge/bin/lib/__fixtures__/resource-fixtures.cjs');
 const { CASES } = require('../aoforge/bin/lib/__fixtures__/heavy-command-cases.cjs');
-const { bashPayload } = require('./__fixtures__/resource-hook-fixtures.js');
+const { bashPayload: hookPayload } = require('./__fixtures__/resource-hook-fixtures.js');
+// #214: auto mode denies instead of rewriting, so the rewrite cases run in the default mode unless a test says otherwise.
+const bashPayload = (o = {}) => hookPayload({ permissionMode: 'default', ...o });
 const { classifyCommand, applyRewrites } = require('../aoforge/bin/lib/resources/classify-command.cjs');
 const { resourcePaths } = require('../aoforge/bin/lib/resources/paths.cjs');
 const limit = require('./limit-heavy.js');
@@ -356,4 +358,68 @@ test('100-05 6. isolation: A\'s runs leave B\'s marker, slot meta and queue entr
   assert.equal(a.env.AOFORGE_RESOURCES_NO_REFRESH, '1');
   assert.ok(a.env.HOME.startsWith(fx.tmpBase()), a.env.HOME);
   assert.notEqual(a.env.HOME, os.homedir());
+});
+
+// #214: in auto mode the classifier has already reviewed the call, so a rewritten input is refused ("a hook changed this
+// call's input after auto mode reviewed it"). Auto mode gets a deny that names the exact routed command instead, and a
+// command already prefixed with the AOForge heavy shim is never rewritten in any mode (the shim routes it itself).
+function withShim(h, ours = true) {
+  const bin = path.join(h.home, '.local', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'heavy'), ours ? '#!/bin/sh\n# aoforge-heavy-shim v1\n' : '#!/bin/sh\n# old heavy script\n');
+}
+
+test('#214 1. auto mode: an unrouted heavy command is denied with the exact routed command; no updatedInput', (t) => {
+  const h = home(t);
+  const out = build(h, bashPayload({ command: 'go test ./...', permissionMode: 'auto' }));
+  const o = out.hookSpecificOutput;
+  assert.equal(o.permissionDecision, 'deny');
+  assert.equal('updatedInput' in o, false);
+  assert.match(o.permissionDecisionReason, /run it through the heavy-job limiter/);
+  assert.ok(o.permissionDecisionReason.includes(`node ${PLUGIN_RUNNER} --kind heavy --wait 100 -- go test ./...`));
+});
+
+test('#214 2. the routed command the deny names is not routed again (no second deny)', (t) => {
+  const h = home(t);
+  const first = build(h, bashPayload({ command: 'go test ./...', permissionMode: 'auto' })).hookSpecificOutput;
+  const again = `node ${PLUGIN_RUNNER} --kind heavy --wait 100 -- go test ./...`;
+  assert.ok(first.permissionDecisionReason.includes(again));
+  assert.equal(build(h, bashPayload({ command: again, permissionMode: 'auto' })), null);
+});
+
+test('#214 3. other modes keep the rewrite', (t) => {
+  const h = home(t);
+  for (const mode of ['default', 'acceptEdits', 'bypassPermissions', 'plan']) {
+    const o = build(h, bashPayload({ command: 'go test ./...', permissionMode: mode })).hookSpecificOutput;
+    assert.equal(o.updatedInput.command, `node ${PLUGIN_RUNNER} --kind heavy --wait 100 -- go test ./...`, mode);
+    assert.equal('permissionDecision' in o, false, mode);
+  }
+});
+
+test('#214 4. a command already prefixed with the AOForge heavy shim runs as written in every mode', (t) => {
+  const h = home(t);
+  withShim(h, true);
+  for (const mode of ['auto', 'default']) {
+    for (const command of ['~/.local/bin/heavy go test ./x', 'heavy --light node --test a.test.js']) {
+      const out = build(h, bashPayload({ command, permissionMode: mode }));
+      const o = out && out.hookSpecificOutput;
+      assert.ok(!o || (!('updatedInput' in o) && !('permissionDecision' in o)), `${mode}: ${command}`);
+    }
+  }
+});
+
+test('#214 5. the old heavy script (not the AOForge shim) is still routed; a mixed command in auto mode is denied', (t) => {
+  const h = home(t);
+  withShim(h, false);
+  assert.ok(build(h, bashPayload({ command: '~/.local/bin/heavy go test ./x', permissionMode: 'default' })).hookSpecificOutput.updatedInput);
+  withShim(h, true);
+  const o = build(h, bashPayload({ command: 'go test ./... && ~/.local/bin/heavy go vet ./...', permissionMode: 'auto' })).hookSpecificOutput;
+  assert.equal(o.permissionDecision, 'deny');
+});
+
+test('#214 6. isolation: the decision depends only on the payload and this HOME, the same for sessions A and B', (t) => {
+  const h = home(t);
+  const a = build(h, bashPayload({ command: 'go test ./...', permissionMode: 'auto', sessionId: fx.SESSION_A ? fx.SESSION_A.id : 'a' }));
+  const b = build(h, bashPayload({ command: 'go test ./...', permissionMode: 'auto', sessionId: fx.SESSION_B ? fx.SESSION_B.id : 'b' }));
+  assert.equal(a.hookSpecificOutput.permissionDecisionReason.split('\n')[0], b.hookSpecificOutput.permissionDecisionReason.split('\n')[0]);
 });

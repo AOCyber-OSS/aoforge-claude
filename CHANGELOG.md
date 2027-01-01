@@ -25,6 +25,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `roadmap digest --raw`, which skills run as they load, exited 1 there, so Claude Code refused those skills. With
   `--raw` both now print the message that names the root and `/aoforge:adopt`, and exit 0 without reading the project.
   Without `--raw`, and for every other command, they still exit 1.
+- **Test commands in auto mode no longer bounce** (#214). In auto mode, AOForge rewrote a build or test command to go through the heavy-job limiter after auto mode had already reviewed it, so Claude Code refused it and the command had to be sent again. Auto mode now gets one clear refusal that names the exact command to run, and a command that already starts with `~/.local/bin/heavy` runs as written in every mode.
 - **Skills load in a folder with no AOForge project** (quick 65, #207). Claude Code refuses a whole skill when one of
   its load-time `!` commands exits non-zero, and 14 skills run `aof-tools state digest --raw`, which exited 1 with no
   `.aoforge/STATE.md`. So none of them loaded outside a project, `/aoforge:status`, `/aoforge:quick` and
