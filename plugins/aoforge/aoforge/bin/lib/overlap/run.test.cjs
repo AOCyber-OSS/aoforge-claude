@@ -16,14 +16,22 @@
 //  11 (99-09). A run records the repos it discovered in seen-repos.json (root, slug, last_seen), newest first, at most
 //      30, none older than 30 days, never inside a repo; flags.record false writes nothing.
 //  Also: wrong-owner: the running session is labelled you only on its own units.
+//  17 (quick 66). Stacks: a PR based on another unit's branch leaves conflicts for `stacks` (report and JSON); a chain
+//      of three; --for keeps the subject's stack pairs; --plan lists none.
+//  18 (quick 66). On a real stack world with no PRs: ancestry and equal heads are stacks, siblings and a worktree
+//      parked on an old main commit stay conflicts, and a failed rev-list warns and leaves every pair a conflict.
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const ux = require('../__fixtures__/overlap-unit-fixtures.cjs');
 const cw = require('../__fixtures__/overlap-cli-fixtures.cjs');
+const gx = require('../__fixtures__/overlap-git-fixtures.cjs');
+const lr = require('./local-reader.cjs');
+const rp = require('./report.cjs');
 const ghClient = require('../gh-client.cjs');
 const owners = require('./owners.cjs');
 const asm = require('./assemble.cjs');
@@ -116,6 +124,80 @@ describe('runOverlap', () => {
     assert.deepEqual(you, ['o/alpha#branch:feat/x']);
     assert.equal(report.self.name, 'a5');
     assert.ok(!report.units.find((u) => u.key === 'o/alpha#branch:fix/12-billing').you, 'a5 claims issue 12, but b7 works in the worktree');
+  });
+
+  describe('stacks (quick 66)', () => {
+    const A = (branch) => `o/alpha#branch:${branch}`;
+    /** The fixture PRs with the base of each numbered one replaced. */
+    const based = (bases) => {
+      const s = ux.sources();
+      const prs = s.github.prs.map((p) => (bases[p.number] ? { ...p, base: bases[p.number] } : p));
+      return { readGitHub: () => ({ claims: s.github.claims, prs, skipped: [], warnings: [], rate: null }) };
+    };
+    const pairsOf = (r) => r.conflicts.map((c) => c.units.join(' '));
+
+    test('17. a PR on another PR\'s branch is a stack, in the report and the JSON', () => {
+      const pair = [A('feat/migrate'), A('feat/migrate-2')];
+      const plain = runFixture().report;
+      assert.deepEqual(plain.stacks, []);
+      assert.ok(pairsOf(plain).includes(pair.join(' ')));
+      const { report } = runFixture({}, based({ 9: 'feat/migrate' }));
+      assert.equal(report.version, 1);
+      assert.deepEqual(report.stacks, [{ units: pair, via: 'pr-base' }]);
+      assert.ok(!pairsOf(report).includes(pair.join(' ')));
+      assert.equal(report.conflicts.length, plain.conflicts.length - 1);
+      assert.deepEqual(JSON.parse(rp.toJson(report)).stacks, report.stacks);
+    });
+
+    test('17. a chain of three, and --for keeps the subject\'s pairs only', () => {
+      const chain = based({ 8: 'fix/12-billing', 9: 'feat/migrate' });
+      const all = runFixture({}, chain).report;
+      assert.deepEqual(all.stacks.map((x) => x.units), [
+        [A('feat/migrate'), A('feat/migrate-2')],
+        [A('fix/12-billing'), A('feat/migrate')],
+        [A('fix/12-billing'), A('feat/migrate-2')],
+      ]);
+      const bottom = runFixture({ forSubject: '#7' }, chain).report;
+      assert.deepEqual(bottom.stacks.map((x) => x.units[1]), [A('feat/migrate'), A('feat/migrate-2')]);
+      assert.deepEqual(runFixture({ forSubject: 'feat/x' }, chain).report.stacks, []);
+      assert.deepEqual(runFixture({ plan: '50' }, chain).report.stacks, []);
+    });
+
+    test('18. a real stack world: ancestry and equal heads stack; siblings and the parked worktree conflict', () => {
+      const s = gx.stackWorld();
+      const env = { ...s.env, AOFORGE_OVERLAP_DIR: path.join(s.base, 'overlap'), AOFORGE_PROJECTS_FILE: path.join(s.base, 'projects.json') };
+      const go = () => run.runOverlap({ cwd: s.main, home: s.home, env, now: gx.FIXED_NOW, flags: { github: false, record: false } });
+      const L = (branch) => `local:alpha#branch:${branch}`;
+      const conflictPairs = (r) => r.conflicts.map((c) => c.units.join(' ')).sort();
+      try {
+        const r = go();
+        assert.deepEqual(r.stacks, [
+          { units: [L('feat/lower'), L('feat/sibling')], via: 'ancestor' },
+          { units: [L('feat/lower'), L('feat/twin')], via: 'ancestor' },
+          { units: [L('feat/lower'), L('feat/upper')], via: 'ancestor' },
+          { units: [L('feat/twin'), L('feat/upper')], via: 'ancestor' },
+        ]);
+        assert.deepEqual(conflictPairs(r), [
+          [L('feat/sibling'), L('feat/twin')],
+          [L('feat/sibling'), L('feat/upper')],
+          [L('feat/twin'), L('parked/old')],
+          [L('feat/upper'), L('parked/old')],
+        ].map((p) => p.join(' ')));
+
+        lr._setGitRunner((argv, options) => {
+          if (argv.includes('rev-list')) return { status: 128, stdout: '', stderr: 'fatal: bad object', error: null };
+          const x = spawnSync('git', argv, options);
+          return { status: x.status, stdout: x.stdout || '', stderr: x.stderr || '', error: null };
+        });
+        const failed = go();
+        assert.deepEqual(failed.stacks, []);
+        assert.equal(failed.conflicts.length, 8);
+        assert.ok(failed.warnings.some((w) => /local:alpha: commit ancestry not read \(fatal: bad object\)/.test(w)), failed.warnings.join('\n'));
+      } finally {
+        lr._setGitRunner(null);
+        gx.cleanup();
+      }
+    });
   });
 
   describe('in the CLI world', () => {

@@ -154,6 +154,7 @@ function unit(o = {}) {
     footprint: o.footprint || fp.compute(map, { repo, paths: files }),
     confidence: o.confidence || 'high',
     owner: { session: null, name: null, person: null, source: 'none', confidence: 'low', ...(o.owner || {}) },
+    ...(o.head ? { head: o.head } : {}),
     ...(o.claim ? { claim: o.claim } : {}),
     ...(o.pr ? { pr: o.pr } : {}),
     ...(o.plan ? { plan: o.plan } : {}),

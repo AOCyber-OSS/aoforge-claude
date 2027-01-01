@@ -18,6 +18,8 @@
 //      who runs the check, and a unit with no owner stays unowned.
 //   9. wrong-owner: feat/x in alpha and feat/x in beta are two units.
 //   Also: plans become plan units; a missing source is recorded in sources_missing.
+//  10. (quick 66) A unit keeps its local head (the worktree's before the pushed branch's) and its PR keeps the base
+//      branch; a PR with no local unit has no head.
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -131,6 +133,18 @@ describe('assemble', () => {
     assert.equal(a.owner.name, 'a5');
     assert.equal(b.owner.name, null);
     assert.deepEqual(b.kinds, ['branch']);
+  });
+
+  test('10. the head and the PR base are kept, for the stacks', () => {
+    const s = ux.sources();
+    s.local.units.find((u) => u.kind === 'branch' && u.branch === 'fix/12-billing').head = 'c'.repeat(40);
+    s.github.prs.find((p) => p.number === 9).base = 'feat/migrate';
+    const r = run({ local: s.local, github: s.github });
+    assert.equal(unitOf(r, BILLING).head, 'a'.repeat(40), 'the worktree\'s, not the pushed branch\'s');
+    assert.equal(unitOf(r, BILLING).pr.base, 'main');
+    assert.equal(unitOf(r, 'o/alpha#branch:feat/migrate-2').pr.base, 'feat/migrate');
+    assert.equal(unitOf(r, 'o/alpha#branch:feat/migrate-2').head, undefined, 'a PR with no local unit has no head');
+    assert.equal(unitOf(r, 'o/beta#branch:feat/x').head, 'b'.repeat(40));
   });
 
   test('plans are plan units; a missing source is recorded', () => {

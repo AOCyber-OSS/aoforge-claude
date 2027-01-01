@@ -18,6 +18,9 @@
 //   8. refs_as_of is the FETCH_HEAD mtime; no runner call is a fetch.
 //   9. wrong-owner no-write: after readLocal over the whole world no index byte and no file mtime changed in any
 //      worktree or .git, and the runner log holds only whitelisted subcommands; a fetch is refused with no spawn.
+//  10. (quick 66) ancestry: one `rev-list --parents <heads> --not <base>` per repo gives which head contains which;
+//      a head on the base has no entry; bases names each repo's base; one unit needs no call; a failure or a timeout
+//      is a warning and no ancestry, with every unit still read.
 
 const { describe, test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -221,6 +224,56 @@ describe('8. refs_as_of', () => {
   });
 });
 
+describe('10. ancestry', () => {
+  const stackRead = (s, o = {}) => lr.readLocal({ repos: [{ root: s.main, name: 'alpha', slug: null }], env: s.env, home: s.home, now: NOW, ...o });
+  const revLists = (log) => log.filter((argv) => subcommandOf(argv)[0] === 'rev-list');
+
+  test('one rev-list per repo, over the heads and excluding the base', () => {
+    const s = gx.stackWorld();
+    const runner = gx.recordingRunner(realRunner);
+    lr._setGitRunner(runner);
+    const r = stackRead(s);
+    assert.deepEqual(r.units.map((u) => u.branch).sort(), ['feat/lower', 'feat/sibling', 'feat/twin', 'feat/upper', 'parked/old']);
+    const calls = revLists(runner.log);
+    assert.equal(calls.length, 1, calls.join('\n'));
+    const args = calls[0].slice(calls[0].indexOf('rev-list'));
+    assert.equal(args[1], '--parents');
+    assert.deepEqual(args.slice(-2), ['--not', 'origin/main']);
+    assert.deepEqual(args.slice(2, -2).sort(), [...new Set(Object.values(s.heads))].sort(), 'each head once');
+    assert.deepEqual(r.bases, { 'local:alpha': 'origin/main' });
+    const { lower, upper, sibling, parked } = s.heads;
+    assert.deepEqual(r.ancestry, {
+      'local:alpha': { [lower]: [lower], [upper]: [lower, upper].sort(), [sibling]: [lower, sibling].sort() },
+    });
+    assert.equal(r.ancestry['local:alpha'][parked], undefined, 'reachable from main: no entry');
+    assert.deepEqual(r.warnings, []);
+  });
+
+  test('a single unit needs no rev-list', () => {
+    const runner = gx.recordingRunner(realRunner);
+    lr._setGitRunner(runner);
+    const r = read({ limits: { maxWorktrees: 1, maxBranches: 0 } });
+    assert.equal(r.units.length, 1);
+    assert.deepEqual(revLists(runner.log), []);
+    assert.deepEqual(r.ancestry, {});
+  });
+
+  test('a failure or a timeout is a warning and no ancestry; the units are still read', () => {
+    const s = gx.stackWorld();
+    const cases = [
+      [{ status: 128, stdout: '', stderr: 'fatal: bad object', error: null }, 'fatal: bad object'],
+      [{ status: null, stdout: '', stderr: '', error: { code: 'ETIMEDOUT', message: 'timed out' } }, 'timeout'],
+    ];
+    for (const [answer, why] of cases) {
+      lr._setGitRunner((argv, options) => (argv.includes('rev-list') ? answer : realRunner(argv, options)));
+      const r = stackRead(s);
+      assert.deepEqual(r.ancestry, {}, why);
+      assert.equal(r.units.length, 5, why);
+      assert.deepEqual(r.warnings, [`local:alpha: commit ancestry not read (${why}); stacks come from PR base branches only`]);
+    }
+  });
+});
+
 describe('9. wrong-owner no-write', () => {
   /** Every file's mtime and size under `dir`, and every index file's bytes. No git. */
   function snapshot(dirs) {
@@ -248,7 +301,7 @@ describe('9. wrong-owner no-write', () => {
     read({ wantLines: () => true });
     assert.deepEqual(snapshot(dirs), before);
     // diff-index (plumbing) reads the working tree for lines: porcelain `git diff` against it rewrites the index.
-    const allowed = ['rev-parse', 'remote get-url', 'worktree list', 'symbolic-ref', 'status', 'diff', 'diff-index', 'for-each-ref', 'merge-base'];
+    const allowed = ['rev-parse', 'remote get-url', 'worktree list', 'symbolic-ref', 'status', 'diff', 'diff-index', 'for-each-ref', 'merge-base', 'rev-list'];
     for (const argv of runner.log) {
       const [a, b] = subcommandOf(argv);
       assert.ok(allowed.includes(a) || allowed.includes(`${a} ${b}`), argv.join(' '));

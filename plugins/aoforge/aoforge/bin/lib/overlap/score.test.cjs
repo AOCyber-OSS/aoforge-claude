@@ -13,6 +13,8 @@
 //      unchanged.
 //  14. Two units owned by the same session are at most watch, same_owner: true.
 //  Also: the weights and levels are pinned; at most 5 shared files count; conflicts sort by score, then id.
+//  15. (quick 66) A stacked pair leaves conflicts for stacks, with no bundle; siblings stay a conflict; a plan beside
+//      either unit of a stack is still sequenced after it.
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -73,7 +75,7 @@ describe('score', () => {
   test('12. units in different repos never pair, and a unit never pairs with itself', () => {
     const a = ux.unit({ repo: 'o/alpha', branch: 'feat/x', files: ['web/x.js'] });
     const b = ux.unit({ repo: 'o/beta', branch: 'feat/x', files: ['web/x.js'] });
-    assert.deepEqual(sc.findings([a, b]), { conflicts: [], opportunities: [] });
+    assert.deepEqual(sc.findings([a, b]), { conflicts: [], opportunities: [], stacks: [] });
     assert.deepEqual(sc.findings([a, a]).conflicts, []);
     const none = alpha({ branch: 'feat/none', files: ['README.md'] });
     assert.deepEqual(sc.findings([alpha({ branch: 'feat/a', files: [SUB] }), none]).conflicts, [], 'nothing shared, no finding');
@@ -114,6 +116,28 @@ describe('score', () => {
     const [diff] = sc.findings([a, other]).conflicts;
     assert.equal(diff.level, 'conflict');
     assert.equal(diff.same_owner, false);
+  });
+
+  test('15. stacked pairs are stacks, not conflicts; siblings stay; plans are sequenced as before', () => {
+    const H = { lower: '1'.repeat(40), upper: '2'.repeat(40), side: '3'.repeat(40) };
+    const ancestry = { 'o/alpha': { [H.lower]: [H.lower], [H.upper]: [H.lower, H.upper], [H.side]: [H.lower, H.side] } };
+    const lower = alpha({ branch: 'feat/lower', files: [SUB], head: H.lower });
+    const upper = alpha({ branch: 'feat/upper', files: [SUB], head: H.upper });
+    const side = alpha({ branch: 'feat/side', files: [SUB], head: H.side });
+    const plan = alpha({ key: 'o/alpha#plan:50-01', files: [SUB], stage: 'plan', kinds: ['plan'], root: null, plan: { key: 'o/alpha#plan:50-01', trd: '01' } });
+    const r = sc.findings([upper, side, lower, plan], { ancestry });
+    assert.deepEqual(r.stacks, [
+      { units: [lower.key, side.key], via: 'ancestor' },
+      { units: [lower.key, upper.key], via: 'ancestor' },
+    ]);
+    assert.deepEqual(r.conflicts.map((c) => c.units), [[side.key, upper.key]], 'siblings');
+    assert.equal(r.opportunities.filter((o) => o.kind === 'sequence-after-active').length, 3);
+    assert.equal(sc.findings([upper, side, lower]).conflicts.length, 3, 'with no ancestry every pair is a conflict, as before');
+
+    const pr = alpha({ branch: 'feat/upper', files: [SUB], stage: 'pr', kinds: ['pr'], pr: { number: 2, url: 'https://github.com/o/alpha/pull/2', base: 'feat/lower' } });
+    const byBase = sc.findings([lower, pr]);
+    assert.deepEqual(byBase.stacks, [{ units: [lower.key, pr.key], via: 'pr-base' }]);
+    assert.deepEqual(byBase.conflicts, []);
   });
 
   test('at most five shared files count, and conflicts sort by score then id', () => {
