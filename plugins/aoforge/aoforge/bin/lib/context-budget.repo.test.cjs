@@ -19,11 +19,14 @@
 //  5. the executor spawn blocks of execute-objective.md carry no unconditional `@` reference line (an
 //     agent reads what it needs when it needs it; checkpoints.md alone is 49K)
 //  6. the budget numbers themselves are the documented ones (so a change to a cap is a reviewed diff)
+//  7. every load-time command exits 0 in a folder with no project (Claude Code refuses the whole skill otherwise)
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..', '..');
 const PLUGIN = path.join(REPO_ROOT, 'plugins', 'aoforge');
@@ -39,6 +42,7 @@ const BUDGET = {
 
 const PLANNING_INLINE_RE = /^@\.aoforge\/(STATE|ROADMAP|STATE_ARCHIVE)\.md\b/m;
 const REF_RE = /^@~\/\.claude\/aoforge\/([^\s`")]+)/gm;
+const LOAD_COMMAND_RE = /^!`([^`]+)`/gm;
 
 function read(p) {
   return fs.readFileSync(p, 'utf8');
@@ -115,5 +119,31 @@ describe('context-budget.repo.test.cjs', { skip: IS_AOFORGE_CHECKOUT ? false : '
 
   test('6. the caps are the documented ones', () => {
     assert.deepEqual(BUDGET, { CLAUDE_MD_LINES: 200, CLAUDE_MD_CHARS: 20000, SKILL_CHARS: 90000, AGENT_CHARS: 65000 });
+  });
+
+  test('7. every load-time command exits 0 in a folder with no project', () => {
+    const users = new Map(); // command -> the skills that run it at load time
+    for (const s of skillFiles()) {
+      for (const m of read(s.file).matchAll(LOAD_COMMAND_RE)) {
+        if (!users.has(m[1])) users.set(m[1], new Set());
+        users.get(m[1]).add(s.name);
+      }
+    }
+    assert.ok(users.size > 0, 'expected load-time `!` commands in the skills');
+
+    // Run this checkout's runtime, never an installed copy; HOME is the empty folder too.
+    const runtimeDir = `'${RUNTIME.replace(/'/g, "'\\''")}'/`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aof-no-project-'));
+    try {
+      const failed = [];
+      for (const [command, skills] of users) {
+        const local = command.split('~/.claude/aoforge/').join(runtimeDir);
+        const r = spawnSync('sh', ['-c', local], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir } });
+        if (r.status !== 0) failed.push(`${command} (exit ${r.status}; skills: ${[...skills].join(', ')})`);
+      }
+      assert.deepEqual(failed, [], 'Claude Code refuses a whole skill when one of its load-time commands exits non-zero');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
