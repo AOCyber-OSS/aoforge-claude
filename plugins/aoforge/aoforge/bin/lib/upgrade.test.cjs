@@ -47,6 +47,10 @@
 //   22. Second apply → applied [], changed_files [], backup null, tree byte-identical.
 //   23. Stamp-only: stamped 2.0.0, nothing applies, to 2.10.1 → stamp rewritten,
 //       changed_files ['.aoforge/config.json'], backup null, other keys + key order preserved.
+//   23b. #206: a 3.5.0 stamp under a 3.4.0 engine → nothing runs or is written (config.json byte-identical, no
+//        backup), `newer_project` names both versions, failed [], up_to_date false; check() says the same.
+//   23c. #206: a 3.4.0 stamp under a 3.5.0 engine still upgrades (applied migration, stamp 3.5.0); a 3.10.0 stamp
+//        under 3.9.0 is newer (numeric, not string, order).
 //   24. ctx shape: a probe records {projectRoot, userHome, pluginVersion, dryRun, options} exactly.
 //
 // Stamp helpers:
@@ -716,6 +720,51 @@ describe('apply', () => {
       if (key !== 'aoforge') assert.deepEqual(after[key], before[key], key);
     }
     assert.deepEqual(after.aoforge, { version: '2.10.1', migrations_applied: ['0001'], upgraded_at: NOW.toISOString() });
+  });
+
+  // #206: a long-running session with an older hook copy rewrote a 3.5.0 stamp to 3.4.0 ("stamp only").
+  test('23b: #206 a 3.5.0 stamp under a 3.4.0 engine is left as is: nothing runs, nothing is written', () => {
+    const project = track(makeStampedProject('3.5.0', { migrations_applied: ['0001'] }));
+    const h = home();
+    const rawBefore = read(project, '.aoforge/config.json');
+    const snapBefore = snapshot(project);
+    const reg = registry({ '0001-mark.cjs': markerMigration('0001'), '0002-noop.cjs': notApplicable('0002') });
+    const r = upgrade.apply({ projectRoot: project, userHome: h, pluginVersion: '3.4.0', registryDir: reg, now: NOW });
+    assert.deepEqual(r.newer_project, {
+      stamp: '3.5.0',
+      engine: '3.4.0',
+      message: 'project is newer than this engine (3.5.0 > 3.4.0); left as is',
+    });
+    assert.deepEqual(r.applied, []);
+    assert.deepEqual(r.failed, []);
+    assert.deepEqual(r.changed_files, []);
+    assert.equal(r.backup, null);
+    assert.equal(r.up_to_date, false);
+    assert.equal(read(project, '.aoforge/config.json'), rawBefore, 'the stamp stays 3.5.0, byte for byte');
+    assert.deepEqual(diffSnapshots(snapBefore, snapshot(project)), []);
+    assert.ok(!fs.existsSync(backupsRoot(h)));
+
+    const c = upgrade.check({ projectRoot: project, userHome: h, pluginVersion: '3.4.0', registryDir: reg });
+    assert.equal(c.newer_project.message, 'project is newer than this engine (3.5.0 > 3.4.0); left as is');
+    assert.equal(c.up_to_date, false);
+  });
+
+  test('23c: #206 a 3.4.0 stamp under a 3.5.0 engine still upgrades; 3.10.0 over 3.9.0 is newer by number', () => {
+    const project = track(makeStampedProject('3.4.0', { migrations_applied: [] }));
+    const h = home();
+    const r = upgrade.apply({ projectRoot: project, userHome: h, pluginVersion: '3.5.0', now: NOW,
+      registryDir: registry({ '0001-mark.cjs': markerMigration('0001') }) });
+    assert.equal(r.newer_project, undefined);
+    assert.deepEqual(r.applied.map((a) => a.id), ['0001']);
+    assert.equal(JSON.parse(read(project, '.aoforge/config.json')).aoforge.version, '3.5.0');
+    assert.equal(r.up_to_date, true);
+
+    const ten = track(makeStampedProject('3.10.0'));
+    const rawTen = read(ten, '.aoforge/config.json');
+    const t = upgrade.apply({ projectRoot: ten, userHome: h, pluginVersion: '3.9.0', now: NOW,
+      registryDir: registry({ '0002-noop.cjs': notApplicable('0002') }) });
+    assert.equal(t.newer_project.message, 'project is newer than this engine (3.10.0 > 3.9.0); left as is');
+    assert.equal(read(ten, '.aoforge/config.json'), rawTen);
   });
 
   // TRD 72-08 added `changedSoFar`: the paths earlier migrations of the same run changed ([] for the first one).

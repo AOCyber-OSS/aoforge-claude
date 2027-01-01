@@ -138,7 +138,9 @@ function collectEarlyWarning(sessionId) {
   try {
     const lib = path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'resources');
     const paths = require(path.join(lib, 'paths.cjs')).resourcePaths({ home: require('os').homedir(), env: process.env });
-    return require(path.join(lib, 'strain.cjs')).takeNotice({ paths, fs: require('fs'), nowMs: Date.now(), sessionId }) || '';
+    // #211: the notice's stuck helpers are re-checked with one ps at delivery (none under NO_REFRESH).
+    const noRefresh = process.env.AOFORGE_RESOURCES_NO_REFRESH === '1';
+    return require(path.join(lib, 'strain.cjs')).takeNotice({ paths, fs: require('fs'), nowMs: Date.now(), sessionId, noRefresh }) || '';
   } catch {
     return '';
   }

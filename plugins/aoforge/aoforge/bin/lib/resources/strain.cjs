@@ -19,8 +19,10 @@
  *   judge({pressure, swap, load1, cpus, config}) -> {bad, parts: [{id, text}], text}
  *   observe({paths, fs, nowMs, judged, isAlive}) -> {episode, written: notice | null}
  *   topJobs({paths, fs, isAlive, nowMs}) -> up to TOP live holders, both kinds, by tree sample + fresh containers
- *   renderNotice(notice) -> text;  readNotice({paths, fs, nowMs}) -> the notice at most 30 min old, else null
- *   takeNotice({paths, fs, nowMs, sessionId}) -> the text once per session and episode, else null
+ *   renderNotice(notice, {helpers}) -> text;  readNotice({paths, fs, nowMs}) -> the notice at most 30 min old, else null
+ *   takeNotice({paths, fs, nowMs, sessionId, exec, isAlive}) -> the text once per session and episode (its stuck
+ *     helpers re-checked against live processes and its top jobs against their slots at delivery, #211), else null
+ *   liveTopJobs(notice, {paths, fs, isAlive}) -> {jobs, ended}: the top jobs their slot still holds (#211 part C)
  *
  * Everything is passed in (paths, fs, the clock, liveness): no environment, home or clock is read here.
  */
@@ -57,7 +59,9 @@ function judge({ pressure, swap, load1, cpus, config } = {}) {
   }
   const limit = config && Number(config.swap_growth_gib_per_hour) > 0 ? Number(config.swap_growth_gib_per_hour) : 1;
   const rate = swap && Number.isFinite(swap.rate) ? swap.rate : null;
-  if (rate !== null && rate >= limit * GIB) {
+  // 3.7.1: a short-window reading with no growth means swap was written out earlier, not now (backpressure.recentSwap).
+  const quiet = Boolean(swap && swap.recent && swap.recent.grew === false);
+  if (rate !== null && rate >= limit * GIB && !quiet) {
     parts.push({ id: 'swap', text: `swap written out at ${(rate / GIB).toFixed(1)} GiB/h (limit ${limit} GiB/h)` });
   }
   if (pressure === 'critical') parts.push({ id: 'pressure', text: 'memory pressure critical' });
@@ -128,6 +132,9 @@ function topJobs({ paths, fs = nodeFs, isAlive = slotDirs.isAlive, nowMs } = {})
         job: {
           label: h.label || h.command || null,
           kind,
+          // #211 part C: which slot and which runner, so a reader can tell whether the slot still holds this job.
+          slot: h.slot,
+          pid: h.pid,
           session_id: h.session_id || null,
           session_name: name,
           bytes: tree,
@@ -139,6 +146,40 @@ function topJobs({ paths, fs = nodeFs, isAlive = slotDirs.isAlive, nowMs } = {})
   }
   jobs.sort((a, b) => b.total - a.total);
   return jobs.slice(0, RULE.TOP).map((x) => x.job);
+}
+
+/**
+ * #211 part C: the notice's top jobs that their slot still holds: `{jobs, ended}`. A job is still running while its
+ * slot (kind, slot) has a live holder with the same runner pid and the same session; anything else (the slot free, a
+ * dead runner, another runner or another session's job in it) has ended, so the notice never names a session for a
+ * job its slot now runs for another. A job written before 3.7.1 (no slot or pid) cannot be checked and is kept as
+ * written; a notice is shown for at most 30 min. Read only; never throws.
+ */
+function liveTopJobs(n, { paths, fs = nodeFs, isAlive = slotDirs.isAlive } = {}) {
+  const top = Array.isArray(n && n.top_jobs) ? n.top_jobs : [];
+  const holders = {};
+  const holderOf = (kind, slot) => {
+    if (!holders[kind]) {
+      try {
+        holders[kind] = slotDirs.listHolders(paths.slotsDir(kind), { fs, isAlive });
+      } catch {
+        holders[kind] = [];
+      }
+    }
+    return holders[kind].find((h) => h.slot === slot) || null;
+  };
+  const jobs = [];
+  let ended = 0;
+  for (const j of top) {
+    if (!j || !Number.isInteger(j.slot) || !Number.isInteger(j.pid) || (j.kind !== 'heavy' && j.kind !== 'light')) {
+      jobs.push(j);
+      continue;
+    }
+    const h = holderOf(j.kind, j.slot);
+    if (h && h.alive && h.pid === j.pid && (h.session_id || null) === (j.session_id || null)) jobs.push(j);
+    else ended += 1;
+  }
+  return { jobs, ended };
 }
 
 function counts(paths, fs, isAlive) {
@@ -235,6 +276,12 @@ function jobText(j) {
   return `"${clean(j.label || '?')}" ${gibText(j.bytes)}${c}, ${session}${minutes}`;
 }
 
+/** #211 part C: `<jobs still running> (N ended since the warning)`, `none still running (...)`, or `none measured`. */
+function liveJobsText({ jobs, ended }) {
+  const list = jobs.length ? jobs.map(jobText).join('; ') : ended ? 'none still running' : 'none measured';
+  return ended ? `${list} (${ended} ended since the warning)` : list;
+}
+
 function waitingText(w) {
   const heavy = Number(w && w.heavy) || 0;
   const light = Number(w && w.light) || 0;
@@ -263,17 +310,39 @@ function plain(s, max) {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
-function renderNotice(n) {
+/**
+ * The notice as one line of text. #211: `opts.helpers` (a string, or null for none) replaces the helper summary the
+ * notice was written with: takeNotice passes the one re-checked at delivery, and `resources` passes null because its
+ * own `hung helpers:` line follows. `opts.live` (liveTopJobs) replaces the top jobs with the ones still running and
+ * says how many ended. Without the options the notice is rendered as written.
+ */
+function renderNotice(n, opts = {}) {
   const sinceMs = Date.parse(n.since);
   const atMs = Date.parse(n.at);
   const mins = Number.isFinite(sinceMs) && Number.isFinite(atMs) ? Math.max(0, Math.floor((atMs - sinceMs) / 60000)) : 0;
-  const jobs = Array.isArray(n.top_jobs) && n.top_jobs.length ? n.top_jobs.map(jobText).join('; ') : 'none measured';
+  const jobs = opts.live ? liveJobsText(opts.live) : Array.isArray(n.top_jobs) && n.top_jobs.length ? n.top_jobs.map(jobText).join('; ') : 'none measured';
   const running = n.running || {};
+  const helpers = Object.prototype.hasOwnProperty.call(opts, 'helpers') ? opts.helpers : n.helpers;
   return (
     `${HEAD}: since ${Number.isFinite(sinceMs) ? hhmm(sinceMs) : '?'} (${mins} min): ${clean(n.text, 400)}. ` +
     `Top jobs: ${jobs}. ${Number(running.heavy) || 0} heavy and ${Number(running.light) || 0} light running, ${waitingText(n.waiting)}. ` +
-    `${typeof n.helpers === 'string' && n.helpers ? `Stuck helpers: ${plain(n.helpers, 300)}. ` : ''}${SEE}`
+    `${typeof helpers === 'string' && helpers ? `Stuck helpers: ${plain(helpers, 300)}. ` : ''}${SEE}`
   );
+}
+
+/**
+ * #211: the helper summary as it stands now: hung.json re-checked through one `ps` (hung.liveSummary), or null when
+ * nothing is left. Never the summary the notice was written with. Never throws.
+ */
+function liveHelpers(paths, fs, nowMs, exec) {
+  try {
+    const hung = require('./hung.cjs');
+    const run = exec || ((cmd, args, o) => require('./probe.cjs').realExec(cmd, args, o));
+    const live = hung.liveSummary({ paths, fs, nowMs, exec: run });
+    return live ? live.summary : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The notice while at most DELIVER_MS old, else null (missing, corrupt or old). Never throws. */
@@ -288,8 +357,12 @@ function readNotice({ paths, fs = nodeFs, nowMs } = {}) {
   }
 }
 
-/** The rendered notice for `sessionId` the first time it asks in this episode, else null. Never throws. */
-function takeNotice({ paths, fs = nodeFs, nowMs, sessionId } = {}) {
+/**
+ * The rendered notice for `sessionId` the first time it asks in this episode, else null. Never throws. #211: its
+ * stuck-helper part is re-checked at delivery through `exec` (default the real one; one `ps`, only with a hung.json
+ * that flags something), never the count the notice was written with.
+ */
+function takeNotice({ paths, fs = nodeFs, nowMs, sessionId, exec, noRefresh = false, isAlive = slotDirs.isAlive } = {}) {
   if (typeof sessionId !== 'string' || !SESSION_RE.test(sessionId)) return null;
   const n = readNotice({ paths, fs, nowMs });
   if (!n) return null;
@@ -299,7 +372,9 @@ function takeNotice({ paths, fs = nodeFs, nowMs, sessionId } = {}) {
   } catch {
     return null;
   }
-  return renderNotice(n);
+  // `noRefresh` (AOFORGE_RESOURCES_NO_REFRESH=1 in the hook): no ps; the helpers are labelled not re-checked.
+  const run = noRefresh ? () => ({ status: 1, stdout: '', stderr: 'no new reading: off' }) : exec;
+  return renderNotice(n, { helpers: liveHelpers(paths, fs, nowMs, run), live: liveTopJobs(n, { paths, fs, isAlive }) });
 }
 
-module.exports = { RULE, judge, observe, topJobs, renderNotice, readNotice, takeNotice };
+module.exports = { RULE, judge, observe, topJobs, liveTopJobs, renderNotice, readNotice, takeNotice };

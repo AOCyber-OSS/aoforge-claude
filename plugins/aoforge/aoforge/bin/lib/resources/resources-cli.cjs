@@ -15,6 +15,12 @@
  * TRD 100-06: bare `resources`, `check` and `limits` add `hung helpers: <machine summary>` (with this session's count)
  * when the last check flagged anything; `limits --json` adds `hung`. `reap --mine [--dry-run]` stops this session's
  * own flagged helpers from one fresh `ps`, never another session's: without `--mine` it refuses.
+ *
+ * #211: the hung helpers line is hung.json re-checked through one `ps` (hung.liveSummary), labelled when the reading is
+ * old or could not be re-checked; bare `resources` prints the early warning without its stored helper count, and with
+ * only the top jobs their slot still holds (strain.liveTopJobs: never the session of a job that has ended). The
+ * agents_total line says its running count is the check's ("0 running at the check 47m ago"), and bare `resources`,
+ * like `limits`, prints `agents now:`, the gate's live count.
  */
 
 const nodeFs = require('fs');
@@ -117,16 +123,24 @@ function hasMachineAgents(limits) {
 }
 
 /**
- * One line per limit with its reason: heavy, light, (96 on) the machine's agents, agents per session and the state as
- * a label. A record without `agents_total` keeps the three 3.4.0 lines.
+ * #211 part B: the agents_total reason's running count is the reading's, not now's. `when` ("at the check 47m ago",
+ * "at this reading", "at this check") goes after it, so it is never read as the live count (`agents now:` is that).
  */
-function limitLines(limits, reasons, override, state) {
+function agentsReason(reason, when) {
+  return when ? reason.replace(/^(agents_total \d+: \d+ running)( \+ )/, `$1 ${when}$2`) : reason;
+}
+
+/**
+ * One line per limit with its reason: heavy, light, (96 on) the machine's agents, agents per session and the state as
+ * a label. A record without `agents_total` keeps the three 3.4.0 lines. `when` labels the agents count (agentsReason).
+ */
+function limitLines(limits, reasons, override, state, when = null) {
   const mark = (key) => (override && Number.isInteger(override[key]) ? ' (override)' : '');
   const lines = [
     `heavy slots ${limits.heavy_slots}${mark('heavy_slots')}  ${reasonFor(reasons, 'heavy_slots')}`,
     `light slots ${limits.light_slots}${mark('light_slots')}  ${reasonFor(reasons, 'light_slots')}`,
   ];
-  if (hasMachineAgents(limits)) lines.push(`agents (machine) ${limits.agents_total}${mark('agents_total')}  ${reasonFor(reasons, 'agents_total')}`);
+  if (hasMachineAgents(limits)) lines.push(`agents (machine) ${limits.agents_total}${mark('agents_total')}  ${agentsReason(reasonFor(reasons, 'agents_total'), when)}`);
   lines.push(`agents per session ${limits.agents_per_session}${mark('agents_per_session')}  ${reasonFor(reasons, 'agents_per_session')}`);
   if (hasMachineAgents(limits)) lines.push(`state ${state}  ${reasonFor(reasons, 'state')}`);
   return lines;
@@ -159,16 +173,28 @@ function stopSeams(ctx) {
 /**
  * TRD 100-06: `hung helpers: <machine summary> (this session: <n>; stop them: ...)`, or null when the record (the
  * check's own, else hung.json under 2 h old) flags nothing. `this session` only when CLAUDE_CODE_SESSION_ID is set.
+ * #211: hung.json is re-checked through one `ps` (the exec seam) before it is shown (hung.liveSummary: gone pids
+ * dropped, an old or unchecked reading labelled); the check's own reading was just taken and is shown as it is.
  */
 function hungInfo(ctx, record) {
   const paths = resourcePaths({ home: ctx.home, env: ctx.env });
   const nowMs = ctx.now();
-  const rec = record === undefined ? hung.readRecord({ paths, fs: ctx.fs, nowMs }) : record;
-  if (!hung.hasFindings(rec)) return null;
-  const healed = hung.healedCount({ paths, fs: ctx.fs, nowMs });
+  let rec = record;
+  let summary = null;
+  let healed = 0;
+  if (record === undefined) {
+    const exec = ctx.exec || ((cmd, args, o) => require('./probe.cjs').realExec(cmd, args, o));
+    const live = hung.liveSummary({ paths, fs: ctx.fs, nowMs, exec });
+    if (!live) return null;
+    ({ record: rec, summary, healed } = live);
+  } else {
+    if (!hung.hasFindings(rec)) return null;
+    healed = hung.healedCount({ paths, fs: ctx.fs, nowMs });
+    summary = hung.machineSummary(rec, { healed });
+  }
   const sid = ctx.env.CLAUDE_CODE_SESSION_ID;
-  const own = sid ? (rec.sessions || []).find((x) => x.session_id === sid) : null;
-  return { summary: hung.machineSummary(rec, { healed }), healed, this_session: sid ? (own ? own.count : 0) : null, record: rec };
+  const own = sid ? (rec.sessions || []).filter((x) => x.session_id === sid) : [];
+  return { summary, healed, this_session: sid ? own.reduce((n, x) => n + x.count, 0) : null, record: rec };
 }
 
 function hungLine(info) {
@@ -182,7 +208,7 @@ function hungLine(info) {
 function checkOutput(ctx, flags) {
   const rec = capacity.runCheck({ ...ctx, kind: flags.full ? 'full' : 'light', stop: stopSeams(ctx) });
   if (flags.json) return { code: 0, stdout: JSON.stringify(rec, null, 2) + '\n', stderr: '' };
-  const lines = limitLines(rec.limits, rec.reasons, rec.override, rec.state);
+  const lines = limitLines(rec.limits, rec.reasons, rec.override, rec.state, 'at this check');
   // The state is a limit line from 96 on; a reading with no agents_total (no memory reading) still says it.
   if (!hasMachineAgents(rec.limits)) lines.push(`state ${rec.state}`);
   for (const r of rec.reasons.filter((x) => x.startsWith('override'))) lines.push(r);
@@ -222,11 +248,12 @@ function summaryLines(rc) {
       `agents per session ${rc.limits.agents_per_session}`,
     ];
   }
-  const first =
-    rc.inline && rc.inline.taken
-      ? `no capacity check (or one over 24 h old); took a light reading now (${rc.inline.took_ms} ms)`
-      : `checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`;
-  return [first, ...limitLines(rc.limits, rc.capacity.reasons, rc.override, rc.capacity.state)];
+  const taken = Boolean(rc.inline && rc.inline.taken);
+  const first = taken
+    ? `no capacity check (or one over 24 h old); took a light reading now (${rc.inline.took_ms} ms)`
+    : `checked ${ago(rc.ageMs)} ago (${rc.capacity.kind} reading), state ${rc.capacity.state}${rc.stale ? `; stale (checked ${ago(rc.ageMs)} ago)` : ''}`;
+  const when = taken ? 'at this reading' : `at the check ${ago(rc.ageMs)} ago`;
+  return [first, ...limitLines(rc.limits, rc.capacity.reasons, rc.override, rc.capacity.state, when)];
 }
 
 /**
@@ -260,7 +287,10 @@ function machineNow(ctx, paths, rc, config) {
   let pulsed = null;
   const pulse = () =>
     (pulsed = require('./probe.cjs').readPulse({ exec: ctx.exec, platform: ctx.platform, procRoot: ctx.procRoot, cpus: ctx.cpus, now: ctx.now, fs: ctx.fs }));
-  const sig = bp.machineSignals({ record: rc.capacity, nowMs: ctx.now(), env: ctx.env, config, pulse });
+  // 3.7.1: the swap history the runner keeps in pulse.json, read only, so "heavy jobs now" takes the runner's view of
+  // whether swap is still being written out.
+  const history = bp.cacheHistory(bp.readPulseCache({ file: paths.pulseFile, fs: ctx.fs }));
+  const sig = bp.machineSignals({ record: rc.capacity, nowMs: ctx.now(), env: ctx.env, config, pulse, history });
   const src = sig.source === 'pulse' ? pulsed : sig.source === 'record' ? rc.capacity.reading : null;
   // TRD 100-07: the memory holds of the same reading (none without one).
   return { sig, swapFree: bp.swapFreeOf(src), holds: src ? bp.memHoldsOf(src) : null, live };
@@ -478,14 +508,23 @@ function runInstallHeavyCommand(ctx, flags) {
 }
 
 function runOverview(ctx) {
-  const lines = summaryLines(capacity.readCapacity({ ...ctx, inline: true }));
+  const rc = capacity.readCapacity({ ...ctx, inline: true });
+  const lines = summaryLines(rc);
+  // #211 part B: the agents running now (the gate's own count, read only) beside the check's count.
+  if (!rc.missing && hasMachineAgents(rc.limits)) {
+    lines.push(agentsNowLine(agentsNow(ctx, resourcePaths({ home: ctx.home, env: ctx.env })), ctx.env.CLAUDE_CODE_SESSION_ID));
+  }
   const hl = hungLine(hungInfo(ctx));
   if (hl) lines.push(hl);
   const summary = lines.join('\n');
   const slots = runSlotsCommand(ctx, { json: false }).stdout;
-  // TRD 100-04: an active early warning first; none prints nothing.
-  const notice = strain.readNotice({ paths: resourcePaths({ home: ctx.home, env: ctx.env }), fs: ctx.fs, nowMs: ctx.now() });
-  const warning = notice ? `early warning: ${strain.renderNotice(notice).replace(/^\[aoforge\] /, '')}\n` : '';
+  // TRD 100-04: an active early warning first; none prints nothing. #211: without its stored helper count (written
+  // from an older reading); the live `hung helpers:` line below says it once.
+  // Its top jobs are the ones their slot still holds (part C: never a session whose job has ended).
+  const noticePaths = resourcePaths({ home: ctx.home, env: ctx.env });
+  const notice = strain.readNotice({ paths: noticePaths, fs: ctx.fs, nowMs: ctx.now() });
+  const live = notice ? strain.liveTopJobs(notice, { paths: noticePaths, fs: ctx.fs, isAlive: ctx.isAlive }) : null;
+  const warning = notice ? `early warning: ${strain.renderNotice(notice, { helpers: null, live }).replace(/^\[aoforge\] /, '')}\n` : '';
   return { code: 0, stdout: `${warning}${summary}\n\n${slots}`, stderr: '' };
 }
 

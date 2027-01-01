@@ -15,6 +15,9 @@
  *                 option 1: under the floor fails only while swap is written out) and load; no heavy-queue signal.
  *   readLiveSlots the live heavy and light waiters and holders, every session's, read from their files (no command).
  *   swapWindow    the 95-06 swap rule (moved here from capacity.cjs): swap written out over a 10 min to 3 h window.
+ *   recentSwap    3.7.1: swap written out over the short window (the newest earlier pulse 5 to 15 min older, kept in
+ *                 pulse.json's `recent`). The swap rule, the free-swap floor and the swap-used ceiling hold only while
+ *                 it shows growth; with no short-window reading they hold as before.
  *
  * Thresholds (OBJECTIVE.md P-40..P-42): backlog is live heavy waiters above the heavy slots in force; memory pressure
  * fails only at critical; swap fails at swap_growth_gib_per_hour or more over the window; load fails at load1 >= cpus.
@@ -36,6 +39,71 @@ const PREVIOUS_WINDOW_MS = 3 * HOUR_MS;
 const WINDOW_MIN_MS = 10 * 60000;
 // TRD 98-01 (P-44): the capacity check's reading answers memory, swap and load while it is at most this old.
 const FRESH_MS = 120000;
+// 3.7.1: "swap is being written out" needs recent evidence. The short window compares the reading with the newest
+// earlier pulse at least SHORT_WINDOW_MS and at most SHORT_MAX_MS older; pulse.json keeps the swap counters of the
+// pulses of the last HISTORY_KEEP_MS (at most HISTORY_MAX of them) in `recent`.
+const SHORT_WINDOW_MS = 5 * 60000;
+const SHORT_MAX_MS = 15 * 60000;
+const HISTORY_KEEP_MS = 20 * 60000;
+const HISTORY_MAX = 30;
+
+/** `{at, swapouts_bytes, used_bytes}` of a reading, pulse or cache; null with no time or no swap number. */
+function swapCounters(reading) {
+  const sw = reading && reading.swap;
+  if (!sw || !Number.isFinite(Date.parse(reading.at))) return null;
+  const so = Number.isFinite(sw.swapouts_bytes) ? sw.swapouts_bytes : null;
+  const used = Number.isFinite(sw.used_bytes) ? sw.used_bytes : null;
+  if (so === null && used === null) return null;
+  return { at: reading.at, swapouts_bytes: so, used_bytes: used };
+}
+
+/** The swap history a cache carries: its own `recent` and its own counters (oldest first), or null with no cache. */
+function cacheHistory(cache) {
+  if (!cache) return null;
+  const list = Array.isArray(cache.recent) ? cache.recent.filter((e) => e && Number.isFinite(Date.parse(e.at))) : [];
+  const own = swapCounters(cache);
+  return own ? [...list, own] : list;
+}
+
+/** The `recent` to write with a new pulse at `atIso`: the previous cache's history, at most HISTORY_KEEP_MS older. */
+function historyFor(previous, atIso) {
+  const atMs = Date.parse(atIso);
+  return (cacheHistory(previous) || [])
+    .filter((e) => {
+      const dt = atMs - Date.parse(e.at);
+      return dt > 0 && dt <= HISTORY_KEEP_MS;
+    })
+    .slice(-HISTORY_MAX);
+}
+
+/**
+ * Swap written out over the short window: `reading` against the newest `history` entry 5 to 15 min older. Growth is
+ * the swap-out counter's (vm_stat swapouts), else (no counter, or a lower one after a reboot) the used-bytes growth.
+ * -> {minutes, grew, bytes}, or null when there is no such entry (then the long window alone decides, as before).
+ */
+function recentSwap(reading, history) {
+  const cur = swapCounters(reading);
+  if (!cur || !Array.isArray(history)) return null;
+  const curMs = Date.parse(cur.at);
+  let ref = null;
+  let refDt = Infinity;
+  for (const e of history) {
+    const dt = curMs - Date.parse(e && e.at);
+    if (dt >= SHORT_WINDOW_MS && dt <= SHORT_MAX_MS && dt < refDt) {
+      ref = e;
+      refDt = dt;
+    }
+  }
+  if (!ref) return null;
+  let bytes = null;
+  if (Number.isFinite(cur.swapouts_bytes) && Number.isFinite(ref.swapouts_bytes) && cur.swapouts_bytes >= ref.swapouts_bytes) {
+    bytes = cur.swapouts_bytes - ref.swapouts_bytes;
+  } else if (Number.isFinite(cur.used_bytes) && Number.isFinite(ref.used_bytes)) {
+    bytes = Math.max(0, cur.used_bytes - ref.used_bytes);
+  }
+  if (bytes === null) return null;
+  return { minutes: Math.round(refDt / 60000), grew: bytes > 0, bytes };
+}
 
 function gib(bytes) {
   const text = (bytes / GIB).toFixed(1);
@@ -95,20 +163,35 @@ function pressureSignal(pressure) {
   return { id: 'memory_pressure', ok: p !== 'critical', unknown: p === null, text: p === null ? 'memory pressure unknown' : PRESSURE_TEXT[p], pressure: p };
 }
 
-/** The 95-06 swap rule: written out at `limit` GiB/h or more fails; an unknown rate is clear and names why. */
+/** The short-window result carried on `swap.recent` (recentSwap), or null. */
+function recentOf(swap) {
+  const r = swap && swap.recent;
+  return r && typeof r === 'object' && typeof r.grew === 'boolean' && Number.isFinite(r.minutes) ? r : null;
+}
+
+/**
+ * The 95-06 swap rule: written out at `limit` GiB/h or more fails; an unknown rate is clear and names why. 3.7.1: with a
+ * short-window reading (`swap.recent`) that shows no growth, a long-window rate over the limit is swap written out
+ * earlier, not now, and is clear; with growth, or no short reading, it fails as before.
+ */
 function swapRateSignal(swap, limit) {
   const rate = swap && Number.isFinite(swap.rate) ? swap.rate : null;
   const minutes = swap && Number.isFinite(swap.minutes) ? swap.minutes : null;
-  const ok = rate === null || rate < limit * GIB;
+  const recent = recentOf(swap);
+  const over = rate !== null && rate >= limit * GIB;
+  const earlier = over && recent !== null && !recent.grew;
+  const ok = !over || earlier;
   let text;
   if (rate === null) {
     const why = swap && swap.ignoredWhy;
     text = `swap rate unknown${why ? ` (${why})` : ''}`;
+  } else if (earlier) {
+    text = `swap written out earlier (${(rate / GIB).toFixed(1)} GiB/h${minutes === null ? '' : ` over ${minutes}m`}) but not in the last ${recent.minutes}m`;
   } else {
     const head = `swap written out at ${(rate / GIB).toFixed(1)} GiB/h${minutes === null ? '' : ` over ${minutes}m`}`;
     text = ok ? `${head}, under ${limit} GiB/h` : `${head} (limit ${limit} GiB/h)`;
   }
-  return { id: 'swap', ok, unknown: rate === null, text, rate, minutes, limit_gib_per_hour: limit };
+  return { id: 'swap', ok, unknown: rate === null, text, rate, minutes, limit_gib_per_hour: limit, ...(recent ? { recent } : {}) };
 }
 
 /** P-41: load1 at or above the core count fails; an unknown load or core count is clear. */
@@ -143,18 +226,27 @@ function swapFreeSignal({ free, total, floorGib, swapSig }) {
   if (f >= floor * GIB) return out(true, false, `free swap ${gib(f)} GiB, at or over the ${floor} GiB floor`);
   const under = `free swap ${gib(f)} GiB under the ${floor} GiB floor`;
   if (swapSig.unknown) return out(true, true, `${under}, swap rate unknown`);
-  if (swapSig.ok) return out(true, false, `${under}, swap not being written out`);
+  // 3.7.1: swapSig already needs growth in the short window when there is one.
+  const quiet = swapSig.recent && !swapSig.recent.grew;
+  if (swapSig.ok) return out(true, false, quiet ? `${under}, swap not written out in the last ${swapSig.recent.minutes}m` : `${under}, swap not being written out`);
   return out(false, false, `${under} and swap is being written out`);
 }
 
-/** TRD 100-07 (RES-59): holds when swap used is over the ceiling (GiB); unknown is clear; a ceiling of 0 is off. */
-function swapUsedSignal(used, ceilingGib) {
+/**
+ * TRD 100-07 (RES-59): holds when swap used is over the ceiling (GiB); unknown is clear; a ceiling of 0 is off.
+ * 3.7.1 (P-60 option 1): with a short-window reading (`recent`, recentSwap) that shows no growth the ceiling does not
+ * hold: swap used stays high long after swapping stops. With growth, or no short reading, it holds as before.
+ */
+function swapUsedSignal(used, ceilingGib, recent = null) {
   const u = Number.isFinite(used) ? used : null;
   const ceil = Number.isFinite(ceilingGib) && ceilingGib > 0 ? ceilingGib : null;
   const out = (ok, unknown, text) => ({ id: 'swap_used', ok, unknown, text, used_bytes: u, ceiling_gib: Number.isFinite(ceilingGib) ? ceilingGib : null });
   if (ceil === null) return out(true, false, 'swap used ceiling off');
   if (u === null) return out(true, true, 'swap used unknown');
-  if (u > ceil * GIB) return out(false, false, `swap used ${gib(u)} GiB > ${ceil}`);
+  if (u > ceil * GIB) {
+    if (recent && !recent.grew) return out(true, false, `swap used ${gib(u)} GiB > ${ceil}, not growing in the last ${recent.minutes}m`);
+    return out(false, false, `swap used ${gib(u)} GiB > ${ceil}`);
+  }
   return out(true, false, `swap used ${gib(u)} GiB, at or under the ${ceil} GiB ceiling`);
 }
 
@@ -184,7 +276,9 @@ function jobSignals({ pressure, swap, swap_free_bytes, swap_total_bytes, load1, 
     pressureSignal(pressure),
     swapSig,
     swapFreeSignal({ free: swap_free_bytes, total: swap_total_bytes, floorGib: cfg.swap_free_floor_gib, swapSig }),
-    ...(holds && typeof holds === 'object' ? [swapUsedSignal(holds.swap_used_bytes, cfg.swap_used_ceiling_gib), memFreeSignal(holds.mem_free_pct, cfg.mem_free_floor_pct)] : []),
+    ...(holds && typeof holds === 'object'
+      ? [swapUsedSignal(holds.swap_used_bytes, cfg.swap_used_ceiling_gib, recentOf(swap)), memFreeSignal(holds.mem_free_pct, cfg.mem_free_floor_pct)]
+      : []),
     loadSignal(load1, cpus),
   ];
   const failing = signals.filter((s) => !s.ok);
@@ -290,11 +384,23 @@ function fieldsOf(reading) {
  * -> {source: 'record'|'pulse'|'none', at, age_ms, took_ms, why, pressure, load1, cpus, swap {rate, minutes,
  *     ignoredWhy}, errors, source_text}
  */
-function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } = {}) {
+function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache, history } = {}) {
   const cfg = config || RESOURCE_DEFAULTS;
   const reading = recordReading(record);
   const readingMs = reading ? Date.parse(reading.at) : null;
   const ageMs = reading ? nowMs - readingMs : null;
+  // 3.7.1: the swap history for the short window: the shared cache's (read at most once), else the caller's `history`
+  // (cacheHistory of pulse.json, read only). `swap.recent` is set only when there is a short-window reading.
+  let cacheRead;
+  const cacheNow = () => {
+    if (cacheRead === undefined) cacheRead = pulseCache ? readPulseCache(pulseCache) : null;
+    return cacheRead;
+  };
+  const historyNow = () => (pulseCache ? cacheHistory(cacheNow()) : Array.isArray(history) ? history : null);
+  const withRecent = (swap, src, hist) => {
+    const r = recentSwap(src, hist);
+    return r ? { ...swap, recent: r } : swap;
+  };
   // TRD 100-01: free and total swap of the reading used, for the job signals. Only a caller that passes a pulseCache
   // (the runner) gets them, so the agent gate's and `resources limits`' result stays the 98-01 one, key for key.
   // TRD 100-07: and the memory holds of the same reading (swap used, free memory), the runner only too.
@@ -309,7 +415,7 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
         took_ms: 0,
         why,
         ...fieldsOf(reading),
-        swap: recordSwap(record),
+        swap: withRecent(recordSwap(record), reading, historyNow()),
         errors: [],
         source_text: `reading at ${hhmm(readingMs)}, ${ageText(ageMs)} old${why ? ` (no new reading: ${why})` : ''}`,
       },
@@ -336,13 +442,13 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
           null,
         );
   // The pulse (or the shared cache's) against the record's reading (10 min to 3 h older), else the record's own rate.
-  const swapOf = (p) => {
+  const swapOf = (p, hist) => {
     const sw = swapWindow(p, reading, cfg);
     const own = recordSwap(record);
-    if (sw.rate !== null) return { rate: sw.rate, minutes: sw.minutes, ignoredWhy: null };
-    return own.rate !== null ? own : { rate: null, minutes: null, ignoredWhy: sw.ignoredWhy };
+    const base = sw.rate !== null ? { rate: sw.rate, minutes: sw.minutes, ignoredWhy: null } : own.rate !== null ? own : { rate: null, minutes: null, ignoredWhy: sw.ignoredWhy };
+    return withRecent(base, p, hist);
   };
-  const fromPulse = (p) =>
+  const fromPulse = (p, hist) =>
     withSwapFree(
       {
         source: 'pulse',
@@ -351,7 +457,7 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
         took_ms: p.took_ms,
         why: null,
         ...fieldsOf(p),
-        swap: swapOf(p),
+        swap: swapOf(p, hist),
         errors: p.errors || [],
         source_text: `reading taken now in ${p.took_ms} ms`,
       },
@@ -361,7 +467,7 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
   if (env.AOFORGE_RESOURCES_NO_REFRESH === '1') return noNew('off');
   let lock = null;
   if (pulseCache) {
-    const cached = readPulseCache(pulseCache);
+    const cached = cacheNow();
     if (cached && nowMs - Date.parse(cached.at) <= FRESH_MS) {
       const cachedAge = nowMs - Date.parse(cached.at);
       return withSwapFree(
@@ -372,7 +478,7 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
           took_ms: 0,
           why: null,
           ...fieldsOf(cached),
-          swap: swapOf(cached),
+          swap: swapOf(cached, cacheHistory(cached)),
           errors: Array.isArray(cached.errors) ? cached.errors : [],
           source_text: `pulse at ${hhmm(Date.parse(cached.at))}, ${ageText(cachedAge)} old (shared)`,
         },
@@ -396,14 +502,16 @@ function machineSignals({ record, nowMs, env = {}, config, pulse, pulseCache } =
     out.errors = [{ source: 'pulse', message: String((err && err.message) || err).split('\n')[0] }];
     return out;
   }
+  // 3.7.1: the new cache keeps the previous one's history and counters (the last 20 min) for the short window.
+  const recent = pulseCache ? historyFor(cacheNow(), p.at) : null;
   if (lock) {
     try {
-      writePulseCache(pulseCache, p);
+      writePulseCache(pulseCache, p, recent);
     } finally {
       releasePulseLock(pulseCache, lock);
     }
   }
-  return fromPulse(p);
+  return fromPulse(p, pulseCache ? recent : historyNow());
 }
 
 /**
@@ -429,7 +537,8 @@ function swapFreeOf(src) {
 // TRD 100-01 (P-52 revised): a pulse lock older than this was left by a reader that died mid-pulse (a pulse is two
 // commands of at most 1 s each).
 const PULSE_LOCK_STALE_MS = 10000;
-const PULSE_CACHE_KEYS = Object.freeze(['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors']);
+// 3.7.1: `recent` is the swap counters of the pulses of the last 20 min ({at, swapouts_bytes, used_bytes}; no session).
+const PULSE_CACHE_KEYS = Object.freeze(['schema', 'at', 'took_ms', 'memory', 'swap', 'cpu', 'errors', 'recent']);
 
 /** The shared pulse cache, or null when it is missing or does not parse into a pulse with a readable `at`. */
 function readPulseCache({ file, fs = nodeFs }) {
@@ -490,9 +599,9 @@ function releasePulseLock({ lockFile, fs = nodeFs }, token) {
 }
 
 /** Write the pulse as the shared cache, atomically (`pulse.json.<pid>.tmp`, then rename): no session, job or pid. */
-function writePulseCache({ file, fs = nodeFs }, p) {
+function writePulseCache({ file, fs = nodeFs }, p, recent = []) {
   const body = {};
-  for (const k of PULSE_CACHE_KEYS) body[k] = k === 'schema' ? 1 : p[k] === undefined ? null : p[k];
+  for (const k of PULSE_CACHE_KEYS) body[k] = k === 'schema' ? 1 : k === 'recent' ? (Array.isArray(recent) ? recent : []) : p[k] === undefined ? null : p[k];
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, JSON.stringify(body) + '\n');
@@ -542,4 +651,10 @@ module.exports = {
   swapFreeOf,
   // TRD 100-07: and the memory holds.
   memHoldsOf,
+  // 3.7.1: the short swap window; `resources limits` reads pulse.json's history without writing it.
+  SHORT_WINDOW_MS,
+  SHORT_MAX_MS,
+  recentSwap,
+  cacheHistory,
+  readPulseCache,
 };
