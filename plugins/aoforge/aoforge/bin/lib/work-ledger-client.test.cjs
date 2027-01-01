@@ -462,14 +462,25 @@ describe('work-ledger-client: env, discovery, identity', () => {
     assert.deepEqual(pick({ env: { CLAUDE_CODE_SESSION_ID: A5.toUpperCase() } }), [A5.toUpperCase(), 'a5'], 'the name is lowercased');
     assert.deepEqual(client.resolveIdentity({ env: {} }), { sessionId: null, name: null, warnings: [] });
 
+    // #209 (named change, was "ignored with a warning" and a fall back to CLAUDE_CODE_SESSION_ID): a --session-id or
+    // AOFORGE_SESSION_ID that is not a UUID is refused, naming its source, and never replaced by the harness's id.
     const literal = client.resolveIdentity({ env: { AOFORGE_SESSION_ID: '${CLAUDE_SESSION_ID}', CLAUDE_CODE_SESSION_ID: C1 } });
-    assert.deepEqual([literal.sessionId, literal.name], [C1, 'c1']);
-    assert.equal(literal.warnings.length, 1);
-    assert.match(literal.warnings[0], /AOFORGE_SESSION_ID="\$\{CLAUDE_SESSION_ID\}" ignored: not a session UUID/);
+    assert.deepEqual([literal.sessionId, literal.name], [null, null]);
+    assert.deepEqual(literal.refused, {
+      source: 'AOFORGE_SESSION_ID',
+      value: '${CLAUDE_SESSION_ID}',
+      message: 'AOFORGE_SESSION_ID="${CLAUDE_SESSION_ID}" refused: not a session UUID. Nothing was run; the work ledger never uses CLAUDE_CODE_SESSION_ID in its place.',
+    });
 
-    const badFlag = client.resolveIdentity({ flags: { sessionId: 'abc' }, env: {} });
+    const badFlag = client.resolveIdentity({ flags: { sessionId: 'abc' }, env: { CLAUDE_CODE_SESSION_ID: C1 } });
     assert.deepEqual([badFlag.sessionId, badFlag.name], [null, null]);
-    assert.match(badFlag.warnings[0], /--session-id="abc" ignored/);
+    assert.equal(badFlag.refused.source, '--session-id');
+    assert.match(badFlag.refused.message, /^--session-id="abc" refused: not a session UUID\./);
+
+    // A valid UUID is unchanged, and a harness id that is not one is still only a warning (no --session-id given).
+    assert.equal(client.resolveIdentity({ flags: { sessionId: A5 }, env: { AOFORGE_SESSION_ID: 'junk' } }).refused, undefined);
+    const harness = client.resolveIdentity({ env: { CLAUDE_CODE_SESSION_ID: 'junk' } });
+    assert.deepEqual([harness.sessionId, harness.refused, harness.warnings], [null, undefined, ['CLAUDE_CODE_SESSION_ID="junk" ignored: not a session UUID']]);
 
     // A write needs an identity: refused before anything is spawned, not even version.
     const fake = newFake();
@@ -480,11 +491,30 @@ describe('work-ledger-client: env, discovery, identity', () => {
     assert.equal(refused.message, 'no session identity: run through the work-ledger skill or set AOFORGE_SESSION_ID');
     assert.deepEqual(cap.calls, []);
 
-    // A caller's AOFORGE_SESSION_ID that is not a UUID never reaches core as this session's id.
+    // #209 (named change, was a read with the bad id dropped): a caller's AOFORGE_SESSION_ID that is not a UUID is
+    // refused with exit 2 before anything is spawned, a read too.
     const read = client.run('list', [], { env: bareEnv(fake, { AOFORGE_SESSION_ID: '${CLAUDE_SESSION_ID}' }), home: fake.home });
-    assert.equal(read.code, 0);
-    assert.equal('AOFORGE_SESSION_ID' in cap.calls.find((c) => c.argv[0] === 'list').options.env, false);
-    assert.equal(read.identity.warnings.length, 1);
+    assert.equal(read.code, 2);
+    assert.equal(read.refused, true);
+    assert.match(read.message, /^AOFORGE_SESSION_ID="\$\{CLAUDE_SESSION_ID\}" refused: not a session UUID\./);
+    assert.deepEqual(cap.calls, []);
+  });
+
+  it('13b. #209 wrong-session isolation: a bad --session-id beside a real CLAUDE_CODE_SESSION_ID writes nothing, under either', () => {
+    const B7 = session('b7').session_id;
+    const fake = newFake();
+    const cap = captureRunner({ claim: okClaim(claimView({ owner: session('b7') })) });
+    client._setRunner(cap.runner);
+    const env = bareEnv(fake, { CLAUDE_CODE_SESSION_ID: B7 });
+    const r = client.run('claim', ['LG-285'], { env, home: fake.home, flags: { sessionId: 'LG-285-waiter' }, needsIdentity: true });
+    assert.equal(r.code, 2);
+    assert.match(r.message, /^--session-id="LG-285-waiter" refused: not a session UUID\./);
+    assert.deepEqual(cap.calls, [], 'no version, no claim: nothing is recorded under b7 or anyone');
+
+    const ok = client.run('claim', ['LG-285'], { env, home: fake.home, flags: { sessionId: A5 }, needsIdentity: true });
+    assert.equal(ok.code, 0, ok.message);
+    const claim = cap.calls.find((c) => c.argv[0] === 'claim');
+    assert.equal(claim.options.env.AOFORGE_SESSION_ID, A5, 'a valid --session-id is used as given');
   });
 
   it('14. sign-in: a binary that is not signed in is recognized; the hint names the command to run', () => {

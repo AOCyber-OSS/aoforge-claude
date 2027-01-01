@@ -252,6 +252,38 @@ describe('aof-tools ledger: spawned against the fake aoforge-ledger', () => {
     assert.equal(last.env.AOFORGE_SESSION_ID, A5);
   });
 
+  it('7b. #209: a --session-id or AOFORGE_SESSION_ID that is not a UUID exits 2 naming its source; nothing is spawned or recorded under the real session', () => {
+    const fake = install({ claim: fx.okClaim(fx.claimView({ owner: fx.session('a5') })), list: fx.okList([fx.item()]) });
+    // The real session is a5 (CLAUDE_CODE_SESSION_ID); a test names a waiter that is not a UUID.
+    const flag = ledger(fake, ['claim', 'LG-285', '--session-id', 'LG-285-waiter'], { extra: { CLAUDE_CODE_SESSION_ID: A5 } });
+    assert.equal(flag.status, 2, flag.stderr);
+    assert.equal(flag.stdout, '');
+    assert.equal(flag.stderr, 'error: --session-id="LG-285-waiter" refused: not a session UUID. Nothing was run; the work ledger never uses CLAUDE_CODE_SESSION_ID in its place.\n');
+    assert.deepEqual(argvs(fake), [], 'nothing spawned, not even version: no write under a5');
+
+    const envBad = ledger(fake, ['list', '--repo', 'AOCyberAI/aodex'], { extra: { AOFORGE_SESSION_ID: 'b7-session', CLAUDE_CODE_SESSION_ID: A5 } });
+    assert.equal(envBad.status, 2, envBad.stderr);
+    assert.match(envBad.stderr, /^error: AOFORGE_SESSION_ID="b7-session" refused: not a session UUID\./);
+    assert.deepEqual(argvs(fake), []);
+
+    const named = ledger(fake, ['name', '--session-id', 'not-a-uuid'], { extra: { CLAUDE_CODE_SESSION_ID: A5 } });
+    assert.equal(named.status, 2, named.stderr);
+    assert.match(named.stderr, /^error: --session-id="not-a-uuid" refused/);
+
+    // A valid UUID is unchanged.
+    const ok = ledger(fake, ['claim', 'LG-285', '--session-id', A5]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(fake.readCalls().at(-1).env.AOFORGE_SESSION_ID, A5);
+  });
+
+  it('7c. #209: resolveIdentity\'s warnings reach stderr (a CLAUDE_CODE_SESSION_ID that is not a UUID); stdout is unchanged', () => {
+    const fake = install({ list: fx.okList([fx.item()]) });
+    const r = ledger(fake, ['list', '--repo', 'AOCyberAI/aodex'], { extra: { CLAUDE_CODE_SESSION_ID: 'junk' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^LG-212 /m);
+    assert.equal(r.stderr, 'warning: CLAUDE_CODE_SESSION_ID="junk" ignored: not a session UUID\n');
+  });
+
   it('8. an empty list says so; list --link forwards the URL', () => {
     const fake = install({ list: fx.okList([]) });
     const mine = ledger(fake, ['list', '--mine', '--session-id', A5]);
