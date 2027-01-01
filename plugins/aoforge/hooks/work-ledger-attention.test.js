@@ -183,8 +183,36 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
     hook(sfx.postToolPayload('Bash', { toolInput: MERGE_1542 }), env);
     ops = journal(w);
     assert.equal(ops.length, 2);
-    assert.deepEqual(ops[1], { op: 'resolve', match: 'permission', reason: 'answered in the session' });
-    assert.equal(fs.existsSync(permFile(w)), false, 'the marker goes with the resolve');
+    assert.deepEqual(ops[1], { op: 'withdraw', match: attn.dialogKey(sfx.permissionPayload({ toolInput: MERGE_1542 })), reason: 'the dialog closed', tool_use_id: ops[1].tool_use_id });
+    assert.equal(fs.existsSync(permFile(w)), false, 'the marker goes with the last open dialog');
+  });
+
+  it('2b. the marker means a permission wait is open: other calls and one of two dialogs leave it (#204)', () => {
+    const w = world();
+    const env = w.env();
+    const push = { command: 'git push origin main', description: 'Push' };
+    hook(sfx.permissionPayload({ toolInput: MERGE_1542 }), env);
+    hook(sfx.permissionPayload({ toolInput: push }), env);
+    hook(sfx.postToolPayload('Read', { toolInput: { file_path: '/a' } }), env);
+    assert.equal(journal(w).length, 2, 'a call that matches no dialog writes nothing');
+    assert.equal(fs.existsSync(permFile(w)), true);
+
+    hook(sfx.postToolPayload('Bash', { toolInput: MERGE_1542 }), env);
+    assert.equal(fs.existsSync(permFile(w)), true, 'the push dialog is still open');
+    hook(postFailure('Bash', { toolInput: push }), env);
+    assert.equal(fs.existsSync(permFile(w)), false);
+    assert.deepEqual(attn.readState(A1, { env, home: w.fake.home }).records, []);
+  });
+
+  it('2c. a Stop with a background subagent running keeps its dialog and the marker', () => {
+    const w = world();
+    const env = w.env();
+    hook(sfx.permissionPayload({ toolInput: MERGE_1542, agent_id: sfx.AGENT_ID }), env);
+    hook(sfx.stopWithMessage('Done.', { background_tasks: [sfx.backgroundTask()] }), env);
+    assert.equal(fs.existsSync(permFile(w)), true);
+    assert.equal(attn.readState(A1, { env, home: w.fake.home }).records.length, 1);
+    hook(sfx.postToolPayload('Bash', { toolInput: MERGE_1542, agent_id: sfx.AGENT_ID }), env);
+    assert.equal(fs.existsSync(permFile(w)), false, 'that subagent\'s own call ends it');
   });
 
   it('3. an MCP elicitation opens; idle_prompt records nothing', () => {
@@ -202,7 +230,7 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
     hook(sfx.stopWithMessage(`Both layouts are drawn.\n\nWhich of the two layouts should ship? ${LINK}`, { cwd: '/work/x' }), w.env());
     const ops = journal(w);
     assert.equal(ops.length, 2, JSON.stringify(ops));
-    assert.deepEqual(ops[0], { op: 'resolve', match: 'permission', reason: 'answered in the session' });
+    assert.deepEqual(ops[0], { op: 'withdraw', match: 'permission', reason: 'the dialog closed' });
     assert.equal(ops[1].op, 'open');
     assert.equal(ops[1].kind, 'question');
     assert.equal(ops[1].title, 'question: Which of the two layouts should ship?');
@@ -210,7 +238,7 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
 
     const done = world();
     hook(sfx.stopWithMessage('Done.'), done.env());
-    assert.deepEqual(journal(done), [{ op: 'resolve', match: 'permission', reason: 'answered in the session' }]);
+    assert.deepEqual(journal(done), [{ op: 'withdraw', match: 'permission', reason: 'the dialog closed' }]);
   });
 
   it('5. a prompt resolves the automatic waits and reminds the session of its open explicit waits', () => {
@@ -332,7 +360,7 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
     assert.equal(marked.bad_lines, 0);
   });
 
-  it('8. SessionEnd withdraws; Interrupt and PermissionDenied resolve (dismissed)', () => {
+  it('8. SessionEnd withdraws; Interrupt resolves (dismissed); PermissionDenied ends its own dialog', () => {
     const w = world();
     const env = w.env();
     hook(sfx.permissionPayload({ toolInput: MERGE_1542 }), env);
@@ -341,7 +369,7 @@ describe('work-ledger-attention hook: waits on you, recorded and resolved (spawn
     hook(sfx.interruptPayload(), env);
     hook(sfx.sessionEndPayload(), env);
     assert.deepEqual(journal(w).slice(1), [
-      { op: 'resolve', match: 'permission', reason: 'dismissed in the session' },
+      { op: 'withdraw', match: attn.dialogKey(sfx.permissionPayload({ toolInput: MERGE_1542 })), reason: 'the dialog closed' },
       { op: 'resolve', match: 'auto', reason: 'dismissed in the session' },
       { op: 'withdraw', match: 'auto', reason: 'the session ended' },
     ]);

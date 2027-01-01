@@ -31,6 +31,10 @@
  *    every one, Interrupt and SessionEnd as before (12); a state and a journal saved by 3.7.0 still fold (13);
  *    folding a journal twice changes nothing (14).
  * 15. quick 68 (#204): the person's typed prompt is an op that folds to `last_person_prompt_at`, the latest one.
+ * 16-22. quick 68 (#204): a permission wait ends with its own dialog. The same call, ran, failed or denied, withdraws it
+ *    (16); another call does nothing (17); one of two dialogs, and of two identical ones (18); a subagent's only by that
+ *    subagent (19); a rewritten input, and tool_use_id (20); Stop, with and without a subagent's dialog (21); the
+ *    notification's placeholder (22).
  * 7b. appendOps and readState on a temp state dir: one line per op with its time, file 0600 in a 0700 dir; a bad line
  *    counted, never fatal; (I) B7's journal is its own; a line that would pass the cap drops its questions.
  * 8. findArtifacts: three URLs with trailing punctuation, one duplicate; a png that exists, a `.command` file and a
@@ -167,7 +171,7 @@ describe('work-ledger-attention: classify (pure)', () => {
   });
 
   it('5. a turn that ends on a question or an approval request opens a question; offers and code do not', () => {
-    const resolvePermission = { op: 'resolve', match: 'permission', reason: 'answered in the session' };
+    const resolvePermission = { op: 'withdraw', match: 'permission', reason: 'the dialog closed' };
     const asked = attn.classify(sfx.stopWithMessage('Both layouts build.\n\nI drew two. Which of the two layouts should ship?', { cwd: CWD }));
     assert.deepEqual(asked, [
       resolvePermission,
@@ -199,9 +203,11 @@ describe('work-ledger-attention: classify (pure)', () => {
     }
     assert.deepEqual(attn.classify(sfx.typedWithReminder('b')), typed, 'the person\'s text with a reminder appended is the person\'s');
     assert.deepEqual(attn.classify(sfx.interruptPayload()), [{ op: 'resolve', match: 'auto', reason: 'dismissed in the session' }]);
-    assert.deepEqual(attn.classify(sfx.permissionDeniedPayload()), [{ op: 'resolve', match: 'permission', reason: 'dismissed in the session' }]);
-    assert.deepEqual(attn.classify(sfx.postToolPayload('Read', { toolInput: { file_path: '/a' } })),
-      [{ op: 'resolve', match: 'permission', reason: 'answered in the session' }]);
+    const denied = sfx.permissionDeniedPayload();
+    assert.deepEqual(attn.classify(denied), [{ op: 'withdraw', match: attn.dialogKey(denied), reason: 'the dialog closed' }]);
+    const read = sfx.postToolPayload('Read', { toolInput: { file_path: '/a' }, toolUseId: 'toolu_read' });
+    assert.deepEqual(attn.classify(read),
+      [{ op: 'withdraw', match: attn.dialogKey(read), reason: 'the dialog closed', tool_use_id: 'toolu_read' }]);
     assert.deepEqual(attn.classify(sfx.sessionEndPayload('logout')), [{ op: 'withdraw', match: 'auto', reason: 'the session ended' }]);
     assert.deepEqual(attn.classify(sfx.sessionStartWithTitle()), []);
     assert.deepEqual(attn.classify({ ...sfx.postToolPayload('Bash'), hook_event_name: 'PreToolUse' }), [], 'PreToolUse of another tool');
@@ -429,6 +435,131 @@ describe('work-ledger-attention: when the person last typed (#204)', () => {
     assert.equal(attn.readState(A1, { env }).last_person_prompt_at, '2026-12-10T17:00:00.000Z');
     assert.equal(attn.readState(B7, { env }).last_person_prompt_at, undefined, '(I) each session its own');
   });
+});
+
+describe('work-ledger-attention: a permission wait ends with its own dialog (#204)', () => {
+  const GRACE = 300000;
+  const OTHER = Object.freeze({ command: 'gh pr merge 1543 --squash', description: 'Merge the next one' });
+  const REWRITTEN = Object.freeze({ ...MERGE, command: `~/.local/bin/heavy ${MERGE.command}` });
+  const empty = () => afx.stateWith([]);
+  const stamped = (payload, seconds) => attn.classify(payload).map((o) => ({ ...o, at: afx.at(seconds) }));
+  const asked = (seconds, o = {}) => stamped(sfx.permissionPayload({ toolInput: MERGE, ...o }), seconds);
+  const ran = (seconds, o = {}) => stamped(sfx.postToolPayload('Bash', { toolInput: MERGE, ...o }), seconds);
+  const denied = (seconds, o = {}) => stamped(sfx.permissionDeniedPayload({ toolInput: MERGE, ...o }), seconds);
+  const failed = (seconds, o = {}) => stamped({ ...sfx.postToolPayload('Bash', { toolInput: MERGE, ...o }), hook_event_name: 'PostToolUseFailure', error: 'exit 1' }, seconds);
+  const stop = (seconds, tasks) => stamped(sfx.stopWithMessage('Done.', tasks === undefined ? {} : { background_tasks: tasks }), seconds);
+  const notified = (seconds) => stamped(sfx.notificationPayload('permission_prompt'), seconds);
+  const written = (op, lg = 'LG-31') => ({ op: 'written', id: `${op.key}@${op.at}`, lg, at: op.at });
+  const live = (s) => s.records.filter((r) => !r.close);
+  const titles = (s) => live(s).map((r) => r.title);
+
+  it('16. the same call ends it, ran, failed or denied: withdrawn, never answered', () => {
+    const [open] = asked(0);
+    for (const end of [ran, failed, denied]) {
+      assert.deepEqual(attn.fold(empty(), [open, ...end(60)]).records, [], 'before the grace: dropped, nothing to write');
+      const after = attn.fold(empty(), [open, written(open), ...end(400)]);
+      assert.deepEqual(attn.plan(after, afx.T0 + 401000, GRACE).actions,
+        [{ type: 'close', id: `${open.key}@${open.at}`, lg: 'LG-31', state: 'withdrawn', reason: 'the dialog closed' }]);
+    }
+  });
+
+  it('17. any other call ends no permission wait', () => {
+    const [open] = asked(0);
+    const others = [
+      ran(60, { toolInput: OTHER }),
+      stamped(sfx.postToolPayload('Read', { toolInput: { file_path: '/a' } }), 61),
+      denied(62, { toolInput: OTHER }),
+      stamped(sfx.postToolPayload('Write', { toolInput: MERGE }), 63),
+      stamped(sfx.askAnsweredPayload({ questions: [COPY], answers: { 'Which copy?': 'a' } }), 64),
+      stamped(sfx.permissionDeniedPayload({ toolName: 'AskUserQuestion', toolInput: { questions: [COPY] } }), 65),
+    ].flat();
+    assert.deepEqual(titles(attn.fold(empty(), [open, ...others])), ['permission: Bash gh pr merge…']);
+  });
+
+  it('18. two dialogs, one closes: the other stays; two identical ones take two closes', () => {
+    const [a] = asked(0);
+    const [b] = asked(1, { toolInput: OTHER });
+    const one = attn.fold(empty(), [a, b, ...ran(60)]);
+    assert.deepEqual(live(one).map((r) => r.key), [b.key]);
+
+    const [again] = asked(2);
+    const twice = attn.fold(empty(), [a, again]);
+    assert.equal(twice.records.length, 1, 'one wait for the same thing');
+    const first = attn.fold(twice, ran(60));
+    assert.equal(live(first).length, 1, 'one of the two dialogs is still showing');
+    assert.deepEqual(attn.fold(first, ran(61)).records, []);
+    const journal = [a, again, ...ran(60)];
+    assert.deepEqual(attn.fold(attn.fold(empty(), journal), journal), attn.fold(empty(), journal), 'folded twice');
+    assert.deepEqual(attn.fold(twice, typedAt(70)).records, [], 'the person ends both at once');
+  });
+
+  it('19. a subagent\'s call ends only that subagent\'s dialog', () => {
+    const [main] = asked(0);
+    const [sub] = asked(1, { agent_id: sfx.AGENT_ID });
+    assert.equal(sub.agent_id, sfx.AGENT_ID);
+    const both = attn.fold(empty(), [main, sub]);
+    assert.equal(both.records.length, 2, 'the same command, two dialogs');
+    assert.deepEqual(live(attn.fold(both, ran(60))).map((r) => r.agent_id), [sfx.AGENT_ID]);
+    assert.deepEqual(live(attn.fold(both, ran(60, { agent_id: sfx.AGENT_ID }))).map((r) => r.agent_id), [undefined]);
+    assert.equal(live(attn.fold(both, ran(60, { agent_id: 'another' }))).length, 2);
+  });
+
+  it('20. an input rewritten between the dialog and the call: the keys differ, so the wait stays', () => {
+    const [open] = asked(0);
+    assert.notEqual(attn.dialogKey(sfx.postToolPayload('Bash', { toolInput: REWRITTEN })), open.key);
+    assert.equal(live(attn.fold(empty(), [open, ...ran(60, { toolInput: REWRITTEN })])).length, 1);
+    const [late] = asked(0, { toolInput: REWRITTEN });
+    assert.deepEqual(attn.fold(empty(), [late, ...ran(60, { toolInput: REWRITTEN })]).records, [],
+      'rewritten before the dialog (limit-heavy): both carry the rewrite');
+
+    const [one] = asked(0, { tool_use_id: 'toolu_1' });
+    const [two] = asked(1, { tool_use_id: 'toolu_2' });
+    const both = attn.fold(empty(), [one, two]);
+    assert.equal(both.records.length, 2, 'an id on the request tells two calls apart');
+    assert.deepEqual(live(attn.fold(both, ran(60, { toolUseId: 'toolu_2' }))).map((r) => r.tool_use_id), ['toolu_1']);
+  });
+
+  it('21. Stop ends the open ones, except a background subagent\'s dialog that may still be showing', () => {
+    const [main] = asked(0);
+    const [sub] = asked(1, { agent_id: sfx.AGENT_ID, toolInput: OTHER });
+    const both = attn.fold(empty(), [main, written(main), sub, written(sub, 'LG-32')]);
+    const after = (tasks) => attn.plan(attn.fold(both, stop(400, tasks)), afx.T0 + 401000, GRACE).actions
+      .map((a) => [a.lg, a.state, a.reason]);
+    const mainOnly = [['LG-31', 'withdrawn', 'the dialog closed']];
+    const all = [...mainOnly, ['LG-32', 'withdrawn', 'the dialog closed']];
+
+    assert.deepEqual(after([sfx.backgroundTask()]), mainOnly, 'its subagent is still running');
+    assert.deepEqual(after([sfx.backgroundTask({ type: 'shell', id: 'b1' }), sfx.backgroundTask()]), mainOnly);
+    assert.deepEqual(after([sfx.backgroundTask({ type: 'teammate', id: 't1' })]), mainOnly, 'a teammate\'s id is not its agent_id');
+    assert.deepEqual(after([sfx.backgroundTask({ type: 'workflow', id: 'w1' })]), mainOnly, 'a workflow hides its agents');
+    assert.deepEqual(after(null), mainOnly, 'no list: it cannot be told');
+    assert.deepEqual(after([]), all, 'nothing runs in the background: every dialog is gone');
+    assert.deepEqual(after([sfx.backgroundTask({ id: 'another' })]), all, 'its own subagent has finished');
+    assert.deepEqual(after([sfx.backgroundTask({ type: 'shell', id: 'b1' }), sfx.backgroundTask({ type: 'monitor', id: 'm1' })]), all);
+
+    assert.deepEqual(attn.fold(empty(), [main, ...stop(60)]).records, [], 'before the grace: dropped');
+    assert.deepEqual(stamped(sfx.stopWithMessage('Which one?', { stop_hook_active: true }), 1), []);
+  });
+
+  it('22. the notification\'s placeholder names no tool and no caller', () => {
+    const [placeholder] = notified(0);
+    const calls = [...ran(60), ...failed(61), ...denied(62)];
+    assert.equal(live(attn.fold(empty(), [placeholder, ...calls])).length, 1, 'no tool call matches it');
+    assert.equal(live(attn.fold(empty(), [placeholder, ...stop(60, [sfx.backgroundTask()])])).length, 1, 'it may be that subagent\'s');
+    for (const end of [stop(60), typedAt(60), stamped(sfx.interruptPayload(), 60)]) {
+      assert.deepEqual(attn.fold(empty(), [placeholder, ...end]).records, []);
+    }
+
+    const [sub] = asked(1, { agent_id: sfx.AGENT_ID });
+    const open = attn.fold(empty(), [sub, written(sub)]);
+    for (const end of [typedAt(400), stamped(sfx.interruptPayload(), 400), stamped(sfx.sessionEndPayload('logout'), 400)]) {
+      assert.deepEqual(live(attn.fold(open, end)), [], 'the person, an Interrupt or SessionEnd ends a subagent\'s too');
+    }
+  });
+
+  function typedAt(seconds) {
+    return stamped(sfx.promptWithTitle({ prompt: 'go' }), seconds);
+  }
 });
 
 describe('work-ledger-attention: artifacts', () => {

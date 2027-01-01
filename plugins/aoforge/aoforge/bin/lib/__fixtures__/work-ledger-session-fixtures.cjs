@@ -86,6 +86,14 @@ function permissionDeniedPayload({ toolName = 'Bash', toolInput = { ...MERGE_INP
   return { ...envelope, tool_name: toolName, tool_input: toolInput, reason, ...rest };
 }
 
+/** A background subagent's id, as its payloads carry it (`agent_id`) and as Stop lists its task. */
+const AGENT_ID = 'a4e1c9b27f0d3a6c5';
+
+/** One entry of Stop's `background_tasks`: by default a running background subagent. */
+function backgroundTask({ id = AGENT_ID, type = 'subagent', status = 'running', description = 'Build the screen', ...o } = {}) {
+  return { id, type, status, description, ...o };
+}
+
 /** A hand-written message for each notification type. */
 const NOTIFICATION_MESSAGES = Object.freeze({
   permission_prompt: 'Claude needs your permission to use Bash',
@@ -281,6 +289,12 @@ const ASSUMPTIONS = Object.freeze([
   confirmed('PermissionRequest', ['tool_name', 'tool_input', 'permission_suggestions'],
     `${HOOKS_REF}: fires when a permission dialog shows`),
   confirmed('PermissionDenied', ['tool_name', 'tool_input', 'reason'], HOOKS_REF),
+  unconfirmed('PermissionRequest (which call)', ['agent_id', 'no tool_use_id'],
+    'Claude Code 2.1.336 bundled source, 2027-01-01, not seen live: agent_id comes with the common fields when a subagent '
+    + 'asks; PreToolUse, PostToolUse(Failure) and PermissionDenied carry tool_use_id, PermissionRequest does not'),
+  unconfirmed('Stop.background_tasks', ['id', 'type', 'status', 'description'],
+    'Claude Code 2.1.336 bundled source, 2027-01-01, not seen live: running or pending background tasks; type shell, '
+    + "monitor, subagent (id is its agent_id), teammate, workflow, cloud session, ..."),
   confirmed('Notification', ['message', 'title', 'notification_type'],
     `${HOOKS_REF}: title optional; notification_type permission_prompt, idle_prompt, elicitation_dialog, auth_success (messages hand-written)`),
   confirmed('Stop', ['stop_hook_active', 'last_assistant_message'], `${HOOKS_REF}; 83-01 stopPayload adds background_tasks and session_crons`),
@@ -300,6 +314,7 @@ const ASSUMPTIONS = Object.freeze([
 module.exports = {
   A1, B7, SESSION_IDS, QUESTION, NOTIFICATION_MESSAGES,
   askPayload, askAnsweredPayload, permissionPayload, permissionDeniedPayload, notificationPayload, stopWithMessage,
+  AGENT_ID, backgroundTask,
   promptWithTitle, sessionStartWithTitle, sessionEndPayload, interruptPayload, postToolPayload,
   HARNESS_PROMPTS, harnessPrompt, typedWithReminder,
   gitRepoDir, plainDir,
