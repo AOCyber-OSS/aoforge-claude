@@ -78,7 +78,7 @@ function listDir(dir) {
 }
 
 describe('guard-no-progress — escalation ladder', () => {
-  test('1. warns on the 3rd identical call and asks on the 5th', () => {
+  test('1. warns on the 3rd identical call and sends the 5th back to Claude (#220)', () => {
     const w = mkWorld();
     try {
       const seen = [];
@@ -87,7 +87,7 @@ describe('guard-no-progress — escalation ladder', () => {
       assert.equal(seen[1].decision, null, 'call 2 must be silent');
       assert.ok(seen[2].stderr.length > 0, 'call 3 must warn on stderr');
       assert.equal(seen[2].decision, null, 'call 3 must NOT block');
-      assert.equal(seen[4].decision, 'ask', 'call 5 must escalate to the human');
+      assert.equal(seen[4].decision, 'deny', 'call 5 goes back to Claude with the reason, never a prompt (#220)');
       assert.equal(seen[5].decision, null, 'call 6 must not re-fire — one prompt per threshold');
     } finally { w.cleanup(); }
   });
@@ -130,8 +130,29 @@ describe('guard-no-progress — escalation ladder', () => {
         assert.equal(calls[1].stderr, '', `${session} call 2 silent`);
         assert.ok(calls[2].stderr.length > 0, `${session} call 3 must warn`);
         assert.equal(calls[2].decision, null, `${session} call 3 must not block`);
-        assert.equal(calls[4].decision, 'ask', `${session} call 5 must ask`);
+        assert.equal(calls[4].decision, 'deny', `${session} call 5 goes back to Claude`);
       }
+    } finally { w.cleanup(); }
+  });
+
+  test('#220 a wait on the session\'s own background task is not a repeat: no warning, no decision', () => {
+    const w = mkWorld();
+    try {
+      for (const command of [
+        'sleep 60; tail -3 /private/tmp/claude-501/p/s/tasks/b1.output',
+        'until ! gh pr checks 5 --repo o/r | grep -q pending; do sleep 30; done',
+        'gh run watch 123 --exit-status',
+      ]) {
+        for (let i = 0; i < 6; i++) {
+          const r = run(w.project, payload({ cwd: w.project, session: `wait-${command.length}`, input: { command } }), w.env);
+          assert.equal(r.decision, null, `${command}: call ${i + 1}`);
+          assert.equal(r.stderr, '', `${command}: call ${i + 1} no warning`);
+        }
+      }
+      // A plain repeat in another session still trips: the exemption is by command, never by session.
+      const seen = [];
+      for (let i = 0; i < 5; i++) seen.push(run(w.project, payload({ cwd: w.project, session: 'plain' }), w.env));
+      assert.equal(seen[4].decision, 'deny');
     } finally { w.cleanup(); }
   });
 });
