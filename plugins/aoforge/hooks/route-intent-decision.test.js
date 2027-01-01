@@ -289,3 +289,18 @@ describe('override-intent: confirms a phrase, never invents one', () => {
     assert.deepEqual(store.readRecords(h.stateDir, {}).map((rec) => rec.use_case), ['override-intent']);
   });
 });
+
+describe('a prompt the harness delivered asks the model nothing (quick 68, #204)', () => {
+  test('neither question is put to it, and the edit gate stays shut', () => {
+    const h = harness({
+      decision: decisionWith({ routing: 'on', 'override-intent': 'on' }),
+      routes: { ...routingRoutes('quick', 0.83), ...overrideRoutes(0.99) },
+    });
+    for (const text of [UNROUTED, OVERRIDE_PROMPT, ROUTED]) {
+      const r = runHook(h, `Another Claude session sent a message:\n<agent-message from="a1">\n${text}\n</agent-message>`);
+      assert.equal(r.stdout, '', text);
+    }
+    assert.equal(fs.existsSync(h.marker), false);
+    assert.equal(fs.existsSync(h.stateDir), false, 'no model was asked, nothing was logged');
+  });
+});

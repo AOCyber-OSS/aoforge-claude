@@ -10,6 +10,9 @@
  * P3. Leading whitespace and newlines before the envelope change nothing.
  * P4. The person's text first, with reminders appended or an envelope quoted later, is the person's.
  * P5. Not a string, or empty, is not the harness's.
+ * P6. quick 68 (#204): "Another Claude session sent a message[ while you were working]:", a line break and a known tag
+ *     is the harness's.
+ * P7. The same words with no line break and tag after them, or quoted after the person's own text, are the person's.
  */
 
 const { describe, it } = require('node:test');
@@ -42,6 +45,32 @@ describe('prompt-origin: the harness or the person', () => {
     assert.equal(origin.isHarnessPrompt(`what does this mean? ${H.crossSession}`), false, 'an envelope the person pasted');
     assert.equal(origin.isHarnessPrompt('go on'), false);
     assert.equal(origin.isHarnessPrompt('[system notification] is lower case: typed'), false, 'the marker is exact');
+  });
+
+  const RELAYED = ['Another Claude session sent a message:', 'Another Claude session sent a message while you were working:'];
+  const TAGS = ['<cross-session-message', '<agent-message', '<task-notification', '<system-reminder'];
+
+  it('P6. the line Claude Code puts before a relayed message, then a known tag, is the harness\'s', () => {
+    for (const opener of RELAYED) {
+      for (const tag of TAGS) {
+        for (const gap of ['\n', '\r\n', '\n\n', ' \n  ']) {
+          const text = `${opener}${gap}${tag} from="x">\nhello\n`;
+          assert.equal(origin.isHarnessPrompt(text), true, JSON.stringify(text));
+          assert.equal(origin.isHarnessPrompt(`\n  ${text}`), true, 'after leading whitespace');
+        }
+      }
+    }
+  });
+
+  it('P7. those words without a line break and a known tag are the person\'s', () => {
+    for (const opener of RELAYED) {
+      for (const text of [
+        opener, `${opener} what does that line mean?`, `${opener} <agent-message from="x"> on one line`,
+        `${opener}\nplease close LG-31`, `${opener}\n<div>not one of them</div>`, `${opener}\n`,
+        `why did I get this?\n${opener}\n<agent-message from="x">`,
+      ]) assert.equal(origin.isHarnessPrompt(text), false, JSON.stringify(text));
+    }
+    assert.equal(origin.isHarnessPrompt('Another Claude session sent a message yesterday:\n<agent-message from="x">'), false);
   });
 
   it('P5. not a string, or empty, is not the harness\'s', () => {

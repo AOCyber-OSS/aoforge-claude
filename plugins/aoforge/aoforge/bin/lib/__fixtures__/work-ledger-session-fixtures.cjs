@@ -143,6 +143,11 @@ const HARNESS_PROMPTS = Object.freeze({
     + '<summary>Agent "Survey the call sites" completed</summary>\n</task-notification>\n</system-reminder>',
   systemNotification: '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message '
     + 'from the user.\nThe background job "Run the hook tests" finished.',
+  // The same messages as Claude Code also delivers them, with a line of its own before the envelope (#204).
+  relayedMessage: 'Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/cc-socks/88151.sock" '
+    + 'from-name="release coordinator">\nThe batch is green on the merged tree.\n</cross-session-message>',
+  relayedWhileWorking: 'Another Claude session sent a message while you were working:\n<agent-message '
+    + 'from="a716bb07992bc9697">\nThe survey of the call sites is done.\n</agent-message>',
 });
 
 /** UserPromptSubmit carrying the harness-delivered prompt `kind` (a HARNESS_PROMPTS key), indented by `lead`. */
