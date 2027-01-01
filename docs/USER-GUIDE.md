@@ -737,21 +737,29 @@ node ~/.claude/aoforge/bin/aof-tools.cjs overlap show                     # the 
 
 **What it reads.** Each source is read once, within one time budget (`--budget`, default 120 s):
 - **Claims, PRs and branches.** Claimed issues, open and draft PRs (with their files) and pushed branches from GitHub, in one capped request per repo: at most 12 repos, 50 issues and 50 PRs each. `--no-github` skips GitHub.
-- **Worktrees.** Every worktree of every repo on this machine (at most 40), read only: `git diff-index` with the file-system monitor and the untracked cache off, and `--no-optional-locks`. It never fetches, never takes a lock and never runs a write.
+- **Worktrees.** Every worktree of every repo on this machine (at most 40), read only: `git diff-index` with the file-system monitor and the untracked cache off, and `--no-optional-locks`. It never fetches, never takes a lock and never runs a write. One `git rev-list` per repo, over the units' head commits that are not on the base branch yet, shows which commit contains which (for stacked work).
 - **Session names.** The session name files, so each piece of work has an owner.
 - **Plans.** The planned TRDs of every checkout (their `files_modified` and objective): a TRD with no SUMMARY, in an objective the repo's ROADMAP.md does not mark complete (`- [x] Objective N:`) and that is not archived under `.aoforge/milestones/v<N>-objectives/`.
 - **Core footprints.** When `aoforge-ledger` is installed, core's footprint of up to 10 PRs.
 
 The repos come from this checkout, the project registry (`aof-tools projects`) and config `awareness.sibling_repos`. Whatever the check cannot read is listed under **Skipped**, and the report still prints.
 
-**What it reports.** Two sections:
+**What it reports.** Conflicts and opportunities, and the stacks when there are any:
 - **Conflicts in active work.** Two units (a PR, a branch, a worktree, a claim) that share a barrier (a migration, a lockfile), a value (an enum or status), files or a subsystem are scored and ranked `conflict`, `watch` or `info` (info only with `--all`). Work of the same owner is never above `watch`. Each conflict comes with a proposed **bundle**:
   - one PR (fold the smaller change into the owner's),
   - a ledger batch, when the work ledger is set up,
   - or a sequence (one lands first).
+- **Stacks, not conflicts.** Work built on other work is a stack: it is never scored, gets no bundle and is listed on its own, one line per chain, lowest first (`--json`: `stacks`, as pairs `{units: [lower, upper], via}`). Two units of one repo are stacked when one PR's base branch is the other's branch, followed down the chain (`via: pr-base`), or when one head commit contains the other's or both are the same commit (`via: ancestor`).
+  - Two branches from the same parent, neither containing the other, are still compared.
+  - A head already on the base branch stacks with nothing by ancestry, so a worktree parked on an old `main` commit with uncommitted changes is still compared. Nothing is stacked on the base branch, `main` or `master`.
+  - Ancestry needs local heads (a worktree or a recently pushed branch). When the `rev-list` fails or runs out of time, a warning says so and only PR bases are used.
 - **Streamline opportunities in planned work.** TRDs that duplicate each other, could be merged, or should wait for active work, with the proposal for each. The text lists the first 10 and a `+N more (--all)` line; `--all` lists every one, and `--json` always holds them all.
 
 Subsystems come from `.aoforge/footprint.yml` when a repo has one (core's format, the same file the ledger reads), which names real subsystems. Without it, every top-level directory is a subsystem.
+
+The text report ends with a `Warning:` line for each thing worth knowing about the run, such as a capped PR list (the first 10; `--all` shows every one).
+
+**A checkout on the old layout.** `overlap` writes no planning tree, so it also runs where only the pre-rename planning directory exists, and warns once with that root and `/aoforge:adopt`.
 
 **When it runs.**
 - **On demand:** `aof-tools overlap`, or `/aoforge:overlap`. The skill shows the report and asks you, one conflict at a time, whether to approve its bundle.

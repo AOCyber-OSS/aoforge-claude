@@ -6,8 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`aof-tools overlap` lists stacked work as a stack, not a conflict** (quick 66, #208). Every pair of a stack of PRs
+  used to be its own conflict. Two units of one repo are now a stack when one PR's base branch is the other's branch
+  (followed down the chain), or when one head commit contains the other's, read with one `git rev-list` per repo. A
+  head already on the base branch stacks with nothing by ancestry, and two branches from the same parent are still
+  compared. The text report gains a `Stacks, not conflicts` section, one line per chain, and the JSON report a
+  `stacks` list; `--for` filters it like the conflicts. The text report now also shows the run's warnings.
+
 ### Fixed
 
+- **`aof-tools overlap` runs in a checkout that has only the old planning directory** (quick 66, #208). It exited 1
+  there although it writes no planning tree. It now runs and adds one warning naming the root and `/aoforge:adopt`.
 - **Skills load in a folder with no AOForge project** (quick 65, #207). Claude Code refuses a whole skill when one of
   its load-time `!` commands exits non-zero, and 14 skills run `aof-tools state digest --raw`, which exited 1 with no
   `.aoforge/STATE.md`. So none of them loaded outside a project, `/aoforge:status`, `/aoforge:quick` and
