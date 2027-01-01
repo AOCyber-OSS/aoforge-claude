@@ -314,6 +314,16 @@ test('#211 C2. a notice written before 3.7.1 (top jobs with no slot or pid) is s
   assert.deepEqual(live, { jobs: notice.top_jobs, ended: 0 });
 });
 
+// 3.7.1: the early warning says swap is written out only with recent evidence, as the heavy-job hold does.
+test('3.7.1 swap 6. judge: a long-window swap rate over the limit with no growth in the last 6 min is not a swap strain; growing, or no short reading, still is', () => {
+  const swap = (recent) => ({ rate: Math.round(3.1 * GIB), minutes: 60, ...(recent === undefined ? {} : { recent }) });
+  const quiet = strain.judge({ ...CALM, swap: swap({ minutes: 6, grew: false, bytes: 0 }) });
+  assert.deepEqual([quiet.bad, quiet.parts], [false, []]);
+  const growing = strain.judge({ ...CALM, swap: swap({ minutes: 6, grew: true, bytes: 4096 }) });
+  assert.deepEqual(growing.parts, [{ id: 'swap', text: 'swap written out at 3.1 GiB/h (limit 1 GiB/h)' }]);
+  assert.deepEqual(strain.judge({ ...CALM, swap: swap() }).parts, growing.parts, 'no short reading: as before');
+});
+
 test('no test in this file called the real exec', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });

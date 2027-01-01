@@ -1293,6 +1293,36 @@ function pulseCacheFile(h, { now, ageSec = 0, load1 = 1.2, pressure = 1, swapUse
 }
 
 /**
+ * #211 swap hold (3.7.1): pulse.json with its short history of swap counters. The pulse is `ageSec` before `now`, with
+ * `swapoutsBytes` swapped out so far (null for none, as on Linux), `usedGib` of `totalGib` swap used, and `recent`:
+ * earlier pulses as `{agoSec (before this pulse), swapoutsBytes, usedGib}`, oldest first. `recent: null` leaves the key
+ * out (a pulse.json written before 3.7.1). Literal values only.
+ */
+function swapHistoryCache(h, { now, ageSec = 40, swapoutsBytes = 190277902 * 16384, usedGib = 4, totalGib = 5, recent = [] } = {}) {
+  const file = path.join(h.stateDir, 'pulse.json');
+  fs.mkdirSync(h.stateDir, { recursive: true });
+  const atMs = now - ageSec * 1000;
+  const body = {
+    schema: 1,
+    at: new Date(atMs).toISOString(),
+    took_ms: 30,
+    memory: { total_bytes: 34359738368, available_bytes: 24051816858, available_pct: 70, pressure: 'normal' },
+    swap: { total_bytes: totalGib * GIB, used_bytes: Math.round(usedGib * GIB), swapouts_bytes: swapoutsBytes, swapins_bytes: 181003761 * 16384 },
+    cpu: { count: 10, load1: 3.9, load5: 4.5, load15: 5 },
+    errors: [],
+  };
+  if (recent !== null) {
+    body.recent = recent.map((e) => ({
+      at: new Date(atMs - e.agoSec * 1000).toISOString(),
+      swapouts_bytes: e.swapoutsBytes === undefined ? swapoutsBytes : e.swapoutsBytes,
+      used_bytes: Math.round((e.usedGib === undefined ? usedGib : e.usedGib) * GIB),
+    }));
+  }
+  fs.writeFileSync(file, JSON.stringify(body) + '\n');
+  return file;
+}
+
+/**
  * A schema-1 capacity record for the backpressure signals: checked and read `ageSec` before `now`, `heavySlots` heavy
  * slots, a 32 GiB reading at 70 % free with the given pressure, `cpu {count: cpus, load1}` (load5 1, load15 2), the
  * swap-out counter `swapoutsBytes`, the waiter counts `queue`, and the record's own swap rate in `inputs` (null unless
@@ -1723,6 +1753,7 @@ module.exports = {
   stateSignals,
   holdSignals,
   pulseCacheFile,
+  swapHistoryCache,
   lightRuns,
   promotedCapacityFile,
   HUNG_PS_ARGV,
