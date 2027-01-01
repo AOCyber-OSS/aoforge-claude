@@ -23,8 +23,13 @@
  *    cross-session message, agent message, task notification, system reminder or notification) → [] (#201); the
  *    person's text with a reminder appended → resolve auto.
  * 7. fold/plan: open then resolve inside grace → nothing to write, the record dropped; open past grace → one wait
- *    action; written then resolved → one close action with reason and answer; a newer unwritten question replaces the
+ *    action; written then resolved → one close action with reason and answer; a newer question never replaces the
  *    older; resolve auto leaves explicit records; nextWakeAt = earliest open + grace.
+ * 9-14. quick 68 (#204), a new question never closes an older one: two different questions both stay, the older written
+ *    or not (9); the same question again keeps the older record and adds none (10); any other kind under the same key
+ *    keeps the older too, and only the permission:notified placeholder is replaced (11); the person's prompt closes
+ *    every one, Interrupt and SessionEnd as before (12); a state and a journal saved by 3.7.0 still fold (13);
+ *    folding a journal twice changes nothing (14).
  * 7b. appendOps and readState on a temp state dir: one line per op with its time, file 0600 in a 0700 dir; a bad line
  *    counted, never fatal; (I) B7's journal is its own; a line that would pass the cap drops its questions.
  * 8. findArtifacts: three URLs with trailing punctuation, one duplicate; a png that exists, a `.command` file and a
@@ -236,8 +241,8 @@ describe('work-ledger-attention: fold and plan (pure)', () => {
 
     const q1 = afx.openOp({ kind: 'question', key: 'question', title: 'question: A?', options: undefined, at: afx.at(0) });
     const q2 = afx.openOp({ kind: 'question', key: 'question', title: 'question: B?', options: undefined, at: afx.at(100) });
-    const replaced = attn.fold(empty, [q1, q2]);
-    assert.deepEqual(replaced.records.map((r) => r.title), ['question: B?'], 'a newer unwritten question replaces the older');
+    assert.deepEqual(attn.fold(empty, [q1, q2]).records.map((r) => r.title), ['question: A?', 'question: B?'],
+      'a newer question never replaces an older one (#204)');
 
     const withExplicit = attn.fold(empty, [afx.explicitOp(), ask(), afx.resolveOp({ at: afx.at(60) })]);
     assert.deepEqual(withExplicit.records.map((r) => [r.kind, r.lg]), [['explicit', 'LG-31']], 'resolve auto leaves explicit records');
@@ -296,6 +301,106 @@ describe('work-ledger-attention: fold and plan (pure)', () => {
 
     assert.deepEqual(attn.appendOps(A1, ops, { env: {} }).ok, false, 'no state dir: an error, never a throw');
     assert.equal(attn.readState(A1, { env: {} }).records.length, 0);
+  });
+});
+
+describe('work-ledger-attention: a new question never closes an older one (#204)', () => {
+  const GRACE = 300000;
+  const LATER = 999000;
+  const empty = () => afx.stateWith([]);
+  const asks = (text, seconds) => afx.openOp({ kind: 'question', key: 'question', title: `question: ${text}`, options: undefined, at: afx.at(seconds) });
+  const wrote = (op, lg, seconds) => ({ op: 'written', id: `${op.key}@${op.at}`, lg, at: afx.at(seconds) });
+  const view = (s) => s.records.map((r) => [r.title, r.lg || null, r.close ? r.close.state : null]);
+  const stamped = (payload, seconds) => attn.classify(payload).map((o) => ({ ...o, at: afx.at(seconds) }));
+  const typed = (seconds) => stamped(sfx.promptWithTitle({ prompt: 'b' }), seconds);
+  const closes = (s) => attn.plan(s, afx.T0 + LATER, GRACE).actions.filter((a) => a.type === 'close').map((a) => [a.lg, a.state, a.reason]);
+
+  it('9. two different questions both stay, the older written or not', () => {
+    const [a, b] = [asks('A?', 0), asks('B?', 400)];
+    const unwritten = attn.fold(empty(), [a, b]);
+    assert.deepEqual(view(unwritten), [['question: A?', null, null], ['question: B?', null, null]]);
+    assert.deepEqual(attn.plan(unwritten, afx.T0 + LATER, GRACE).actions.map((x) => x.type), ['wait', 'wait']);
+
+    const older = attn.fold(empty(), [a, wrote(a, 'LG-31', 301), b]);
+    assert.deepEqual(view(older), [['question: A?', 'LG-31', null], ['question: B?', null, null]]);
+    assert.deepEqual(attn.plan(older, afx.T0 + LATER, GRACE).actions, [{ type: 'wait', id: `question@${b.at}` }],
+      'nothing closes LG-31');
+  });
+
+  it('10. the same question again keeps the older record and adds none', () => {
+    const [a, again] = [asks('A?', 0), asks('A?', 400)];
+    assert.deepEqual(attn.fold(empty(), [a, again]).records.map((r) => [r.id, r.opened_at]), [[`question@${a.at}`, a.at]]);
+    const held = attn.fold(empty(), [a, wrote(a, 'LG-31', 301), again]);
+    assert.deepEqual(view(held), [['question: A?', 'LG-31', null]]);
+    assert.deepEqual(attn.plan(held, afx.T0 + LATER, GRACE).actions, []);
+    const answered = attn.fold(held, typed(500));
+    assert.deepEqual(view(answered), [['question: A?', 'LG-31', 'resolved']]);
+    assert.deepEqual(view(attn.fold(answered, [asks('A?', 600)])), [['question: A?', 'LG-31', 'resolved'], ['question: A?', null, null]],
+      'asked again after the answer: a new wait');
+  });
+
+  it('11. any other kind under the same key keeps the older record; only the permission placeholder is replaced', () => {
+    for (const [kind, key] of [['elicitation', 'elicitation'], ['permission', 'permission:bbbbbbbbbbbb'], ['ask', 'ask:aaaaaaaaaaaa']]) {
+      const first = afx.openOp({ kind, key, title: `${kind}: first`, options: undefined, at: afx.at(0) });
+      const second = afx.openOp({ kind, key, title: `${kind}: second`, options: undefined, at: afx.at(400) });
+      const held = attn.fold(empty(), [first, wrote(first, 'LG-31', 301), second]);
+      assert.deepEqual(view(held), [[`${kind}: first`, 'LG-31', null]], `${kind}: the written one stays open`);
+      assert.deepEqual(attn.fold(empty(), [first, second]).records.map((r) => r.opened_at), [first.at], `${kind}: the unwritten one`);
+    }
+    const placeholder = afx.openOp({ kind: 'permission', key: 'permission:notified', title: 'permission: x', options: undefined, at: afx.at(0) });
+    const precise = afx.openOp({ kind: 'permission', key: 'permission:bbbbbbbbbbbb', title: 'permission: Bash ls', options: undefined, at: afx.at(400) });
+    const swapped = attn.fold(empty(), [placeholder, wrote(placeholder, 'LG-31', 301), precise]);
+    assert.deepEqual(view(swapped), [['permission: x', 'LG-31', 'resolved'], ['permission: Bash ls', null, null]]);
+    assert.equal(swapped.records[0].close.reason, 'replaced by a newer one');
+    assert.deepEqual(attn.fold(empty(), [placeholder, { ...placeholder, at: afx.at(9) }]).records.map((r) => r.opened_at), [placeholder.at],
+      'a second notification adds nothing');
+  });
+
+  it('12. the person closes every open question; Interrupt and SessionEnd as before', () => {
+    const [a, b] = [asks('A?', 0), asks('B?', 400)];
+    const both = attn.fold(empty(), [a, wrote(a, 'LG-31', 301), b, wrote(b, 'LG-32', 701)]);
+    assert.deepEqual(closes(attn.fold(both, typed(800))),
+      [['LG-31', 'resolved', 'answered in the session'], ['LG-32', 'resolved', 'answered in the session']]);
+    assert.deepEqual(closes(attn.fold(both, stamped(sfx.interruptPayload(), 800))),
+      [['LG-31', 'resolved', 'dismissed in the session'], ['LG-32', 'resolved', 'dismissed in the session']]);
+    assert.deepEqual(closes(attn.fold(both, stamped(sfx.sessionEndPayload('logout'), 800))),
+      [['LG-31', 'withdrawn', 'the session ended'], ['LG-32', 'withdrawn', 'the session ended']]);
+
+    const mixed = attn.fold(empty(), [a, wrote(a, 'LG-31', 301), b, ...typed(500)]);
+    assert.deepEqual(view(mixed), [['question: A?', 'LG-31', 'resolved']], 'the unwritten one is dropped, the written one closed');
+    assert.deepEqual(attn.fold(empty(), [a, b, ...typed(500)]).records, []);
+  });
+
+  it('13. a state and a journal saved by 3.7.0 still fold', () => {
+    const a = asks('A?', 0);
+    const record = {
+      id: `question@${a.at}`, key: 'question', kind: 'question', title: 'question: A?', cwd: null,
+      opened_at: a.at, status: 'written', attempts: 0, lg: 'LG-31', written_at: afx.at(301),
+    };
+    const more = attn.fold(afx.stateWith([record]), [asks('B?', 400)]);
+    assert.deepEqual(view(more), [['question: A?', 'LG-31', null], ['question: B?', null, null]]);
+    assert.deepEqual(closes(attn.fold(more, typed(500))), [['LG-31', 'resolved', 'answered in the session']]);
+
+    const closing = { ...record, close: { state: 'resolved', reason: 'replaced by a newer one', at: afx.at(100) } };
+    assert.deepEqual(closes(attn.fold(afx.stateWith([closing]), [asks('A?', 400)])),
+      [['LG-31', 'resolved', 'replaced by a newer one']], 'what 3.7.0 had already decided to close still closes');
+
+    const dir = tempDir('attn-370-');
+    afx.journalWith(A1, [a, wrote(a, 'LG-31', 301), asks('B?', 400)], { dir });
+    const read = attn.readState(A1, { env: { AOFORGE_WORK_LEDGER_DIR: dir } });
+    assert.deepEqual([view(read), read.bad_lines], [[['question: A?', 'LG-31', null], ['question: B?', null, null]], 0]);
+  });
+
+  it('14. folding a journal twice changes nothing', () => {
+    const [a, again, b] = [asks('A?', 0), asks('A?', 100), asks('B?', 400)];
+    for (const ops of [
+      [a, again, b],
+      [a, wrote(a, 'LG-31', 301), again, b, wrote(b, 'LG-32', 701)],
+      [a, wrote(a, 'LG-31', 301), again, b, ...typed(500)],
+    ]) {
+      const once = attn.fold(empty(), ops);
+      assert.deepEqual(attn.fold(once, ops), once);
+    }
   });
 });
 
