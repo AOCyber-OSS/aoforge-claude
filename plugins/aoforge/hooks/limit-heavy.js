@@ -102,6 +102,16 @@ function earlyWarning(payload, { home, env, now }) {
   }
 }
 
+/** True when ~/.local/bin/heavy is the AOForge shim (its marker line), which routes through the slot runner itself. */
+function isAoforgeShim(home) {
+  try {
+    const head = fs.readFileSync(path.join(home, '.local', 'bin', 'heavy'), 'utf8').slice(0, 200);
+    return /^# aoforge-heavy-shim v\d+/m.test(head);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Decide one PreToolUse payload.
  * @param {object} payload
@@ -136,6 +146,13 @@ function buildRewrite(payload, opts = {}) {
     };
   }
 
+  // #214: a command already routed by the AOForge heavy shim (`heavy ...`, `heavy --light ...`) runs as written in
+  // every mode; the shim takes the slot itself. The old script (no shim marker) is still routed.
+  const shimOurs = opts.shimIsOurs !== undefined ? opts.shimIsOurs : isAoforgeShim(home);
+  if (shimOurs && jobs.every((j) => j.from_heavy_script)) {
+    return { output: null, reason: 'routed by the heavy shim' };
+  }
+
   const runner = opts.runnerPath || runnerArg({ home });
   const waitS = waitSeconds(toolInput, config);
   const agent = typeof payload.agent_id === 'string' && AGENT_ID_RE.test(payload.agent_id) ? ` --agent ${payload.agent_id}` : '';
@@ -153,6 +170,17 @@ function buildRewrite(payload, opts = {}) {
   let context = `[aoforge] limiter: ${lanes.join('; ')}. Exit 75 = gave up waiting; see ${SLOTS_HINT}`;
   if (extra.length) context += `. ${extra.join('; ')}`;
   context += earlyWarning(payload, { home, env, now });
+  // #214: in auto mode the classifier has already reviewed this call, and Claude Code refuses an input a hook changed
+  // after that review. So auto mode gets a deny naming the routed command, which is run as written when re-issued.
+  if (payload.permission_mode === 'auto') {
+    const reason =
+      `[aoforge] limiter: run it through the heavy-job limiter. Re-run this exact command:\n${rewritten}\n` +
+      `(or prefix each build or test with ~/.local/bin/heavy). ${context}`;
+    return {
+      output: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } },
+      reason: 'denied in auto mode',
+    };
+  }
   return {
     output: {
       hookSpecificOutput: {
@@ -189,4 +217,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { buildRewrite, handle, runnerArg, waitSeconds, main };
+module.exports = { buildRewrite, handle, runnerArg, waitSeconds, isAoforgeShim, main };

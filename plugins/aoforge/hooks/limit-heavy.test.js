@@ -14,7 +14,9 @@ const { spawnSync } = require('child_process');
 
 const fx = require('../aoforge/bin/lib/__fixtures__/resource-fixtures.cjs');
 const { CASES } = require('../aoforge/bin/lib/__fixtures__/heavy-command-cases.cjs');
-const { bashPayload } = require('./__fixtures__/resource-hook-fixtures.js');
+const { bashPayload: hookPayload } = require('./__fixtures__/resource-hook-fixtures.js');
+// #214: auto mode denies instead of rewriting, so the rewrite cases run in the default mode unless a test says otherwise.
+const bashPayload = (o = {}) => hookPayload({ permissionMode: 'default', ...o });
 const { classifyCommand, applyRewrites } = require('../aoforge/bin/lib/resources/classify-command.cjs');
 const { resourcePaths } = require('../aoforge/bin/lib/resources/paths.cjs');
 const limit = require('./limit-heavy.js');
