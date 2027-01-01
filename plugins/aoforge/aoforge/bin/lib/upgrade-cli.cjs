@@ -150,6 +150,8 @@ function idList(items) {
 }
 
 function projectSummary(report, mode) {
+  // #206: an older engine leaves a newer project exactly as it is.
+  if (report.newer_project) return report.newer_project.message;
   const parts = [];
   if (mode === 'apply' && !(report.applied.length === 0 && report.up_to_date)) {
     parts.push(report.applied.length

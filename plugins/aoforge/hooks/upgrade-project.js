@@ -38,6 +38,9 @@
  *      told once per session.
  *   2. Fast path: `.aoforge/config.json` `aoforge.version` equals the bundled plugin version → exit.
  *      One small JSON read; nothing else is required or written. Only the `aoforge` key counts.
+ *   2b. Newer project (#206): a stamp newer than the bundled version (this session runs an older hook copy after a
+ *      plugin update) is never lowered: no migration, no stamp, no backup, one keyed notice. upgrade.cjs refuses the
+ *      same, so `aof-tools upgrade --apply` from an older runtime cannot lower it either.
  *   3. Apply: run the `auto` migrations synchronously via the BUNDLED upgrade.cjs (never the
  *      ~/.claude/aoforge mirror — sync-runtime runs in parallel and may be mid-swap). A migration
  *      that defers (a dirty tree, an operation in progress) writes nothing and gets one notice
@@ -443,6 +446,18 @@ function main() {
   const stampKey = NAMES.configKey;
   const stamp = config && config[stampKey] && typeof config[stampKey] === 'object' ? config[stampKey].version : undefined;
   if (stamp === to) return; // FAST PATH
+
+  // #206: an older engine never lowers a newer project's stamp; it says so once and leaves the project as it is.
+  const newer = require(path.join(LIB, 'upgrade.cjs')).newerProject(stamp, to);
+  if (newer) {
+    notify(root, {
+      source: 'upgrade-project',
+      level: 'info',
+      key: 'upgrade-newer-project',
+      message: `AOForge did not upgrade this project: ${newer.message}. This session runs an older AOForge; restart it to load the current one.`,
+    });
+    return;
+  }
 
   const home = os.homedir();
   const lock = acquireLock(home, root);
