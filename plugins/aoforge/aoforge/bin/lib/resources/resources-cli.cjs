@@ -287,7 +287,10 @@ function machineNow(ctx, paths, rc, config) {
   let pulsed = null;
   const pulse = () =>
     (pulsed = require('./probe.cjs').readPulse({ exec: ctx.exec, platform: ctx.platform, procRoot: ctx.procRoot, cpus: ctx.cpus, now: ctx.now, fs: ctx.fs }));
-  const sig = bp.machineSignals({ record: rc.capacity, nowMs: ctx.now(), env: ctx.env, config, pulse });
+  // 3.7.1: the swap history the runner keeps in pulse.json, read only, so "heavy jobs now" takes the runner's view of
+  // whether swap is still being written out.
+  const history = bp.cacheHistory(bp.readPulseCache({ file: paths.pulseFile, fs: ctx.fs }));
+  const sig = bp.machineSignals({ record: rc.capacity, nowMs: ctx.now(), env: ctx.env, config, pulse, history });
   const src = sig.source === 'pulse' ? pulsed : sig.source === 'record' ? rc.capacity.reading : null;
   // TRD 100-07: the memory holds of the same reading (none without one).
   return { sig, swapFree: bp.swapFreeOf(src), holds: src ? bp.memHoldsOf(src) : null, live };
