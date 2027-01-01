@@ -6,6 +6,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Heavy jobs are held on swap only while swap is still being written out** (quick 67). The swap hold used a rate
+  averaged over the hourly check's window, about an hour, so one earlier burst kept heavy jobs waiting long after
+  swapping stopped: on 12-31 jobs waited up to 7 minutes on "swap written out at 1.1 GiB/h over 59m" with no swap-outs
+  at all, memory pressure normal and 1 of 3 heavy slots used. The shared pulse now keeps the swap counters of the last
+  20 minutes, and the hold needs the swap-out counter (or swap used) to have grown over the last 5 minutes as well.
+  With no growth the swap signal is clear and says "swap written out earlier (1.1 GiB/h over 59m) but not in the last
+  6m"; the free-swap floor and the swap-used ceiling then do not hold either. Until there is a reading 5 minutes old,
+  the hold works as before. The early warning and `resources limits` judge swap the same way.
+- **A project is never downgraded by an older engine** (quick 67, #206). A session still running an older AOForge
+  wrote its own, lower version stamp over a project a newer one had upgraded. Now the upgrade hook and
+  `aof-tools upgrade` leave a project stamped newer than the engine as it is, write nothing and say "project is newer
+  than this engine (3.5.0 > 3.4.0); left as is"; the hook adds that this session should restart to load the current
+  AOForge.
+- **The work ledger refuses a session id that is not a UUID** (quick 67, #209). A `--session-id` or
+  `AOFORGE_SESSION_ID` that is not a UUID made the ledger fall back to `CLAUDE_CODE_SESSION_ID`, so the write was
+  recorded under another session. Now it exits 2, runs nothing and names where the value came from:
+  `--session-id="abc" refused: not a session UUID`. Warnings about the identity, which the CLI dropped, are printed to
+  stderr.
+- **Stuck helpers are shown as they are now** (quick 67, #211). `aof-tools resources` and the early warning showed
+  the hourly check's count of stuck helpers for up to two hours, as if current: a notice said "13 sessions held 115
+  stuck helpers" from a reading about 46 minutes old, when the latest one had 3 sessions and 32. Each finding's
+  processes are now checked against the running ones with one `ps` before it is shown; those that ended or whose
+  process id was reused are dropped, and sessions are counted once each. A reading older than the hourly check says
+  "(from a reading N min old)", and one that could not be re-checked says so. Bare `resources` no longer repeats the
+  count inside the early warning.
+- **The agents count says when it was taken** (quick 67, #211). `resources limits` showed "agents_total 1: 0 running +
+  1 more" from the hourly check while 6 agents were running. The line now says "0 running at the check 47m ago"
+  (or "at this reading", "at this check"), and bare `resources` shows the live `agents now:` line that `limits`
+  already had, read from the agent gate's own files.
+- **The early warning names a job's session only while the job still runs** (quick 67, #211). Its "Top jobs" were a
+  snapshot shown for up to 30 minutes, so a `go test` that ended six seconds after the warning was still named with its
+  session while another session's job held the slot. Each top job now records its slot and runner, and a job whose
+  slot is free, or held by another runner or session, is left out as "(1 ended since the warning)".
+
 ## [3.7.0] - 2026-12-31
 
 ### Added
