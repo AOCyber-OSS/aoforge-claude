@@ -18,10 +18,11 @@
  *   Notification idle_prompt, auth_*     nothing
  *   Stop (not stop_hook_active)          resolve permission (the turn ended); open question when the final paragraph
  *                                        asks something (extractQuestion), with the message's artifacts
- *   UserPromptSubmit / Interrupt         resolve every automatic record, answered / dismissed in the session; a prompt
- *                                        the harness delivered (prompt-origin.isHarnessPrompt: a cross-session or agent
- *                                        message, a task notification, a system reminder or notification) → nothing,
- *                                        since only the person answers (issue #201)
+ *   UserPromptSubmit / Interrupt         resolve every automatic record, answered / dismissed in the session; a typed
+ *                                        prompt also records when (`person-prompt`, #204). A prompt the harness
+ *                                        delivered (prompt-origin.isHarnessPrompt: a cross-session or agent message, a
+ *                                        task notification, a system reminder or notification) → nothing, since only
+ *                                        the person answers (issue #201)
  *   PermissionDenied                    resolve permission, dismissed in the session
  *   PostToolUse(Failure) of another tool resolve permission, answered in the session (the dialog was answered)
  *   SessionEnd                           withdraw every automatic record, the session ended
@@ -35,7 +36,10 @@
  *   {op: "open", kind, key, title, options?, links?, files?, questions?, tool_use_id?, cwd, at}
  *   {op: "resolve", match: "auto"|"permission"|<key>, reason, answer?, at}
  *   {op: "withdraw", match: "auto", reason, at}
- *   {op: "explicit", lg, title, options?, kind?, at} and {op: "explicit-done", lg, at}   (83-21)
+ *   {op: "explicit", lg, title, options?, kind?, on?: "person"|"session", at} and {op: "explicit-done", lg, at}
+ *     (83-21; `on` is whom core said the wait is on, #204)
+ *   {op: "person-prompt", at}   (#204: the person typed a prompt; folds to `last_person_prompt_at`, which the CLI
+ *     needs before it ends a wait on a person)
  *   {op: "written", id, lg, at}, {op: "closed", id, lg, outcome?, reason?, at}            (the worker: so a re-fold of
  *     the whole journal never writes a wait twice)
  *   {op: "surfaced", id, key, at}   (the hook, 83-22: the session was told a record could not be written; `surfaced`)
@@ -354,7 +358,8 @@ function classifyUnguarded(p) {
       return ops;
     }
     case 'UserPromptSubmit':
-      return isHarnessPrompt(p.prompt) ? [] : [resolveOp('auto', ANSWERED)];
+      // `person-prompt` is when the person last typed (#204): `ledger resolve` asks for it before ending their wait.
+      return isHarnessPrompt(p.prompt) ? [] : [{ op: 'person-prompt' }, resolveOp('auto', ANSWERED)];
     case 'Interrupt':
       return [resolveOp('auto', DISMISSED)];
     case 'SessionEnd':
@@ -545,9 +550,15 @@ function applyOp(s, op) {
       const r = { id: `explicit:${op.lg}`, key: `explicit:${op.lg}`, kind: 'explicit', title: oneLine(op.title), lg: op.lg };
       if (op.options !== undefined) r.options = op.options;
       if (op.kind !== undefined) r.explicit_kind = op.kind;
+      if (op.on !== undefined) r.on = op.on;
       s.records.push(Object.assign(r, { cwd: op.cwd || null, opened_at: op.at, status: 'written', attempts: 0 }));
       return;
     }
+    case 'person-prompt':
+      if (!op.at) { s.bad_lines += 1; return; }
+      // The latest one stands, whatever order the ops are read in.
+      if (!(Date.parse(s.last_person_prompt_at) >= Date.parse(op.at))) s.last_person_prompt_at = op.at;
+      return;
     case 'explicit-done':
       for (const r of s.records.filter((x) => x.kind === 'explicit' && x.lg === op.lg)) drop(r);
       return;
@@ -571,7 +582,8 @@ function applyOp(s, op) {
 /**
  * The state after `ops`, in order (pure; `state` is not changed). Records: `{id, key, kind, title, options?, links?,
  * files?, questions?, tool_use_id?, cwd, opened_at, status: open|written|failed|no-person, attempts, lg?, close?:
- * {state: resolved|withdrawn, reason, answer?, at}, retry_at?, error?, link_retry?, surfaced?}`. An open answered before it was
+ * {state: resolved|withdrawn, reason, answer?, at}, retry_at?, error?, link_retry?, surfaced?, on?}`. Beside them,
+ * `last_person_prompt_at` once the person has typed (#204; absent until then). An open answered before it was
  * written is dropped (nothing reaches the ledger); a written one gets `close`. A resolve or withdraw of `auto` leaves
  * explicit records alone. An op folded twice changes nothing; an unknown or malformed op counts in `bad_lines`.
  */

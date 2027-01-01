@@ -840,7 +840,7 @@ cannot prompt the person itself.
 | 10 | 83-23 | Digest model and text (revised: `answer` moves to 83-27, `--json` to 83-26) | 83-21 |
 | 11 | 83-17 | check-todos lane (unchanged) | 83-23 |
 | 11 | 83-26 | The to-do contract: schema, `waiting --json`/`--write`, to-do text and markdown | 83-23 |
-| 12 | 83-27 | Typed evidence, the answer inbox, `waiting answer`, `waiting approved` | 83-26, 83-22 |
+| 12 | 83-27 | Typed evidence, the answer inbox, `waiting answer`, `waiting approved`. Stopgap until the typed evidence (quick 68, #204): `ledger resolve` and `update` to a closing state refuse a wait on a person until the person has typed a prompt in the session since it opened | 83-26, 83-22 |
 | 13 | 83-28 | Spike, then `answer-wait` (PermissionRequest) for permission and AskUserQuestion dialogs | 83-27 |
 | 13 | 83-30 | Wave: badges, block titles, `waiting --view`, `--watch`, `jump`, the widget | 83-26, 83-27 |
 | 14 | 83-29 | `answer-rewake` (Stop, asyncRewake), next-prompt pickup, `ledger answers` | 83-28 |
