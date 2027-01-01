@@ -59,7 +59,9 @@ function judge({ pressure, swap, load1, cpus, config } = {}) {
   }
   const limit = config && Number(config.swap_growth_gib_per_hour) > 0 ? Number(config.swap_growth_gib_per_hour) : 1;
   const rate = swap && Number.isFinite(swap.rate) ? swap.rate : null;
-  if (rate !== null && rate >= limit * GIB) {
+  // 3.7.1: a short-window reading with no growth means swap was written out earlier, not now (backpressure.recentSwap).
+  const quiet = Boolean(swap && swap.recent && swap.recent.grew === false);
+  if (rate !== null && rate >= limit * GIB && !quiet) {
     parts.push({ id: 'swap', text: `swap written out at ${(rate / GIB).toFixed(1)} GiB/h (limit ${limit} GiB/h)` });
   }
   if (pressure === 'critical') parts.push({ id: 'pressure', text: 'memory pressure critical' });
