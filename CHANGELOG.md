@@ -8,6 +8,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Only you change a wait on you** (quick 68, #204). A wait on you in the work ledger could end without you.
+  - A newer question closed the older one as "replaced by a newer one". Now both stay open.
+  - Any tool call that finished closed every open permission wait as "answered in the session". Now a permission wait
+    ends only when its own call runs, fails or is denied, as "the dialog closed", and no other call changes it. A Stop
+    does the same, except for what a background agent may still be showing.
+  - The session could close the wait itself. `aof-tools ledger resolve`, and `ledger update --state
+    resolved|withdrawn|expired`, now refuse a wait on a person (exit 3, nothing sent) until you have typed a prompt in
+    that session since it opened. This is a stopgap until typed evidence. It does not stop a direct call to core's
+    `aoforge-ledger`.
+- **Messages nobody typed no longer route or open the edit gate** (quick 68, #204). Another session's or a subagent's
+  message that quoted "just edit" or "skip aoforge" let the next edit through. The routing hook now reads only what
+  you typed. Claude Code's "Another Claude session sent a message:" line before such a message is recognised too.
 - **Skills load in a folder with no AOForge project** (quick 65, #207). Claude Code refuses a whole skill when one of
   its load-time `!` commands exits non-zero, and 14 skills run `aof-tools state digest --raw`, which exited 1 with no
   `.aoforge/STATE.md`. So none of them loaded outside a project, `/aoforge:status`, `/aoforge:quick` and

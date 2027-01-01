@@ -41,7 +41,8 @@
  * NEVER BLOCKS AND NEVER DECIDES: exit 0 on every path, no decision key, never a rewritten tool input (83-28's
  * answer-wait is the only AOForge hook that answers a dialog). Output only on UserPromptSubmit (additionalContext, sessionTitle). No
  * network, no lock, no sleep: one append and the worker's start. Only this session's journal and name file (the
- * payload's session_id). Explicit waits are never closed here: the session closes them, the hook only reminds.
+ * payload's session_id). Explicit waits are never closed here: the session closes them (one on a person only after the
+ * person typed a prompt since it opened, work-ledger-cli.cjs, #204), the hook only reminds.
  * A session the AOCore Node runs (AOCORE_NODE_SESSION_ID) records no permission waits: the Node's approvals board,
  * shown in Studio, already holds them (R4-5 (3)). A machine that never configured the ledger is silent.
  *
