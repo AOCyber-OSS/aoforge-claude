@@ -12,17 +12,20 @@
  *   PermissionRequest(<tool>)            open permission, and the marker `<id>.perm`
  *   Notification permission_prompt       open permission, only with no marker (PermissionRequest already opened it)
  *   Notification elicitation_dialog      open elicitation
- *   PostToolUse / PostToolUseFailure     AskUserQuestion: resolve that ask; any other tool: resolve permission, only
- *                                        while the marker is there
- *   PermissionDenied                     resolve permission (dismissed)
- *   Stop                                 resolve permission; open question when the turn ends on one
- *   UserPromptSubmit                     resolve every automatic wait (answered in the session), and promptEvent below;
- *                                        a prompt the harness delivered (prompt-origin.cjs: a cross-session or agent
+ *   PostToolUse / PostToolUseFailure     AskUserQuestion: resolve that ask; any other tool: withdraw that call's own
+ *                                        permission wait, only while the marker is there
+ *   PermissionDenied                     withdraw that call's own permission wait
+ *   Stop                                 withdraw permission waits (not one a background agent may still be showing);
+ *                                        open question when the turn ends on one
+ *   UserPromptSubmit                     record when the person typed, resolve every automatic wait (answered in the
+ *                                        session), and promptEvent below; a prompt the harness delivered (prompt-origin.cjs: a cross-session or agent
  *                                        message, a task notification, a system reminder or notification) resolves
  *                                        nothing and gets no (b) or (c): only the person answers (issue #201)
  *   Interrupt                            resolve every automatic wait (dismissed)
  *   SessionEnd                           withdraw every automatic wait (the detached worker outlives SessionEnd's budget)
- * The marker is created with an open permission op and removed with a resolve of permission or auto, or a withdraw.
+ * The marker `<id>.perm` means at least one permission wait is open: it is set from the session's state after each
+ * append (#204), so one dialog closing never removes it while another is open. A tool call or a denial that matches no
+ * open record writes nothing.
  *
  * UserPromptSubmit also (promptEvent; 83-27 extends it):
  *   (a) a session_title this hook has not seen before (`claude -n`, `/rename`, or the echo of (a2)) → the name file
@@ -119,15 +122,11 @@ function workerHasWork(attn, sessionId, env, home) {
   return next.actions.length > 0 || next.nextWakeAt !== null;
 }
 
-/** Whether the marker is there after `ops`, given whether it was there before. */
-function markerAfter(ops, before) {
-  let open = before;
-  for (const o of ops) {
-    if (o.op === 'open' && o.kind === 'permission') open = true;
-    else if ((o.op === 'resolve' && (o.match === 'permission' || o.match === 'auto')) || (o.op === 'withdraw' && o.match === 'auto')) open = false;
-  }
-  return open;
-}
+/** Whether the session still has a permission wait open: what the marker says. */
+const permissionOpen = (state) => state.records.some((r) => r.kind === 'permission' && !r.close);
+
+/** Whether `op` would change a record of `state`: a call that ends no open dialog is not worth a journal line. */
+const changes = (attn, state, op) => JSON.stringify(attn.fold(state, [op]).records) !== JSON.stringify(state.records);
 
 function setMarker(file, open) {
   try {
@@ -260,6 +259,11 @@ function run(text, env = process.env) {
   let ops = attn.classify(payload);
   if (env.AOCORE_NODE_SESSION_ID) ops = ops.filter((o) => !isOpenPermission(o));
   if (event === 'Notification' && markerOn) ops = ops.filter((o) => !isOpenPermission(o));
+  // A tool call, or a denial, ends only its own dialog: keep its op only when a record is there to end.
+  if (toolCall || event === 'PermissionDenied') {
+    const state = attn.readState(sessionId, { env, home });
+    ops = ops.filter((o) => o.op !== 'withdraw' || changes(attn, state, o));
+  }
 
   const ctx = {
     env, home, sessionId, attn, errors: res.errors,
@@ -273,17 +277,19 @@ function run(text, env = process.env) {
     if (extra.sessionTitle) out.sessionTitle = extra.sessionTitle;
     if (Object.keys(out).length) res.output = { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', ...out } };
   }
+  if (ops.length) {
+    const appended = attn.appendOps(sessionId, ops, { env, home });
+    if (!appended.ok) {
+      res.errors.push(`work ledger: the wait journal was not written (${clean(appended.error)})`);
+      return res;
+    }
+  }
+  // Also with nothing to append: a marker left over a record the worker gave up is removed by the next tool call.
+  if (marker && (ops.length || toolCall)) {
+    const open = permissionOpen(attn.readState(sessionId, { env, home }));
+    if (open !== markerOn) setMarker(marker, open);
+  }
   if (!ops.length) return res;
-
-  const appended = attn.appendOps(sessionId, ops, { env, home });
-  if (!appended.ok) {
-    res.errors.push(`work ledger: the wait journal was not written (${clean(appended.error)})`);
-    return res;
-  }
-  if (marker) {
-    const after = markerAfter(ops, markerOn);
-    if (after !== markerOn) setMarker(marker, after);
-  }
   // One start per batch that leaves the worker something to do; a batch that only drops records never written (an
   // answer inside the grace, a turn with nothing open) needs no worker. startWorker leaves a live one alone.
   if (env.AOFORGE_ATTENTION_NO_WORKER !== '1' && workerHasWork(attn, sessionId, env, home)) {

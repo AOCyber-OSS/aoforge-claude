@@ -16,15 +16,17 @@
  *   Notification permission_prompt       open permission, key permission:notified (dropped when a dialog is recorded)
  *   Notification elicitation_dialog      open elicitation, `mcp: <message>`
  *   Notification idle_prompt, auth_*     nothing
- *   Stop (not stop_hook_active)          resolve permission (the turn ended); open question when the final paragraph
- *                                        asks something (extractQuestion), with the message's artifacts
+ *   Stop (not stop_hook_active)          withdraw permission, "the dialog closed" (the turn ended), but not what a
+ *                                        background agent may still be showing (agentsAtStop); open question when the
+ *                                        final paragraph asks something (extractQuestion), with the message's artifacts
  *   UserPromptSubmit / Interrupt         resolve every automatic record, answered / dismissed in the session; a typed
  *                                        prompt also records when (`person-prompt`, #204). A prompt the harness
  *                                        delivered (prompt-origin.isHarnessPrompt: a cross-session or agent message, a
  *                                        task notification, a system reminder or notification) → nothing, since only
  *                                        the person answers (issue #201)
- *   PermissionDenied                    resolve permission, dismissed in the session
- *   PostToolUse(Failure) of another tool resolve permission, answered in the session (the dialog was answered)
+ *   PermissionDenied, and PostToolUse    withdraw that call's own dialog (its key, agent_id and tool_use_id), "the
+ *     or PostToolUseFailure of another     dialog closed", never "answered": no other permission wait changes, and the
+ *     tool                                 permission:notified placeholder names no call (#204)
  *   SessionEnd                           withdraw every automatic record, the session ended
  *
  * An open never closes an older wait (#204): the same thing opened again keeps the older record and adds none, and two
@@ -33,9 +35,10 @@
  *
  * Journal `<stateDir>/attention/<id>.ops.jsonl`: one JSON object per line, written by hooks, the CLI (83-21) and the
  * worker. Ops:
- *   {op: "open", kind, key, title, options?, links?, files?, questions?, tool_use_id?, cwd, at}
+ *   {op: "open", kind, key, title, options?, links?, files?, questions?, tool_use_id?, agent_id?, cwd, at}
  *   {op: "resolve", match: "auto"|"permission"|<key>, reason, answer?, at}
- *   {op: "withdraw", match: "auto", reason, at}
+ *   {op: "withdraw", match: "auto"|"permission"|<key>, reason, agent_id?, tool_use_id?, agents?, at}  (`agents`, from
+ *     Stop: "*" or the subagent ids that may still show a dialog)
  *   {op: "explicit", lg, title, options?, kind?, on?: "person"|"session", at} and {op: "explicit-done", lg, at}
  *     (83-21; `on` is whom core said the wait is on, #204)
  *   {op: "person-prompt", at}   (#204: the person typed a prompt; folds to `last_person_prompt_at`, which the CLI
@@ -76,6 +79,8 @@ const KIND_PREFIX = Object.freeze({
 const AUTO_KINDS = new Set(['ask', 'permission', 'question', 'elicitation']);
 const ANSWERED = 'answered in the session';
 const DISMISSED = 'dismissed in the session';
+/** Why a permission wait ends when its own call ran, failed or was denied, or the turn ended: never "answered" (#204). */
+const CLOSED = 'the dialog closed';
 const ENDED = 'the session ended';
 const NOTIFIED_KEY = 'permission:notified';
 
@@ -319,6 +324,31 @@ function askResolve(p, reason, withAnswer) {
   return [resolveOp(key, reason, typeof picked === 'string' && options.includes(picked) ? picked : undefined)];
 }
 
+/** `op` with which call it is about: `agent_id` (a subagent's) and `tool_use_id`, when the payload carries them. */
+function withCall(op, p) {
+  for (const k of ['agent_id', 'tool_use_id']) if (typeof p[k] === 'string' && p[k]) op[k] = p[k];
+  return op;
+}
+
+/** A tool call that ran, failed or was denied ends its own permission dialog and no other (#204). */
+const dialogClosed = (p) => withCall({ op: 'withdraw', match: dialogKey(p), reason: CLOSED }, p);
+
+/**
+ * Which background agents may still be showing a dialog at this Stop: null for none, '*' when it cannot be told (no
+ * list, or a task that hides which agents it runs: a teammate, a workflow), else the subagents' ids (`agent_id`).
+ */
+function agentsAtStop(p) {
+  if (!Array.isArray(p.background_tasks)) return '*';
+  const ids = [];
+  for (const task of p.background_tasks) {
+    const type = task && task.type;
+    if (type === 'shell' || type === 'monitor') continue;
+    if (type !== 'subagent' || typeof task.id !== 'string' || !task.id) return '*';
+    ids.push(task.id);
+  }
+  return ids.length ? ids : null;
+}
+
 function classifyUnguarded(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return [];
   const cwd = typeof p.cwd === 'string' && p.cwd ? p.cwd : null;
@@ -328,15 +358,15 @@ function classifyUnguarded(p) {
       return tool === 'AskUserQuestion' ? askOpen(p, cwd) : [];
     case 'PostToolUse':
       if (tool === 'AskUserQuestion') return askResolve(p, ANSWERED, true);
-      return tool ? [resolveOp('permission', ANSWERED)] : [];
+      return tool ? [dialogClosed(p)] : [];
     case 'PostToolUseFailure':
       if (tool === 'AskUserQuestion') return askResolve(p, DISMISSED, false);
-      return tool ? [resolveOp('permission', ANSWERED)] : [];
+      return tool ? [dialogClosed(p)] : [];
     case 'PermissionRequest':
       if (!tool || tool === 'AskUserQuestion') return [];
-      return [{ op: 'open', kind: 'permission', key: dialogKey(p), title: permissionTitle(tool, p.tool_input), cwd }];
+      return [withCall({ op: 'open', kind: 'permission', key: dialogKey(p), title: permissionTitle(tool, p.tool_input), cwd }, p)];
     case 'PermissionDenied':
-      return [resolveOp('permission', DISMISSED)];
+      return tool && tool !== 'AskUserQuestion' ? [dialogClosed(p)] : [];
     case 'Notification':
       if (p.notification_type === 'permission_prompt') {
         return [{ op: 'open', kind: 'permission', key: NOTIFIED_KEY, title: titleOf(KIND_PREFIX.permission, p.message || 'a permission dialog'), cwd }];
@@ -347,7 +377,10 @@ function classifyUnguarded(p) {
       return [];
     case 'Stop': {
       if (p.stop_hook_active === true) return [];
-      const ops = [resolveOp('permission', ANSWERED)];
+      const closed = { op: 'withdraw', match: 'permission', reason: CLOSED };
+      const agents = agentsAtStop(p);
+      if (agents !== null) closed.agents = agents;
+      const ops = [closed];
       const q = extractQuestion(p.last_assistant_message);
       if (q) {
         const open = { op: 'open', kind: 'question', key: 'question', title: titleOf(KIND_PREFIX.question, q) };
@@ -507,8 +540,25 @@ function matching(records, match) {
 /** A record from an open op. */
 function recordFrom(op) {
   const r = { id: `${op.key}@${op.at}`, key: op.key, kind: op.kind, title: oneLine(op.title) };
-  for (const k of ['options', 'links', 'files', 'questions', 'tool_use_id']) if (op[k] !== undefined) r[k] = op[k];
+  for (const k of ['options', 'links', 'files', 'questions', 'tool_use_id', 'agent_id']) if (op[k] !== undefined) r[k] = op[k];
   return Object.assign(r, { cwd: op.cwd || null, opened_at: op.at, status: 'open', attempts: 0 });
+}
+
+/** Whether a record and an op are about the same call: the same agent, and the same tool_use_id when both name one. */
+const sameCall = (r, op) => (r.agent_id || null) === (op.agent_id || null)
+  && !(r.tool_use_id && op.tool_use_id && r.tool_use_id !== op.tool_use_id);
+
+/**
+ * Whether a resolve or withdraw ends `r`, one of the records its `match` names. A tool call (match: its dialog's key) ends
+ * the same caller's dialog only; a Stop leaves what a background agent may still be showing, and with it the
+ * notification's placeholder, which names no caller.
+ */
+function ends(op, r) {
+  if (r.kind !== 'permission') return true;
+  if (op.match === r.key) return sameCall(r, op);
+  if (op.match !== 'permission' || op.agents === undefined) return true;
+  if (r.key === NOTIFIED_KEY) return false;
+  return !(r.agent_id && (op.agents === '*' || (Array.isArray(op.agents) && op.agents.includes(r.agent_id))));
 }
 
 function applyOp(s, op) {
@@ -522,8 +572,15 @@ function applyOp(s, op) {
       const live = s.records.filter((r) => !r.close);
       if (op.key === NOTIFIED_KEY && live.some((r) => r.kind === 'permission' && r.key !== NOTIFIED_KEY)) return;
       // #204: an open never closes a wait. The same thing again keeps the older record and adds none; for a question
-      // "the same" is the same text, so a different question stands beside the older one.
-      if (live.some((r) => r.key === op.key && (op.kind !== 'question' || r.title === oneLine(op.title)))) return;
+      // "the same" is the same text, so a different question stands beside the older one, and for a permission the same
+      // call's caller, so a subagent's dialog stands beside the main one's.
+      const same = live.find((r) => r.key === op.key && (op.kind !== 'question' || r.title === oneLine(op.title))
+        && (op.kind !== 'permission' || sameCall(r, op)));
+      if (same) {
+        // A second identical dialog: still one wait, counted, so one of them closing does not end it.
+        if (op.kind === 'permission' && op.key !== NOTIFIED_KEY && !(same.also || []).includes(id)) same.also = [...(same.also || []), id];
+        return;
+      }
       if (op.kind === 'permission') {
         // The one replacement: the dialog's own record takes the place of the notification's placeholder.
         for (const r of live.filter((x) => x.key === NOTIFIED_KEY)) {
@@ -537,7 +594,9 @@ function applyOp(s, op) {
     case 'resolve':
     case 'withdraw': {
       if (!op.match) { s.bad_lines += 1; return; }
-      for (const r of matching(s.records, op.match)) {
+      for (const r of matching(s.records, op.match).filter((x) => ends(op, x))) {
+        // Two identical dialogs and one closed: the other is still showing.
+        if (op.match === r.key && r.also && r.also.length) { r.also = r.also.slice(0, -1); continue; }
         if (!r.lg) { drop(r); continue; }
         r.close = { state: op.op === 'resolve' ? 'resolved' : 'withdrawn', reason: op.reason || ANSWERED, at: op.at };
         if (op.op === 'resolve' && op.answer !== undefined) r.close.answer = op.answer;
