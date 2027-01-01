@@ -26,6 +26,10 @@
  *   PostToolUse(Failure) of another tool resolve permission, answered in the session (the dialog was answered)
  *   SessionEnd                           withdraw every automatic record, the session ended
  *
+ * An open never closes an older wait (#204): the same thing opened again keeps the older record and adds none, and two
+ * different questions both stay open (a question still open was not answered: the turn came from a peer, an agent or a
+ * notification). The one replacement is the dialog's own record taking the place of the permission:notified placeholder.
+ *
  * Journal `<stateDir>/attention/<id>.ops.jsonl`: one JSON object per line, written by hooks, the CLI (83-21) and the
  * worker. Ops:
  *   {op: "open", kind, key, title, options?, links?, files?, questions?, tool_use_id?, cwd, at}
@@ -510,11 +514,17 @@ function applyOp(s, op) {
       if (!op.key || !op.kind || !op.at) { s.bad_lines += 1; return; }
       const id = `${op.key}@${op.at}`;
       if (s.records.some((r) => r.id === id)) return;
-      if (op.key === NOTIFIED_KEY && s.records.some((r) => r.kind === 'permission' && !r.close && r.key !== NOTIFIED_KEY)) return;
-      for (const r of s.records.filter((x) => !x.close && (x.key === op.key || (op.kind === 'permission' && x.key === NOTIFIED_KEY)))) {
-        // A newer record for the same thing replaces the older: dropped when never written, closed when it was.
-        if (r.lg) r.close = { state: 'resolved', reason: 'replaced by a newer one', at: op.at };
-        else drop(r);
+      const live = s.records.filter((r) => !r.close);
+      if (op.key === NOTIFIED_KEY && live.some((r) => r.kind === 'permission' && r.key !== NOTIFIED_KEY)) return;
+      // #204: an open never closes a wait. The same thing again keeps the older record and adds none; for a question
+      // "the same" is the same text, so a different question stands beside the older one.
+      if (live.some((r) => r.key === op.key && (op.kind !== 'question' || r.title === oneLine(op.title)))) return;
+      if (op.kind === 'permission') {
+        // The one replacement: the dialog's own record takes the place of the notification's placeholder.
+        for (const r of live.filter((x) => x.key === NOTIFIED_KEY)) {
+          if (r.lg) r.close = { state: 'resolved', reason: 'replaced by a newer one', at: op.at };
+          else drop(r);
+        }
       }
       s.records.push(recordFrom(op));
       return;
