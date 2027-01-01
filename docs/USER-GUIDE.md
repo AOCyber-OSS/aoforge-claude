@@ -70,7 +70,8 @@ which names `/aoforge:adopt` first, then AOForge 3.0.x, the manual `git mv` and 
 - `aof-tools` refuses every command that writes the planning tree, and `init`, which every skill calls first
   (`lib/legacy-layout-guard.cjs`). Doctor, validate, `adopt` (the command that moves the layout) and the commands that
   touch only the runtime home, git config or transcripts are exempt, each with its reason in the module;
-  `upgrade --global|--prune|--register` and help flags run.
+  `upgrade --global|--prune|--register` and help flags run. `state digest --raw` and `roadmap digest --raw`, which
+  skills run as they load, print the message on stdout and exit 0 without reading the project, so the skills still load.
 - The `upgrade-project` SessionStart hook queues the message once as a global notice (key
   `legacy-layout:<realpath>`), runs no migration and commits nothing.
 - `upgrade --apply --only 0012|0013|0014` names the retired migration, `/aoforge:adopt` and the 3.0.x path instead of

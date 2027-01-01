@@ -21,6 +21,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`aof-tools overlap` runs in a checkout that has only the old planning directory** (quick 66, #208). It exited 1
   there although it writes no planning tree. It now runs and adds one warning naming the root and `/aoforge:adopt`.
+- **Skills load in a checkout that has only the old planning directory** (quick 66, #207). `state digest --raw` and
+  `roadmap digest --raw`, which skills run as they load, exited 1 there, so Claude Code refused those skills. With
+  `--raw` both now print the message that names the root and `/aoforge:adopt`, and exit 0 without reading the project.
+  Without `--raw`, and for every other command, they still exit 1.
 - **Skills load in a folder with no AOForge project** (quick 65, #207). Claude Code refuses a whole skill when one of
   its load-time `!` commands exits non-zero, and 14 skills run `aof-tools state digest --raw`, which exited 1 with no
   `.aoforge/STATE.md`. So none of them loaded outside a project, `/aoforge:status`, `/aoforge:quick` and
