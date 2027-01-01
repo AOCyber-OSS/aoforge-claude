@@ -126,6 +126,10 @@ function runHook(input, env, cwd) {
 }
 
 /** The hook's decision and reason lines, or null for no output. */
+/** #220: the line a command the check cannot read gets: back to Claude, to run the merge as one plain command. */
+const sendBack = (why) => `merge preflight cannot read this command: ${why}. Run the merge as one plain command, ` +
+  '`gh pr merge <number> --repo <owner/name>` with its merge flag and nothing else in the same call. Nothing was merged.';
+
 function decisionOf(r) {
   if (!r.stdout.trim()) return null;
   const h = JSON.parse(r.stdout).hookSpecificOutput;
@@ -236,6 +240,14 @@ describe('merge-preflight: spawned before gh pr merge', () => {
 
   it('5. facts it cannot read ask with the reason: no gh, gh failing, gh slow, no PR number, no origin remote', () => {
     const cannot = (why) => `merge preflight could not check Stage A: ${why}. Check it by hand before merging.`;
+    const expectSendBack = (r, why) => {
+      assert.equal(r.status, 0, r.stderr);
+      const d = decisionOf(r);
+      assert.ok(d, 'never silent');
+      assert.equal(d.decision, 'deny', 'sent back to Claude, never a silent allow and never a prompt (#220)');
+      assert.equal(d.lines[0], sendBack(why));
+      return d;
+    };
     const expectAsk = (r, why) => {
       assert.equal(r.status, 0, r.stderr);
       const d = decisionOf(r);
@@ -268,8 +280,9 @@ describe('merge-preflight: spawned before gh pr merge', () => {
     'gh pr view timed out after 1.5 s');
     assert.ok(Date.now() - started < 25000, 'the bound, not the delay, ended the call');
 
+    // #220 (Mark 01-01): a command the check cannot read goes back to Claude to rewrite, never to the person.
     const noNumber = sandbox();
-    expectAsk(runHook(payload('gh pr merge --squash', noNumber.dir), hookEnv(noNumber, { ledger: 'none' }), noNumber.dir),
+    expectSendBack(runHook(payload('gh pr merge --squash', noNumber.dir), hookEnv(noNumber, { ledger: 'none' }), noNumber.dir),
       'no PR number: it names no PR (the current branch\'s)');
     assert.deepEqual(noNumber.shim.readCalls(), [], 'nothing to ask gh about');
 
@@ -732,5 +745,23 @@ describe('merge-preflight: review fix 7, the Stage B window is labeled, cleaned 
     const touches = d.lines.find((l) => l.startsWith('this PR touches: '));
     assert.ok(touches.includes('billingevil'), touches);
     assert.ok(touches.length < 300, `each subsystem is capped (${touches.length})`);
+  });
+});
+
+describe('merge-preflight: #220, a command it cannot read goes back to Claude', () => {
+  it('a non-literal gh command is denied with the plain-command line; a readable clean merge still asks', () => {
+    const box = sandbox();
+    const d = decisionOf(runHook(payload('gh $SUB merge 1429 --merge', box.dir), hookEnv(box, { ledger: 'none' }), box.dir));
+    assert.ok(d, 'never silent');
+    assert.equal(d.decision, 'deny');
+    assert.match(d.lines[0], /^merge preflight cannot read this command: .*Run the merge as one plain command/);
+    assert.ok(!d.reason.includes(STAGE_B_QUESTION), 'no Stage B question: nothing was checked');
+    const ok = sandbox();
+    assert.equal(decisionOf(runHook(payload(MERGE, ok.dir), hookEnv(ok, { ledger: 'none' }), ok.dir)).decision, 'ask', 'a real merge still asks');
+  });
+
+  it('facts it cannot fetch for a readable merge still ask the person (gh failing)', () => {
+    const failing = sandbox({ table: mf.ghTable({ view: { code: 1, stderr: 'boom\n' } }) });
+    assert.equal(decisionOf(runHook(payload(MERGE, failing.dir), hookEnv(failing, { ledger: 'none' }), failing.dir)).decision, 'ask');
   });
 });
