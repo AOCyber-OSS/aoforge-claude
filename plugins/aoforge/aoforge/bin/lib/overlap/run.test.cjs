@@ -20,6 +20,8 @@
 //      of three; --for keeps the subject's stack pairs; --plan lists none.
 //  18 (quick 66). On a real stack world with no PRs: ancestry and equal heads are stacks, siblings and a worktree
 //      parked on an old main commit stay conflicts, and a failed rev-list warns and leaves every pair a conflict.
+//  19 (quick 66). In a checkout that has only the old planning directory, one warning naming the root and
+//      /aoforge:adopt, and the run goes on; none in a current checkout or with no cwd.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,6 +34,8 @@ const cw = require('../__fixtures__/overlap-cli-fixtures.cjs');
 const gx = require('../__fixtures__/overlap-git-fixtures.cjs');
 const lr = require('./local-reader.cjs');
 const rp = require('./report.cjs');
+const { planningProject } = require('../__fixtures__/legacy-layout-fixtures.cjs');
+const { legacyLayoutMessage } = require('../planning-layout.cjs');
 const ghClient = require('../gh-client.cjs');
 const owners = require('./owners.cjs');
 const asm = require('./assemble.cjs');
@@ -198,6 +202,28 @@ describe('runOverlap', () => {
         gx.cleanup();
       }
     });
+  });
+
+  test('19. an old-layout checkout is one warning, and the report is still built', () => {
+    const old = planningProject({ layout: 'legacy', git: false });
+    const current = planningProject({ layout: 'aoforge', git: false });
+    try {
+      const f = fixtureDeps();
+      const at = (cwd, home) => run.runOverlap({ cwd, home, env: {}, now: NOW, flags: {}, deps: f.deps });
+      const message = legacyLayoutMessage(old.root);
+      const r = at(old.root, old.home);
+      assert.deepEqual(r.warnings, [message]);
+      assert.ok(message.includes(old.root) && message.includes('/aoforge:adopt'));
+      assert.ok(r.conflicts.length > 0, 'and it goes on');
+      const sub = path.join(old.root, 'src', 'deep');
+      fs.mkdirSync(sub, { recursive: true });
+      assert.deepEqual(at(sub, old.home).warnings, [message], 'from a directory below the root');
+      assert.deepEqual(at(current.root, current.home).warnings, []);
+      assert.deepEqual(at(null, old.home).warnings, [], 'the sweep has no cwd');
+    } finally {
+      old.cleanup();
+      current.cleanup();
+    }
   });
 
   describe('in the CLI world', () => {

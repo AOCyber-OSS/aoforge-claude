@@ -15,7 +15,8 @@
 //      `resolve-model executor`, `current-timestamp`, `generate-slug "a b"`, `upgrade --global --check` and
 //      `state load --help` run (exit 0); `config-get workflow.auto_advance` is not guarded either, but since TRD 78-11
 //      it reads `.aoforge/config.json` only, so it exits 1 with its own "No config.json found" error (never the legacy
-//      config); still no `.aoforge/`.
+//      config); still no `.aoforge/`. `overlap` writes no planning tree either, so it runs (quick 66, #208): the
+//      report carries the message once, as a warning, and `overlap show` reads it back.
 //   7. An `.aoforge/` project nested below a legacy one: commands run there (the nearer real project wins) and the
 //      outer legacy directory is untouched. A both-layout project: commands run (W066 both is advisory).
 //   8. legacyLayoutGuard, table-driven over every command in help.cjs COMMANDS: the exempt set equals
@@ -43,7 +44,7 @@ const OLD = LEGACY.planningDir;
 /** The commands the guard lets through in a legacy-only project, decided with grep evidence (see the module). */
 const EXPECTED_EXEMPT = [
   'adopt', 'calibrate', 'changelog', 'doctor', 'estimate', 'exec-context', 'global-config', 'handoff', 'merge-driver',
-  'project-accept', 'project-decline', 'transcript-export', 'validate',
+  'overlap', 'project-accept', 'project-decline', 'transcript-export', 'validate',
 ];
 
 const REFUSED = [
@@ -169,6 +170,17 @@ describe('6. a legacy-only project: doctor and validate report, global commands 
     assert.equal(r.status, 1, r.out);
     assert.ok(r.stderr.includes(`No config.json found at ${path.join(p.root, NEW, 'config.json')}`), r.out);
     assert.equal(r.stderr.includes(legacyLayoutMessage(p.root)), false, r.out);
+  });
+
+  test('6. overlap --no-github runs and warns once, naming the root and /aoforge:adopt; show reads it back', () => {
+    const message = legacyLayoutMessage(p.root);
+    assert.ok(message.includes(p.root) && message.includes('/aoforge:adopt'));
+    const r = runAt(p, p.root, ['overlap', '--no-github']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.stdout.split(`Warning: ${message}`).length - 1, 1, r.out);
+    const shown = runAt(p, p.root, ['overlap', 'show']);
+    assert.equal(shown.status, 0, shown.out);
+    assert.ok(shown.stdout.includes(`Warning: ${message}`), shown.out);
   });
 
   test(`6. still no ${NEW}/`, () => {

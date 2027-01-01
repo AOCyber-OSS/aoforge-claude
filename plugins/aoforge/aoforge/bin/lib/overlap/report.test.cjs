@@ -12,6 +12,7 @@
 //  Also: wrong-owner: only the running session's own units carry "you".
 //  17 (quick 66). Stacks get one section after the conflicts, one line per chain, lowest first; no section when there
 //      are none; toJson always holds `stacks`.
+//  18 (quick 66). Warnings are in the text, one line each, ten at most before `+N more warnings (--all)`.
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -137,6 +138,20 @@ describe('report', () => {
     assert.doesNotMatch(rp.renderText(fixtureReport({ flags: { all: true } })), /Stacks, not conflicts/);
     assert.deepEqual(JSON.parse(rp.toJson({ version: 1 })).stacks, []);
     assert.deepEqual(JSON.parse(rp.toJson(r)).stacks, r.stacks);
+  });
+
+  test('18. warnings are lines of the text, capped at ten unless --all', () => {
+    const base = { version: 1, generated_at: '2026-12-30T12:00:00.000Z', repos: ['o/alpha'], ledger: { configured: true } };
+    const text = rp.renderText({ ...base, warnings: ['one thing', 'another thing'] });
+    assert.match(text, /^Warning: one thing\nWarning: another thing$/m);
+    assert.doesNotMatch(rp.renderText(base), /Warning/);
+    const many = Array.from({ length: 13 }, (_, i) => `warning number ${i}`);
+    const capped = rp.renderText({ ...base, warnings: many });
+    assert.deepEqual(capped.split('\n').filter((l) => l.startsWith('Warning: ')), many.slice(0, 10).map((w) => `Warning: ${w}`));
+    assert.match(capped, /^\+3 more warnings \(--all\)$/m);
+    const all = rp.renderText({ ...base, warnings: many }, { all: true });
+    assert.equal(all.split('\n').filter((l) => l.startsWith('Warning: ')).length, 13);
+    assert.doesNotMatch(all, /more warnings/);
   });
 
   test('15. toJson: every list an array, generated_at from now, ids stable across input order', () => {
