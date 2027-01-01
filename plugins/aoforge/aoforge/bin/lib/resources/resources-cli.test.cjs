@@ -328,6 +328,33 @@ test('96-06 3. isolation: agents now sums every live session and marks the calle
   assert.equal(fs.readFileSync(files[fx.SESSION_C.id], 'utf-8'), cBytes, 'the dead session\'s file is never written');
 });
 
+// #211 part B: the hourly check counted 0 agents running while 6 were live; the line read as if it were now.
+test('#211 B1. limits and bare resources: the agents_total count says it is from the check and how old; the live count is beside it; each session sees its own', (t) => {
+  const h = fx.makeResourceHome();
+  t.after(h.cleanup);
+  writeCapacity(h, fx.backpressureCapacityFile({ checked_at: iso(NOW - 47 * 60000) }));
+  fx.sessionsWithAgents(
+    h.stateDir,
+    [
+      { sessionId: fx.SESSION_A.id, claudePid: fx.SESSION_A.claudePid, agents: 2 },
+      { sessionId: fx.SESSION_B.id, claudePid: fx.SESSION_B.claudePid, agents: 3, pending: 1 },
+    ],
+    { now: NOW },
+  );
+  const isAlive = () => true;
+  const limits = run(h, ['limits'], { isAlive, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_A.id } }).stdout;
+  assert.match(lineOf(limits, 'agents (machine)'), /^agents \(machine\) 1 {2}agents_total 1: 0 running at the check 47m ago \+ 1 more \(every signal clear: /);
+  assert.equal(lineOf(limits, 'agents now:'), 'agents now: 6 running across 2 session(s), 2 in this session');
+
+  const bare = run(h, [], { isAlive, env: { CLAUDE_CODE_SESSION_ID: fx.SESSION_B.id } }).stdout;
+  assert.match(lineOf(bare, 'agents (machine)'), /agents_total 1: 0 running at the check 47m ago \+ 1 more/);
+  assert.equal(lineOf(bare, 'agents now:'), 'agents now: 6 running across 2 session(s), 4 in this session');
+
+  // A check just taken says so, and its own count needs no age.
+  const checked = run(h, ['check'], { isAlive });
+  assert.match(checked.stdout, /^agents \(machine\) \d+ {2}agents_total \d+: \d+ running at this check \+ /m);
+});
+
 // TRD 98-04 (named change, case 5): the `agent cost:` lines are `agent memory:` lines, information only.
 test('96-06 4 / 98-04 5. agent memory and the 14-day samples: p90 of 8 from A and B; B\'s 3 alone use the default; none recorded', (t) => {
   const seeded = (lists) => {
