@@ -389,7 +389,7 @@ const CORPUS = [
 const SEQUENCES = [
   { id: 'repeat-ls', command: 'ls -la', calls: 5, expect: [null, null, null, null, 'deny'], warnAt: 3,
     why: 'guard-no-progress warns on stderr at the 3rd identical call and sends the 5th back to Claude (#220), counted once per call' },
-  { id: 'repeat-wait-task', command: 'sleep 60; tail -3 /private/tmp/claude-501/p/s/tasks/b1.output', calls: 5, expect: [null, null, null, null, null],
+  { id: 'repeat-wait-task', command: 'sleep 60; tail -3 /private/tmp/claude-501/p/s/tasks/b1.output', calls: 5, expect: [null, null, null, null, null], counted: false,
     why: 'a wait on the session\'s own background task is not a repeat (#220)' },
   { id: 'repeat-commit', command: 'git commit -m x', calls: 5, expect: ['deny', 'deny', 'deny', 'deny', 'deny'], warnAt: 3,
     why: 'the commit deny and the guard deny merge at step 5; the step-3 warning still reaches stderr' },

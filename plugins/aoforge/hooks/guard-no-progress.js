@@ -10,10 +10,12 @@
  *
  * Escalation policy this implements (TRD 28-05):
  *   - 3rd identical call  -> warn on stderr. Non-blocking; the agent keeps control.
- *   - 5th identical call  -> permissionDecision 'ask'. The loop is now costing
- *                            more than the interruption, and a human deciding is
- *                            the correct escalation — not a bigger model, which
- *                            cannot fix environment friction.
+ *   - 5th identical call  -> permissionDecision 'deny' with the reason, back to
+ *                            Claude (#220, Mark 01-01: it used to ask the person,
+ *                            which interrupted more than the loop cost).
+ *   - A wait on the session's own background work (a sleep that reads a task
+ *     output file, a poll loop, `gh run watch`, `gh pr checks --watch`) is
+ *     never counted: it repeats by design (#220).
  *
  * Deliberately NOT wired to tool errors. The 2026-08-18 audit measured a
  * 3.6-4.3% tool-error rate at EVERY model tier, much of it gate false positives.
@@ -65,6 +67,15 @@ const store = require('../aoforge/bin/lib/progress-guard-store.cjs');
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 /** Tools whose repetition is normal and not a loop signal. */
 const IGNORED_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'AskUserQuestion']);
+
+/** #220: a call that waits on background work: a sleep reading a task output file, a poll loop, or a gh watch. */
+function isWaitCall(tool, toolInput) {
+  if (tool !== 'Bash' || !toolInput || typeof toolInput.command !== 'string') return false;
+  const c = toolInput.command;
+  if (/\bgh\s+run\s+watch\b/.test(c) || /\bgh\s+pr\s+checks\b[^|;&]*--watch\b/.test(c)) return true;
+  if (/\b(until|while)\b[\s\S]*\bdo\b[\s\S]*\bsleep\s+\d/.test(c)) return true;
+  return /\bsleep\s+\d/.test(c) && /\/tasks\/[\w.-]+\.output\b/.test(c);
+}
 
 /** A run of one tool is looked at every RUN_POINT_EVERY calls, from this length on. */
 const RUN_POINT_EVERY = 4;
@@ -140,6 +151,8 @@ function main() {
 
   const tool = input.tool_name;
   if (!tool || IGNORED_TOOLS.has(tool)) return;
+  // #220: waiting on the session's own background work repeats by design; it is not a stuck loop.
+  if (isWaitCall(tool, input.tool_input)) return;
 
   const planningDir = findPlanningDir(process.cwd());
   if (!planningDir) return; // not an AOForge project
@@ -190,7 +203,8 @@ function main() {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
-        permissionDecision: 'ask',
+        // #220 (Mark 01-01): back to Claude with the reason, never a prompt to the person.
+        permissionDecision: 'deny',
         permissionDecisionReason: text,
       },
     }));
@@ -203,4 +217,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { main, findPlanningDir, trailingRun, IGNORED_TOOLS, SESSION_TTL_MS };
+module.exports = { main, findPlanningDir, trailingRun, isWaitCall, IGNORED_TOOLS, SESSION_TTL_MS };

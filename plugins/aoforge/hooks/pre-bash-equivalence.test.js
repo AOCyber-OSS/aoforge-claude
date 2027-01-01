@@ -276,12 +276,15 @@ describe('pre-bash equivalence: sequences', { concurrency: CONCURRENCY }, () => 
           const oc = observe(ch, b);
           assert.deepEqual(od, oc, `${s.id} step ${step} diverged`);
           assert.equal(od.decision, s.expect[step - 1], `${s.id} step ${step}: decision`);
-          assert.equal(od.guard.length === 1 && od.guard[0].streak, step, `${s.id} step ${step}: one call counted per step`);
+          if (s.counted === false) assert.equal(od.guard.length, 0, `${s.id} step ${step}: a wait on background work is never counted (#220)`);
+          else assert.equal(od.guard.length === 1 && od.guard[0].streak, step, `${s.id} step ${step}: one call counted per step`);
           const warned = od.stderr.some((l) => /No-progress guard: `Bash` has now been called 3 times/.test(l));
           assert.equal(warned, step === s.warnAt, `${s.id} step ${step}: the guard warning is on stderr only at step ${s.warnAt}`);
           if (step === 5) {
             const stuck = od.reasons.some((r) => /No-progress guard: `Bash` has been called 5 times/.test(r));
-            assert.equal(stuck, s.expect[4] === 'ask', `${s.id} step 5: the guard's ask reason is kept only when ask wins`);
+            // #220: the guard now denies at step 5, so its reason is kept beside any other deny (pre-bash keeps every
+            // reason of the winning decision); a sequence the guard never counts has none.
+            assert.equal(stuck, s.counted !== false, `${s.id} step 5: the guard's reason is kept whenever it trips`);
           }
         }
       } finally {
