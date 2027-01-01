@@ -15,13 +15,17 @@
 //      `resolve-model executor`, `current-timestamp`, `generate-slug "a b"`, `upgrade --global --check` and
 //      `state load --help` run (exit 0); `config-get workflow.auto_advance` is not guarded either, but since TRD 78-11
 //      it reads `.aoforge/config.json` only, so it exits 1 with its own "No config.json found" error (never the legacy
-//      config); still no `.aoforge/`.
+//      config); still no `.aoforge/`. `overlap` writes no planning tree either, so it runs (quick 66, #208): the
+//      report carries the message once, as a warning, and `overlap show` reads it back.
 //   7. An `.aoforge/` project nested below a legacy one: commands run there (the nearer real project wins) and the
 //      outer legacy directory is untouched. A both-layout project: commands run (W066 both is advisory).
 //   8. legacyLayoutGuard, table-driven over every command in help.cjs COMMANDS: the exempt set equals
 //      EXEMPT_COMMANDS (pinned below, each with a non-empty reason); every other `mutates` command and `init` is
 //      refused in a legacy-only root; every remaining command passes; nothing is refused outside a legacy root;
 //      `upgrade --global|--prune|--register` and any help flag pass; an unknown command passes.
+//   9. (quick 66, #207) The two commands skills run as they load, `state digest --raw` and `roadmap digest --raw`,
+//      report instead of refusing: exit 0, the message on stdout, at the root and from a subdirectory. Their plain
+//      forms, and every other command with --raw, still exit 1; no `.aoforge/` and the legacy directory unchanged.
 //
 // Fixtures: legacy-layout-fixtures.planningProject / nestedProject (hand-built trees, fake HOME, hermetic env).
 
@@ -43,7 +47,7 @@ const OLD = LEGACY.planningDir;
 /** The commands the guard lets through in a legacy-only project, decided with grep evidence (see the module). */
 const EXPECTED_EXEMPT = [
   'adopt', 'calibrate', 'changelog', 'doctor', 'estimate', 'exec-context', 'global-config', 'handoff', 'merge-driver',
-  'project-accept', 'project-decline', 'transcript-export', 'validate',
+  'overlap', 'project-accept', 'project-decline', 'transcript-export', 'validate',
 ];
 
 const REFUSED = [
@@ -171,6 +175,17 @@ describe('6. a legacy-only project: doctor and validate report, global commands 
     assert.equal(r.stderr.includes(legacyLayoutMessage(p.root)), false, r.out);
   });
 
+  test('6. overlap --no-github runs and warns once, naming the root and /aoforge:adopt; show reads it back', () => {
+    const message = legacyLayoutMessage(p.root);
+    assert.ok(message.includes(p.root) && message.includes('/aoforge:adopt'));
+    const r = runAt(p, p.root, ['overlap', '--no-github']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.stdout.split(`Warning: ${message}`).length - 1, 1, r.out);
+    const shown = runAt(p, p.root, ['overlap', 'show']);
+    assert.equal(shown.status, 0, shown.out);
+    assert.ok(shown.stdout.includes(`Warning: ${message}`), shown.out);
+  });
+
   test(`6. still no ${NEW}/`, () => {
     assert.deepEqual(newDirsUnder(p.root), []);
   });
@@ -278,5 +293,68 @@ describe('8. legacyLayoutGuard over every command in help.cjs COMMANDS', () => {
     fs.mkdirSync(sub, { recursive: true });
     assert.deepEqual(guard(sub, ['state'], legacy.home), { root: legacy.root, message: legacyLayoutMessage(legacy.root) });
     assert.equal(guard(sub, ['state'], legacy.root), null, 'the walk never returns $HOME');
+  });
+});
+
+// ─── 9. the load-time digests report instead of refusing (quick 66, #207) ─────
+
+const DIGESTS = [['state', 'digest'], ['roadmap', 'digest']];
+
+describe('9. a legacy-only project: the load-time digests report the layout and exit 0', () => {
+  let p;
+  let deep;
+  let message;
+  let legacyBefore;
+  before(() => {
+    p = planningProject({ layout: 'legacy', git: true });
+    deep = path.join(p.root, 'src', 'deep');
+    fs.mkdirSync(deep, { recursive: true });
+    message = legacyLayoutMessage(p.root);
+    legacyBefore = snapshotTree(path.join(p.root, OLD));
+  });
+  after(() => p.cleanup());
+
+  for (const args of DIGESTS) {
+    test(`9. ${args.join(' ')} --raw: exit 0, the message on stdout, at the root and from a subdirectory`, () => {
+      for (const dir of [p.root, deep]) {
+        const r = runAt(p, dir, [...args, '--raw']);
+        assert.equal(r.status, 0, `${dir}\n${r.out}`);
+        assert.equal(r.stdout, message);
+        assert.equal(r.stderr, '');
+      }
+    });
+
+    test(`9. ${args.join(' ')} without --raw still exits 1, the message on stderr`, () => {
+      const r = runAt(p, p.root, args);
+      assert.equal(r.status, 1, r.out);
+      assert.equal(r.stdout, '');
+      assert.ok(r.stderr.includes(message), r.out);
+    });
+  }
+
+  test('9. another subcommand with --raw still exits 1', () => {
+    for (const args of [['state', 'load'], ['state', 'get', 'x'], ['roadmap', 'analyze'], ['init', 'plan-objective', '1']]) {
+      const r = runAt(p, p.root, [...args, '--raw']);
+      assert.equal(r.status, 1, `${args.join(' ')}\n${r.out}`);
+      assert.equal(r.stdout, '', args.join(' '));
+      assert.ok(r.stderr.includes(message), r.out);
+    }
+  });
+
+  test('9. legacyLayoutGuard asks for a report for exactly those two, and only with raw', () => {
+    const { legacyLayoutGuard } = guardModule();
+    const ask = (args, raw) => legacyLayoutGuard({ command: args[0], args, cwd: p.root, commands: COMMANDS, home: p.home, raw });
+    assert.deepEqual(ask(['state', 'digest'], true), { root: p.root, message, report: true });
+    assert.deepEqual(ask(['state', 'digest'], false), { root: p.root, message });
+    const reported = [];
+    for (const command of Object.keys(COMMANDS)) {
+      for (const args of [[command], [command, 'digest']]) if ((ask(args, true) || {}).report) reported.push(args.join(' '));
+    }
+    assert.deepEqual(reported.sort(), ['roadmap digest', 'state digest']);
+  });
+
+  test(`9. no ${NEW}/ appears and the legacy directory is byte-identical`, () => {
+    assert.deepEqual(newDirsUnder(p.root), []);
+    assert.deepEqual(snapshotTree(path.join(p.root, OLD)), legacyBefore);
   });
 });

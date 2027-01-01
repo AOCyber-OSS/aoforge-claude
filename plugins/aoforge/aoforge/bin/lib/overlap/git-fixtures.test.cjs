@@ -9,6 +9,8 @@
 //       feat/stale (60 days before FIXED_NOW), and session name files for A, B and C; `expect` names each unit.
 //   F2. wrong-owner: the session files name three distinct roots (A inside wt-a, B wt-b, C the main checkout), and no
 //       session file names wt-orphan.
+//   F3. stackWorld() (quick 66): upper and sibling both contain lower and not each other; feat/twin is upper's commit;
+//       parked/old is an older main commit with one uncommitted edit.
 
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -67,6 +69,20 @@ describe('overlap git world', () => {
       assert.equal(f.name, s.name);
       assert.equal(typeof f.pid, 'number');
     }
+  });
+
+  test('F3. the stack world: lower under upper and sibling, a twin of upper, a parked old main commit', () => {
+    const s = gx.stackWorld();
+    const contains = (upper, lower) => mr.git(s.main, 'merge-base', upper, lower) === mr.git(s.main, 'rev-parse', lower);
+    assert.ok(contains('feat/upper', 'feat/lower'));
+    assert.ok(contains('feat/sibling', 'feat/lower'));
+    assert.ok(!contains('feat/upper', 'feat/sibling'));
+    assert.ok(!contains('feat/sibling', 'feat/upper'));
+    assert.equal(mr.git(s.main, 'rev-parse', 'origin/feat/twin'), s.heads.upper);
+    assert.ok(contains('origin/main', 'parked/old'));
+    assert.notEqual(mr.git(s.main, 'rev-parse', 'origin/main'), s.heads.parked, 'an OLD main commit');
+    assert.ok(contains('feat/lower', 'parked/old'), 'so ancestry alone would put it under every branch');
+    assert.match(mr.git(s.wt.parked, 'status', '--porcelain=v2'), /^1 \.M .* web\/app\.js$/m);
   });
 
   test('F2. wrong-owner: the session files name three distinct roots, none of them wt-orphan', () => {

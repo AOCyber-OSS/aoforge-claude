@@ -18,6 +18,8 @@
 //      item, no comment.
 //  17. wrong-owner: --owner a5 on ov-batch exits 1 and writes nothing; ov-batch's notices are only under b7's and c1's
 //      keys, none under a5's; the ledger wait goes only to the owner; no file in any fixture worktree changes.
+//  18 (quick 66). A stacked pair with the same uncommitted file: a notice to each unit, one ledger wait on the lower
+//      unit's owner (no batch), no comment without a PR or issue, and the text says what is uncommitted.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -29,6 +31,9 @@ const ghClient = require('../gh-client.cjs');
 const inbox = require('./inbox.cjs');
 const cli = require('./overlap-cli.cjs');
 const approve = require('./approve.cjs');
+const ux = require('../__fixtures__/overlap-unit-fixtures.cjs');
+const sc = require('./score.cjs');
+const rp = require('./report.cjs');
 
 const NOW = af.FIXED_NOW;
 const HOUR = 3600000;
@@ -203,5 +208,29 @@ describe('aof-tools overlap approve', () => {
     const waits = ledgerVerbs(w).filter((c) => c.argv[0] === 'wait');
     assert.deepEqual(waits.map((c) => c.argv[c.argv.indexOf('--on') + 1]), ['b7']);
     assert.deepEqual(w.changedSince(before), [], 'no file in any repo or worktree changed');
+  });
+
+  test('18. a stacked pair with the same uncommitted file: notices to both, a wait on the lower one\'s owner', () => {
+    const w = af.approveWorld();
+    const H = { low: '1'.repeat(40), up: '2'.repeat(40) };
+    const wt = (branch, root, head, name) => ux.unit({ branch, root, head, files: ['web/app.js'], dirty_files: ['web/app.js'], owner: { name } });
+    const units = [wt('feat/stack-low', w.wt.b, H.low, 'b7'), wt('feat/stack-up', w.wt.a, H.up, 'a5')];
+    const found = sc.findings(units, { ancestry: { 'o/alpha': { [H.low]: [H.low], [H.up]: [H.low, H.up] } }, ledger: { configured: true } });
+    fs.writeFileSync(path.join(w.overlapDir, 'last.json'), rp.toJson({ ...w.report, generated_at: NOW, units, conflicts: found.conflicts, opportunities: [], stacks: found.stacks }));
+
+    const r = approveCli(w, [found.conflicts[0].id, '--yes']);
+    assert.equal(r.code, 0, r.stderr);
+    const ns = notices(w);
+    assert.deepEqual(ns.map((n) => n.unit).sort(), units.map((u) => u.key));
+    for (const n of ns) {
+      assert.deepEqual(inbox.validateNotice(n), { ok: true, errors: [] });
+      assert.equal(n.bundle.vehicle, 'sequence');
+      assert.match(n.text, /both have uncommitted changes to web\/app\.js\. Bundle: sequence, b7 lands first\. Approved by [^.]+\.$/);
+    }
+    const calls = ledgerVerbs(w);
+    assert.deepEqual(calls.map((x) => x.argv[0]), ['wait']);
+    assert.equal(calls[0].argv[calls[0].argv.indexOf('--on') + 1], 'b7');
+    assert.deepEqual(w.fake.gh.writes, []);
+    assert.match(r.stdout, /^ {2}comments +ok +none to post/m);
   });
 });

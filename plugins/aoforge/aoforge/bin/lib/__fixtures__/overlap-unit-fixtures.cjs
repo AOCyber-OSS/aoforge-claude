@@ -42,7 +42,7 @@ function session(name, cwd, alive = true) {
 function worktreeUnit(repo, branch, root, paths, extra = {}) {
   return {
     kind: 'worktree', repo, repo_root: `/repos/${repo.split('/').pop()}`, root, branch, base: 'origin/main', head: 'a'.repeat(40),
-    files: paths.map((p) => ({ path: p, status: 'M', state: 'committed' })), dirty: false, updated_at: NOW, ...extra,
+    files: paths.map((p) => ({ path: p, status: 'M', state: 'committed' })), dirty: false, dirty_files: [], updated_at: NOW, ...extra,
   };
 }
 
@@ -50,7 +50,7 @@ function worktreeUnit(repo, branch, root, paths, extra = {}) {
 function branchUnit(repo, branch, paths, extra = {}) {
   return {
     kind: 'branch', repo, repo_root: `/repos/${repo.split('/').pop()}`, root: null, branch, base: 'origin/main', head: 'b'.repeat(40),
-    files: paths.map((p) => ({ path: p, status: 'M', state: 'committed' })), dirty: false, updated_at: NOW, ...extra,
+    files: paths.map((p) => ({ path: p, status: 'M', state: 'committed' })), dirty: false, dirty_files: [], updated_at: NOW, ...extra,
   };
 }
 
@@ -154,6 +154,8 @@ function unit(o = {}) {
     footprint: o.footprint || fp.compute(map, { repo, paths: files }),
     confidence: o.confidence || 'high',
     owner: { session: null, name: null, person: null, source: 'none', confidence: 'low', ...(o.owner || {}) },
+    ...(o.head ? { head: o.head } : {}),
+    ...(o.dirty_files ? { dirty_files: o.dirty_files } : {}),
     ...(o.claim ? { claim: o.claim } : {}),
     ...(o.pr ? { pr: o.pr } : {}),
     ...(o.plan ? { plan: o.plan } : {}),
