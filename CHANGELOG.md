@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.7.2] - 2027-01-01
+
+### Fixed
+
+- **The merge check no longer refuses commands that run no merge** (#224). 3.7.1 sent every command the merge check
+  could not read back to Claude with "run the merge as one plain command", including many with no merge at all: a
+  `psql -d app_merged`, an update-branch loop, a Python script that runs `git rev-list --no-merges`. In a replay of
+  10,791 recorded commands, about 344 were refused this way. Now only a command whose text names a merge (`gh ... merge`,
+  a REST merge path, or a merge or merge-queue mutation) is sent back. One with no merge text asks, as before 3.7.1. A
+  real merge still asks, and Stage A still refuses a stale base.
+
 ## [3.7.1] - 2027-01-01
 
 ### Changed

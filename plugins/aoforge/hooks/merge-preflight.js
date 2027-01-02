@@ -134,6 +134,16 @@ function stageA(facts) {
   return { decision: 'ask', line: `merge preflight: ${subject} Stage A passed (base current at ${short(f.tip)}, ${status}).` };
 }
 
+/**
+ * #224: whether the command text itself names a merge, as the shell would join it: `gh ... merge` (a word), a REST merge
+ * path, or a merge or merge-queue mutation. Only such a command is sent back to Claude when the parser cannot read it.
+ */
+function hasMergeText(command) {
+  const { normalize, API_PATH_RE } = require(path.join(__dirname, 'lib', 'merge-precheck.js'));
+  const n = normalize(command);
+  return /\bgh\b[\s\S]*\bmerge\b/.test(n) || API_PATH_RE.test(n) || /\b(?:mergepullrequest|enablepullrequestautomerge|enqueuepullrequest)\b/.test(n);
+}
+
 /** #220: the one line a command the check cannot read gets, sending it back to Claude. */
 function sendBackLine(why) {
   const w = clean(why || 'unknown').replace(/\.+$/, '');
@@ -357,8 +367,14 @@ function run(state) {
     // #220 (Mark 01-01): a command the check cannot read goes back to Claude to rewrite as one plain merge, never to
     // the person and never a silent allow. Facts it cannot fetch for a readable merge (gh down, slow) still ask.
     if (merge.skip) {
-      emit(state, 'deny', sendBackLine(merge.skip));
-      return;
+      // #224: only a command with merge text goes back to Claude; one the parser merely cannot read (no merge text:
+      // `psql -d app_merged`, an update-branch loop, a graphql node query) asks as before 3.7.1, never a silent allow.
+      if (hasMergeText(command)) {
+        emit(state, 'deny', sendBackLine(merge.skip));
+        return;
+      }
+      entries.push({ merge, facts: { ok: false, why: merge.skip, repo: merge.repo, number: merge.pr, auto: merge.auto === true } });
+      continue;
     }
     const facts = readFacts(merge, env, budget);
     if (stageA(facts).decision === 'deny') {
@@ -405,6 +421,6 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  main, decide, decideAll, stageA, sendBackLine, deadlineMs, startBudget, boundFor,
+  main, decide, decideAll, stageA, sendBackLine, hasMergeText, deadlineMs, startBudget, boundFor,
   PRECHECK, API_PATH_RE, API_MUTATION_RE, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE, DEFAULT_DEADLINE_MS,
 };

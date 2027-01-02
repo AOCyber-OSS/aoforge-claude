@@ -571,9 +571,15 @@ describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
         assert.equal(d.decision, 'deny', `${label}: Stage A ran on ${R}#1429 (${d.reason})`);
         assert.match(d.lines[0], /^merge preflight \(runbook Stage A\) refused AOCyberAI\/eden-biz#1429: the PR's base /, label);
       } else {
-        // #220 (Mark 01-01): a merge the check cannot read goes back to Claude, never to the person.
-        assert.equal(d.decision, 'deny', `${label}: ${d.reason}`);
-        assert.match(d.lines[0], /^merge preflight cannot read this command: .*Run the merge as one plain command/, label);
+        // #220 (Mark 01-01): a merge the check cannot read goes back to Claude, never to the person; #224: only when the
+        // command's text names a merge. Without merge text it asks, as before 3.7.1.
+        if (require('./merge-preflight.js').hasMergeText(row.command)) {
+          assert.equal(d.decision, 'deny', `${label}: ${d.reason}`);
+          assert.match(d.lines[0], /^merge preflight cannot read this command: .*Run the merge as one plain command/, label);
+        } else {
+          assert.equal(d.decision, 'ask', `${label}: ${d.reason}`);
+          assert.match(d.lines[0], /^merge preflight could not check Stage A: /, label);
+        }
         if (row.why) assert.match(d.lines[0], row.why, label);
       }
     }
@@ -611,7 +617,7 @@ describe('merge-preflight: review round 2 (spawned)', () => {
     const box = sandbox({ table: mf.ghTable({ tip: mf.OTHER_TIP }) });
     const env = hookEnv(box, { ledger: 'none' });
     const alias = decisionOf(runHook(payload('gh mm 1429', box.dir), env, box.dir));
-    assert.equal(alias?.decision, 'deny', 'an alias or extension goes back to Claude (#220)');
+    assert.equal(alias?.decision, 'ask', 'an alias or extension with no merge text asks (#224)');
     assert.match(alias.lines[0], /gh mm is not a gh command/);
     const split = decisionOf(runHook(payload(`g\\h pr mer\\ge 1429 -R ${R}`, box.dir), env, box.dir));
     assert.equal(split?.decision, 'deny', 'backslashes the shell removes do not hide the merge');
@@ -759,6 +765,25 @@ describe('merge-preflight: #220, a command it cannot read goes back to Claude', 
     assert.ok(!d.reason.includes(STAGE_B_QUESTION), 'no Stage B question: nothing was checked');
     const ok = sandbox();
     assert.equal(decisionOf(runHook(payload(MERGE, ok.dir), hookEnv(ok, { ledger: 'none' }), ok.dir)).decision, 'ask', 'a real merge still asks');
+  });
+
+  it('#224: a command with no merge text that the parser cannot read asks as before 3.7.1, never a send-back', () => {
+    const box = sandbox();
+    const env = hookEnv(box, { ledger: 'none' });
+    for (const command of [
+      'docker -H unix://$HOME/.docker/run/docker.sock exec pg psql -d app_merged -tAc "select 1"',
+      'for p in 1 2; do gh api -X PUT repos/o/r/pulls/$p/update-branch; done',
+      'id=$(gh pr view 5 --json id -q .id); gh api graphql -f query=\'query($id:ID!){node(id:$id){id}}\' -f id=$id',
+      'gh mm 1429',
+    ]) {
+      const d = decisionOf(runHook(payload(command, box.dir), env, box.dir));
+      if (d) assert.notEqual(d.decision, 'deny', `${command}: no merge text, so never sent back (${d.reason})`);
+    }
+    // Merge text it cannot read is still sent back to Claude.
+    const sudo = decisionOf(runHook(payload(`sudo gh pr merge 1429 -R ${R}`, box.dir), env, box.dir));
+    assert.equal(sudo.decision, 'deny');
+    const enqueue = decisionOf(runHook(payload('gh api graphql -f query=\'mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){clientMutationId}}\' -f id=$X', box.dir), env, box.dir));
+    assert.ok(enqueue, 'a merge-queue mutation is never silent');
   });
 
   it('facts it cannot fetch for a readable merge still ask the person (gh failing)', () => {
