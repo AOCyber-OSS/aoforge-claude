@@ -65,6 +65,11 @@ function explicitDoneOp(o = {}) {
   return defined({ op: 'explicit-done', lg: 'LG-31', at: at(30), ...o });
 }
 
+/** A person-prompt op (#204, the hook writes it when the person typed a prompt): at t0 + 10 s. */
+function personPromptOp(o = {}) {
+  return defined({ op: 'person-prompt', at: at(10), ...o });
+}
+
 /** One journal line: the op as JSON and a newline. */
 function opLine(op) {
   return `${JSON.stringify(op)}\n`;
@@ -123,6 +128,6 @@ function okWaitFor(id, o = {}) {
 }
 
 module.exports = {
-  T0, at, openOp, resolveOp, withdrawOp, explicitOp, explicitDoneOp, opLine, journalWith, stateWith,
+  T0, at, openOp, resolveOp, withdrawOp, explicitOp, explicitDoneOp, personPromptOp, opLine, journalWith, stateWith,
   fakeClock, fakeSleep, listMine, okWaitFor,
 };

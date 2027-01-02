@@ -5,6 +5,9 @@
  * aoforge-ledger answering with 83-07's wait fixtures (core 04-02 shapes). The session is a1 (AOFORGE_SESSION_ID A1)
  * unless a row says otherwise. Core decides every refusal; the client forwards, prints and passes the exit code on.
  *
+ * Since quick 68 (#204) ending a wait on a person needs a prompt the person typed since it opened: the rows that end
+ * LG-31 record one first (`typedSince`); the refusals themselves are work-ledger-cli.person-wait.test.cjs.
+ *
  * Test list (spawned):
  *  1. `wait --on mark --for LG-12 --scope 'prod LG-12' --title 'prod go'` → argv `wait --on mark --for LG-12 --scope
  *     prod LG-12 --title prod go --json` (scope and title one value each), identity a1; stdout `LG-31 waits on mark for
@@ -41,6 +44,7 @@ const { spawnSync } = require('node:child_process');
 
 const fx = require('./__fixtures__/work-ledger-fixtures.cjs');
 const wx = require('./__fixtures__/work-ledger-wait-fixtures.cjs');
+const afx = require('./__fixtures__/work-ledger-attention-fixtures.cjs');
 
 const TOOLS = path.join(__dirname, '..', 'aof-tools.cjs');
 const A1 = wx.waitSession('a1').session_id;
@@ -63,6 +67,10 @@ function ledger(fake, args, { id = A1, env } = {}) {
   const r = spawnSync(process.execPath, [TOOLS, 'ledger', ...args], { cwd: fake.root, encoding: 'utf8', env: e, timeout: 60000 });
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
+
+/** Session `id` opened wait LG-31 on its person at t0, and the person has typed since (#204). */
+const typedSince = (fake, id = A1) => afx.journalWith(id, [afx.explicitOp({ on: 'person' }), afx.personPromptOp()],
+  { dir: path.join(fake.home, '.claude', 'aoforge', 'state', 'work-ledger') });
 
 const argvs = (fake) => fake.readCalls().map((c) => c.argv);
 const verbCalls = (fake) => fake.readCalls().filter((c) => c.argv[0] !== 'version');
@@ -105,6 +113,7 @@ describe('aof-tools ledger wait and resolve: spawned against the fake aoforge-le
 
   it('4. resolve is core\'s update to resolved, with the reason and the answer as typed', () => {
     const fake = install({ update: wx.okResolve(wx.waitView({ scope: undefined, options: ['a', 'b'] }), 'b') });
+    typedSince(fake);
     const r = ledger(fake, ['resolve', 'LG-31', '--reason', 'Mark said go in person', '--answer', 'b']);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'LG-31: open → resolved (answer b)\n');
@@ -115,6 +124,7 @@ describe('aof-tools ledger wait and resolve: spawned against the fake aoforge-le
   it('5. a scoped wait is not resolved by hand: core\'s approval-missing, what it looked at, nothing written', () => {
     const url = 'https://github.com/AOCyberAI/aoforge-ledger/issues/12#issuecomment-1';
     const fake = install({ update: wx.approvalMissing({ found: [{ url, login: 'dev-one', why: 'not-approver' }] }) });
+    typedSince(fake);
     const r = ledger(fake, ['resolve', 'LG-31', '--reason', 'Mark said yes']);
     assert.equal(r.status, 3);
     const lines = r.stdout.trimEnd().split('\n');
@@ -129,6 +139,7 @@ describe('aof-tools ledger wait and resolve: spawned against the fake aoforge-le
 
   it('6. another session cannot resolve a1\'s wait: refused once, naming a1, nothing written', () => {
     const fake = install({ update: fx.refusal('not-owner', { key: 'LG-31', owner: wx.waitSession('a1'), caller: fx.session('b7') }) });
+    typedSince(fake, B7);
     const r = ledger(fake, ['resolve', 'LG-31', '--reason', 'done'], { id: B7 });
     assert.equal(r.status, 3);
     const lines = r.stdout.trimEnd().split('\n');
@@ -148,6 +159,7 @@ describe('aof-tools ledger wait and resolve: spawned against the fake aoforge-le
         fx.refusal('bad-transition', { key: 'LG-31', caller: wx.waitSession('a1'), need: 'reason', message: 'LG-31: open → resolved needs a reason' }),
       ],
     });
+    typedSince(fake);
     const c = ledger(fake, ['resolve', 'LG-31', '--reason', 'x', '--answer', 'c']);
     assert.equal(c.status, 3);
     assert.match(c.stdout, /^refused \(bad-transition\): LG-31: answer "c" is not one of the wait's options \(a, b\)\n/);
@@ -163,9 +175,11 @@ describe('aof-tools ledger wait and resolve: spawned against the fake aoforge-le
   it('8. withdrawing or expiring a wait is a plain update, forwarded unchanged', () => {
     const withdrawn = { code: 0, json: { ok: true, item: wx.waitView({ state: 'withdrawn' }), events: ['state'], changes: ['LG-31: open → withdrawn'], unchanged: [] } };
     const fake = install({ update: [withdrawn, wx.okResolve(wx.waitView({ scope: undefined, options: ['a', 'b'] }), 'a')] });
+    typedSince(fake);
     const r = ledger(fake, ['update', 'LG-31', '--state', 'withdrawn', '--reason', 'no longer needed']);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'LG-31: open → withdrawn\n');
+    typedSince(fake);
     const a = ledger(fake, ['update', 'LG-31', '--state', 'resolved', '--reason', 'r', '--answer', 'a']);
     assert.equal(a.status, 0, a.stderr);
     assert.deepEqual(verbCalls(fake).map((x) => x.argv), [
@@ -232,6 +246,7 @@ describe('aof-tools ledger wait and resolve: spawned against the fake aoforge-le
     const w = ledger(old, ['wait', '--on', 'mark', '--title', 'x']);
     assert.equal(w.status, 2);
     assert.equal(w.stderr, 'usage: unknown command "wait" (run aoforge-ledger help)\nthis aoforge-ledger has no waits (contract 1.3): aof-tools ledger install\n');
+    typedSince(old);
     const res = ledger(old, ['resolve', 'LG-31', '--reason', 'r', '--answer', 'a']);
     assert.equal(res.status, 2);
     assert.match(res.stderr, /\nthis aoforge-ledger has no waits \(contract 1\.3\): aof-tools ledger install\n$/);

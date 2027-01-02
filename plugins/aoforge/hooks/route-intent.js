@@ -13,6 +13,10 @@
  *
  * Phase G consolidated skill names only.
  *
+ * Only a prompt the person typed is read (#204): one the harness delivered (prompt-origin.cjs: a message from another
+ * session or a subagent, a task notification, a system reminder or notification) gets no reminder and no model
+ * question, and an override phrase in it does not open the edit gate.
+ *
  * TRD 24-02 additions:
  *   - EXECUTE rule (/aoforge:execute-objective)
  *   - TODO rule (/aoforge:todo add)
@@ -30,6 +34,7 @@ const path = require('path');
 const { findProjectRoot, planningRoot } = require('../aoforge/bin/lib/compat.cjs');
 const { NAMES } = require('../aoforge/bin/lib/legacy-names.cjs');
 const { hasOverridePhrase, writeEditOverrideMarker } = require('./lib/edit-override.js');
+const { isHarnessPrompt } = require('../aoforge/bin/lib/prompt-origin.cjs');
 
 function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
@@ -436,7 +441,7 @@ function routingAdvisory(r) {
 // main -- entry point when executed directly
 //
 // TRD 24-02 wiring:
-//   1. Parse input (prompt from UserPromptSubmit payload)
+//   1. Parse input (prompt from UserPromptSubmit payload); a prompt the harness delivered → return (#204)
 //   2. Find planningDir; none → adopt-only reminder (TRD 37-10), else return
 //   3. If override phrase detected → writeEditOverrideMarker BEFORE matchIntent early-return
 //      (override prompts produce no directive but MUST arm gate bypass — decisions 1+4);
@@ -453,6 +458,8 @@ function main() {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
   const prompt = (input.prompt || '').trim();
   if (!prompt) return;
+  // Nobody typed it: a peer quoting "just edit" must not open the gate (#204).
+  if (isHarnessPrompt(prompt)) return;
 
   const planningDir = findPlanningDir(process.cwd());
   if (!planningDir) {

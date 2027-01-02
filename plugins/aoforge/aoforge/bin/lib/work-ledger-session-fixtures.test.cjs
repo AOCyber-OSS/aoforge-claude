@@ -226,6 +226,8 @@ describe('work-ledger session fixtures', () => {
     const openers = {
       crossSession: '<cross-session-message', agentMessage: '<agent-message', taskNotification: '<task-notification',
       systemReminder: '<system-reminder', systemNotification: '[SYSTEM NOTIFICATION',
+      relayedMessage: 'Another Claude session sent a message:\n<cross-session-message',
+      relayedWhileWorking: 'Another Claude session sent a message while you were working:\n<agent-message',
     };
     assert.deepEqual(Object.keys(sfx.HARNESS_PROMPTS).sort(), Object.keys(openers).sort());
     assert.ok(Object.isFrozen(sfx.HARNESS_PROMPTS));

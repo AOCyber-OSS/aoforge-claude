@@ -16,22 +16,33 @@
  *   Notification permission_prompt       open permission, key permission:notified (dropped when a dialog is recorded)
  *   Notification elicitation_dialog      open elicitation, `mcp: <message>`
  *   Notification idle_prompt, auth_*     nothing
- *   Stop (not stop_hook_active)          resolve permission (the turn ended); open question when the final paragraph
- *                                        asks something (extractQuestion), with the message's artifacts
- *   UserPromptSubmit / Interrupt         resolve every automatic record, answered / dismissed in the session; a prompt
- *                                        the harness delivered (prompt-origin.isHarnessPrompt: a cross-session or agent
- *                                        message, a task notification, a system reminder or notification) → nothing,
- *                                        since only the person answers (issue #201)
- *   PermissionDenied                    resolve permission, dismissed in the session
- *   PostToolUse(Failure) of another tool resolve permission, answered in the session (the dialog was answered)
+ *   Stop (not stop_hook_active)          withdraw permission, "the dialog closed" (the turn ended), but not what a
+ *                                        background agent may still be showing (agentsAtStop); open question when the
+ *                                        final paragraph asks something (extractQuestion), with the message's artifacts
+ *   UserPromptSubmit / Interrupt         resolve every automatic record, answered / dismissed in the session; a typed
+ *                                        prompt also records when (`person-prompt`, #204). A prompt the harness
+ *                                        delivered (prompt-origin.isHarnessPrompt: a cross-session or agent message, a
+ *                                        task notification, a system reminder or notification) → nothing, since only
+ *                                        the person answers (issue #201)
+ *   PermissionDenied, and PostToolUse    withdraw that call's own dialog (its key, agent_id and tool_use_id), "the
+ *     or PostToolUseFailure of another     dialog closed", never "answered": no other permission wait changes, and the
+ *     tool                                 permission:notified placeholder names no call (#204)
  *   SessionEnd                           withdraw every automatic record, the session ended
+ *
+ * An open never closes an older wait (#204): the same thing opened again keeps the older record and adds none, and two
+ * different questions both stay open (a question still open was not answered: the turn came from a peer, an agent or a
+ * notification). The one replacement is the dialog's own record taking the place of the permission:notified placeholder.
  *
  * Journal `<stateDir>/attention/<id>.ops.jsonl`: one JSON object per line, written by hooks, the CLI (83-21) and the
  * worker. Ops:
- *   {op: "open", kind, key, title, options?, links?, files?, questions?, tool_use_id?, cwd, at}
+ *   {op: "open", kind, key, title, options?, links?, files?, questions?, tool_use_id?, agent_id?, cwd, at}
  *   {op: "resolve", match: "auto"|"permission"|<key>, reason, answer?, at}
- *   {op: "withdraw", match: "auto", reason, at}
- *   {op: "explicit", lg, title, options?, kind?, at} and {op: "explicit-done", lg, at}   (83-21)
+ *   {op: "withdraw", match: "auto"|"permission"|<key>, reason, agent_id?, tool_use_id?, agents?, at}  (`agents`, from
+ *     Stop: "*" or the subagent ids that may still show a dialog)
+ *   {op: "explicit", lg, title, options?, kind?, on?: "person"|"session", at} and {op: "explicit-done", lg, at}
+ *     (83-21; `on` is whom core said the wait is on, #204)
+ *   {op: "person-prompt", at}   (#204: the person typed a prompt; folds to `last_person_prompt_at`, which the CLI
+ *     needs before it ends a wait on a person)
  *   {op: "written", id, lg, at}, {op: "closed", id, lg, outcome?, reason?, at}            (the worker: so a re-fold of
  *     the whole journal never writes a wait twice)
  *   {op: "surfaced", id, key, at}   (the hook, 83-22: the session was told a record could not be written; `surfaced`)
@@ -68,6 +79,8 @@ const KIND_PREFIX = Object.freeze({
 const AUTO_KINDS = new Set(['ask', 'permission', 'question', 'elicitation']);
 const ANSWERED = 'answered in the session';
 const DISMISSED = 'dismissed in the session';
+/** Why a permission wait ends when its own call ran, failed or was denied, or the turn ended: never "answered" (#204). */
+const CLOSED = 'the dialog closed';
 const ENDED = 'the session ended';
 const NOTIFIED_KEY = 'permission:notified';
 
@@ -311,6 +324,31 @@ function askResolve(p, reason, withAnswer) {
   return [resolveOp(key, reason, typeof picked === 'string' && options.includes(picked) ? picked : undefined)];
 }
 
+/** `op` with which call it is about: `agent_id` (a subagent's) and `tool_use_id`, when the payload carries them. */
+function withCall(op, p) {
+  for (const k of ['agent_id', 'tool_use_id']) if (typeof p[k] === 'string' && p[k]) op[k] = p[k];
+  return op;
+}
+
+/** A tool call that ran, failed or was denied ends its own permission dialog and no other (#204). */
+const dialogClosed = (p) => withCall({ op: 'withdraw', match: dialogKey(p), reason: CLOSED }, p);
+
+/**
+ * Which background agents may still be showing a dialog at this Stop: null for none, '*' when it cannot be told (no
+ * list, or a task that hides which agents it runs: a teammate, a workflow), else the subagents' ids (`agent_id`).
+ */
+function agentsAtStop(p) {
+  if (!Array.isArray(p.background_tasks)) return '*';
+  const ids = [];
+  for (const task of p.background_tasks) {
+    const type = task && task.type;
+    if (type === 'shell' || type === 'monitor') continue;
+    if (type !== 'subagent' || typeof task.id !== 'string' || !task.id) return '*';
+    ids.push(task.id);
+  }
+  return ids.length ? ids : null;
+}
+
 function classifyUnguarded(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return [];
   const cwd = typeof p.cwd === 'string' && p.cwd ? p.cwd : null;
@@ -320,15 +358,15 @@ function classifyUnguarded(p) {
       return tool === 'AskUserQuestion' ? askOpen(p, cwd) : [];
     case 'PostToolUse':
       if (tool === 'AskUserQuestion') return askResolve(p, ANSWERED, true);
-      return tool ? [resolveOp('permission', ANSWERED)] : [];
+      return tool ? [dialogClosed(p)] : [];
     case 'PostToolUseFailure':
       if (tool === 'AskUserQuestion') return askResolve(p, DISMISSED, false);
-      return tool ? [resolveOp('permission', ANSWERED)] : [];
+      return tool ? [dialogClosed(p)] : [];
     case 'PermissionRequest':
       if (!tool || tool === 'AskUserQuestion') return [];
-      return [{ op: 'open', kind: 'permission', key: dialogKey(p), title: permissionTitle(tool, p.tool_input), cwd }];
+      return [withCall({ op: 'open', kind: 'permission', key: dialogKey(p), title: permissionTitle(tool, p.tool_input), cwd }, p)];
     case 'PermissionDenied':
-      return [resolveOp('permission', DISMISSED)];
+      return tool && tool !== 'AskUserQuestion' ? [dialogClosed(p)] : [];
     case 'Notification':
       if (p.notification_type === 'permission_prompt') {
         return [{ op: 'open', kind: 'permission', key: NOTIFIED_KEY, title: titleOf(KIND_PREFIX.permission, p.message || 'a permission dialog'), cwd }];
@@ -339,7 +377,10 @@ function classifyUnguarded(p) {
       return [];
     case 'Stop': {
       if (p.stop_hook_active === true) return [];
-      const ops = [resolveOp('permission', ANSWERED)];
+      const closed = { op: 'withdraw', match: 'permission', reason: CLOSED };
+      const agents = agentsAtStop(p);
+      if (agents !== null) closed.agents = agents;
+      const ops = [closed];
       const q = extractQuestion(p.last_assistant_message);
       if (q) {
         const open = { op: 'open', kind: 'question', key: 'question', title: titleOf(KIND_PREFIX.question, q) };
@@ -350,7 +391,8 @@ function classifyUnguarded(p) {
       return ops;
     }
     case 'UserPromptSubmit':
-      return isHarnessPrompt(p.prompt) ? [] : [resolveOp('auto', ANSWERED)];
+      // `person-prompt` is when the person last typed (#204): `ledger resolve` asks for it before ending their wait.
+      return isHarnessPrompt(p.prompt) ? [] : [{ op: 'person-prompt' }, resolveOp('auto', ANSWERED)];
     case 'Interrupt':
       return [resolveOp('auto', DISMISSED)];
     case 'SessionEnd':
@@ -498,8 +540,25 @@ function matching(records, match) {
 /** A record from an open op. */
 function recordFrom(op) {
   const r = { id: `${op.key}@${op.at}`, key: op.key, kind: op.kind, title: oneLine(op.title) };
-  for (const k of ['options', 'links', 'files', 'questions', 'tool_use_id']) if (op[k] !== undefined) r[k] = op[k];
+  for (const k of ['options', 'links', 'files', 'questions', 'tool_use_id', 'agent_id']) if (op[k] !== undefined) r[k] = op[k];
   return Object.assign(r, { cwd: op.cwd || null, opened_at: op.at, status: 'open', attempts: 0 });
+}
+
+/** Whether a record and an op are about the same call: the same agent, and the same tool_use_id when both name one. */
+const sameCall = (r, op) => (r.agent_id || null) === (op.agent_id || null)
+  && !(r.tool_use_id && op.tool_use_id && r.tool_use_id !== op.tool_use_id);
+
+/**
+ * Whether a resolve or withdraw ends `r`, one of the records its `match` names. A tool call (match: its dialog's key) ends
+ * the same caller's dialog only; a Stop leaves what a background agent may still be showing, and with it the
+ * notification's placeholder, which names no caller.
+ */
+function ends(op, r) {
+  if (r.kind !== 'permission') return true;
+  if (op.match === r.key) return sameCall(r, op);
+  if (op.match !== 'permission' || op.agents === undefined) return true;
+  if (r.key === NOTIFIED_KEY) return false;
+  return !(r.agent_id && (op.agents === '*' || (Array.isArray(op.agents) && op.agents.includes(r.agent_id))));
 }
 
 function applyOp(s, op) {
@@ -510,11 +569,24 @@ function applyOp(s, op) {
       if (!op.key || !op.kind || !op.at) { s.bad_lines += 1; return; }
       const id = `${op.key}@${op.at}`;
       if (s.records.some((r) => r.id === id)) return;
-      if (op.key === NOTIFIED_KEY && s.records.some((r) => r.kind === 'permission' && !r.close && r.key !== NOTIFIED_KEY)) return;
-      for (const r of s.records.filter((x) => !x.close && (x.key === op.key || (op.kind === 'permission' && x.key === NOTIFIED_KEY)))) {
-        // A newer record for the same thing replaces the older: dropped when never written, closed when it was.
-        if (r.lg) r.close = { state: 'resolved', reason: 'replaced by a newer one', at: op.at };
-        else drop(r);
+      const live = s.records.filter((r) => !r.close);
+      if (op.key === NOTIFIED_KEY && live.some((r) => r.kind === 'permission' && r.key !== NOTIFIED_KEY)) return;
+      // #204: an open never closes a wait. The same thing again keeps the older record and adds none; for a question
+      // "the same" is the same text, so a different question stands beside the older one, and for a permission the same
+      // call's caller, so a subagent's dialog stands beside the main one's.
+      const same = live.find((r) => r.key === op.key && (op.kind !== 'question' || r.title === oneLine(op.title))
+        && (op.kind !== 'permission' || sameCall(r, op)));
+      if (same) {
+        // A second identical dialog: still one wait, counted, so one of them closing does not end it.
+        if (op.kind === 'permission' && op.key !== NOTIFIED_KEY && !(same.also || []).includes(id)) same.also = [...(same.also || []), id];
+        return;
+      }
+      if (op.kind === 'permission') {
+        // The one replacement: the dialog's own record takes the place of the notification's placeholder.
+        for (const r of live.filter((x) => x.key === NOTIFIED_KEY)) {
+          if (r.lg) r.close = { state: 'resolved', reason: 'replaced by a newer one', at: op.at };
+          else drop(r);
+        }
       }
       s.records.push(recordFrom(op));
       return;
@@ -522,7 +594,9 @@ function applyOp(s, op) {
     case 'resolve':
     case 'withdraw': {
       if (!op.match) { s.bad_lines += 1; return; }
-      for (const r of matching(s.records, op.match)) {
+      for (const r of matching(s.records, op.match).filter((x) => ends(op, x))) {
+        // Two identical dialogs and one closed: the other is still showing.
+        if (op.match === r.key && r.also && r.also.length) { r.also = r.also.slice(0, -1); continue; }
         if (!r.lg) { drop(r); continue; }
         r.close = { state: op.op === 'resolve' ? 'resolved' : 'withdrawn', reason: op.reason || ANSWERED, at: op.at };
         if (op.op === 'resolve' && op.answer !== undefined) r.close.answer = op.answer;
@@ -535,9 +609,15 @@ function applyOp(s, op) {
       const r = { id: `explicit:${op.lg}`, key: `explicit:${op.lg}`, kind: 'explicit', title: oneLine(op.title), lg: op.lg };
       if (op.options !== undefined) r.options = op.options;
       if (op.kind !== undefined) r.explicit_kind = op.kind;
+      if (op.on !== undefined) r.on = op.on;
       s.records.push(Object.assign(r, { cwd: op.cwd || null, opened_at: op.at, status: 'written', attempts: 0 }));
       return;
     }
+    case 'person-prompt':
+      if (!op.at) { s.bad_lines += 1; return; }
+      // The latest one stands, whatever order the ops are read in.
+      if (!(Date.parse(s.last_person_prompt_at) >= Date.parse(op.at))) s.last_person_prompt_at = op.at;
+      return;
     case 'explicit-done':
       for (const r of s.records.filter((x) => x.kind === 'explicit' && x.lg === op.lg)) drop(r);
       return;
@@ -561,7 +641,8 @@ function applyOp(s, op) {
 /**
  * The state after `ops`, in order (pure; `state` is not changed). Records: `{id, key, kind, title, options?, links?,
  * files?, questions?, tool_use_id?, cwd, opened_at, status: open|written|failed|no-person, attempts, lg?, close?:
- * {state: resolved|withdrawn, reason, answer?, at}, retry_at?, error?, link_retry?, surfaced?}`. An open answered before it was
+ * {state: resolved|withdrawn, reason, answer?, at}, retry_at?, error?, link_retry?, surfaced?, on?}`. Beside them,
+ * `last_person_prompt_at` once the person has typed (#204; absent until then). An open answered before it was
  * written is dropped (nothing reaches the ledger); a written one gets `close`. A resolve or withdraw of `auto` leaves
  * explicit records alone. An op folded twice changes nothing; an unknown or malformed op counts in `bad_lines`.
  */
