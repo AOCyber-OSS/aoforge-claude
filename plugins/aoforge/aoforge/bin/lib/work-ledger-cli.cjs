@@ -9,6 +9,13 @@
  * handler adds nothing else (CONTEXT decision 1): it parses the client's own flags, forwards everything else as typed,
  * and never decides ownership, transitions or staleness.
  *
+ * One thing it does decide, before core runs (#204, quick 68): a session does not end its own wait on a person.
+ * `resolve`, and `update --state resolved|withdrawn|expired`, on a wait on a person is refused (exit 3, `person-wait`,
+ * nothing sent) unless a prompt the person typed has been recorded in this session since the wait opened (the attention
+ * hook's `person-prompt` op). Whom a wait is on comes from the session's journal, else from core's `show`; a lookup that
+ * fails sends nothing and exits with core's code. Waits on a session and items that are not waits are forwarded as
+ * before. A stopgap until typed evidence (83-27). The worker closes waits through the client, not through here.
+ *
  * Client flags, accepted by every verb and never forwarded: `--session <name>` and `--session-id <id>` (the identity
  * goes in the child env, 83-02) and `--json`. #209: a `--session-id` or AOFORGE_SESSION_ID that is not a UUID exits 2
  * naming its source before anything runs (never CLAUDE_CODE_SESSION_ID instead), and resolveIdentity's warnings go
@@ -377,6 +384,8 @@ async function cmdLedgerRoute(cwd, args, raw) {
   const opts = { flags: parsed.flags, needsIdentity };
   if (spec.timeoutMs !== undefined) opts.timeoutMs = spec.timeoutMs;
 
+  if (closesWait(parsed.verb, parsed.forward) && keepsPersonWait(parsed, spec, raw)) return;
+
   // The binary's own long-running form (heartbeat --every): its lines and its exit code are the result. Only a failure
   // of the client itself (no identity, no binary, the handshake) has anything left to say.
   if (spec.passthroughWhen && hasValue(parsed.forward, spec.passthroughWhen)) {
@@ -444,6 +453,137 @@ function overlapAfter(parsed, spec, cwd, result) {
   } catch (err) {
     process.stderr.write(`overlap check skipped: ${String((err && err.message) || err).split('\n')[0]}\n`);
   }
+}
+
+// ─── A wait on a person is the person's to end (#204) ────────────────────────
+
+/** The states `update --state` ends a wait with (core service/update.go). */
+const CLOSING_STATES = Object.freeze(['resolved', 'withdrawn', 'expired']);
+
+/**
+ * Whether this call can end a wait: `resolve`, or an `update` with a closing state anywhere in the forwarded argv. Read
+ * loosely on purpose (`--state x`, `--state=x`, `-state x`, any order, any case): core's flag parser decides what it
+ * means, and reading one spelling too many costs a lookup, one too few ends a wait.
+ */
+function closesWait(verb, forward) {
+  if (verb === 'resolve') return true;
+  if (verb !== 'update') return false;
+  return forward.some((token, i) => {
+    const m = /^--?state(?:=(.*))?$/is.exec(token);
+    if (!m) return false;
+    const value = m[1] !== undefined ? m[1] : forward[i + 1];
+    return CLOSING_STATES.includes(String(value || '').trim().toLowerCase());
+  });
+}
+
+/**
+ * Every token core could read as the item's key: the first of the argv core gets, and every positional, a value flag
+ * taking its value with one dash or two (`-reason LG-99 LG-31` hands core LG-99 first, so both are checked).
+ */
+function keyCandidates(spec, forward) {
+  const values = VERBS.update.forwardValues.flatMap((flag) => [flag, flag.slice(1)]);
+  const keys = positionals(forward, values);
+  const first = coreArgv(spec, forward)[0];
+  if (first !== undefined && !first.startsWith('-')) keys.unshift(first);
+  return [...new Set(keys)];
+}
+
+/** `session` when core's Party is a session, else `person`: a handle, approval roles, or nothing readable. */
+function partyKind(on) {
+  const p = on && typeof on === 'object' ? on : {};
+  return (typeof p.name === 'string' && p.name) || (typeof p.session_id === 'string' && p.session_id) ? 'session' : 'person';
+}
+
+/** What the session's journal knows of a written record, `{on, opened}`; null when core has to be asked. */
+function journalWait(record) {
+  // An automatic wait is always on the session's own person (recordWait).
+  const on = record.kind === 'explicit' ? record.on : 'person';
+  return on === 'person' || on === 'session' ? { on, opened: Date.parse(record.opened_at) } : null;
+}
+
+/** When core says the item opened: its first event, the later of core's time and the writer's. NaN when undated. */
+function openedFromEvents(events) {
+  const times = (Array.isArray(events) ? events : []).map((e) => {
+    const t = [e && e.observed_at, e && e.event && e.event.at].map((v) => Date.parse(v)).filter(Number.isFinite);
+    return t.length ? Math.max(...t) : NaN;
+  }).filter(Number.isFinite);
+  return times.length ? Math.min(...times) : NaN;
+}
+
+/** The same from core's `show`: `on` null for an item that is not a wait, else whom it waits on and since when. */
+function shownWait(json) {
+  const item = json && json.item && typeof json.item === 'object' ? json.item : {};
+  if (typeof item.type === 'string' && item.type !== 'wait') return { on: null };
+  const on = item.on && typeof item.on === 'object' ? item.on : {};
+  const who = typeof on.human === 'string' ? render.sanitize(on.human, 60) : '';
+  return { on: partyKind(on), opened: openedFromEvents(json && json.events), who };
+}
+
+/**
+ * Before a call that can end a wait, every item it may name is checked. A wait on a person is ended only once the person
+ * has typed a prompt in this session since it opened; when that cannot be told, the wait stays open. True when this
+ * answered (a refusal, or core's answer to a lookup that failed), and then nothing is to be sent.
+ */
+function keepsPersonWait(parsed, spec, raw) {
+  const env = process.env;
+  const home = env.HOME || os.homedir();
+  const identity = client.resolveIdentity({ flags: parsed.flags, env, home });
+  if (identity.refused || !identity.sessionId) return false; // client.run refuses both before anything runs
+  const state = attention.readState(identity.sessionId, { env, home });
+  const typed = Date.parse(state.last_person_prompt_at);
+  for (const key of keyCandidates(spec, parsed.forward)) {
+    const wanted = key.trim().toUpperCase();
+    const record = state.records.find((r) => typeof r.lg === 'string' && r.lg.toUpperCase() === wanted);
+    let wait = record ? journalWait(record) : null;
+    if (!wait) {
+      const shown = client.run('show', [key], { flags: parsed.flags });
+      if (shown.code !== 0) {
+        writeIdentityWarnings(identity);
+        reportLookup(parsed, key, shown, raw);
+        return true;
+      }
+      wait = shownWait(shown.json);
+    }
+    if (wait.on !== 'person') continue;
+    if (typed > wait.opened) continue; // false when either is NaN: unknown is not answered
+    writeIdentityWarnings(identity);
+    refusePersonWait(parsed, key, wait, raw);
+    return true;
+  }
+  return false;
+}
+
+/** Core's answer to the lookup, exit code and all, and that nothing was sent. */
+function reportLookup(parsed, key, shown, raw) {
+  process.exitCode = shown.code;
+  if ((raw || parsed.json) && shown.json && typeof shown.stdout === 'string') {
+    process.stdout.write(shown.stdout.endsWith('\n') ? shown.stdout : `${shown.stdout}\n`);
+  } else {
+    const text = render.renderResult('show', shown, { subject: key, verbs: Object.keys(VERBS) });
+    const out = shown.code === 1 || shown.code === 2 ? process.stderr : process.stdout;
+    out.write(text.endsWith('\n') ? text : `${text}\n`);
+  }
+  process.stderr.write(`${render.sanitize(key, 60)} could not be looked up, so nothing was sent\n`);
+}
+
+/** Exit 3, like a refusal of core's: what is missing, and that the person can answer in the session. */
+function refusePersonWait(parsed, key, wait, raw) {
+  const name = render.sanitize(key, 60);
+  const subject = `${name} is a wait on ${wait.who || 'a person'}`;
+  const dated = Number.isFinite(wait.opened);
+  const since = dated ? new Date(wait.opened).toISOString().replace('.000Z', 'Z') : '';
+  const missing = dated
+    ? `${subject}, and no prompt the person typed has been recorded in this session since it opened (${since}).`
+    : `${subject}, and when it opened cannot be told, so no prompt typed in this session can be shown to answer it.`;
+  const next = dated
+    ? 'A session does not end it by itself: the person can answer in this session, and this command is then allowed.'
+    : 'The wait stays open; the person can answer in this session.';
+  process.exitCode = 3;
+  if (raw || parsed.json) {
+    process.stdout.write(`${JSON.stringify({ ok: false, reason: 'person-wait', message: `${missing} ${next}`, key: name })}\n`);
+    return;
+  }
+  process.stdout.write(`refused (person-wait): ${missing}\n${next}\nNothing was written.\n`);
 }
 
 // ─── Explicit waits (TRD 83-21) ──────────────────────────────────────────────
@@ -569,6 +709,8 @@ function afterExplicit(parsed, explicit, result) {
     if (linked.link_retry) lines.err.push(`${lg} was recorded; its artifacts were not linked (${linked.link_error}): ${linked.link_retry}`);
     if (identity.sessionId) {
       const op = { op: 'explicit', lg, title: valueOf(parsed.forward, '--title') || '', kind: explicit.kind };
+      const party = result.json.on || item.on;
+      if (party) op.on = partyKind(party); // #204: whom it waits on, so ending it needs no lookup
       const options = optionsOf(parsed.forward);
       if (options.length) op.options = options;
       attention.appendOps(identity.sessionId, [op], { env, home });

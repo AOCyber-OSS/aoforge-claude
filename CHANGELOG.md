@@ -27,7 +27,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     work (a sleep that reads a task output file, a poll loop, `gh run watch`, `gh pr checks --watch`) no longer counts as a repeat.
   - The merge check sends a command it cannot read back to Claude, to run the merge as one plain `gh pr merge <number> --repo
     <owner/name>`. It never lets such a command through. A real merge still asks you, and Stage A still refuses a stale base.
-
+- **Only you change a wait on you** (quick 68, #204). A wait on you in the work ledger could end without you.
+  - A newer question closed the older one as "replaced by a newer one". Now both stay open.
+  - Any tool call that finished closed every open permission wait as "answered in the session". Now a permission wait
+    ends only when its own call runs, fails or is denied, as "the dialog closed", and no other call changes it. A Stop
+    does the same, except for what a background agent may still be showing.
+  - The session could close the wait itself. `aof-tools ledger resolve`, and `ledger update --state
+    resolved|withdrawn|expired`, now refuse a wait on a person (exit 3, nothing sent) until you have typed a prompt in
+    that session since it opened. This is a stopgap until typed evidence. It does not stop a direct call to core's
+    `aoforge-ledger`.
+- **Messages nobody typed no longer route or open the edit gate** (quick 68, #204). Another session's or a subagent's
+  message that quoted "just edit" or "skip aoforge" let the next edit through. The routing hook now reads only what
+  you typed. Claude Code's "Another Claude session sent a message:" line before such a message is recognised too.
 - **`aof-tools overlap` runs in a checkout that has only the old planning directory** (quick 66, #208). It exited 1
   there although it writes no planning tree. It now runs and adds one warning naming the root and `/aoforge:adopt`.
 - **Skills load in a checkout that has only the old planning directory** (quick 66, #207). `state digest --raw` and
