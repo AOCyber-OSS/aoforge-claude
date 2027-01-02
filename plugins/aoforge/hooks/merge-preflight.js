@@ -134,6 +134,13 @@ function stageA(facts) {
   return { decision: 'ask', line: `merge preflight: ${subject} Stage A passed (base current at ${short(f.tip)}, ${status}).` };
 }
 
+/** #220: the one line a command the check cannot read gets, sending it back to Claude. */
+function sendBackLine(why) {
+  const w = clean(why || 'unknown').replace(/\.+$/, '');
+  return `merge preflight cannot read this command: ${w}. Run the merge as one plain command, ` +
+    '`gh pr merge <number> --repo <owner/name>` with its merge flag and nothing else in the same call. Nothing was merged.';
+}
+
 /**
  * The hook's answer, pure: `{decision: 'deny'|'ask', reason}`. Stage A's line; on an ask, `ledger` (Stage B's window
  * lines, or none), the Stage B question and the Stage C line; always the ACK line last. One newline between lines,
@@ -347,10 +354,13 @@ function run(state) {
   // Every merge in the command (review fix 2), in order; the first deny is the answer and nothing after it is read.
   const entries = [];
   for (const merge of merges.slice(0, MAX_MERGES)) {
-    // A merge whose facts cannot be read (no number, no origin, ...) still asks: never a silent allow.
-    const facts = merge.skip
-      ? { ok: false, why: merge.skip, repo: merge.repo, number: merge.pr, auto: merge.auto === true }
-      : readFacts(merge, env, budget);
+    // #220 (Mark 01-01): a command the check cannot read goes back to Claude to rewrite as one plain merge, never to
+    // the person and never a silent allow. Facts it cannot fetch for a readable merge (gh down, slow) still ask.
+    if (merge.skip) {
+      emit(state, 'deny', sendBackLine(merge.skip));
+      return;
+    }
+    const facts = readFacts(merge, env, budget);
     if (stageA(facts).decision === 'deny') {
       const out = decide(facts, null);
       emit(state, out.decision, out.reason);
@@ -395,6 +405,6 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  main, decide, decideAll, stageA, deadlineMs, startBudget, boundFor,
+  main, decide, decideAll, stageA, sendBackLine, deadlineMs, startBudget, boundFor,
   PRECHECK, API_PATH_RE, API_MUTATION_RE, STAGE_B_QUESTION, STAGE_C_LINE, ACK_LINE, DEFAULT_DEADLINE_MS,
 };

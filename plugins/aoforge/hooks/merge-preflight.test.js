@@ -289,7 +289,7 @@ describe('merge-preflight: spawned before gh pr merge', () => {
     const bare = mf.checkout(null);
     cleanups.push(() => fs.rmSync(bare, { recursive: true, force: true }));
     const noOrigin = sandbox();
-    expectAsk(runHook(payload('gh pr merge 12', bare), hookEnv(noOrigin, { ledger: 'none' }), bare),
+    expectSendBack(runHook(payload('gh pr merge 12', bare), hookEnv(noOrigin, { ledger: 'none' }), bare),
       `no GitHub remote in ${bare}`);
   });
 
@@ -571,14 +571,15 @@ describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
         assert.equal(d.decision, 'deny', `${label}: Stage A ran on ${R}#1429 (${d.reason})`);
         assert.match(d.lines[0], /^merge preflight \(runbook Stage A\) refused AOCyberAI\/eden-biz#1429: the PR's base /, label);
       } else {
-        assert.equal(d.decision, 'ask', `${label}: ${d.reason}`);
-        assert.match(d.lines[0], /^merge preflight could not check Stage A: /, label);
+        // #220 (Mark 01-01): a merge the check cannot read goes back to Claude, never to the person.
+        assert.equal(d.decision, 'deny', `${label}: ${d.reason}`);
+        assert.match(d.lines[0], /^merge preflight cannot read this command: .*Run the merge as one plain command/, label);
         if (row.why) assert.match(d.lines[0], row.why, label);
       }
     }
   };
 
-  it('RF1. every corpus row: a read merge is checked (a stale base denies), one it cannot read asks, data is quiet', () => {
+  it('RF1. every corpus row: a read merge is checked (a stale base denies), one it cannot read goes back to Claude (#220), data is quiet', () => {
     expectCorpus(mf.BYPASS_CORPUS);
   });
 
@@ -610,7 +611,7 @@ describe('merge-preflight: review round 2 (spawned)', () => {
     const box = sandbox({ table: mf.ghTable({ tip: mf.OTHER_TIP }) });
     const env = hookEnv(box, { ledger: 'none' });
     const alias = decisionOf(runHook(payload('gh mm 1429', box.dir), env, box.dir));
-    assert.equal(alias?.decision, 'ask', 'an alias or extension asks');
+    assert.equal(alias?.decision, 'deny', 'an alias or extension goes back to Claude (#220)');
     assert.match(alias.lines[0], /gh mm is not a gh command/);
     const split = decisionOf(runHook(payload(`g\\h pr mer\\ge 1429 -R ${R}`, box.dir), env, box.dir));
     assert.equal(split?.decision, 'deny', 'backslashes the shell removes do not hide the merge');
@@ -637,7 +638,7 @@ describe('merge-preflight: review fix 2, every merge in the command is checked (
     assert.equal(d2.lines.at(-1), ACK_LINE);
   });
 
-  it('RF2b. two clean merges ask once, with both Stage A lines; one it cannot read beside a clean one still asks', () => {
+  it('RF2b. two clean merges ask once, with both Stage A lines; one it cannot read beside a clean one goes back to Claude', () => {
     const box = sandbox({ table: twoPrs(mf.prFacts(), pr1430()) });
     const d = decisionOf(runHook(payload(`gh pr merge 1429 -R ${R} && gh pr merge 1430 -R ${R}`, box.dir),
       hookEnv(box, { ledger: 'none' }), box.dir));
@@ -651,8 +652,8 @@ describe('merge-preflight: review fix 2, every merge in the command is checked (
 
     const mixed = decisionOf(runHook(payload(`gh pr merge 1429 -R ${R}; sudo gh pr merge 1430 -R ${R}`, box.dir),
       hookEnv(box, { ledger: 'none' }), box.dir));
-    assert.equal(mixed.decision, 'ask');
-    assert.ok(mixed.lines.some((l) => /could not check Stage A: `sudo` runs gh pr merge/.test(l)), mixed.reason);
+    assert.equal(mixed.decision, 'deny', 'one merge it cannot read sends the whole command back to Claude (#220)');
+    assert.ok(mixed.lines.some((l) => /cannot read this command: `sudo` runs gh pr merge/.test(l)), mixed.reason);
   });
 });
 
@@ -684,7 +685,7 @@ describe('merge-preflight: review fix 3, a crash asks (in process, through pre-b
 });
 
 describe('merge-preflight: review fix 5, the repo gh merges in (spawned)', () => {
-  it('RF5. GH_REPO decides which PR is checked; a fork checkout with two GitHub remotes asks and never says Stage A passed', () => {
+  it('RF5. GH_REPO decides which PR is checked; a fork checkout with two GitHub remotes goes back to Claude and never says Stage A passed', () => {
     const aodex = mf.prFacts({ url: 'https://github.com/AOCyberAI/aodex/pull/1429' });
     const box = sandbox({ table: mf.ghTable({ facts: aodex, tip: mf.OTHER_TIP }) });
     const env = hookEnv(box, { ledger: 'none' });
@@ -698,8 +699,8 @@ describe('merge-preflight: review fix 5, the repo gh merges in (spawned)', () =>
     cleanups.push(() => fs.rmSync(fork, { recursive: true, force: true }));
     const clean = sandbox();
     const d3 = decisionOf(runHook(payload('gh pr merge 1429', fork), hookEnv(clean, { ledger: 'none' }), fork));
-    assert.equal(d3.decision, 'ask');
-    assert.match(d3.lines[0], /^merge preflight could not check Stage A: more than one GitHub remote in /);
+    assert.equal(d3.decision, 'deny', 'sent back to name --repo (#220)');
+    assert.match(d3.lines[0], /^merge preflight cannot read this command: more than one GitHub remote in /);
     assert.ok(!d3.reason.includes('Stage A passed'), 'never "passed" for a PR that may not be the one merged');
     assert.deepEqual(clean.shim.readCalls(), [], 'no PR is read: which one is not known');
   });

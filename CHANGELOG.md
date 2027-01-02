@@ -19,6 +19,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **AOForge's hooks prompt you less** (#220). Three hooks asked the person where Claude could fix the call itself; in 3 days they
+  asked 70 times, and only 10 of those were real merges. Now:
+  - In auto mode, a Bash write to a tracked source file tells Claude the right route (a skill or the edit tools) instead of prompting, as
+    bypass mode already did. `strict` still refuses it.
+  - The no-progress guard sends the 5th identical call back to Claude with the reason. Waiting on the session's own background
+    work (a sleep that reads a task output file, a poll loop, `gh run watch`, `gh pr checks --watch`) no longer counts as a repeat.
+  - The merge check sends a command it cannot read back to Claude, to run the merge as one plain `gh pr merge <number> --repo
+    <owner/name>`. It never lets such a command through. A real merge still asks you, and Stage A still refuses a stale base.
+
 - **`aof-tools overlap` runs in a checkout that has only the old planning directory** (quick 66, #208). It exited 1
   there although it writes no planning tree. It now runs and adds one warning naming the root and `/aoforge:adopt`.
 - **Skills load in a checkout that has only the old planning directory** (quick 66, #207). `state digest --raw` and
