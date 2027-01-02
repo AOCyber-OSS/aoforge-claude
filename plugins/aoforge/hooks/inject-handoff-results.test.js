@@ -107,6 +107,42 @@ function liveDaemon(extra = {}) {
 // PostToolUse
 // ---------------------------------------------------------------------------
 
+describe('inject-handoff-results, the session heals its own helpers (#219)', () => {
+  const fx = require('../aoforge/bin/lib/__fixtures__/resource-fixtures.cjs');
+  const { resourcePaths } = require('../aoforge/bin/lib/resources/paths.cjs');
+
+  // A ps shim that answers nothing useful, so the spawned hook can find no process to stop.
+  function healWorld() {
+    const shims = fx.shimTools(home);
+    fx.writeClaudeSession(home, { pid: 7001, sessionId: 's-fixture' });
+    return { shims, env: { PATH: [shims.binDir, path.dirname(process.execPath)].join(path.delimiter) } };
+  }
+
+  for (const [event, payload] of [['PostToolUse', () => post()], ['Stop', () => stop()]]) {
+    test(`${event} with no handoff and no new prompt takes one ps, prints nothing, and not again within 10 min`, async () => {
+      const w = healWorld();
+      for (let i = 0; i < 2; i++) {
+        const r = await runHook(payload(), { env: w.env });
+        assert.deepEqual([r.code, r.stdout, r.stderr], [0, '', '']);
+      }
+      assert.equal(w.shims.records('ps').length, 1);
+      assert.ok(fs.existsSync(path.join(resourcePaths({ home }).hungHealDir, 's-fixture.json')));
+    });
+  }
+
+  test('a delivered result is printed as before, and the handoff escape hatch does not turn the heal off', async () => {
+    const w = healWorld();
+    writeDone(project, done({ id: 'h-heal' }));
+    const r = await runHook(post(), { env: w.env });
+    assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /h-heal/);
+    assert.equal(w.shims.records('ps').length, 1);
+
+    fs.rmSync(resourcePaths({ home }).hungHealDir, { recursive: true });
+    await runHook(post(), { env: { ...w.env, AOFORGE_SKIP_HANDOFF_INJECT: '1' } });
+    assert.equal(w.shims.records('ps').length, 2);
+  });
+});
+
 describe('inject-handoff-results, PostToolUse', () => {
   test('1. an addressed done record is delivered as additionalContext, marked consumed and claimed', async () => {
     writeDone(project, done({ id: 'h-post1', cmd: 'npm login', stdout: 'Logged in as fixture-user\n' }));
