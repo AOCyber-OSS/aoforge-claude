@@ -571,9 +571,15 @@ describe('merge-preflight: review fixes 2026-12-22 (spawned)', () => {
         assert.equal(d.decision, 'deny', `${label}: Stage A ran on ${R}#1429 (${d.reason})`);
         assert.match(d.lines[0], /^merge preflight \(runbook Stage A\) refused AOCyberAI\/eden-biz#1429: the PR's base /, label);
       } else {
-        // #220 (Mark 01-01): a merge the check cannot read goes back to Claude, never to the person.
-        assert.equal(d.decision, 'deny', `${label}: ${d.reason}`);
-        assert.match(d.lines[0], /^merge preflight cannot read this command: .*Run the merge as one plain command/, label);
+        // #220 (Mark 01-01): a merge the check cannot read goes back to Claude, never to the person; #224: only when the
+        // command's text names a merge. Without merge text it asks, as before 3.7.1.
+        if (require('./merge-preflight.js').hasMergeText(row.command)) {
+          assert.equal(d.decision, 'deny', `${label}: ${d.reason}`);
+          assert.match(d.lines[0], /^merge preflight cannot read this command: .*Run the merge as one plain command/, label);
+        } else {
+          assert.equal(d.decision, 'ask', `${label}: ${d.reason}`);
+          assert.match(d.lines[0], /^merge preflight could not check Stage A: /, label);
+        }
         if (row.why) assert.match(d.lines[0], row.why, label);
       }
     }
