@@ -324,6 +324,19 @@ const NARROW_CORPUS = Object.freeze([
   { command: 'zsh tools/merge-when-green.sh o/r 1429 $SHA', expect: 'ask', why: /`zsh` may run/ },
   { command: 'W=tools/merge-when-green-v2.sh; zsh $W o/r 1429', expect: 'ask', why: /`zsh` may run/ },
   { command: 'W=tools/merge-when-green-v2.sh; $W o/r 1429', expect: 'ask', why: /\$W is not literal/ },
+  // Review of #226: a value that ends the path early, a substitution inside a query's braces, and a literal `merge`
+  // argument after a command word set outside the command.
+  { command: "X='o/r/pulls/5/merge?'; gh api -X PUT repos/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: "X='o/r/pulls/5/merge#'; gh api -X PUT repos/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: "X='5/merge?'; gh api -X PUT repos/o/r/pulls/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: "X='merge?'; gh api -X PUT repos/o/r/pulls/5/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ $(cat m.graphql) }"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ `cat m.graphql` }"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ node(id: ${ID:-$(cat m.graphql)}) { id } }"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ node(id: \\"${ID}\\") { id } }"', expect: 'quiet' },
+  { command: '$GH_PR merge 5', expect: 'ask', why: /\$GH_PR is not literal/ },
+  { command: '$GH_PR "mer"ge 5', expect: 'ask', why: /\$GH_PR is not literal/ },
+  { command: '$G merge-base origin/main HEAD; $G log --no-merges; $Q -d app_merged', expect: 'quiet' },
   // A merge URL joined up in code, and a plain merge beside an interpreter that has nothing to do with it.
   { command: "python3 -c \"import requests; requests.put(API + '/repos/o/r/pulls/' + str(n) + '/merge')\"", expect: 'ask', why: /`python3` may run/ },
   { command: `gh pr merge 1429 -R ${R} --squash && python3 -c "print(1)"`, expect: 'checked', only: true },

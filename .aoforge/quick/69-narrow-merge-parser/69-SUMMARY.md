@@ -13,8 +13,10 @@ completed: 2027-01-01
 ## Evidence
 
 - RED: 12 of 29 new corpus rows failed first; 4 more rows added after the first replay also failed first.
-- GREEN: merge-command 43, merge-preflight 28, pre-bash 15, pre-bash-equivalence 73, work-ledger-hook 23; 0 failures.
-- Replay of 10,791 recorded commands, 3.7.1 parser against this one (nothing executed): caught 812 then 473; 342 newly
+- Review of #226 found three holes (a value that ends a REST path early, a substitution inside a query's braces, a
+  literal `merge` argument after an outside variable): 7 rows failed first, 11 rows added, all closed.
+- GREEN: merge-command 54, merge-preflight 28, pre-bash 15, pre-bash-equivalence 73, work-ledger-hook 23; 0 failures.
+- Replay of 10,791 recorded commands, 3.7.1 parser against this one (nothing executed): caught 812 then 474; 341 newly
   quiet, 3 newly caught; every merge that was read is read the same; no readable merge gained an unreadable entry.
 - The 2 newly quiet commands that name a merge script only print it or stop it.
 - The full suite was not run locally; CI runs it.

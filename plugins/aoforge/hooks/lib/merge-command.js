@@ -717,17 +717,17 @@ const API_FIELD_FLAGS = new Set(['-f', '--raw-field', '-F', '--field']);
 
 /**
  * Whether a `query=...` field as written is a read query whatever its variables hold (#224): it starts with `{` or
- * `query`, and everything the shell expands is inside its braces or parentheses, so an expansion is a value there and
- * not a second operation.
+ * `query`, and every variable is inside its braces or parentheses, so it is a value there and not a second operation.
+ * A command substitution anywhere may print text this check cannot read (`} mutation {...`), as `@file` may: not a read.
  */
 function readsOnly(raw) {
   const q = raw.slice(raw.indexOf('=') + 1).replace(/["'\\]/g, '');
-  if (!/^\s*(?:\{|query\b)/.test(q)) return false;
+  if (!/^\s*(?:\{|query\b)/.test(q) || /\$\(|`/.test(q)) return false;
   let depth = 0;
   for (const c of q) {
     if (c === '{' || c === '(') depth++;
     else if (c === '}' || c === ')') depth--;
-    else if ((c === '$' || c === '`') && depth <= 0) return false;
+    else if (c === '$' && depth <= 0) return false;
   }
   return true;
 }
@@ -827,7 +827,8 @@ function readApi(args, seg, index, ctx) {
   if (!endpoint) return {};
   const named = namedMutation(ctx.normalized);
   if (!literal(endpoint)) {
-    if (OTHER_ENDPOINT_RE.test(endpoint.raw.replace(/["']/g, ''))) return {};
+    // A value holding `.../merge?` or `merge#` ends the path before the literal last segment, so then it asks.
+    if (OTHER_ENDPOINT_RE.test(endpoint.raw.replace(/["']/g, '')) && !/\/merge\b(?!-)|\bmerge[?#]/.test(ctx.normalized)) return {};
     // Review round 2: an endpoint from a variable may be graphql or a merge path; it can write only with a body or a
     // method other than GET.
     const get = method && literal(method) && shellWords().unquoteWord(method.raw).toUpperCase() === 'GET';
@@ -982,9 +983,9 @@ function readSegment(seg, index, ctx) {
   if (expands(cmd)) {
     // Review round 2: `$G pr merge`, `gh${IFS}pr${IFS}merge`, `/opt/homebrew/bin/g? pr merge`, `{gh,pr} merge`: what
     // runs is known only after expansion. In a command that names a pr merge or a merge script anywhere, or through a
-    // variable named for merging (`$MERGE 5`), it asks.
+    // variable named for merging (`$MERGE 5`), or with the argument `merge` (`$GH_PR merge 5`), it asks.
     out.evaluator = cmd.raw;
-    return namesMerge(ctx.normalized) || MERGE_SCRIPT_RE.test(ctx.normalized) || /\$\{?(?:\w+_)?merge(?:_(?:cmd|pr))?\b/i.test(cmd.raw)
+    return args.some((w) => normalize(uq(w)) === 'merge') || namesMerge(ctx.normalized) || MERGE_SCRIPT_RE.test(ctx.normalized) || /\$\{?(?:\w+_)?merge(?:_(?:cmd|pr))?\b/i.test(cmd.raw)
       ? ask(`the command word ${cmd.raw} is not literal (a variable, a substitution, a glob or a brace): this check cannot read what runs`)
       : out;
   }
