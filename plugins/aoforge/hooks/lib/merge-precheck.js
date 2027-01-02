@@ -16,7 +16,7 @@
 
 /** A REST merge path (`pulls/<n>/merge`) and the GraphQL merge mutations, as gh would send them. */
 const API_PATH_RE = /pulls\/[^\s'"/]+\/merge\b/;
-const API_MUTATION_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
+const API_MUTATION_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/;
 
 const ANSI_SIMPLE = {
   n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?',
