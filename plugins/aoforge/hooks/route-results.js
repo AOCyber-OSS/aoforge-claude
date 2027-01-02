@@ -148,7 +148,8 @@ function collectEarlyWarning(sessionId) {
 
 /**
  * TRD 100-06 (Mark 12-30): this session's own hung helpers. With autoheal own (and no NO_REFRESH), heal them first
- * (at most once per 10 min, one fresh ps, only this session's own tree); then its own notice from its own inbox only.
+ * (at most once per 10 min, one fresh ps, only this session's own tree); then its own notice from its own inbox only,
+ * with what inject-handoff-results.js healed between prompts (#219).
  * '' when nothing is due or anything fails.
  */
 function collectHung(sessionId) {
@@ -157,22 +158,9 @@ function collectHung(sessionId) {
     const fs = require('fs');
     const os = require('os');
     const lib = path.join(__dirname, '..', 'aoforge', 'bin', 'lib', 'resources');
-    const { resourcePaths, resourceConfig } = require(path.join(lib, 'paths.cjs'));
+    const paths = require(path.join(lib, 'paths.cjs')).resourcePaths({ home: os.homedir(), env: process.env });
     const hung = require(path.join(lib, 'hung.cjs'));
-    const env = process.env;
-    const home = os.homedir();
-    const paths = resourcePaths({ home, env });
-    let heal = { active: false, healed: [] };
-    try {
-      const probe = require(path.join(lib, 'probe.cjs'));
-      heal = hung.autoHeal({
-        paths, fs, nowMs: Date.now(), sessionId, env, config: resourceConfig({ home, fs, env }),
-        exec: (cmd, args, o) => probe.realExec(cmd, args, o), selfPid: process.pid,
-        sessionsDir: paths.claudeSessionsDir, projectsDir: paths.claudeProjectsDir,
-      });
-    } catch {
-      heal = { active: false, healed: [] };
-    }
+    const heal = require('./lib/session-heal.js').healSession(sessionId);
     if (process.env.AOFORGE_SKIP_NOTICES === '1') return '';
     return hung.takeOwnNotice({ paths, fs, nowMs: Date.now(), sessionId, healed: heal.healed, healActive: Boolean(heal.active) }) || '';
   } catch {

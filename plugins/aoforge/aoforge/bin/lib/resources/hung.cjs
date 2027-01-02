@@ -895,9 +895,41 @@ function hasSessionFile({ fs, sessionsDir, sessionId }) {
   return false;
 }
 
+/** Whether a heal marker is under 10 min old at `nowMs` (one from the future is not). */
+function healedRecently(m, nowMs) {
+  const last = m ? Date.parse(m.at) : NaN;
+  return Number.isFinite(last) && nowMs - last < HEAL_EVERY_MS && nowMs >= last;
+}
+
 /**
- * The automatic heal for the prompting session (route-results, Mark 12-30): at most once per 10 min, one fresh `ps`,
- * only the session's own fsmonitor, self_wait, dead_wait and shell helpers, TERM then KILL after 5 s.
+ * Claim the next 10 minutes for `marker`: the heals it keeps, or null when another hook of the session claimed first.
+ * Tool calls that run in parallel finish together, so the re-read and the write are one step under a lock (#219).
+ */
+function claimHeal({ fs, marker, nowMs }) {
+  const { acquire, LockTimeout } = require('./owned-lock.cjs');
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  let lock;
+  try {
+    lock = acquire(`${marker}.lock`, { fs });
+  } catch (err) {
+    if (err instanceof LockTimeout) return null;
+    throw err;
+  }
+  try {
+    const m = readJson(fs, marker);
+    if (healedRecently(m, nowMs)) return null;
+    const heals = (m && Array.isArray(m.heals) ? m.heals : []).filter((h) => nowMs - Date.parse(h && h.at) < HEALED_WINDOW_MS);
+    writeAtomic(fs, marker, { at: iso(nowMs), heals });
+    return heals;
+  } finally {
+    lock.release();
+  }
+}
+
+/**
+ * The automatic heal of one session by its own hooks (on a prompt, Mark 12-30; on PostToolUse and Stop, #219): at most
+ * once per 10 min, one fresh `ps`, only the session's own fsmonitor, self_wait, dead_wait and shell helpers, TERM then
+ * KILL after 5 s.
  * @returns {{ran: boolean, active: boolean, why?: string, refused?: boolean, healed: Array<{rule, shape, pid}>}}
  */
 function autoHeal({ paths, fs, nowMs, sessionId, env = {}, config, exec, kill, isAlive, sleepSync, now, selfPid, sessionsDir, projectsDir }) {
@@ -906,14 +938,13 @@ function autoHeal({ paths, fs, nowMs, sessionId, env = {}, config, exec, kill, i
   if (env.AOFORGE_RESOURCES_NO_REFRESH === '1') return { ran: false, active: false, why: 'no new reading: off', healed: [] };
   if (!SESSION_RE.test(String(sessionId))) return { ran: false, active: false, why: 'no session', healed: [] };
   const marker = path.join(paths.hungHealDir, `${sessionId}.json`);
-  const m = readJson(fs, marker);
-  const last = m ? Date.parse(m.at) : NaN;
-  if (Number.isFinite(last) && nowMs - last < HEAL_EVERY_MS && nowMs >= last) return { ran: false, active: true, why: 'throttled', healed: [] };
+  const throttled = { ran: false, active: true, why: 'throttled', healed: [] };
+  if (healedRecently(readJson(fs, marker), nowMs)) return throttled;
   // The heal needs this session's own file (ownClaude below would refuse without it), so without one, such as a
   // hermetic test home, it reads no process table and writes nothing.
   if (!hasSessionFile({ fs, sessionsDir, sessionId })) return { ran: false, active: false, why: 'no session file for this session', healed: [] };
-  const heals =(m && Array.isArray(m.heals) ? m.heals : []).filter((h) => nowMs - Date.parse(h && h.at) < HEALED_WINDOW_MS);
-  writeAtomic(fs, marker, { at: iso(nowMs), heals });
+  const heals = claimHeal({ fs, marker, nowMs });
+  if (!heals) return throttled;
   const res = exec('ps', HUNG_PS_ARGV.slice(), { timeout: HUNG_PS_TIMEOUT_MS, maxBuffer: HUNG_PS_MAX_BUFFER });
   if (!res || res.error || res.status !== 0) return { ran: false, active: false, why: 'ps failed', healed: [] };
   const parsed = parseProcs(res.stdout);
@@ -1013,6 +1044,12 @@ function readSeen(fs, paths, sid) {
     last_notice_at: s && typeof s.last_notice_at === 'string' ? s.last_notice_at : null,
     pending_healed: s && Array.isArray(s.pending_healed) ? s.pending_healed : [],
   };
+}
+
+/** Keep what a heal between prompts stopped (#219) for the session's next notice, which tells it once. */
+function keepHealed({ paths, fs, sessionId, healed }) {
+  const seen = readSeen(fs, paths, sessionId);
+  writeAtomic(fs, seenFile(paths, sessionId), { schema: 1, ...seen, pending_healed: [...seen.pending_healed, ...healed] });
 }
 
 /**
@@ -1205,6 +1242,7 @@ module.exports = {
   healedCount,
   recordCheckHeal,
   healLine,
+  keepHealed,
   takeOwnNotice,
   recheck,
   liveSummary,

@@ -195,9 +195,10 @@ session (the first process up the ppid chain with a `~/.claude/sessions/<pid>.js
 A shell that runs a slot job (the runner, the shim or the old script) is a slot holder: Stuck holders marks it, and the
 heal never stops it.
 
-**Healing (`autoheal`, default `own`).** A session's own UserPromptSubmit hook (`route-results.js`) stops that
-session's own `fsmonitor`, `self_wait`, `dead_wait` and `shell` helpers, at most once per 10 minutes per session,
-from one fresh `ps`: TERM, then KILL after 5 s. Only the calling session's own tree (the session file found by the walk
+**Healing (`autoheal`, default `own`).** A session's own hooks stop that session's own `fsmonitor`, `self_wait`,
+`dead_wait` and `shell` helpers: on a prompt (`route-results.js`), and after a tool call or at a stop
+(`inject-handoff-results.js`), so a session that works for hours on one prompt heals too. The three share one limit, at
+most once per 10 minutes per session. What a tool call or a stop healed is told on the next prompt. Each heal works from one fresh `ps`: TERM, then KILL after 5 s. Only the calling session's own tree (the session file found by the walk
 must be the prompting session's, and `CLAUDE_PID`, when set, the same process); never a process under 60 minutes
 old. The capacity check stops the orphans the same way. A process with a live session up its chain is never touched by
 another session or by the check. No stop ever reaches a Claude session or anything under one: the walk under a

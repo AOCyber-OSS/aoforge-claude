@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A session stops its own hung helpers without waiting for a new prompt** (#219). The automatic heal ran only when a
+  prompt arrived, so a session that worked for an hour on one prompt kept git watchers past their 60-minute limit. It
+  now also runs after a tool call and at a stop, still at most once per 10 minutes per session and only on that
+  session's own processes. It prints nothing then; the next prompt says what was stopped.
+
 ## [3.7.2] - 2027-01-01
 
 ### Fixed

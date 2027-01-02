@@ -39,7 +39,11 @@
  * disappears without one, and on timeout exits 0 silently (route-results delivers the result on the next prompt).
  * The hooks.json entry sets a longer timeout than the default wait (TRD 73-06 registers it with 150 seconds).
  *
- * Skipped, with exit 0 and no output, when:
+ * Then, on both events, the hook stops this session's own hung helpers (#219, lib/session-heal.js): at most once per
+ * 10 minutes, shared with route-results.js, and with no output (the next prompt tells what was stopped). The handoff
+ * escapes below do not turn it off; `resources.autoheal: off` and AOFORGE_RESOURCES_NO_REFRESH=1 do.
+ *
+ * The delivery is skipped, with exit 0 and no output, when:
  *   - AOFORGE_SKIP_HANDOFF_INJECT=1 (this hook) or AOFORGE_SKIP_HANDOFF_RESULTS=1 (every handoff delivery)
  *   - stdin is empty, malformed, or not a plain object (null, an array, a string)
  *   - the event is anything other than PostToolUse or Stop
@@ -183,6 +187,8 @@ async function main() {
     }
     if (outcome.kind === 'context') emitContext(outcome.result.text);
     else if (outcome.kind === 'block') emitBlock(outcome.result.text);
+    // Last, so a delivery never waits for it: the session's own hung helpers, at most once per 10 min (#219).
+    require('./lib/session-heal.js').healQuietly(payload);
   } catch {
     // Never throw: a delivery problem must not break a tool call or a stop. route-results catches the record next prompt.
   }
