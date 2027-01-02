@@ -115,7 +115,7 @@ YAML frontmatter (`name`, `description`, `argument-hint`, `allowed-tools`) and a
 - `gate-bash-writes.js` — Bash via pre-bash; the same gate for Bash writes to tracked source files; default `warn` (`gates.bashEditGate`).
 - `gate-skill-requires.js` — UserPromptExpansion + PreToolUse(Skill); refuses a skill whose `requires:` tool is missing. Escape `AOFORGE_SKIP_SKILL_REQUIRES=1`.
 - `gate-interactive.js` — Bash via pre-bash; invocation-aware, queues a TTY-requiring command to `aoforge-watch` (matcher `lib/interactive-commands.cjs`, shared with the daemon).
-- `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash, the rest registered directly); warns at 3 identical calls, denies the 5th. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
+- `guard-no-progress.js` — PreToolUse on every tool (Bash via pre-bash); warns at 3 identical calls, denies the 5th. Escape `AOFORGE_SKIP_PROGRESS_GUARD=1`.
 - `changelog-on-tag.js` — Bash via pre-bash; blocks `git tag -a vX.Y.Z` without a `## [X.Y.Z]` entry. Escape `AOFORGE_SKIP_CHANGELOG_GATE=1`.
 - `merge-preflight.js` — Bash via pre-bash; `gh pr merge`: Stage A denies a stale base or BEHIND/DIRTY/BLOCKED, else asks; an unreadable one is denied. Escapes `MERGE_PREFLIGHT_ACK`, `AOFORGE_SKIP_MERGE_PREFLIGHT=1`.
 - `limit-heavy.js` — PreToolUse(Bash) via pre-bash; heavy jobs to `bin/aof-slot.cjs` by live load. Off: `AOFORGE_LIMIT=off`, `resources.enabled` false.
