@@ -119,8 +119,8 @@ describe('guard-no-progress', () => {
     return last;
   }
 
-  test('a stuck loop in the worktree asks', () => {
-    both(tracked, (wt) => fifth(tracked, wt), 'ask');
+  test('a stuck loop in the worktree is sent back to Claude (#220)', () => {
+    both(tracked, (wt) => fifth(tracked, wt), 'deny');
   });
 
   test('with planning untracked the worktree is not a project', () => {

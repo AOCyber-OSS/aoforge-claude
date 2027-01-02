@@ -31,7 +31,7 @@ const SOFTENED = ' (A local model judged these calls as making progress, so this
 const runPointMessage = (n, tool) => `No-progress guard (local model): your last ${n} ${tool} calls look like the same attempt repeated. Vary the approach or say plainly that you are stuck.`;
 const warnText = (tool = 'Bash') => message({ repeats: 3, level: 'warn' }, tool);
 const stuckText = (tool = 'Bash') => message({ repeats: 5, level: 'stuck' }, tool);
-const askJson = (text) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: text } });
+const askJson = (text) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: text } });
 
 const made = [];
 after(() => fx.cleanup(made));
@@ -349,7 +349,7 @@ describe('guard-no-progress decision: through pre-bash.js', () => {
   test('10b. mode on, model says stuck: the merged output still carries today\'s `ask`', () => {
     const w = world({ decision: decisionOn(), p: 0.9 });
     const r = identical(w, 5, { script: PRE_BASH });
-    assert.equal(JSON.parse(r[4].stdout).hookSpecificOutput.permissionDecision, 'ask');
+    assert.equal(JSON.parse(r[4].stdout).hookSpecificOutput.permissionDecision, 'deny');
     assert.equal(JSON.parse(r[4].stdout).hookSpecificOutput.permissionDecisionReason, stuckText());
   });
 
@@ -357,7 +357,7 @@ describe('guard-no-progress decision: through pre-bash.js', () => {
     const w = world({ p: 0.1 });
     const r = identical(w, 5, { script: PRE_BASH });
     assert.equal(r[2].stderr.trim(), warnText());
-    assert.equal(JSON.parse(r[4].stdout).hookSpecificOutput.permissionDecision, 'ask');
+    assert.equal(JSON.parse(r[4].stdout).hookSpecificOutput.permissionDecision, 'deny');
     assert.equal(fs.existsSync(w.stateDir), false);
   });
 });

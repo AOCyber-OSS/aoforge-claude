@@ -668,7 +668,8 @@ const RUNS = {
   },
   'guard-no-progress.js@PreToolUse': {
     label: 'fifth identical read in a session',
-    expect: 'ask',
+    expect: 'deny', // #220: the 5th identical call goes back to Claude, never a prompt
+
     writesState: true, // the per-session file under progress-guard/
     world: { stuckGuard: { tool: 'Read', args: { file_path: '/nonexistent/file' } } },
     payload: fx.preTool('Read', { file_path: '/nonexistent/file' }),

@@ -479,7 +479,23 @@ describe('gate-bash-writes hook', { skip: !hasGit && 'git is not available' }, (
       assertAllowed(bash(repo, write, bypass));
     });
 
-    for (const permissionMode of ['default', 'acceptEdits', 'auto', 'plan', 'dontAsk', undefined]) {
+    // #220 (Mark 01-01): auto mode is told, as bypass is; the person is not prompted for a Bash source write.
+    test('#220 auto mode under warn: no permissionDecision, the notice names the file', () => {
+      setGates(repo.root, { bashEditGate: 'warn' });
+      assertNotice(bash(repo, write, { permissionMode: 'auto' }), 'src/a.js');
+    });
+
+    test('#220 auto mode under strict still denies', () => {
+      setGates(repo.root, { bashEditGate: 'strict' });
+      assert.equal(decision(bash(repo, write, { permissionMode: 'auto' })).permissionDecision, 'deny');
+    });
+
+    test('#220 an aoforge agent in auto mode gets nothing; another repo\'s gate setting never applies here', () => {
+      setGates(repo.root, { bashEditGate: 'warn' });
+      assertAllowed(bash(repo, write, { permissionMode: 'auto', agentType: 'aoforge:executor' }));
+    });
+
+    for (const permissionMode of ['default', 'acceptEdits', 'plan', 'dontAsk', undefined]) {
       test(`warn still asks with permission_mode ${permissionMode === undefined ? 'missing' : permissionMode}`, () => {
         setGates(repo.root, { bashEditGate: 'warn' });
         const d = decision(bash(repo, write, { permissionMode }));

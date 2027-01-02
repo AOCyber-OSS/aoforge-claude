@@ -19,6 +19,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **AOForge's hooks prompt you less** (#220). Three hooks asked the person where Claude could fix the call itself; in 3 days they
+  asked 70 times, and only 10 of those were real merges. Now:
+  - In auto mode, a Bash write to a tracked source file tells Claude the right route (a skill or the edit tools) instead of prompting, as
+    bypass mode already did. `strict` still refuses it.
+  - The no-progress guard sends the 5th identical call back to Claude with the reason. Waiting on the session's own background
+    work (a sleep that reads a task output file, a poll loop, `gh run watch`, `gh pr checks --watch`) no longer counts as a repeat.
+  - The merge check sends a command it cannot read back to Claude, to run the merge as one plain `gh pr merge <number> --repo
+    <owner/name>`. It never lets such a command through. A real merge still asks you, and Stage A still refuses a stale base.
 - **Only you change a wait on you** (quick 68, #204). A wait on you in the work ledger could end without you.
   - A newer question closed the older one as "replaced by a newer one". Now both stay open.
   - Any tool call that finished closed every open permission wait as "answered in the session". Now a permission wait

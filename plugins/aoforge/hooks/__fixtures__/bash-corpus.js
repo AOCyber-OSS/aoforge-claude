@@ -306,6 +306,9 @@ const CORPUS = [
   { id: 'write-bypass-warn', category: 'writes', expect: null, command: 'echo x > src/a.cjs',
     extra: { permission_mode: 'bypassPermissions' },
     why: 'bypass mode under warn: no decision, only a notice (quick 57)' },
+  { id: 'write-auto-warn', category: 'writes', expect: null, command: 'echo x > src/a.cjs',
+    extra: { permission_mode: 'auto' },
+    why: 'auto mode under warn: no decision, only a notice (#220)' },
   { id: 'write-bypass-strict', category: 'writes', expect: 'deny', command: 'echo x > src/a.cjs',
     project: { bashEditGate: 'strict' }, extra: { permission_mode: 'bypassPermissions' },
     why: 'bypass mode does not soften strict (quick 57)' },
@@ -384,10 +387,12 @@ const CORPUS = [
  * expect[i] is the decision at step i+1; warn marks a step that must carry the guard's stderr warning.
  */
 const SEQUENCES = [
-  { id: 'repeat-ls', command: 'ls -la', calls: 5, expect: [null, null, null, null, 'ask'], warnAt: 3,
-    why: 'guard-no-progress warns on stderr at the 3rd identical call and asks at the 5th, counted once per call' },
+  { id: 'repeat-ls', command: 'ls -la', calls: 5, expect: [null, null, null, null, 'deny'], warnAt: 3,
+    why: 'guard-no-progress warns on stderr at the 3rd identical call and sends the 5th back to Claude (#220), counted once per call' },
+  { id: 'repeat-wait-task', command: 'sleep 60; tail -3 /private/tmp/claude-501/p/s/tasks/b1.output', calls: 5, expect: [null, null, null, null, null], counted: false,
+    why: 'a wait on the session\'s own background task is not a repeat (#220)' },
   { id: 'repeat-commit', command: 'git commit -m x', calls: 5, expect: ['deny', 'deny', 'deny', 'deny', 'deny'], warnAt: 3,
-    why: 'the commit deny outranks the guard ask at step 5; the step-3 warning still reaches stderr' },
+    why: 'the commit deny and the guard deny merge at step 5; the step-3 warning still reaches stderr' },
 ];
 
 /**
