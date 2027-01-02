@@ -10,6 +10,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A session stops its own hung helpers without waiting for a new prompt** (#219). The automatic heal ran only when a
+  prompt arrived, so a session that worked for an hour on one prompt kept git watchers past their 60-minute limit. It
+  now also runs after a tool call and at a stop, still at most once per 10 minutes per session and only on that
+  session's own processes. It prints nothing then; the next prompt says what was stopped.
 - **The merge check is quiet for commands that run no merge** (#224, #227). 3.7.1 refused them. Now a
   `psql -d app_merged`, a Python script that runs `git rev-list --no-merges`, an update-branch loop and a GraphQL read
   with a variable run without a prompt. `merge` counts only as a word of its own beside `pr`, a REST merge path, a merge

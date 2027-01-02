@@ -809,6 +809,37 @@ test('#211 A8. liveSummary: one ps through the exec seam when the record has fin
   assert.match(failed.summary, / \(from a reading 30 min old, not re-checked\)$/);
 });
 
+test('#219. parallel tool calls: a heal that loses the 10 minutes between its check and its claim takes no ps and keeps the winner\'s record', (t) => {
+  const s = home(t);
+  const marker = path.join(s.paths.hungHealDir, `${A.id}.json`);
+  const winner = { at: iso(NOW), heals: [{ at: iso(NOW), count: 3 }] };
+  // The other hook claims after this one read "no marker": just before this one takes the lock.
+  let beaten = false;
+  const racing = Object.create(fs, {
+    writeFileSync: {
+      value: (file, ...rest) => {
+        if (!beaten && String(file).endsWith('.lock')) {
+          beaten = true;
+          fs.writeFileSync(marker, JSON.stringify(winner));
+        }
+        return fs.writeFileSync(file, ...rest);
+      },
+    },
+  });
+  const execs = [];
+  const r = hung.autoHeal({
+    paths: s.paths, fs: racing, nowMs: NOW, sessionId: A.id, env: {}, config: {},
+    exec: (cmd) => { execs.push(cmd); return { status: 0, stdout: fx.procTable(BASE), stderr: '' }; },
+    kill: () => assert.fail('no kill'), isAlive: () => true, sleepSync: () => {}, now: () => 0, selfPid: 9000,
+    sessionsDir: s.paths.claudeSessionsDir, projectsDir: s.projectsDir,
+  });
+  assert.equal(beaten, true, 'the claim is taken under a lock');
+  assert.deepEqual(r, { ran: false, active: true, why: 'throttled', healed: [] });
+  assert.deepEqual(execs, []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf-8')), winner);
+  assert.deepEqual(fs.readdirSync(s.paths.hungHealDir), [`${A.id}.json`], 'the lock is released');
+});
+
 test('no test in this file called the real exec or the real kill', () => {
   assert.deepEqual(realExecGuard.calls, []);
 });
