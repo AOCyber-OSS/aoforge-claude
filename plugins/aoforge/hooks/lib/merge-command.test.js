@@ -184,6 +184,12 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
     expectCorpus(fx.API_CORPUS, checkout(`git@github.com:${fx.CORPUS_REPO}.git`));
   });
 
+  for (const row of fx.NARROW_CORPUS) {
+    it(`#224. ${row.expect === 'quiet' ? 'runs no merge, quiet' : 'may merge, still caught'}: ${row.command.replace(/\n/g, ' ').slice(0, 110)}`, () => {
+      expectCorpus([row], checkout(`git@github.com:${fx.CORPUS_REPO}.git`));
+    });
+  }
+
   it('RF5. GH_REPO (assignment, export, env), pushd, several GitHub remotes and GH_HOST: the repo gh would merge in, or ask', () => {
     const cwd = checkout('git@github.com:AOCyberAI/eden-biz.git');
     const PATH = process.env.PATH;
