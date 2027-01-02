@@ -78,7 +78,7 @@ See: .aoforge/PROJECT.md (updated 2026-10-09 in TRD 72-22, AOForge wording)
 **Objective complete:** 100 — Heavy jobs follow live load (7/7 TRDs, verified; on main via PR #196, 2026-12-31)
 **Objective complete:** 99 — Overlap check and work bundles (10/10 TRDs, verified 5/5; on main via PR #200, 2026-12-31)
 **Status:** Objectives 99 and 100 complete; quick 63 (#197) landed; quick 64 (#201 waits answered only by the person) ready to land
-Last activity: 2027-01-01 - Completed quick task 68 (only the person changes a wait on them, #204) on fix/204-waits-person-only
+Last activity: 2027-01-01 - Completed quick task 70 (a session stops its own hung helpers without a new prompt, #219) on fix/219-heal-without-prompt
 **Progress:** [██████████] 97%
 
 ## Branch State (post-merge)
@@ -184,6 +184,7 @@ None
 | 66 | Overlap lists stacked work as a stack, not a conflict, unless both sides have the same file uncommitted, and runs in an old-layout checkout (#208); `state digest --raw` and `roadmap digest --raw` report the old layout and exit 0, so skills load there (#207) | 2027-01-01 | e81b0abf, 25e944d2, 5d31740c, 4674c337 | Done | [66-overlap-treats-stacked-work-as-one-stack](./quick/66-overlap-treats-stacked-work-as-one-stack/) |
 | 67 | 3.7.1 fixes: an older engine never lowers a newer project's stamp (#206); a non-UUID `--session-id`/`AOFORGE_SESSION_ID` exits 2, never replaced (#209); `resources` and the early warning re-check stuck helpers, label the agents count's age and name a top job's session only while its slot holds it (#211); the heavy-job swap hold needs swap written out in the last 5 min | 2027-01-01 | 3b821000, b1ba8b55, afb16808, 215d2ff1, 5b2bfa8e, bddd5601, 937e7a3f | Done | [67-version-stamp-session-id-resource-report](./quick/67-version-stamp-session-id-resource-report/) |
 | 68 | Only the person changes a wait on them (#204): a new question closes no older one, a permission wait ends only with its own dialog (never as "answered"), `ledger resolve` and a closing `update` are refused until the person has typed since it opened; a prompt nobody typed neither routes nor opens the edit gate | 2027-01-01 | 4f5a24e7, e22a186b, e0c93d32, aa398df4 | Done | [68-only-the-person-changes-a-wait-on-them](./quick/68-only-the-person-changes-a-wait-on-them/) |
+| 69 | The merge check is quiet for commands that run no merge, and catches `enqueuePullRequest` (#224) | 2027-01-01 | bfada606, 5659a443 | Done | [69-narrow-merge-parser](./quick/69-narrow-merge-parser/) |
 | 70 | A session stops its own hung helpers after a tool call and at a stop, not only on a new prompt (#219) | 2027-01-01 | 8b27a566, 8f94fe2a | Done | [70-heal-without-a-prompt](./quick/70-heal-without-a-prompt/) |
 
 ## Accumulated Context

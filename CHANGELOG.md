@@ -12,6 +12,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   prompt arrived, so a session that worked for an hour on one prompt kept git watchers past their 60-minute limit. It
   now also runs after a tool call and at a stop, still at most once per 10 minutes per session and only on that
   session's own processes. It prints nothing then; the next prompt says what was stopped.
+- **The merge check is quiet for commands that run no merge** (#224). 3.7.2 stopped refusing them but still asked. Now a
+  `psql -d app_merged`, a Python script that runs `git rev-list --no-merges`, an update-branch loop and a GraphQL read
+  with a variable run without a prompt. `merge` counts only as a word of its own beside `pr`, a REST merge path, a merge
+  mutation or a script named for merging, and Python or Node code is no longer read as shell.
+- **The merge check catches `enqueuePullRequest`** (#224). Adding a PR to the merge queue through `gh api graphql` with a
+  literal query passed without a check.
 
 ## [3.7.2] - 2027-01-01
 

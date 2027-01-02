@@ -279,7 +279,70 @@ const API_CORPUS = Object.freeze([
   { command: "gh api graphql --input - <<'EOF'\n{\"query\": \"query { viewer { login } }\"}\nEOF", expect: 'quiet' },
 ]);
 
+/**
+ * #224 (2027-01-01): commands that run no merge, shaped like ones found in a replay of recorded commands, are quiet; the
+ * `ask` rows in each group are its nearest neighbours that may merge, so the narrowing cannot widen past them.
+ */
+const ENQUEUE = 'mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){clientMutationId}}';
+const NARROW_CORPUS = Object.freeze([
+  // "merge" inside another word is not the merge command.
+  { command: 'docker -H unix://$HOME/.docker/run/docker.sock exec pg psql -d app_merged -tAc "select 1"', expect: 'quiet' },
+  { command: 'kubectl -n app get pods -o json | grep "$APP" | grep -v merged', expect: 'quiet' },
+  { command: 'docker run -e G=$G tools sh -c "$G pr merge 1429"', expect: 'ask' },
+  // Interpreter text is not shell: a bracket or a `$` beside --no-merges names no merge.
+  { command: "python3 -c \"import subprocess\nn=subprocess.check_output(['git','rev-list','--no-merges','origin/main..HEAD']).decode().split()\nprint(len(n))\"", expect: 'quiet' },
+  { command: "python3 - <<'EOF'\ns = open('pr.md').read()\ns = s.replace('GATES', 'the tree merged with main: `go vet` passes')\nopen('pr.md', 'w').write(s)\nEOF", expect: 'quiet' },
+  { command: "node -e \"console.log(rows.filter((r) => r.state === 'merged').length)\"", expect: 'quiet' },
+  { command: `python3 -c "import subprocess; subprocess.run([G, 'pr', 'merge', '1429'])"`, expect: 'ask', why: /`python3` may run/ },
+  { command: `python3 - <<'EOF'\nimport os\nos.system('gh pr merge 1429')\nEOF`, expect: 'ask', why: /`python3` may run/ },
+  { command: `python3 - <<'EOF'\nimport requests\nrequests.put(f'{API}/repos/o/r/pulls/5/merge')\nEOF`, expect: 'ask', why: /`python3` may run/ },
+  // Text is judged for every evaluator in the command, not only the first.
+  { command: "cat > m.sh <<'EOF'\n$G pr merge 1429\nEOF\npython3 -c \"print(1)\"; bash m.sh", expect: 'ask', why: /may run/ },
+  // A command word from a variable matters only when the command names a pr merge.
+  { command: 'H=~/.local/bin/heavy; git log --no-merges -1; $H npm test', expect: 'quiet' },
+  { command: 'case "$s" in MERGED*) echo merged;; CLOSED*) echo closed;; esac', expect: 'quiet' },
+  { command: 'echo "$(git log --no-merges --format=%h -- $F | head -1)"', expect: 'quiet' },
+  { command: 'P=pr; M=merge; $G $P $M 1429', expect: 'ask', why: /\$G is not literal/ },
+  { command: '$MERGE 1429', expect: 'ask', why: /\$MERGE is not literal/ },
+  // REST: a literal last segment that is not merge is another endpoint.
+  { command: 'for p in 1 2; do gh api -X PUT repos/o/r/pulls/$p/update-branch --jq .message; done', expect: 'quiet' },
+  { command: 'gh api -X POST "repos/$R/pulls/$N/requested_reviewers" -f reviewers[]=x', expect: 'quiet' },
+  { command: 'gh api -X PUT repos/o/r/pulls/$p/$OP', expect: 'ask', why: /not literal/ },
+  { command: 'gh api -X PUT "repos/o/r/pulls/$p/merge?x=/update-branch"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api -X PUT "$EP/update-branch"', expect: 'ask', why: /not literal/ },
+  // GraphQL: only the query can hold a mutation; a literal read query may hold a variable inside its braces.
+  { command: "id=$(gh pr view 5 --json id -q .id); gh api graphql -f query='query($id:ID!){node(id:$id){id}}' -f id=$id", expect: 'quiet' },
+  { command: 'gh api graphql -f query="{repository(owner:\\"o\\",name:\\"r\\"){issue(number:$n){title}}}"', expect: 'quiet' },
+  { command: 'gh api graphql -f query="query { viewer { login } } $MORE"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f "$K=$V"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f id=$id -f query="$Q"', expect: 'ask', why: /not literal/ },
+  // The merge queue merges too.
+  { command: `gh api graphql -f query='${ENQUEUE}' -f id=PR_x`, expect: 'ask', why: /runs enqueuePullRequest/ },
+  { command: `gh api graphql -f query='${ENQUEUE}' -f id=$id`, expect: 'ask', why: /runs enqueuePullRequest/ },
+  { command: `Q='${ENQUEUE}'; gh api graphql -f query="$Q"`, expect: 'ask', why: /enqueuePullRequest/ },
+  // A script named for merging still asks when a shell runs it with an expansion.
+  { command: 'zsh tools/merge-when-green.sh o/r 1429 $SHA', expect: 'ask', why: /`zsh` may run/ },
+  { command: 'W=tools/merge-when-green-v2.sh; zsh $W o/r 1429', expect: 'ask', why: /`zsh` may run/ },
+  { command: 'W=tools/merge-when-green-v2.sh; $W o/r 1429', expect: 'ask', why: /\$W is not literal/ },
+  // Review of #226: a value that ends the path early, a substitution inside a query's braces, and a literal `merge`
+  // argument after a command word set outside the command.
+  { command: "X='o/r/pulls/5/merge?'; gh api -X PUT repos/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: "X='o/r/pulls/5/merge#'; gh api -X PUT repos/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: "X='5/merge?'; gh api -X PUT repos/o/r/pulls/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: "X='merge?'; gh api -X PUT repos/o/r/pulls/5/$X/update-branch", expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ $(cat m.graphql) }"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ `cat m.graphql` }"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ node(id: ${ID:-$(cat m.graphql)}) { id } }"', expect: 'ask', why: /not literal/ },
+  { command: 'gh api graphql -f query="{ node(id: \\"${ID}\\") { id } }"', expect: 'quiet' },
+  { command: '$GH_PR merge 5', expect: 'ask', why: /\$GH_PR is not literal/ },
+  { command: '$GH_PR "mer"ge 5', expect: 'ask', why: /\$GH_PR is not literal/ },
+  { command: '$G merge-base origin/main HEAD; $G log --no-merges; $Q -d app_merged', expect: 'quiet' },
+  // A merge URL joined up in code, and a plain merge beside an interpreter that has nothing to do with it.
+  { command: "python3 -c \"import requests; requests.put(API + '/repos/o/r/pulls/' + str(n) + '/merge')\"", expect: 'ask', why: /`python3` may run/ },
+  { command: `gh pr merge 1429 -R ${R} --squash && python3 -c "print(1)"`, expect: 'checked', only: true },
+]);
+
 module.exports = {
   prFacts, ghTable, checkout, checkoutWith, PR_VIEW_FIELDS, BASE_SHA, HEAD_SHA, OTHER_TIP, CORPUS_REPO, BYPASS_CORPUS, API_CORPUS,
-  ACK_QUIET,
+  NARROW_CORPUS, ACK_QUIET,
 };

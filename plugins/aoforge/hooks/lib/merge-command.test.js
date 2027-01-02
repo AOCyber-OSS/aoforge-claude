@@ -167,6 +167,7 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
         assert.equal(merges[0].skip, undefined, `${label}: read, not skipped (${merges[0].skip})`);
         assert.equal(merges[0].repo, fx.CORPUS_REPO, label);
         assert.equal(merges[0].pr, 1429, label);
+        if (row.only) assert.equal(merges.length, 1, `${label}: nothing beside the merge asks (${JSON.stringify(merges)})`);
       } else {
         const ask = merges.find((m) => m.skip);
         assert.ok(ask, `${label}: asks (${JSON.stringify(merges)})`);
@@ -183,6 +184,12 @@ describe('parseMergeCommands: review fixes 2026-12-22', () => {
   it('RF4. gh api: a REST PUT to a PR\'s merge endpoint is read, a GraphQL merge mutation asks, a GET is quiet', () => {
     expectCorpus(fx.API_CORPUS, checkout(`git@github.com:${fx.CORPUS_REPO}.git`));
   });
+
+  for (const row of fx.NARROW_CORPUS) {
+    it(`#224. ${row.expect === 'quiet' ? 'runs no merge, quiet' : 'may merge, still caught'}: ${row.command.replace(/\n/g, ' ').slice(0, 110)}`, () => {
+      expectCorpus([row], checkout(`git@github.com:${fx.CORPUS_REPO}.git`));
+    });
+  }
 
   it('RF5. GH_REPO (assignment, export, env), pushd, several GitHub remotes and GH_HOST: the repo gh would merge in, or ask', () => {
     const cwd = checkout('git@github.com:AOCyberAI/eden-biz.git');
